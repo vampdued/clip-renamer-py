@@ -171,6 +171,23 @@ class TmdbActressCard(QFrame):
         """)
         title_row.addWidget(id_pill)
 
+        # Indian Cinema badge
+        if person_data.get("is_indian"):
+            indian_pill = QLabel("🇮🇳 Indian Cinema")
+            indian_pill.setStyleSheet("""
+                background-color: #2b2615;
+                color: #f5c542;
+                border: 1px solid #5a4b1c;
+                border-radius: 3px;
+                padding: 1px 6px;
+                font-size: 8pt;
+                font-weight: bold;
+            """)
+            indian_pill.setToolTip(
+                "Associated with Indian cinema (regional languages, production, or library alias match)."
+            )
+            title_row.addWidget(indian_pill)
+
         # Library status badge
         if self.is_in_library:
             in_lib_pill = QLabel("Already in Library")
@@ -254,12 +271,16 @@ class _SearchWorker(QRunnable):
         queries: List[str],
         token: str,
         female_only: bool,
+        indian_preference: bool,
+        existing_heroines: Optional[Dict[str, Dict[str, Any]]],
         signals: _SearchJobSignals,
     ):
         super().__init__()
         self.queries = queries
         self.token = token
         self.female_only = female_only
+        self.indian_preference = indian_preference
+        self.existing_heroines = existing_heroines
         self.signals = signals
 
     def run(self) -> None:
@@ -276,7 +297,11 @@ class _SearchWorker(QRunnable):
 
             try:
                 hits = tmdb.search_or_lookup_person(
-                    q, token=self.token, female_only=self.female_only
+                    q,
+                    token=self.token,
+                    female_only=self.female_only,
+                    indian_preference=self.indian_preference,
+                    existing_heroines=self.existing_heroines,
                 )
             except tmdb.TmdbAuthError:
                 errors.append("Invalid or expired TMDB API Token.")
@@ -465,6 +490,13 @@ class TmdbImportDialog(QDialog):
             "Filter search results to female actresses only."
         )
         search_box_layout.addWidget(self.female_only_check)
+
+        self.indian_preference_check = QCheckBox("🇮🇳 Indian preference")
+        self.indian_preference_check.setChecked(True)
+        self.indian_preference_check.setToolTip(
+            "Prioritize Indian cinema actresses and expand local aliases (e.g. Samantha → Samantha Ruth Prabhu)."
+        )
+        search_box_layout.addWidget(self.indian_preference_check)
 
         self.search_button = QPushButton("Search TMDB")
         self.search_button.setStyleSheet("""
@@ -656,6 +688,8 @@ class TmdbImportDialog(QDialog):
             queries=queries,
             token=token,
             female_only=self.female_only_check.isChecked(),
+            indian_preference=self.indian_preference_check.isChecked(),
+            existing_heroines=self.existing_heroines,
             signals=signals,
         )
         self.thread_pool.start(worker)

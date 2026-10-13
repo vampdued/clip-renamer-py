@@ -20,12 +20,16 @@ import os
 import re
 import sqlite3
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 try:
     import requests
+    from requests.adapters import HTTPAdapter
+    from urllib3.util import Retry
 except Exception:  # requests not installed — network ops raise TmdbError
     requests = None
+    HTTPAdapter = None
+    Retry = None
 
 try:
     import keyring
@@ -162,6 +166,46 @@ def photo_url(profile_path: Optional[str]) -> Optional[str]:
     return f"{IMAGE_BASE}{profile_path}"
 
 
+_SESSION: Optional[Any] = None
+_ORIGINAL_REQUESTS_GET = getattr(requests, "get", None) if requests else None
+
+
+def _get_session() -> Any:
+    global _SESSION
+    if _SESSION is None and requests is not None:
+        _SESSION = requests.Session()
+        if HTTPAdapter is not None and Retry is not None:
+            retries = Retry(
+                total=3,
+                backoff_factor=0.3,
+                status_forcelist=[429, 500, 502, 503, 504],
+                raise_on_status=False,
+            )
+            adapter = HTTPAdapter(max_retries=retries)
+            _SESSION.mount("https://", adapter)
+            _SESSION.mount("http://", adapter)
+        _SESSION.headers.update({
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/124.0.0.0 Safari/537.36 ClipRenamer/1.0"
+            )
+        })
+    return _SESSION
+
+
+def _http_get(url: str, **kwargs) -> Any:
+    if requests is None:
+        raise TmdbError("The 'requests' package is not installed "
+                        "(pip install -r requirements.txt).")
+    if _ORIGINAL_REQUESTS_GET is not None and requests.get != _ORIGINAL_REQUESTS_GET:
+        return requests.get(url, **kwargs)
+    session = _get_session()
+    if session is not None:
+        return session.get(url, **kwargs)
+    return requests.get(url, **kwargs)
+
+
 def _headers(token: str) -> Dict[str, str]:
     return {"Authorization": f"Bearer {token}", "Accept": "application/json"}
 
@@ -172,8 +216,8 @@ def _request_json(url: str, token: str, params: Dict[str, Any],
         raise TmdbError("The 'requests' package is not installed "
                         "(pip install -r requirements.txt).")
     try:
-        resp = requests.get(url, headers=_headers(token), params=params,
-                            timeout=timeout or _REQUEST_TIMEOUT)
+        resp = _http_get(url, headers=_headers(token), params=params,
+                         timeout=timeout or _REQUEST_TIMEOUT)
     except requests.RequestException:
         raise TmdbNetworkError("Network error talking to TMDB.") from None
     if resp.status_code == 401:
@@ -268,9 +312,129 @@ def split_search_input(raw_input: str) -> List[str]:
     return res
 
 
-def search_or_lookup_person(query: str, token: Optional[str] = None,
-                            female_only: bool = True) -> List[Dict[str, Any]]:
-    """Resolve a single query (URL, ID, or name) into standardized result dicts."""
+INDIAN_LANGUAGES = {
+    "hi",  # Hindi / Bollywood
+    "te",  # Telugu / Tollywood
+    "ta",  # Tamil / Kollywood
+    "ml",  # Malayalam / Mollywood
+    "kn",  # Kannada / Sandalwood
+    "mr",  # Marathi
+    "bn",  # Bengali
+    "pa",  # Punjabi
+    "gu",  # Gujarati
+    "or",  # Odia
+    "ur",  # Urdu
+    "as",  # Assamese
+}
+
+
+def is_indian_person(person: Dict[str, Any]) -> bool:
+    """Determine if a TMDB person/result dict indicates Indian cinema or heritage."""
+    if not person or not isinstance(person, dict):
+        return False
+
+    if person.get("is_indian"):
+        return True
+
+    pob = (person.get("place_of_birth") or "").casefold()
+    if "india" in pob:
+        return True
+
+    raw = person.get("raw_details")
+    if isinstance(raw, dict):
+        raw_pob = (raw.get("place_of_birth") or "").casefold()
+        if "india" in raw_pob:
+            return True
+
+    kf_items = person.get("known_for_items")
+    if not kf_items:
+        candidate_kf = person.get("known_for")
+        if isinstance(candidate_kf, list):
+            kf_items = candidate_kf
+        elif isinstance(raw, dict) and isinstance(raw.get("known_for"), list):
+            kf_items = raw.get("known_for")
+
+    if isinstance(kf_items, list):
+        for item in kf_items:
+            if not isinstance(item, dict):
+                continue
+            lang = (item.get("original_language") or "").lower()
+            if lang in INDIAN_LANGUAGES:
+                return True
+            countries = item.get("origin_country") or []
+            if isinstance(countries, list) and "IN" in countries:
+                return True
+
+    return False
+
+
+def find_alias_expansions(
+    query: str,
+    existing_heroines: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> List[str]:
+    """Find canonical actress names matching a single query or alias in local database.
+
+    For example, 'samantha' matches 'Samantha Ruth Prabhu'.
+    """
+    q = (query or "").strip().casefold()
+    if not q or len(q) < 2:
+        return []
+
+    db = existing_heroines
+    if db is None:
+        code_file = "heroine_codes.json"
+        if os.path.exists(code_file):
+            try:
+                with open(code_file, "r", encoding="utf-8") as f:
+                    raw_data = json.load(f)
+                    if isinstance(raw_data, dict):
+                        db = raw_data
+            except Exception:
+                db = {}
+        else:
+            db = {}
+
+    matched: List[str] = []
+    for name, data in db.items():
+        if not isinstance(data, dict):
+            continue
+        name_cf = name.casefold()
+
+        # 1. Exact canonical name match
+        if name_cf == q:
+            if name not in matched:
+                matched.append(name)
+            continue
+
+        # 2. Exact alias match
+        aliases = [str(a).strip().casefold() for a in data.get("aliases", []) if a]
+        if q in aliases:
+            if name not in matched:
+                matched.append(name)
+            continue
+
+        # 3. Token / first name match (e.g. 'samantha' -> 'Samantha Ruth Prabhu')
+        tokens = [tok for tok in re.split(r"\s+", name_cf) if tok]
+        if tokens and tokens[0] == q:
+            if name not in matched:
+                matched.append(name)
+
+    return matched
+
+
+def search_or_lookup_person(
+    query: str,
+    token: Optional[str] = None,
+    female_only: bool = True,
+    indian_preference: bool = False,
+    existing_heroines: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
+    """Resolve a single query (URL, ID, or name) into standardized result dicts.
+
+    When ``indian_preference`` is True, resolves single-name mononyms against local
+    heroine aliases (e.g. 'samantha' -> 'Samantha Ruth Prabhu'), queries TMDB across
+    multiple pages, and boosts Indian cinema candidates to the top.
+    """
     parsed = parse_search_query(query)
     if parsed["type"] == "empty":
         return []
@@ -288,6 +452,7 @@ def search_or_lookup_person(query: str, token: Optional[str] = None,
         gender = details.get("gender", 0)
         if female_only and gender not in (1, 0, None):
             return []
+        is_ind = is_indian_person(details)
         return [{
             "name": details.get("name") or "",
             "tmdb_id": int(details.get("id", tid)),
@@ -299,13 +464,48 @@ def search_or_lookup_person(query: str, token: Optional[str] = None,
             "biography": details.get("biography") or "",
             "aliases": details.get("also_known_as") or [],
             "source": "tmdb_direct",
+            "is_indian": is_ind,
             "raw_details": details,
         }]
     else:
         # Search by name
-        raw_list = search_person(parsed["value"], token)
+        name_query = str(parsed["value"]).strip()
+        queries_to_run = [name_query]
+        alias_matches: Set[str] = set()
+
+        if indian_preference:
+            expansions = find_alias_expansions(name_query, existing_heroines)
+            for exp in expansions:
+                alias_matches.add(exp.casefold())
+                if exp.casefold() != name_query.casefold() and exp not in queries_to_run:
+                    queries_to_run.insert(0, exp)
+
+        raw_candidates: List[Dict[str, Any]] = []
+        seen_ids: Set[int] = set()
+
+        for q_text in queries_to_run:
+            pages = [1, 2] if (indian_preference and q_text == name_query) else [1]
+            for pg in pages:
+                try:
+                    page_results = search_person(q_text, token, page=pg)
+                except Exception:
+                    page_results = []
+                if not page_results:
+                    break
+                for person in page_results:
+                    try:
+                        tid = int(person.get("id"))
+                    except (TypeError, ValueError):
+                        continue
+                    if tid in seen_ids:
+                        continue
+                    seen_ids.add(tid)
+                    raw_candidates.append(person)
+                if len(page_results) < 20:
+                    break
+
         results = []
-        for person in raw_list:
+        for person in raw_candidates:
             gender = person.get("gender", 0)
             if female_only and gender not in (1, 0, None):
                 continue
@@ -313,14 +513,38 @@ def search_or_lookup_person(query: str, token: Optional[str] = None,
                 tid = int(person.get("id"))
             except (TypeError, ValueError):
                 continue
+
+            p_name = person.get("name") or ""
+            is_ind = is_indian_person(person)
+            is_alias_match = p_name.casefold() in alias_matches
+
+            if is_alias_match:
+                is_ind = True
+
             results.append({
-                "name": person.get("name") or "",
+                "name": p_name,
                 "tmdb_id": tid,
                 "gender": gender,
                 "profile_path": person.get("profile_path"),
                 "known_for": known_for_titles(person),
+                "known_for_items": person.get("known_for") or [],
                 "source": "tmdb_search",
+                "is_indian": is_ind,
+                "is_alias_match": is_alias_match,
+                "popularity": float(person.get("popularity") or 0.0),
             })
+
+        if indian_preference:
+            def _rank_key(item: Dict[str, Any]):
+                score = 0
+                if item.get("is_alias_match"):
+                    score = 2
+                elif item.get("is_indian"):
+                    score = 1
+                return (-score, -item.get("popularity", 0.0))
+
+            results.sort(key=_rank_key)
+
         return results
 
 
@@ -346,7 +570,7 @@ def download_photo(profile_path: Optional[str],
     if os.path.exists(dest) and os.path.getsize(dest) > 0:
         return dest
     try:
-        resp = requests.get(url, timeout=_REQUEST_TIMEOUT)
+        resp = _http_get(url, timeout=_REQUEST_TIMEOUT)
         if resp.status_code != 200 or not resp.content:
             return None
         with open(dest, "wb") as fh:

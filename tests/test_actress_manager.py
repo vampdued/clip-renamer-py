@@ -195,3 +195,142 @@ def test_manage_actresses_dialog_atomic_save(sample_heroines, tmp_path, monkeypa
         saved = json.load(f)
     assert "New Actress" in saved
     assert saved["New Actress"]["code"] == "HN99"
+
+
+# ----------------------------------------------- Indian Preference Tests ---
+
+def test_find_alias_expansions():
+    library = {
+        "Samantha Ruth Prabhu": {
+            "code": "HN19",
+            "aliases": ["samantha", "ruth", "srp"],
+        },
+        "Alia Bhatt": {
+            "code": "HN2",
+            "aliases": ["alia", "ab"],
+        },
+    }
+    # Exact alias match
+    assert tmdb.find_alias_expansions("samantha", library) == ["Samantha Ruth Prabhu"]
+    assert tmdb.find_alias_expansions("SAMANTHA", library) == ["Samantha Ruth Prabhu"]
+    assert tmdb.find_alias_expansions("srp", library) == ["Samantha Ruth Prabhu"]
+
+    # First-name / canonical match
+    assert tmdb.find_alias_expansions("alia", library) == ["Alia Bhatt"]
+    assert tmdb.find_alias_expansions("Alia Bhatt", library) == ["Alia Bhatt"]
+
+    # Non-match / short input
+    assert tmdb.find_alias_expansions("xyz_nobody", library) == []
+    assert tmdb.find_alias_expansions("a", library) == []
+    assert tmdb.find_alias_expansions("", library) == []
+
+
+def test_is_indian_person():
+    # Detect by language in known_for
+    telugu_person = {
+        "name": "Samantha Ruth Prabhu",
+        "known_for": [{"original_language": "te", "title": "Ye Maaya Chesave"}],
+    }
+    assert tmdb.is_indian_person(telugu_person)
+
+    # Detect by country IN
+    hindi_person = {
+        "name": "Alia Bhatt",
+        "known_for": [{"origin_country": ["IN"], "title": "Raazi"}],
+    }
+    assert tmdb.is_indian_person(hindi_person)
+
+    # Detect by place of birth
+    birth_person = {
+        "name": "Deepika Padukone",
+        "place_of_birth": "Copenhagen, Denmark; Mumbai, India",
+    }
+    assert tmdb.is_indian_person(birth_person)
+
+    # Hollywood / non-Indian
+    hollywood_person = {
+        "name": "Samantha Sloyan",
+        "place_of_birth": "Los Angeles, California, USA",
+        "known_for": [{"original_language": "en", "origin_country": ["US"], "title": "Midnight Mass"}],
+    }
+    assert not tmdb.is_indian_person(hollywood_person)
+
+
+def test_search_or_lookup_person_indian_preference(monkeypatch):
+    library = {
+        "Samantha Ruth Prabhu": {
+            "code": "HN19",
+            "aliases": ["samantha"],
+        }
+    }
+    # Mock search_person to return Hollywood Samantha for query "samantha"
+    # and Samantha Ruth Prabhu for query "Samantha Ruth Prabhu"
+    def fake_search(query, token=None, page=1):
+        if "ruth prabhu" in query.lower():
+            return [{
+                "id": 225312,
+                "name": "Samantha Ruth Prabhu",
+                "gender": 1,
+                "popularity": 1.49,
+                "known_for": [{"original_language": "te", "title": "Ye Maaya Chesave"}],
+            }]
+        elif query.lower() == "samantha":
+            return [{
+                "id": 111111,
+                "name": "Samantha Sloyan",
+                "gender": 1,
+                "popularity": 8.5,
+                "known_for": [{"original_language": "en", "title": "Midnight Mass"}],
+            }]
+        return []
+
+    monkeypatch.setattr(tmdb, "search_person", fake_search)
+    monkeypatch.setattr(tmdb, "get_token", lambda: "fake_token")
+
+    # With Indian preference: Samantha Ruth Prabhu should be boosted to #1 despite lower popularity
+    results = tmdb.search_or_lookup_person(
+        "samantha",
+        indian_preference=True,
+        existing_heroines=library,
+    )
+    assert len(results) == 2
+    assert results[0]["name"] == "Samantha Ruth Prabhu"
+    assert results[0]["is_indian"] is True
+    assert results[1]["name"] == "Samantha Sloyan"
+    assert results[1]["is_indian"] is False
+
+    # Without Indian preference: only query "samantha" runs, Hollywood Samantha is returned
+    results_no_pref = tmdb.search_or_lookup_person(
+        "samantha",
+        indian_preference=False,
+        existing_heroines=library,
+    )
+    assert len(results_no_pref) == 1
+    assert results_no_pref[0]["name"] == "Samantha Sloyan"
+
+
+def test_actress_card_indian_badge():
+    from PySide6.QtWidgets import QLabel
+    data_indian = {
+        "name": "Samantha Ruth Prabhu",
+        "tmdb_id": 225312,
+        "is_indian": True,
+    }
+    card = TmdbActressCard(data_indian)
+    badges = [lbl.text() for lbl in card.findChildren(QLabel)]
+    assert any("Indian Cinema" in b for b in badges)
+
+    data_global = {
+        "name": "Margot Robbie",
+        "tmdb_id": 234352,
+        "is_indian": False,
+    }
+    card_global = TmdbActressCard(data_global)
+    badges_global = [lbl.text() for lbl in card_global.findChildren(QLabel)]
+    assert not any("Indian Cinema" in b for b in badges_global)
+
+
+def test_import_dialog_indian_preference_toggle(sample_heroines):
+    dlg = TmdbImportDialog(existing_heroines=sample_heroines)
+    assert hasattr(dlg, "indian_preference_check")
+    assert dlg.indian_preference_check.isChecked()
