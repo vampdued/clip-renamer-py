@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import time
 from typing import Any, Dict, List, Optional
@@ -224,6 +225,103 @@ def get_person_details(tmdb_id: int,
     if not token:
         raise TmdbError("TMDB token not set — add it in Settings → TMDB API Token.")
     return _request_json(details_url(tmdb_id), token, {})
+
+
+# ----------------------------------------------------------- query helpers ---
+
+RE_TMDB_PERSON_URL = re.compile(
+    r"(?:https?://)?(?:www\.)?themoviedb\.org/person/(\d+)(?:-[^/\s?]*)?",
+    re.IGNORECASE
+)
+RE_TMDB_ID_CODE = re.compile(
+    r"^(?:TMDB[:\s-]*)?(\d+)$",
+    re.IGNORECASE
+)
+
+
+def parse_search_query(raw_query: str) -> Dict[str, Any]:
+    """Parse a search query into an ID lookup or plain text search."""
+    q = (raw_query or "").strip()
+    if not q:
+        return {"type": "empty", "value": ""}
+    url_m = RE_TMDB_PERSON_URL.search(q)
+    if url_m:
+        return {"type": "id", "value": int(url_m.group(1))}
+    id_m = RE_TMDB_ID_CODE.match(q)
+    if id_m:
+        return {"type": "id", "value": int(id_m.group(1))}
+    return {"type": "name", "value": q}
+
+
+def split_search_input(raw_input: str) -> List[str]:
+    """Split comma or newline delimited queries into cleaned string tokens."""
+    if not raw_input:
+        return []
+    items = re.split(r"[\r\n,]+", raw_input)
+    seen = set()
+    res = []
+    for item in items:
+        cleaned = item.strip()
+        if cleaned and cleaned.lower() not in seen:
+            seen.add(cleaned.lower())
+            res.append(cleaned)
+    return res
+
+
+def search_or_lookup_person(query: str, token: Optional[str] = None,
+                            female_only: bool = True) -> List[Dict[str, Any]]:
+    """Resolve a single query (URL, ID, or name) into standardized result dicts."""
+    parsed = parse_search_query(query)
+    if parsed["type"] == "empty":
+        return []
+
+    token = token or get_token()
+    if not token:
+        raise TmdbError("TMDB token not set — add it in Settings → TMDB API Token.")
+
+    if parsed["type"] == "id":
+        tid = parsed["value"]
+        try:
+            details = get_person_details(tid, token)
+        except Exception:
+            return []
+        gender = details.get("gender", 0)
+        if female_only and gender not in (1, 0, None):
+            return []
+        return [{
+            "name": details.get("name") or "",
+            "tmdb_id": int(details.get("id", tid)),
+            "gender": gender,
+            "profile_path": details.get("profile_path"),
+            "known_for": details.get("known_for_department") or "",
+            "birthday": details.get("birthday") or "",
+            "place_of_birth": details.get("place_of_birth") or "",
+            "biography": details.get("biography") or "",
+            "aliases": details.get("also_known_as") or [],
+            "source": "tmdb_direct",
+            "raw_details": details,
+        }]
+    else:
+        # Search by name
+        raw_list = search_person(parsed["value"], token)
+        results = []
+        for person in raw_list:
+            gender = person.get("gender", 0)
+            if female_only and gender not in (1, 0, None):
+                continue
+            try:
+                tid = int(person.get("id"))
+            except (TypeError, ValueError):
+                continue
+            results.append({
+                "name": person.get("name") or "",
+                "tmdb_id": tid,
+                "gender": gender,
+                "profile_path": person.get("profile_path"),
+                "known_for": known_for_titles(person),
+                "source": "tmdb_search",
+            })
+        return results
 
 
 # ---------------------------------------------------------------- photo ---

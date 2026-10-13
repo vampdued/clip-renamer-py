@@ -224,3 +224,68 @@ def test_keyring_roundtrip_fake_backend(monkeypatch):
     assert not tmdb.has_token()
 
 
+# ------------------------------------------------------------- query helpers ---
+
+def test_parse_search_query():
+    # Plain text name
+    assert tmdb.parse_search_query("Margot Robbie") == {"type": "name", "value": "Margot Robbie"}
+    assert tmdb.parse_search_query("  Ana de Armas  ") == {"type": "name", "value": "Ana de Armas"}
+    assert tmdb.parse_search_query("") == {"type": "empty", "value": ""}
+
+    # Direct TMDB person URLs
+    url1 = "https://www.themoviedb.org/person/115440-sydney-sweeney"
+    assert tmdb.parse_search_query(url1) == {"type": "id", "value": 115440}
+    url2 = "http://themoviedb.org/person/234352"
+    assert tmdb.parse_search_query(url2) == {"type": "id", "value": 234352}
+    url3 = "themoviedb.org/person/999-someone?foo=bar"
+    assert tmdb.parse_search_query(url3) == {"type": "id", "value": 999}
+
+    # TMDB IDs and codes
+    assert tmdb.parse_search_query("115440") == {"type": "id", "value": 115440}
+    assert tmdb.parse_search_query("TMDB115440") == {"type": "id", "value": 115440}
+    assert tmdb.parse_search_query("tmdb: 234352") == {"type": "id", "value": 234352}
+
+
+def test_split_search_input():
+    raw = "Sydney Sweeney, 115440\nhttps://www.themoviedb.org/person/234352, Sydney Sweeney"
+    items = tmdb.split_search_input(raw)
+    assert items == [
+        "Sydney Sweeney",
+        "115440",
+        "https://www.themoviedb.org/person/234352",
+    ]
+
+
+def test_search_or_lookup_person_id(monkeypatch):
+    _patch_get(monkeypatch, _Resp(200, {
+        "id": 115440,
+        "name": "Sydney Sweeney",
+        "gender": 1,
+        "also_known_as": ["Sydney"],
+        "known_for_department": "Acting",
+        "profile_path": "/syd.jpg",
+    }))
+    res = tmdb.search_or_lookup_person("115440", token="T", female_only=True)
+    assert len(res) == 1
+    assert res[0]["name"] == "Sydney Sweeney"
+    assert res[0]["tmdb_id"] == 115440
+    assert res[0]["source"] == "tmdb_direct"
+
+
+def test_search_or_lookup_person_female_filter(monkeypatch):
+    _patch_get(monkeypatch, _Resp(200, {
+        "id": 999,
+        "name": "John Doe",
+        "gender": 2, # male
+        "also_known_as": [],
+        "known_for_department": "Acting",
+    }))
+    # Female only -> filters out male
+    res = tmdb.search_or_lookup_person("999", token="T", female_only=True)
+    assert len(res) == 0
+
+    # Female only disabled -> allows
+    res2 = tmdb.search_or_lookup_person("999", token="T", female_only=False)
+    assert len(res2) == 1
+    assert res2[0]["name"] == "John Doe"
+
