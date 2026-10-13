@@ -407,7 +407,7 @@ class ClipRenamerApp(QMainWindow):
                     self.generate_nfo = settings.get("generate_nfo", True)
                     self._saved_geometry_b64 = settings.get("win_geometry")
                     self._saved_state_b64 = settings.get("win_state")
-                    self._saved_splitter_state_b64 = settings.get("splitter_state")
+                    self._saved_splitter_state_b64 = settings.get("horizontal_splitter_state")
                     self._saved_col_widths = settings.get("column_widths")
                     self._saved_sidebar_visible = settings.get("sidebar_visible", True)
         except (json.JSONDecodeError, IOError):
@@ -437,7 +437,7 @@ class ClipRenamerApp(QMainWindow):
                 settings["win_geometry"] = b64encode(self.saveGeometry().data()).decode('ascii')
                 settings["win_state"] = b64encode(self.saveState().data()).decode('ascii')
             if hasattr(self, 'main_splitter'):
-                settings["splitter_state"] = b64encode(self.main_splitter.saveState().data()).decode('ascii')
+                settings["horizontal_splitter_state"] = b64encode(self.main_splitter.saveState().data()).decode('ascii')
             if hasattr(self, 'sidebar_widget'):
                 settings["sidebar_visible"] = not self.sidebar_widget.isHidden()
             if hasattr(self, 'file_table') and self.file_table.columnCount() > 0:
@@ -527,7 +527,8 @@ class ClipRenamerApp(QMainWindow):
         self.heroines_edit = TmdbHeroineEdit(self.heroine_names, self.heroine_data, self.tmdb_cache, self)
         self.heroines_edit.person_chosen.connect(self._on_person_chosen)
         self.scene_tag_edit = QLineEdit()
-        self.use_original_filename_as_scene_btn = QPushButton("Use Original Name for Scene")
+        self.use_original_filename_as_scene_btn = QPushButton("From Filename")
+        self.use_original_filename_as_scene_btn.setToolTip("Set scene tag from original video filename")
         self.resolution_label = QLabel("N/A")
         self.media_format_label = QLabel("N/A")
         self.duration_label = QLabel("N/A")
@@ -561,6 +562,13 @@ class ClipRenamerApp(QMainWindow):
                 self.restoreState(QByteArray(b64decode(self._saved_state_b64)))
             if getattr(self, '_saved_splitter_state_b64', None) and hasattr(self, 'main_splitter'):
                 self.main_splitter.restoreState(QByteArray(b64decode(self._saved_splitter_state_b64)))
+            if hasattr(self, 'main_splitter'):
+                # Guarantee horizontal orientation regardless of legacy or corrupted state
+                if self.main_splitter.orientation() != Qt.Orientation.Horizontal:
+                    self.main_splitter.setOrientation(Qt.Orientation.Horizontal)
+                    self.main_splitter.setSizes([850, 380])
+                elif not self.main_splitter.sizes() or self.main_splitter.sizes()[0] < 100:
+                    self.main_splitter.setSizes([850, 380])
             if hasattr(self, '_saved_sidebar_visible') and hasattr(self, 'sidebar_widget'):
                 self.sidebar_widget.setVisible(self._saved_sidebar_visible)
                 if hasattr(self, 'sidebar_toggle_btn'):
@@ -590,6 +598,7 @@ class ClipRenamerApp(QMainWindow):
 
         # 3. Right Sidebar Inspector Panel
         self.sidebar_widget = QWidget()
+        self.sidebar_widget.setMinimumWidth(320)
         sidebar_layout = QVBoxLayout(self.sidebar_widget)
         sidebar_layout.setContentsMargins(0, 0, 0, 0)
         sidebar_layout.setSpacing(8)
@@ -604,18 +613,19 @@ class ClipRenamerApp(QMainWindow):
 
         meta_info_layout = QHBoxLayout()
         meta_info_layout.setSpacing(8)
+        meta_info_layout.addStretch(1)
         res_tag = QLabel("Res:")
         res_tag.setStyleSheet("color: palette(mid); font-weight: bold; font-size: 8.5pt;")
         meta_info_layout.addWidget(res_tag)
         meta_info_layout.addWidget(self.resolution_label)
 
-        meta_info_layout.addSpacing(4)
+        meta_info_layout.addSpacing(6)
         fmt_tag = QLabel("Format:")
         fmt_tag.setStyleSheet("color: palette(mid); font-weight: bold; font-size: 8.5pt;")
         meta_info_layout.addWidget(fmt_tag)
         meta_info_layout.addWidget(self.media_format_label)
 
-        meta_info_layout.addSpacing(4)
+        meta_info_layout.addSpacing(6)
         dur_tag = QLabel("Duration:")
         dur_tag.setStyleSheet("color: palette(mid); font-weight: bold; font-size: 8.5pt;")
         meta_info_layout.addWidget(dur_tag)
