@@ -27,7 +27,8 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QFormLayout,
     QPushButton, QLabel, QLineEdit, QCheckBox, QTableWidget, QTableWidgetItem,
     QFileDialog, QMessageBox, QGroupBox, QHeaderView, QCompleter, QTextEdit, QDialog,
-    QDialogButtonBox, QMenu, QStyleFactory, QSplitter, QComboBox, QProgressBar, QFrame
+    QDialogButtonBox, QMenu, QStyleFactory, QSplitter, QComboBox, QProgressBar, QFrame,
+    QScrollArea, QTabWidget
 )
 
 # New theming & modern widgets
@@ -408,6 +409,7 @@ class ClipRenamerApp(QMainWindow):
                     self._saved_state_b64 = settings.get("win_state")
                     self._saved_splitter_state_b64 = settings.get("splitter_state")
                     self._saved_col_widths = settings.get("column_widths")
+                    self._saved_sidebar_visible = settings.get("sidebar_visible", True)
         except (json.JSONDecodeError, IOError):
             self.current_theme = "light"
             self.last_selected_dir = os.path.expanduser("~")
@@ -418,6 +420,7 @@ class ClipRenamerApp(QMainWindow):
             self._saved_state_b64 = None
             self._saved_splitter_state_b64 = None
             self._saved_col_widths = None
+            self._saved_sidebar_visible = True
 
     def save_settings(self):
         settings = {
@@ -435,6 +438,8 @@ class ClipRenamerApp(QMainWindow):
                 settings["win_state"] = b64encode(self.saveState().data()).decode('ascii')
             if hasattr(self, 'main_splitter'):
                 settings["splitter_state"] = b64encode(self.main_splitter.saveState().data()).decode('ascii')
+            if hasattr(self, 'sidebar_widget'):
+                settings["sidebar_visible"] = not self.sidebar_widget.isHidden()
             if hasattr(self, 'file_table') and self.file_table.columnCount() > 0:
                 settings["column_widths"] = [self.file_table.columnWidth(c) for c in range(self.file_table.columnCount())]
         except Exception as e:
@@ -446,25 +451,52 @@ class ClipRenamerApp(QMainWindow):
             QMessageBox.warning(self, "Warning", "Could not save settings to 'settings.json'.")
 
 
-    def closeEvent(self, event):
-        self.save_settings()
-        super().closeEvent(event)
+    def toggle_sidebar(self):
+        if not hasattr(self, 'sidebar_widget'):
+            return
+        is_visible = not self.sidebar_widget.isHidden()
+        new_state = not is_visible
+        self.sidebar_widget.setVisible(new_state)
+        if hasattr(self, 'sidebar_toggle_btn'):
+            self.sidebar_toggle_btn.setChecked(new_state)
+        if hasattr(self, 'toggle_sidebar_action'):
+            self.toggle_sidebar_action.setChecked(new_state)
+
+    def update_selection_counter(self):
+        if not hasattr(self, 'selection_count_label') or not hasattr(self, 'file_table'):
+            return
+        total = self.file_table.rowCount()
+        selected = len(self.file_table.selectionModel().selectedRows()) if self.file_table.selectionModel() else 0
+        if selected > 0:
+            self.selection_count_label.setText(f"{selected} of {total} selected")
+        else:
+            self.selection_count_label.setText(f"{total} files")
 
     def create_widgets(self):
         self.central_widget = QWidget()
         self.setCentralWidget(self.central_widget)
-        # Command toolbar (replaces some group box UI at top)
+        # Command toolbar (top)
         self.command_bar = CommandToolBar()
         self.select_files_btn = self.command_bar.add_button("Select", None, self.select_files)
         self.select_all_btn = self.command_bar.add_button("All", None, self.select_all_files)
         self.select_none_btn = self.command_bar.add_button("None", None, self.select_no_files)
         self.remove_files_btn = self.command_bar.add_button("Remove", None, self.remove_selected_files)
         self.command_bar.add_spacer()
+        self.selection_count_label = QLabel("0 files")
+        self.selection_count_label.setStyleSheet("font-weight: bold; padding: 0 8px;")
+        self.command_bar._layout.addWidget(self.selection_count_label)
         self.search_edit = SearchLineEdit()
         self.search_edit.textChanged.connect(self.filter_table)
         self.command_bar._layout.addWidget(self.search_edit)
 
-        self.bulk_edit_group = QGroupBox("Bulk Edit Selected Files")
+        self.sidebar_toggle_btn = QPushButton("Inspector")
+        self.sidebar_toggle_btn.setCheckable(True)
+        self.sidebar_toggle_btn.setChecked(True)
+        self.sidebar_toggle_btn.setToolTip("Toggle Right Sidebar Inspector (Ctrl+B)")
+        self.sidebar_toggle_btn.clicked.connect(self.toggle_sidebar)
+        self.command_bar._layout.addWidget(self.sidebar_toggle_btn)
+
+        # Bulk edit controls
         self.bulk_movie_edit = QLineEdit()
         self.bulk_year_edit = QLineEdit(); self.bulk_year_edit.setFixedWidth(60)
         self.bulk_source_edit = QLineEdit(); self.bulk_source_edit.setFixedWidth(80)
@@ -473,7 +505,9 @@ class ClipRenamerApp(QMainWindow):
         self.bulk_scene_edit = QLineEdit()
         self.bulk_use_original_for_scene_checkbox = QCheckBox("Use Original Filename for Scene")
         self.bulk_apply_btn = QPushButton("Apply Bulk Edits")
+        self.bulk_apply_btn.setProperty("class", "primary-action")
 
+        # Main Table
         self.file_table = QTableWidget()
         self.file_table.setColumnCount(self.TOTAL_COLUMNS)
         self.file_table.setHorizontalHeaderLabels(["Original", "Movie/Series", "Year", "Res", "Source", "Format", "Heroines", "Scene", "Duration", "New Name"])
@@ -486,7 +520,7 @@ class ClipRenamerApp(QMainWindow):
             header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(True)
 
-        self.edit_form_group = QGroupBox("Edit Selected File Details")
+        # Single file edit controls
         self.movie_edit = QLineEdit()
         self.year_edit = QLineEdit(); self.year_edit.setFixedWidth(60)
         self.source_edit = QLineEdit()
@@ -496,22 +530,25 @@ class ClipRenamerApp(QMainWindow):
         self.use_original_filename_as_scene_btn = QPushButton("Use Original Name for Scene")
         self.resolution_label = QLabel("N/A")
         self.media_format_label = QLabel("N/A")
+        self.duration_label = QLabel("N/A")
         self.preview_label = QLabel(); self.preview_label.setWordWrap(True)
-        # Style will be applied by theme
         self.update_btn = QPushButton("Update Details for Selected")
+        self.update_btn.setProperty("class", "primary-action")
+
+        # Thumbnail preview
         self.thumbnail_label = QLabel("Thumbnail Preview")
-        self.thumbnail_label.setMinimumSize(256, 144)
-        self.thumbnail_label.setMaximumSize(384, 216)
+        self.thumbnail_label.setMinimumSize(240, 135)
+        self.thumbnail_label.setMaximumSize(360, 202)
         self.thumbnail_label.setFrameShape(QFrame.Shape.StyledPanel)
         self.thumbnail_label.setFrameShadow(QFrame.Shadow.Sunken)
         self.thumbnail_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        # Style will be applied by theme
+        self.thumbnail_label.setObjectName("ThumbnailLabel")
 
+        # Global action buttons
         self.rename_btn = QPushButton(" Rename Selected Files")
         self.preview_all_btn = QPushButton(" Preview All")
         self.history_btn = QPushButton(" View History")
         self.rename_btn.setProperty("class", "primary-action")
-        self.thumbnail_label.setObjectName("ThumbnailLabel")
 
     def restore_ui_state(self):
         # Called after widgets and layouts are created
@@ -524,6 +561,12 @@ class ClipRenamerApp(QMainWindow):
                 self.restoreState(QByteArray(b64decode(self._saved_state_b64)))
             if getattr(self, '_saved_splitter_state_b64', None) and hasattr(self, 'main_splitter'):
                 self.main_splitter.restoreState(QByteArray(b64decode(self._saved_splitter_state_b64)))
+            if hasattr(self, '_saved_sidebar_visible') and hasattr(self, 'sidebar_widget'):
+                self.sidebar_widget.setVisible(self._saved_sidebar_visible)
+                if hasattr(self, 'sidebar_toggle_btn'):
+                    self.sidebar_toggle_btn.setChecked(self._saved_sidebar_visible)
+                if hasattr(self, 'toggle_sidebar_action'):
+                    self.toggle_sidebar_action.setChecked(self._saved_sidebar_visible)
             if getattr(self, '_saved_col_widths', None) and hasattr(self, 'file_table'):
                 widths = self._saved_col_widths
                 if isinstance(widths, list) and len(widths) == self.file_table.columnCount():
@@ -535,61 +578,108 @@ class ClipRenamerApp(QMainWindow):
 
     def setup_layouts(self):
         main_layout = QVBoxLayout(self.central_widget)
-        top_panel_widget = QWidget()
-        top_panel_layout = QVBoxLayout(top_panel_widget)
-        top_panel_layout.setContentsMargins(0,0,0,0)
-        top_panel_layout.addWidget(self.command_bar)
+        main_layout.setContentsMargins(10, 8, 10, 8)
+        main_layout.setSpacing(6)
 
-        bulk_edit_fields_layout = QGridLayout()
-        bulk_edit_fields_layout.addWidget(QLabel("Movie:"), 0, 0)
-        bulk_edit_fields_layout.addWidget(self.bulk_movie_edit, 0, 1)
-        bulk_edit_fields_layout.addWidget(QLabel("Year:"), 0, 2)
-        bulk_edit_fields_layout.addWidget(self.bulk_year_edit, 0, 3)
-        bulk_edit_fields_layout.addWidget(QLabel("Source:"), 0, 4)
-        bulk_edit_fields_layout.addWidget(self.bulk_source_edit, 0, 5)
-        bulk_edit_fields_layout.addWidget(QLabel("Heroines:"), 1, 0)
-        bulk_edit_fields_layout.addWidget(self.bulk_heroines_edit, 1, 1, 1, 5)
-        bulk_edit_fields_layout.addWidget(QLabel("Scene:"), 2, 0)
-        bulk_edit_fields_layout.addWidget(self.bulk_scene_edit, 2, 1, 1, 2)
-        bulk_edit_fields_layout.addWidget(self.bulk_use_original_for_scene_checkbox, 2, 3, 1, 3)
-        bulk_edit_fields_layout.setColumnStretch(1, 3)
-        bulk_edit_fields_layout.setColumnStretch(3, 1)
-        bulk_edit_fields_layout.setColumnStretch(5, 1)
+        # 1. Top command toolbar
+        main_layout.addWidget(self.command_bar)
 
-        bulk_edit_main_layout = QVBoxLayout(self.bulk_edit_group)
-        bulk_edit_main_layout.addLayout(bulk_edit_fields_layout)
-        bulk_edit_main_layout.addWidget(self.bulk_apply_btn, 0, Qt.AlignmentFlag.AlignRight)
-        
-        top_panel_layout.addWidget(self.bulk_edit_group, 2)
-        # stretch not needed; command bar already top aligned
-        main_layout.addWidget(top_panel_widget)
-
-        self.main_splitter = QSplitter(Qt.Orientation.Vertical)
-        main_layout.addWidget(self.main_splitter, 1)
+        # 2. Main Horizontal Splitter (Table on left, Sidebar on right)
+        self.main_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.main_splitter.addWidget(self.file_table)
 
-        edit_group_main_layout = QHBoxLayout(self.edit_form_group)
-        form_widget = QWidget()
-        edit_form_layout = QFormLayout(form_widget)
-        edit_form_layout.addRow("Movie/Series Name:", self.movie_edit)
-        edit_form_layout.addRow("Year:", self.year_edit)
-        edit_form_layout.addRow("Source:", self.source_edit)
-        edit_form_layout.addRow("Heroines (comma-sep):", self.heroines_edit)
+        # 3. Right Sidebar Inspector Panel
+        self.sidebar_widget = QWidget()
+        sidebar_layout = QVBoxLayout(self.sidebar_widget)
+        sidebar_layout.setContentsMargins(0, 0, 0, 0)
+        sidebar_layout.setSpacing(8)
+
+        # Pinned Thumbnail Preview & Media Info at top of sidebar
+        preview_box = QFrame()
+        preview_box.setFrameShape(QFrame.Shape.StyledPanel)
+        preview_box_layout = QVBoxLayout(preview_box)
+        preview_box_layout.setContentsMargins(6, 6, 6, 6)
+        preview_box_layout.setSpacing(6)
+        preview_box_layout.addWidget(self.thumbnail_label, 0, Qt.AlignmentFlag.AlignCenter)
+
+        meta_info_layout = QHBoxLayout()
+        meta_info_layout.setSpacing(8)
+        res_tag = QLabel("Res:")
+        res_tag.setStyleSheet("color: palette(mid); font-weight: bold; font-size: 8.5pt;")
+        meta_info_layout.addWidget(res_tag)
+        meta_info_layout.addWidget(self.resolution_label)
+
+        meta_info_layout.addSpacing(4)
+        fmt_tag = QLabel("Format:")
+        fmt_tag.setStyleSheet("color: palette(mid); font-weight: bold; font-size: 8.5pt;")
+        meta_info_layout.addWidget(fmt_tag)
+        meta_info_layout.addWidget(self.media_format_label)
+
+        meta_info_layout.addSpacing(4)
+        dur_tag = QLabel("Duration:")
+        dur_tag.setStyleSheet("color: palette(mid); font-weight: bold; font-size: 8.5pt;")
+        meta_info_layout.addWidget(dur_tag)
+        meta_info_layout.addWidget(self.duration_label)
+        meta_info_layout.addStretch(1)
+
+        preview_box_layout.addLayout(meta_info_layout)
+        sidebar_layout.addWidget(preview_box)
+
+        # Sidebar Tabs (Single Edit & Bulk Edit)
+        self.sidebar_tabs = QTabWidget()
+
+        # Tab 0: Single Edit Form
+        single_edit_scroll = QScrollArea()
+        single_edit_scroll.setWidgetResizable(True)
+        single_edit_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        single_form_widget = QWidget()
+        single_form_layout = QFormLayout(single_form_widget)
+        single_form_layout.setContentsMargins(4, 8, 4, 8)
+        single_form_layout.setSpacing(8)
+        single_form_layout.addRow("Movie/Series:", self.movie_edit)
+        single_form_layout.addRow("Year:", self.year_edit)
+        single_form_layout.addRow("Source:", self.source_edit)
+        single_form_layout.addRow("Heroines:", self.heroines_edit)
         scene_tag_layout = QHBoxLayout()
         scene_tag_layout.addWidget(self.scene_tag_edit, 1)
         scene_tag_layout.addWidget(self.use_original_filename_as_scene_btn)
-        edit_form_layout.addRow("Scene Tag:", scene_tag_layout)
-        edit_form_layout.addRow("Resolution:", self.resolution_label)
-        edit_form_layout.addRow("Media Format:", self.media_format_label)
-        edit_form_layout.addRow("Preview New Name:", self.preview_label)
-        edit_form_layout.addRow(self.update_btn)
-        
-        edit_group_main_layout.addWidget(form_widget, 2)
-        edit_group_main_layout.addWidget(self.thumbnail_label, 1)
+        single_form_layout.addRow("Scene Tag:", scene_tag_layout)
+        single_form_layout.addRow("New Name Preview:", self.preview_label)
+        single_form_layout.addRow(self.update_btn)
+        single_edit_scroll.setWidget(single_form_widget)
+        self.sidebar_tabs.addTab(single_edit_scroll, "Single Edit")
 
-        self.main_splitter.addWidget(self.edit_form_group)
-        self.main_splitter.setSizes([600, 300])
+        # Tab 1: Bulk Edit Form
+        bulk_edit_scroll = QScrollArea()
+        bulk_edit_scroll.setWidgetResizable(True)
+        bulk_edit_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        bulk_form_widget = QWidget()
+        bulk_form_layout = QFormLayout(bulk_form_widget)
+        bulk_form_layout.setContentsMargins(4, 8, 4, 8)
+        bulk_form_layout.setSpacing(8)
+        bulk_form_layout.addRow("Movie:", self.bulk_movie_edit)
+        bulk_year_source_layout = QHBoxLayout()
+        bulk_year_source_layout.addWidget(self.bulk_year_edit)
+        bulk_year_source_layout.addWidget(QLabel("Source:"))
+        bulk_year_source_layout.addWidget(self.bulk_source_edit)
+        bulk_year_source_layout.addStretch(1)
+        bulk_form_layout.addRow("Year / Source:", bulk_year_source_layout)
+        bulk_form_layout.addRow("Heroines:", self.bulk_heroines_edit)
+        bulk_form_layout.addRow("Scene:", self.bulk_scene_edit)
+        bulk_form_layout.addRow("", self.bulk_use_original_for_scene_checkbox)
+        bulk_form_layout.addRow(self.bulk_apply_btn)
+        bulk_edit_scroll.setWidget(bulk_form_widget)
+        self.sidebar_tabs.addTab(bulk_edit_scroll, "Bulk Edit")
 
+        sidebar_layout.addWidget(self.sidebar_tabs, 1)
+
+        self.main_splitter.addWidget(self.sidebar_widget)
+        self.main_splitter.setCollapsible(0, False)
+        self.main_splitter.setCollapsible(1, True)
+        self.main_splitter.setSizes([850, 380])
+        main_layout.addWidget(self.main_splitter, 1)
+
+        # 4. Bottom action buttons bar
         bottom_buttons_layout = QHBoxLayout()
         bottom_buttons_layout.setSpacing(10)
         bottom_buttons_layout.addStretch(1)
@@ -666,6 +756,13 @@ class ClipRenamerApp(QMainWindow):
         if self.collision_strategy not in COLLISION_STRATEGIES:
             self.collision_strategy = 'ask'
         self.collision_actions[self.collision_strategy].setChecked(True)
+        # Inspector / Sidebar
+        self.toggle_sidebar_action = QAction("Toggle &Inspector", self)
+        self.toggle_sidebar_action.setShortcut("Ctrl+B")
+        self.toggle_sidebar_action.setCheckable(True)
+        self.toggle_sidebar_action.setChecked(True)
+        self.toggle_sidebar_action.triggered.connect(self.toggle_sidebar)
+
         # Log related
         self.open_log_action = QAction("Open Log File", self)
         self.open_log_action.triggered.connect(self.open_log_file)
@@ -682,6 +779,9 @@ class ClipRenamerApp(QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction(self.quit_action)
         
+        view_menu = menubar.addMenu("&View")
+        view_menu.addAction(self.toggle_sidebar_action)
+
         settings_menu = menubar.addMenu("&Settings")
         theme_menu = settings_menu.addMenu("Theme & Density")
         theme_menu.addAction(self.light_theme_action)
@@ -954,6 +1054,7 @@ class ClipRenamerApp(QMainWindow):
 
         self.statusBar().showMessage(f"Queued {new_videos_added_count} new files for analysis. Total: {len(self.video_files)}.")
         self.logger.info(f"Queued {new_videos_added_count} new files for analysis (total now {len(self.video_files)}).")
+        self.update_selection_counter()
         if self.file_table.rowCount() > 0 and not self.file_table.selectedItems():
             self.file_table.selectRow(0)
 
@@ -1066,6 +1167,7 @@ class ClipRenamerApp(QMainWindow):
             del self.video_files[row]
             self.file_table.removeRow(row)
         
+        self.update_selection_counter()
         self.statusBar().showMessage(f"Removed {len(selected_rows)} files. {self.file_table.rowCount()} files remaining.")
 
     def _add_video_to_table(self, video: VideoFile):
@@ -1366,6 +1468,17 @@ class ClipRenamerApp(QMainWindow):
 
     @Slot()
     def on_file_select_table(self):
+        self.update_selection_counter()
+        selected_rows = self.file_table.selectionModel().selectedRows() if self.file_table.selectionModel() else []
+        selected_count = len(selected_rows)
+
+        # Context-sensitive tab switching based on selection count
+        if hasattr(self, 'sidebar_tabs'):
+            if selected_count > 1:
+                self.sidebar_tabs.setCurrentIndex(1)  # Bulk Edit tab
+            elif selected_count == 1:
+                self.sidebar_tabs.setCurrentIndex(0)  # Single Edit tab
+
         selected_items = self.file_table.selectedItems()
         if not selected_items:
             for editor in [self.movie_edit, self.year_edit, self.source_edit, self.heroines_edit, self.scene_tag_edit]:
@@ -1373,6 +1486,7 @@ class ClipRenamerApp(QMainWindow):
                 editor.setEnabled(False)
             self.resolution_label.setText("N/A")
             self.media_format_label.setText("N/A")
+            self.duration_label.setText("N/A")
             self.preview_label.clear()
             self.update_btn.setEnabled(False)
             self.use_original_filename_as_scene_btn.setEnabled(False)
@@ -1400,6 +1514,7 @@ class ClipRenamerApp(QMainWindow):
             self.scene_tag_edit.setText(video.scene_tag)
             self.resolution_label.setText(video.media_info.get('resolution', 'Unknown'))
             self.media_format_label.setText(video.media_info.get('media_format', 'UNK'))
+            self.duration_label.setText(str(video.media_info.get('duration', 'Unknown')))
 
             if video.thumbnail_path and os.path.exists(video.thumbnail_path):
                 pixmap = QPixmap(video.thumbnail_path)

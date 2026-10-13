@@ -212,6 +212,35 @@ class ThemeManager:
 			border: 1px solid {c['BORDER_COLOR']};
 			border-radius: {r_sm}px;
 		}}
+		/* === QTabWidget & QTabBar === */
+		QTabWidget::pane {{
+			border: 1px solid {c['BORDER_COLOR']};
+			border-radius: {r_md}px;
+			background: {c['WIDGET_BG']};
+		}}
+		QTabBar::tab {{
+			background: {c['WINDOW_BG']};
+			color: {c['TEXT_MUTED']};
+			border: 1px solid {c['BORDER_COLOR']};
+			border-bottom: none;
+			border-top-left-radius: {r_sm}px;
+			border-top-right-radius: {r_sm}px;
+			padding: {pad_sm}px {pad_lg}px;
+			margin-right: 2px;
+			font-weight: bold;
+		}}
+		QTabBar::tab:selected {{
+			background: {c['WIDGET_BG']};
+			color: {c['TEXT_COLOR']};
+			border-bottom: 2px solid {c['PRIMARY_ACCENT']};
+		}}
+		QTabBar::tab:hover:!selected {{
+			background: {QColor(c['WINDOW_BG']).lighter(108).name()};
+		}}
+		QScrollArea {{
+			background: transparent;
+			border: none;
+		}}
 		"""
 
 	def apply(self, app, theme_name: str, density: DensityMode = "comfortable") -> str:
