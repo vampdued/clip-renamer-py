@@ -28,47 +28,59 @@ _CHECK_TIMEOUT = 10.0
 
 
 class _TokenCheckWorker(QObject):
-    """Run one token check away from the GUI thread."""
+    """Run one token or worker check away from the GUI thread."""
 
-    finished = Signal(str)
+    finished = Signal(str, str)  # (kind, message)
 
-    def __init__(self, token: str, timeout: float):
+    def __init__(self, token: str, proxy_url: str, timeout: float):
         super().__init__()
         self._token = token
+        self._proxy_url = proxy_url
         self._timeout = timeout
 
     @Slot()
     def run(self) -> None:
+        if self._proxy_url:
+            try:
+                data = tmdb.verify_worker(self._proxy_url, timeout=self._timeout)
+                token_ok = data.get("token_configured")
+                if token_ok:
+                    self.finished.emit("success", "Worker connected! TMDB Token active at the edge.")
+                else:
+                    self.finished.emit("unsaved", "Worker connected, but TMDB_TOKEN secret is not set in Cloudflare.")
+                return
+            except tmdb.TmdbNetworkError:
+                self.finished.emit("network", "Could not reach Cloudflare Worker.")
+                return
+            except Exception as exc:
+                self.finished.emit("error", f"Worker check failed: {exc}")
+                return
+
+        if not self._token:
+            self.finished.emit("error", "Enter a TMDB Read Access Token or Cloudflare Worker URL first.")
+            return
+
         try:
             tmdb.verify_token(self._token, timeout=self._timeout)
+            self.finished.emit("success", "Connection successful — token accepted by TMDB.")
         except tmdb.TmdbAuthError:
-            self.finished.emit("auth")
+            self.finished.emit("auth", "Authentication failed — TMDB rejected this token.")
         except tmdb.TmdbNetworkError:
-            self.finished.emit("network")
-        except tmdb.TmdbError:
-            self.finished.emit("error")
+            self.finished.emit("network", "Network error — TMDB could not be reached.")
         except Exception:
-            # Do not expose arbitrary backend/HTTP exception text in the UI.
-            self.finished.emit("error")
-        else:
-            self.finished.emit("success")
+            self.finished.emit("error", "Connection check failed.")
 
 
 class TmdbTokenDialog(QDialog):
-    """Configure, clear, and check a TMDB Read Access Token.
-
-    ``parent`` is optional so the dialog can be used by settings windows or
-    by a small standalone integration.  The owning window can call
-    ``exec()``/``open()`` as usual; no application-specific callbacks are
-    required.
-    """
+    """Configure, clear, and check a TMDB Read Access Token or Cloudflare Worker URL."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("TMDB Read Access Token")
+        self.setWindowTitle("TMDB API & Cloudflare Worker Settings")
         self.setModal(True)
 
         self._saved_token: Optional[str] = None
+        self._saved_proxy: Optional[str] = None
         self._check_generation = 0
         self._check_thread: Optional[QThread] = None
         self._check_worker: Optional[_TokenCheckWorker] = None
@@ -79,17 +91,23 @@ class TmdbTokenDialog(QDialog):
 
     def _build_ui(self) -> None:
         intro = QLabel(
-            "Paste a TMDB Read Access Token (v4). This is not the legacy "
-            "v3 API key."
+            "Configure your TMDB Read Access Token (v4) or use your own Cloudflare Worker "
+            "edge proxy to bypass regional ISP throttles and cache portraits globally."
         )
         intro.setWordWrap(True)
 
         self.token_edit = QLineEdit(self)
         self.token_edit.setObjectName("tmdbTokenEdit")
         self.token_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self.token_edit.setPlaceholderText("Paste your TMDB Read Access Token")
+        self.token_edit.setPlaceholderText("Paste your TMDB Read Access Token (optional if using Worker)")
         self.token_edit.setClearButtonEnabled(True)
         self.token_edit.textChanged.connect(self._on_token_changed)
+
+        self.proxy_edit = QLineEdit(self)
+        self.proxy_edit.setObjectName("tmdbProxyEdit")
+        self.proxy_edit.setPlaceholderText("e.g. https://clip-renamer-tmdb-worker.yourname.workers.dev (optional)")
+        self.proxy_edit.setClearButtonEnabled(True)
+        self.proxy_edit.textChanged.connect(self._on_token_changed)
 
         self.check_button = QPushButton("Check connection", self)
         self.check_button.setObjectName("tmdbCheckButton")
@@ -98,20 +116,29 @@ class TmdbTokenDialog(QDialog):
         token_row = QHBoxLayout()
         token_row.setContentsMargins(0, 0, 0, 0)
         token_row.addWidget(self.token_edit, 1)
-        token_row.addWidget(self.check_button)
+
+        proxy_row = QHBoxLayout()
+        proxy_row.setContentsMargins(0, 0, 0, 0)
+        proxy_row.addWidget(self.proxy_edit, 1)
+
+        check_row = QHBoxLayout()
+        check_row.addStretch(1)
+        check_row.addWidget(self.check_button)
 
         form = QFormLayout()
         form.addRow("Read Access Token:", token_row)
+        form.addRow("Cloudflare Worker URL:", proxy_row)
+        form.addRow("", check_row)
 
         self.status_label = QLabel(self)
         self.status_label.setObjectName("tmdbTokenStatus")
         self.status_label.setWordWrap(True)
 
-        self.save_button = QPushButton("Save token", self)
+        self.save_button = QPushButton("Save settings", self)
         self.save_button.setObjectName("tmdbSaveButton")
         self.save_button.clicked.connect(self._save_token)
 
-        self.clear_button = QPushButton("Clear saved token", self)
+        self.clear_button = QPushButton("Clear all", self)
         self.clear_button.setObjectName("tmdbClearButton")
         self.clear_button.clicked.connect(self._clear_token)
 
@@ -125,21 +152,30 @@ class TmdbTokenDialog(QDialog):
         layout.addLayout(form)
         layout.addWidget(self.status_label)
         layout.addWidget(buttons)
-        self.resize(560, 170)
+        self.resize(580, 210)
 
-        # Useful stable aliases for integrations that prefer "input" naming.
+        # Useful stable aliases
         self.token_input = self.token_edit
 
     def _load_saved_token(self) -> None:
-        # get_token is intentionally best-effort so this dialog remains usable
-        # when a machine has no configured keyring backend.
         saved = tmdb.get_token()
         self._saved_token = saved.strip() if saved else None
         if self._saved_token:
             self.token_edit.setText(self._saved_token)
+
+        saved_proxy = tmdb.get_proxy_url()
+        self._saved_proxy = saved_proxy.strip() if saved_proxy else None
+        if self._saved_proxy:
+            self.proxy_edit.setText(self._saved_proxy)
+
+        if self._saved_proxy and self._saved_token:
+            self._set_status("Worker URL and Token loaded.", "saved")
+        elif self._saved_proxy:
+            self._set_status("Cloudflare Worker URL loaded from settings.", "saved")
+        elif self._saved_token:
             self._set_status("Token loaded from the OS keyring.", "saved")
         else:
-            self._set_status("No token is saved.", "neutral")
+            self._set_status("No token or Worker proxy is configured.", "neutral")
 
     def _set_status(self, text: str, kind: str = "neutral") -> None:
         self.status_label.setText(text)
@@ -156,46 +192,59 @@ class TmdbTokenDialog(QDialog):
         self.status_label.setStyleSheet(f"color: {color};" if color else "")
 
     def _on_token_changed(self, _text: str) -> None:
-        # Editing while a check is running makes its eventual result stale.
         self._check_generation += 1
-        current = self.token_edit.text().strip()
-        if not current:
-            self._set_status("No token is entered.", "neutral")
-        elif self._saved_token and current == self._saved_token:
-            self._set_status("Token is saved in the OS keyring.", "saved")
+        curr_tok = self.token_edit.text().strip()
+        curr_proxy = self.proxy_edit.text().strip()
+        if not curr_tok and not curr_proxy:
+            self._set_status("No token or Worker URL entered.", "neutral")
+        elif (curr_tok == (self._saved_token or "") and
+              curr_proxy == (self._saved_proxy or "")):
+            self._set_status("Saved settings are active.", "saved")
         else:
-            self._set_status("Unsaved token changes.", "unsaved")
+            self._set_status("Unsaved configuration changes.", "unsaved")
 
     @Slot()
     def _save_token(self) -> None:
-        value = self.token_edit.text().strip()
-        if not value:
-            self._set_status("Enter a TMDB Read Access Token first.", "error")
+        tok_val = self.token_edit.text().strip()
+        proxy_val = self.proxy_edit.text().strip()
+        if not tok_val and not proxy_val:
+            self._set_status("Enter a TMDB Token or Cloudflare Worker URL first.", "error")
             return
-        try:
-            tmdb.set_token(value)
-        except tmdb.TmdbError:
-            self._set_status("Could not save or verify the token in the OS keyring.", "error")
-            return
-        self._saved_token = value
-        self._set_status("Token saved and verified in the OS keyring.", "saved")
+
+        # Save proxy URL to settings.json
+        tmdb.set_proxy_url(proxy_val or None)
+        self._saved_proxy = proxy_val or None
+
+        # Save token if entered
+        if tok_val:
+            try:
+                tmdb.set_token(tok_val)
+                self._saved_token = tok_val
+            except tmdb.TmdbError:
+                self._set_status("Could not save or verify token in OS keyring.", "error")
+                return
+
+        self._set_status("Settings saved successfully.", "saved")
 
     @Slot()
     def _clear_token(self) -> None:
         try:
             tmdb.clear_token()
-        except tmdb.TmdbError:
-            self._set_status("Could not verify clearing the saved token.", "error")
-            return
+        except Exception:
+            pass
+        tmdb.set_proxy_url(None)
         self._saved_token = None
+        self._saved_proxy = None
         self.token_edit.clear()
-        self._set_status("Saved and unsaved token text cleared.", "saved")
+        self.proxy_edit.clear()
+        self._set_status("All TMDB tokens and Worker proxy settings cleared.", "saved")
 
     @Slot()
     def _check_connection(self) -> None:
-        value = self.token_edit.text().strip()
-        if not value:
-            self._set_status("Enter a token before checking the connection.", "error")
+        tok_val = self.token_edit.text().strip()
+        proxy_val = self.proxy_edit.text().strip()
+        if not tok_val and not proxy_val:
+            self._set_status("Enter a Token or Worker URL before checking connection.", "error")
             return
         if self._check_thread is not None and self._check_thread.isRunning():
             return
@@ -203,14 +252,14 @@ class TmdbTokenDialog(QDialog):
         self._check_generation += 1
         generation = self._check_generation
         self.check_button.setEnabled(False)
-        self._set_status("Checking TMDB connection…", "neutral")
+        self._set_status("Checking connection…", "neutral")
 
         thread = QThread(self)
-        worker = _TokenCheckWorker(value, _CHECK_TIMEOUT)
+        worker = _TokenCheckWorker(tok_val, proxy_val, _CHECK_TIMEOUT)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
         worker.finished.connect(
-            lambda result, gen=generation: self._check_finished(gen, result)
+            lambda kind, msg, gen=generation: self._check_finished(gen, kind, msg)
         )
         worker.finished.connect(thread.quit)
         worker.finished.connect(worker.deleteLater)
@@ -219,17 +268,10 @@ class TmdbTokenDialog(QDialog):
         self._check_worker = worker
         thread.start()
 
-    @Slot(str)
-    def _check_finished(self, generation: int, result: str) -> None:
+    @Slot(str, str)
+    def _check_finished(self, generation: int, kind: str, message: str) -> None:
         if self._closing or generation != self._check_generation:
             return
-        messages = {
-            "success": ("Connection successful — token accepted by TMDB.", "success"),
-            "auth": ("Authentication failed — TMDB rejected this token.", "auth"),
-            "network": ("Network error — TMDB could not be reached.", "network"),
-            "error": ("Connection check failed.", "error"),
-        }
-        message, kind = messages.get(result, messages["error"])
         self._set_status(message, kind)
 
     @Slot()

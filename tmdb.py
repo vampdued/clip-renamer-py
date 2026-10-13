@@ -141,13 +141,70 @@ def clear_token() -> None:
         raise TmdbError("Could not verify clearing the TMDB token.") from None
 
 
+def get_proxy_url() -> Optional[str]:
+    """Read configured Cloudflare Worker proxy URL from settings.json."""
+    if not os.path.exists("settings.json"):
+        return None
+    try:
+        with open("settings.json", "r", encoding="utf-8") as f:
+            data = json.load(f)
+            url = (data.get("tmdb_proxy_url") or "").strip().rstrip("/")
+            return url or None
+    except Exception:
+        return None
+
+
+def set_proxy_url(url: Optional[str]) -> None:
+    """Save Cloudflare Worker proxy URL to settings.json."""
+    data = {}
+    if os.path.exists("settings.json"):
+        try:
+            with open("settings.json", "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            data = {}
+    cleaned = (url or "").strip().rstrip("/")
+    if cleaned:
+        data["tmdb_proxy_url"] = cleaned
+    else:
+        data.pop("tmdb_proxy_url", None)
+    try:
+        with open("settings.json", "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+    except Exception as exc:
+        print(f"Warning: could not save tmdb_proxy_url: {exc}")
+
+
+def verify_worker(url: str, timeout: Optional[float] = None) -> Dict[str, Any]:
+    """Check health and connectivity of a Cloudflare Worker proxy endpoint."""
+    cleaned = (url or "").strip().rstrip("/")
+    if not cleaned:
+        raise TmdbError("Worker URL cannot be empty.")
+    if not cleaned.startswith(("http://", "https://")):
+        cleaned = f"https://{cleaned}"
+    target = f"{cleaned}/health"
+    try:
+        resp = _http_get(target, timeout=timeout or _REQUEST_TIMEOUT)
+        if resp.status_code != 200:
+            raise TmdbError(f"Worker returned status {resp.status_code}")
+        data = resp.json()
+        return data
+    except requests.RequestException:
+        raise TmdbNetworkError("Could not reach Cloudflare Worker.") from None
+    except Exception as exc:
+        raise TmdbError(f"Invalid response from Worker: {exc}") from None
+
+
 def has_token() -> bool:
-    return bool(get_token())
+    return bool(get_token() or get_proxy_url())
 
 
 # ------------------------------------------------------------- API urls ---
 
 def search_url() -> str:
+    proxy = get_proxy_url()
+    if proxy:
+        return f"{proxy}/api/search"
     return f"{API_BASE}/search/person"
 
 
@@ -157,12 +214,19 @@ def authentication_url() -> str:
 
 
 def details_url(tmdb_id: int) -> str:
+    proxy = get_proxy_url()
+    if proxy:
+        return f"{proxy}/api/person/{int(tmdb_id)}"
     return f"{API_BASE}/person/{int(tmdb_id)}"
 
 
 def photo_url(profile_path: Optional[str]) -> Optional[str]:
     if not profile_path:
         return None
+    proxy = get_proxy_url()
+    if proxy:
+        clean_path = profile_path.lstrip("/")
+        return f"{proxy}/image/w185/{clean_path}"
     return f"{IMAGE_BASE}{profile_path}"
 
 
@@ -206,8 +270,12 @@ def _http_get(url: str, **kwargs) -> Any:
     return requests.get(url, **kwargs)
 
 
-def _headers(token: str) -> Dict[str, str]:
-    return {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+def _headers(token: Optional[str] = None) -> Dict[str, str]:
+    headers = {"Accept": "application/json"}
+    t = (token or "").strip()
+    if t:
+        headers["Authorization"] = f"Bearer {t}"
+    return headers
 
 
 def _request_json(url: str, token: str, params: Dict[str, Any],
@@ -255,10 +323,11 @@ def search_person(query: str, token: Optional[str] = None,
                   page: int = 1) -> List[Dict[str, Any]]:
     """Search TMDB people. Returns the raw ``results`` list (may be empty)."""
     token = token or get_token()
-    if not token:
-        raise TmdbError("TMDB token not set — add it in Settings → TMDB API Token.")
-    data = _request_json(search_url(), token,
-                         {"query": query, "page": page, "include_adult": "false"})
+    proxy = get_proxy_url()
+    if not token and not proxy:
+        raise TmdbError("TMDB token or Worker URL not set — add it in Settings → TMDB API Token.")
+    data = _request_json(search_url(), token or "",
+                         {"query": query, "q": query, "page": page, "include_adult": "false"})
     return data.get("results", []) or []
 
 
@@ -266,9 +335,10 @@ def get_person_details(tmdb_id: int,
                        token: Optional[str] = None) -> Dict[str, Any]:
     """Full person record from TMDB (biography, aliases, birthday, …)."""
     token = token or get_token()
-    if not token:
-        raise TmdbError("TMDB token not set — add it in Settings → TMDB API Token.")
-    return _request_json(details_url(tmdb_id), token, {})
+    proxy = get_proxy_url()
+    if not token and not proxy:
+        raise TmdbError("TMDB token or Worker URL not set — add it in Settings → TMDB API Token.")
+    return _request_json(details_url(tmdb_id), token or "", {})
 
 
 # ----------------------------------------------------------- query helpers ---
@@ -440,8 +510,9 @@ def search_or_lookup_person(
         return []
 
     token = token or get_token()
-    if not token:
-        raise TmdbError("TMDB token not set — add it in Settings → TMDB API Token.")
+    proxy = get_proxy_url()
+    if not token and not proxy:
+        raise TmdbError("TMDB token or Worker URL not set — add it in Settings → TMDB API Token.")
 
     if parsed["type"] == "id":
         tid = parsed["value"]

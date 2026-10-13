@@ -1,0 +1,10 @@
+name = "clip-renamer-tmdb-worker"
+main = "worker.js"
+compatibility_date = "2024-04-01"
+
+# To set your secret token:
+# npx wrangler secret put TMDB_TOKEN
+# (paste your TMDB v4 Read Access Token when prompted)
+
+[observability]
+enabled = true

@@ -289,3 +289,32 @@ def test_search_or_lookup_person_female_filter(monkeypatch):
     assert len(res2) == 1
     assert res2[0]["name"] == "John Doe"
 
+
+# --------------------------------------------- Cloudflare Worker Tests ---
+
+def test_worker_proxy_urls(monkeypatch):
+    monkeypatch.setattr(tmdb, "get_proxy_url", lambda: "https://my-worker.workers.dev")
+    assert tmdb.search_url() == "https://my-worker.workers.dev/api/search"
+    assert tmdb.details_url(12345) == "https://my-worker.workers.dev/api/person/12345"
+    assert tmdb.photo_url("/abc.jpg") == "https://my-worker.workers.dev/image/w185/abc.jpg"
+
+
+def test_has_token_with_worker_proxy(monkeypatch):
+    monkeypatch.setattr(tmdb, "get_token", lambda: None)
+    monkeypatch.setattr(tmdb, "get_proxy_url", lambda: None)
+    assert tmdb.has_token() is False
+
+    monkeypatch.setattr(tmdb, "get_proxy_url", lambda: "https://my-worker.workers.dev")
+    assert tmdb.has_token() is True
+
+
+def test_verify_worker_ok(monkeypatch):
+    def fake_get(url, **kwargs):
+        assert url == "https://my-worker.workers.dev/health"
+        return _Resp(200, {"status": "ok", "token_configured": True})
+    monkeypatch.setattr(tmdb.requests, "get", fake_get)
+
+    data = tmdb.verify_worker("https://my-worker.workers.dev")
+    assert data["status"] == "ok"
+    assert data["token_configured"] is True
+
