@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 
 # New theming & modern widgets
 from modern_themes import ThemeManager
-from modern_widgets import CollapsibleSection, CommandToolBar, SearchLineEdit
+from modern_widgets import CollapsibleSection, CommandToolBar, SearchLineEdit, ResponsiveThumbnailLabel
 from version import __version__
 import rename_logic
 import tmdb
@@ -537,13 +537,7 @@ class ClipRenamerApp(QMainWindow):
         self.update_btn.setProperty("class", "primary-action")
 
         # Thumbnail preview
-        self.thumbnail_label = QLabel("Thumbnail Preview")
-        self.thumbnail_label.setMinimumSize(240, 135)
-        self.thumbnail_label.setMaximumSize(360, 202)
-        self.thumbnail_label.setFrameShape(QFrame.Shape.StyledPanel)
-        self.thumbnail_label.setFrameShadow(QFrame.Shadow.Sunken)
-        self.thumbnail_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.thumbnail_label.setObjectName("ThumbnailLabel")
+        self.thumbnail_label = ResponsiveThumbnailLabel()
 
         # Global action buttons
         self.rename_btn = QPushButton(" Rename Selected Files")
@@ -586,7 +580,7 @@ class ClipRenamerApp(QMainWindow):
 
     def setup_layouts(self):
         main_layout = QVBoxLayout(self.central_widget)
-        main_layout.setContentsMargins(10, 8, 10, 8)
+        main_layout.setContentsMargins(8, 6, 8, 4)
         main_layout.setSpacing(6)
 
         # 1. Top command toolbar
@@ -605,31 +599,31 @@ class ClipRenamerApp(QMainWindow):
 
         # Pinned Thumbnail Preview & Media Info at top of sidebar
         preview_box = QFrame()
-        preview_box.setFrameShape(QFrame.Shape.StyledPanel)
+        preview_box.setObjectName("ThumbnailBox")
         preview_box_layout = QVBoxLayout(preview_box)
-        preview_box_layout.setContentsMargins(6, 6, 6, 6)
+        preview_box_layout.setContentsMargins(8, 8, 8, 8)
         preview_box_layout.setSpacing(6)
-        preview_box_layout.addWidget(self.thumbnail_label, 0, Qt.AlignmentFlag.AlignCenter)
+        preview_box_layout.addWidget(self.thumbnail_label, 0)
+
+        def make_pill(tag_text: str, val_label: QLabel) -> QFrame:
+            pill = QFrame()
+            pill.setProperty("class", "meta-pill")
+            p_layout = QHBoxLayout(pill)
+            p_layout.setContentsMargins(6, 2, 6, 2)
+            p_layout.setSpacing(4)
+            tag = QLabel(tag_text)
+            tag.setStyleSheet("color: palette(mid); font-weight: bold; font-size: 8pt;")
+            val_label.setStyleSheet("font-weight: bold; font-size: 8.5pt;")
+            p_layout.addWidget(tag)
+            p_layout.addWidget(val_label)
+            return pill
 
         meta_info_layout = QHBoxLayout()
-        meta_info_layout.setSpacing(8)
+        meta_info_layout.setSpacing(6)
         meta_info_layout.addStretch(1)
-        res_tag = QLabel("Res:")
-        res_tag.setStyleSheet("color: palette(mid); font-weight: bold; font-size: 8.5pt;")
-        meta_info_layout.addWidget(res_tag)
-        meta_info_layout.addWidget(self.resolution_label)
-
-        meta_info_layout.addSpacing(6)
-        fmt_tag = QLabel("Format:")
-        fmt_tag.setStyleSheet("color: palette(mid); font-weight: bold; font-size: 8.5pt;")
-        meta_info_layout.addWidget(fmt_tag)
-        meta_info_layout.addWidget(self.media_format_label)
-
-        meta_info_layout.addSpacing(6)
-        dur_tag = QLabel("Duration:")
-        dur_tag.setStyleSheet("color: palette(mid); font-weight: bold; font-size: 8.5pt;")
-        meta_info_layout.addWidget(dur_tag)
-        meta_info_layout.addWidget(self.duration_label)
+        meta_info_layout.addWidget(make_pill("RES", self.resolution_label))
+        meta_info_layout.addWidget(make_pill("FMT", self.media_format_label))
+        meta_info_layout.addWidget(make_pill("DUR", self.duration_label))
         meta_info_layout.addStretch(1)
 
         preview_box_layout.addLayout(meta_info_layout)
@@ -647,14 +641,39 @@ class ClipRenamerApp(QMainWindow):
         single_form_layout.setContentsMargins(4, 8, 4, 8)
         single_form_layout.setSpacing(8)
         single_form_layout.addRow("Movie/Series:", self.movie_edit)
-        single_form_layout.addRow("Year:", self.year_edit)
-        single_form_layout.addRow("Source:", self.source_edit)
+
+        yr_src_layout = QHBoxLayout()
+        yr_src_layout.setSpacing(6)
+        yr_src_layout.addWidget(self.year_edit)
+        src_lbl = QLabel("Source:")
+        src_lbl.setStyleSheet("color: palette(mid); font-weight: bold;")
+        yr_src_layout.addSpacing(4)
+        yr_src_layout.addWidget(src_lbl)
+        yr_src_layout.addWidget(self.source_edit, 1)
+        single_form_layout.addRow("Year / Source:", yr_src_layout)
+
         single_form_layout.addRow("Heroines:", self.heroines_edit)
+
         scene_tag_layout = QHBoxLayout()
+        scene_tag_layout.setSpacing(6)
         scene_tag_layout.addWidget(self.scene_tag_edit, 1)
         scene_tag_layout.addWidget(self.use_original_filename_as_scene_btn)
         single_form_layout.addRow("Scene Tag:", scene_tag_layout)
-        single_form_layout.addRow("New Name Preview:", self.preview_label)
+
+        # Styled Preview Card
+        preview_card = QFrame()
+        preview_card.setObjectName("PreviewCard")
+        preview_card_layout = QVBoxLayout(preview_card)
+        preview_card_layout.setContentsMargins(6, 6, 6, 6)
+        preview_card_layout.setSpacing(2)
+        preview_title = QLabel("New Name Preview:")
+        preview_title.setStyleSheet("color: palette(mid); font-weight: bold; font-size: 8pt;")
+        self.preview_label.setObjectName("PreviewText")
+        self.preview_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        preview_card_layout.addWidget(preview_title)
+        preview_card_layout.addWidget(self.preview_label)
+
+        single_form_layout.addRow(preview_card)
         single_form_layout.addRow(self.update_btn)
         single_edit_scroll.setWidget(single_form_widget)
         self.sidebar_tabs.addTab(single_edit_scroll, "Single Edit")
@@ -688,15 +707,6 @@ class ClipRenamerApp(QMainWindow):
         self.main_splitter.setCollapsible(1, True)
         self.main_splitter.setSizes([850, 380])
         main_layout.addWidget(self.main_splitter, 1)
-
-        # 4. Bottom action buttons bar
-        bottom_buttons_layout = QHBoxLayout()
-        bottom_buttons_layout.setSpacing(10)
-        bottom_buttons_layout.addStretch(1)
-        bottom_buttons_layout.addWidget(self.preview_all_btn)
-        bottom_buttons_layout.addWidget(self.history_btn)
-        bottom_buttons_layout.addWidget(self.rename_btn)
-        main_layout.addLayout(bottom_buttons_layout)
 
     def create_actions(self):
         self.quit_action = QAction("&Quit", self)
@@ -840,7 +850,18 @@ class ClipRenamerApp(QMainWindow):
         QMessageBox.information(self, "About Clip Renamer", text)
 
     def create_status_bar(self):
-        self.statusBar().showMessage("Ready. Drag and drop video files here or use 'Select Files'.")
+        status_bar = self.statusBar()
+        status_bar.setSizeGripEnabled(False)
+        status_bar.showMessage("Ready. Drag and drop video files here or use 'Select Files'.")
+
+        self.status_actions_widget = QWidget()
+        actions_layout = QHBoxLayout(self.status_actions_widget)
+        actions_layout.setContentsMargins(0, 0, 4, 0)
+        actions_layout.setSpacing(6)
+        actions_layout.addWidget(self.preview_all_btn)
+        actions_layout.addWidget(self.history_btn)
+        actions_layout.addWidget(self.rename_btn)
+        status_bar.addPermanentWidget(self.status_actions_widget)
 
     def connect_signals(self):
         self.res_action.triggered.connect(self.refresh_resolutions_and_previews)
@@ -1500,8 +1521,7 @@ class ClipRenamerApp(QMainWindow):
             self.preview_label.clear()
             self.update_btn.setEnabled(False)
             self.use_original_filename_as_scene_btn.setEnabled(False)
-            self.thumbnail_label.setText("Thumbnail Preview")
-            self.thumbnail_label.setPixmap(QPixmap())
+            self.thumbnail_label.set_empty_message("Select a video to preview")
             return
 
         for editor in [self.movie_edit, self.year_edit, self.source_edit, self.heroines_edit, self.scene_tag_edit, self.update_btn, self.use_original_filename_as_scene_btn]:
@@ -1527,15 +1547,9 @@ class ClipRenamerApp(QMainWindow):
             self.duration_label.setText(str(video.media_info.get('duration', 'Unknown')))
 
             if video.thumbnail_path and os.path.exists(video.thumbnail_path):
-                pixmap = QPixmap(video.thumbnail_path)
-                self.thumbnail_label.setPixmap(pixmap.scaled(
-                    self.thumbnail_label.size(),
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation
-                ))
+                self.thumbnail_label.set_pixmap(QPixmap(video.thumbnail_path))
             else:
-                self.thumbnail_label.setText("No Thumbnail")
-                self.thumbnail_label.setPixmap(QPixmap())
+                self.thumbnail_label.set_empty_message("No preview available")
 
             self.movie_edit.blockSignals(False)
             self.year_edit.blockSignals(False)

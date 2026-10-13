@@ -336,7 +336,10 @@ class TmdbHeroineEdit(QLineEdit):
         self._seq += 1
         self._active_query = ""
         self._debounce.stop()
-        self._popup.hide()
+        try:
+            self._popup.hide()
+        except RuntimeError:
+            pass
         super().hideEvent(event)
 
     def showEvent(self, event):

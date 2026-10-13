@@ -241,6 +241,43 @@ class ThemeManager:
 			background: transparent;
 			border: none;
 		}}
+		/* === QStatusBar & Unified Footer === */
+		QStatusBar {{
+			background: {c['WINDOW_BG']};
+			border-top: 1px solid {c['BORDER_COLOR']};
+			color: {c['TEXT_MUTED']};
+		}}
+		QStatusBar QLabel {{
+			color: {c['TEXT_MUTED']};
+			padding: 0 4px;
+		}}
+		QStatusBar QPushButton {{
+			padding: {pad_sm - 1}px {pad_md}px;
+			margin: 1px 2px;
+		}}
+		/* === Thumbnail & Inspector Cards === */
+		QFrame#ThumbnailBox {{
+			background: {c['WIDGET_BG']};
+			border: 1px solid {c['BORDER_COLOR']};
+			border-radius: {r_md}px;
+		}}
+		QFrame.meta-pill {{
+			background: {c['WINDOW_BG']};
+			border: 1px solid {c['BORDER_COLOR']};
+			border-radius: {r_sm}px;
+			padding: 2px 8px;
+		}}
+		QFrame#PreviewCard {{
+			background: {c['WINDOW_BG']};
+			border: 1px solid {c['BORDER_COLOR']};
+			border-radius: {r_sm}px;
+			padding: 6px 8px;
+		}}
+		QLabel#PreviewText {{
+			font-family: 'Consolas', 'Courier New', monospace;
+			font-size: 8.5pt;
+			color: {c['PRIMARY_ACCENT']};
+		}}
 		"""
 
 	def apply(self, app, theme_name: str, density: DensityMode = "comfortable") -> str:

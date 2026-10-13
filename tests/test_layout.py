@@ -88,4 +88,16 @@ def test_selection_counter_and_adaptive_tabs(renamer_app):
     # Clear selection
     table.clearSelection()
     assert renamer_app.selection_count_label.text() == "3 files"
-    assert renamer_app.selection_count_label.text() == "3 files"
+
+
+def test_status_bar_unified_actions(renamer_app):
+    # Central layout only contains command bar and main splitter (footer row eliminated)
+    assert renamer_app.centralWidget().layout().count() == 2
+    assert renamer_app.centralWidget().layout().itemAt(0).widget() == renamer_app.command_bar
+    assert renamer_app.centralWidget().layout().itemAt(1).widget() == renamer_app.main_splitter
+
+    # Global action buttons are permanently embedded in the status bar
+    assert hasattr(renamer_app, "status_actions_widget")
+    assert renamer_app.preview_all_btn.parent() == renamer_app.status_actions_widget
+    assert renamer_app.history_btn.parent() == renamer_app.status_actions_widget
+    assert renamer_app.rename_btn.parent() == renamer_app.status_actions_widget

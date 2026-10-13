@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Optional, Callable
 from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QSize, Signal
-from PySide6.QtGui import QIcon, QAction
+from PySide6.QtGui import QIcon, QAction, QPixmap
 from PySide6.QtWidgets import (
 	QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QSizePolicy,
 	QFrame, QLineEdit, QStyle, QSpacerItem
@@ -126,4 +126,57 @@ class SearchLineEdit(QLineEdit):
 	def _on_text_changed(self, text: str):
 		self._clear_action.setVisible(bool(text))
 		# Consumers can connect textChanged directly for filtering
+
+
+class ResponsiveThumbnailLabel(QLabel):
+	"""Thumbnail label that scales pixmaps to fill available width at 16:9 ratio with graceful empty states."""
+	def __init__(self, parent: Optional[QWidget] = None):
+		super().__init__(parent)
+		self.setObjectName("ThumbnailLabel")
+		self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+		self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+		self.setMinimumSize(220, 124)  # 16:9 ratio
+		self.setMaximumHeight(220)
+		self._pixmap: Optional[QPixmap] = None
+		self._placeholder_text = "Select a video to preview"
+		self._update_display()
+
+	def set_pixmap(self, pixmap: Optional[QPixmap]):
+		if pixmap and not pixmap.isNull():
+			self._pixmap = pixmap
+			self.setText("")
+			self._rescale()
+		else:
+			self._pixmap = None
+			self._placeholder_text = "No preview available" if pixmap is not None else "Select a video to preview"
+			self._update_display()
+
+	def setPixmap(self, pixmap: QPixmap):
+		"""Drop-in override for QLabel.setPixmap."""
+		self.set_pixmap(pixmap)
+
+	def set_empty_message(self, message: str = "Select a video to preview"):
+		self._pixmap = None
+		self._placeholder_text = message
+		self._update_display()
+
+	def _update_display(self):
+		super().setPixmap(QPixmap())
+		self.setText(self._placeholder_text)
+
+	def _rescale(self):
+		if self._pixmap and not self._pixmap.isNull():
+			target_size = self.size()
+			if target_size.width() > 10 and target_size.height() > 10:
+				scaled = self._pixmap.scaled(
+					target_size,
+					Qt.AspectRatioMode.KeepAspectRatio,
+					Qt.TransformationMode.SmoothTransformation
+				)
+				super().setPixmap(scaled)
+
+	def resizeEvent(self, event):
+		super().resizeEvent(event)
+		if self._pixmap:
+			self._rescale()
 
