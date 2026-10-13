@@ -1,0 +1,774 @@
+{
+  "Deepika Padukone": {
+    "aliases": [
+      "dp",
+      "deepika",
+      "padukone"
+    ],
+    "code": "HN1"
+  },
+  "Alia Bhatt": {
+    "aliases": [
+      "alia",
+      "bhatt",
+      "ab"
+    ],
+    "code": "HN2"
+  },
+  "Kareena Kapoor Khan": {
+    "aliases": [
+      "kareena",
+      "kapoor",
+      "kk"
+    ],
+    "code": "HN3"
+  },
+  "Katrina Kaif": {
+    "aliases": [
+      "katrina",
+      "kaif",
+      "kk"
+    ],
+    "code": "HN4"
+  },
+  "Anushka Sharma": {
+    "aliases": [
+      "anushka",
+      "sharma",
+      "as"
+    ],
+    "code": "HN5"
+  },
+  "Taapsee Pannu": {
+    "aliases": [
+      "taapsee",
+      "pannu",
+      "tp"
+    ],
+    "code": "HN6"
+  },
+  "Kiara Advani": {
+    "aliases": [
+      "kiara",
+      "advani",
+      "ka"
+    ],
+    "code": "HN7"
+  },
+  "Kriti Sanon": {
+    "aliases": [
+      "kriti",
+      "sanon",
+      "ks"
+    ],
+    "code": "HN8"
+  },
+  "Vidya Balan": {
+    "aliases": [
+      "vidya",
+      "balan",
+      "vb"
+    ],
+    "code": "HN9"
+  },
+  "Kangana Ranaut": {
+    "aliases": [
+      "kangana",
+      "ranaut",
+      "kr"
+    ],
+    "code": "HN10"
+  },
+  "Priyanka Chopra Jonas": {
+    "aliases": [
+      "priyanka",
+      "chopra",
+      "pc"
+    ],
+    "code": "HN11"
+  },
+  "Parineeti Chopra": {
+    "aliases": [
+      "parineeti",
+      "chopra",
+      "pc"
+    ],
+    "code": "HN12"
+  },
+  "Ananya Panday": {
+    "aliases": [
+      "ananya",
+      "panday",
+      "ap"
+    ],
+    "code": "HN13"
+  },
+  "Janhvi Kapoor": {
+    "aliases": [
+      "janhvi",
+      "kapoor",
+      "jk"
+    ],
+    "code": "HN14"
+  },
+  "Sara Ali Khan": {
+    "aliases": [
+      "sara",
+      "ali",
+      "sak"
+    ],
+    "code": "HN15"
+  },
+  "Tripti Dimri": {
+    "aliases": [
+      "tripti",
+      "dimri",
+      "td"
+    ],
+    "code": "HN16"
+  },
+  "Radhika Apte": {
+    "aliases": [
+      "radhika",
+      "apte",
+      "ra"
+    ],
+    "code": "HN17"
+  },
+  "Shraddha Kapoor": {
+    "aliases": [
+      "shraddha",
+      "kapoor",
+      "sk"
+    ],
+    "code": "HN18"
+  },
+  "Samantha Ruth Prabhu": {
+    "aliases": [
+      "samantha",
+      "ruth",
+      "srp"
+    ],
+    "code": "HN19"
+  },
+  "Nayanthara": {
+    "aliases": [
+      "nayanthara",
+      "nayan",
+      "n"
+    ],
+    "code": "HN20"
+  },
+  "Rashmika Mandanna": {
+    "aliases": [
+      "rashmika",
+      "mandanna",
+      "rm"
+    ],
+    "code": "HN21"
+  },
+  "Anushka Shetty": {
+    "aliases": [
+      "anushka",
+      "shetty",
+      "as"
+    ],
+    "code": "HN22"
+  },
+  "Keerthy Suresh": {
+    "aliases": [
+      "keerthy",
+      "suresh",
+      "ks"
+    ],
+    "code": "HN23"
+  },
+  "Tamannaah Bhatia": {
+    "aliases": [
+      "tamannaah",
+      "bhatia",
+      "tb"
+    ],
+    "code": "HN24"
+  },
+  "Kajal Aggarwal": {
+    "aliases": [
+      "kajal",
+      "aggarwal",
+      "ka"
+    ],
+    "code": "HN25"
+  },
+  "Pooja Hegde": {
+    "aliases": [
+      "pooja",
+      "hegde",
+      "ph"
+    ],
+    "code": "HN26"
+  },
+  "Rakul Preet Singh": {
+    "aliases": [
+      "rakul",
+      "preet",
+      "rps"
+    ],
+    "code": "HN27"
+  },
+  "Raashi Khanna": {
+    "aliases": [
+      "raashi",
+      "khanna",
+      "rk"
+    ],
+    "code": "HN28"
+  },
+  "Sai Pallavi": {
+    "aliases": [
+      "sai",
+      "pallavi",
+      "sp"
+    ],
+    "code": "HN29"
+  },
+  "Trisha Krishnan": {
+    "aliases": [
+      "trisha",
+      "krishnan",
+      "tk"
+    ],
+    "code": "HN30"
+  },
+  "Nivetha Thomas": {
+    "aliases": [
+      "nivetha",
+      "thomas",
+      "nt"
+    ],
+    "code": "HN31"
+  },
+  "Parvathy Thiruvothu": {
+    "aliases": [
+      "parvathy",
+      "thiruvothu",
+      "pt"
+    ],
+    "code": "HN32"
+  },
+  "Manju Warrier": {
+    "aliases": [
+      "manju",
+      "warrier",
+      "mw"
+    ],
+    "code": "HN33"
+  },
+  "Hansika Motwani": {
+    "aliases": [
+      "hansika",
+      "motwani",
+      "hm"
+    ],
+    "code": "HN34"
+  },
+  "Amala Paul": {
+    "aliases": [
+      "amala",
+      "paul",
+      "ap"
+    ],
+    "code": "HN35"
+  },
+  "Nazriya Nazim": {
+    "aliases": [
+      "nazriya",
+      "nazim",
+      "nn"
+    ],
+    "code": "HN36"
+  },
+  "Sreeleela": {
+    "aliases": [
+      "sreeleela",
+      "sree",
+      "sl"
+    ],
+    "code": "HN37"
+  },
+  "Tara Sutaria": {
+    "aliases": [
+      "tara",
+      "sutaria",
+      "ts"
+    ],
+    "code": "HN38"
+  },
+  "Shruti Haasan": {
+    "aliases": [
+      "shruti",
+      "haasan",
+      "sh"
+    ],
+    "code": "HN39"
+  },
+  "Pranitha Subhash": {
+    "aliases": [
+      "pranitha",
+      "subhash",
+      "ps"
+    ],
+    "code": "HN40"
+  },
+  "Aishwarya Rajesh": {
+    "aliases": [
+      "aishwarya",
+      "rajesh",
+      "ar"
+    ],
+    "code": "HN41"
+  },
+  "Aishwarya Lekshmi": {
+    "aliases": [
+      "aishwarya",
+      "lekshmi",
+      "al"
+    ],
+    "code": "HN42"
+  },
+  "Anna Ben": {
+    "aliases": [
+      "anna",
+      "ben",
+      "ab"
+    ],
+    "code": "HN43"
+  },
+  "Malavika Mohanan": {
+    "aliases": [
+      "malavika",
+      "mohanan",
+      "mm"
+    ],
+    "code": "HN44"
+  },
+  "Radhika Pandit": {
+    "aliases": [
+      "radhika",
+      "pandit",
+      "rp"
+    ],
+    "code": "HN45"
+  },
+  "Rachita Ram": {
+    "aliases": [
+      "rachita",
+      "ram",
+      "rr"
+    ],
+    "code": "HN46"
+  },
+  "Remya Nambeesan": {
+    "aliases": [
+      "remya",
+      "nambeesan",
+      "rn"
+    ],
+    "code": "HN47"
+  },
+  "Nithya Menen": {
+    "aliases": [
+      "nithya",
+      "menen",
+      "nm"
+    ],
+    "code": "HN48"
+  },
+  "Mrunal Thakur": {
+    "aliases": [
+      "mrunal",
+      "thakur",
+      "mt"
+    ],
+    "code": "HN49"
+  },
+  "Bhumi Pednekar": {
+    "aliases": [
+      "bhumi",
+      "pednekar",
+      "bp"
+    ],
+    "code": "HN50"
+  },
+  "Sanya Malhotra": {
+    "aliases": [
+      "sanya",
+      "malhotra",
+      "sm"
+    ],
+    "code": "HN51"
+  },
+  "Disha Patani": {
+    "aliases": [
+      "disha",
+      "patani",
+      "dp"
+    ],
+    "code": "HN52"
+  },
+  "Shriya Saran": {
+    "aliases": [
+      "shriya",
+      "saran",
+      "ss"
+    ],
+    "code": "HN53"
+  },
+  "Aditi Rao Hydari": {
+    "aliases": [
+      "aditi",
+      "rao",
+      "hydari",
+      "arh"
+    ],
+    "code": "HN54"
+  },
+  "Sakshi Tanwar": {
+    "aliases": [
+      "sakshi",
+      "tanwar",
+      "st"
+    ],
+    "code": "HN55"
+  },
+  "Mithila Palkar": {
+    "aliases": [
+      "mithila",
+      "palkar",
+      "mp"
+    ],
+    "code": "HN56"
+  },
+  "Radhika Madan": {
+    "aliases": [
+      "radhika",
+      "madan",
+      "rm"
+    ],
+    "code": "HN57"
+  },
+  "Ishita Dutta": {
+    "aliases": [
+      "ishita",
+      "dutta",
+      "id"
+    ],
+    "code": "HN58"
+  },
+  "Neha Sharma": {
+    "aliases": [
+      "neha",
+      "sharma",
+      "ns"
+    ],
+    "code": "HN59"
+  },
+  "Sobhita Dhulipala": {
+    "aliases": [
+      "sobitha",
+      "dhulipala",
+      "sd"
+    ],
+    "code": "HN60"
+  },
+  "Sharvari": {
+    "aliases": [
+      "sharvari",
+      "wagh",
+      "sw"
+    ],
+    "code": "HN61"
+  },
+  "Fatima Sana Shaikh": {
+    "aliases": [
+      "fatima",
+      "shaikh",
+      "fss"
+    ],
+    "code": "HN62"
+  },
+  "Anushka Sen": {
+    "aliases": [
+      "anushka",
+      "sen",
+      "as"
+    ],
+    "code": "HN63"
+  },
+  "Mansi Parekh": {
+    "aliases": [
+      "mansi",
+      "parekh",
+      "mp"
+    ],
+    "code": "HN64"
+  },
+  "Anupriya Goenka": {
+    "aliases": [
+      "anupriya",
+      "goenka",
+      "ag"
+    ],
+    "code": "HN65"
+  },
+  "Karishma Sharma": {
+    "aliases": [
+      "karishma",
+      "sharma",
+      "ks"
+    ],
+    "code": "HN66"
+  },
+  "Priya Banerjee": {
+    "aliases": [
+      "priya",
+      "banerjee",
+      "pb"
+    ],
+    "code": "HN67"
+  },
+  "Karishma Kaul": {
+    "code": "HN68",
+    "aliases": []
+  },
+  "Meenal Sahu": {
+    "code": "HN69",
+    "aliases": []
+  },
+  "Akriti Singh": {
+    "code": "HN70",
+    "aliases": []
+  },
+  "Priya Prakash Varrier": {
+    "code": "HN71",
+    "aliases": [
+      "priya",
+      "prakash",
+      "varrier",
+      "ppv"
+    ]
+  },
+  "Priyanka Jawalkar": {
+    "code": "HN72",
+    "aliases": []
+  },
+  "Reba Monica John": {
+    "code": "HN73",
+    "aliases": []
+  },
+  "Anasuya Bharadwaj": {
+    "code": "HN74",
+    "aliases": [
+      "Anasuya"
+    ]
+  },
+  "Esha Gupta": {
+    "code": "HN75",
+    "aliases": [
+      "Esha",
+      "Gupta"
+    ]
+  },
+  "Urvashi Rautela": {
+    "code": "HN76",
+    "aliases": [
+      "Urvashi",
+      "Rautela"
+    ]
+  },
+  "Saiee Manjrekar": {
+    "code": "HN77",
+    "aliases": [
+      "Saiee",
+      "Manjrekar"
+    ]
+  },
+  "Nora Fatehi": {
+    "code": "HN78",
+    "aliases": [
+      "Nora",
+      "Fatehi"
+    ]
+  },
+  "Bhagyashri Borse": {
+    "code": "HN79",
+    "aliases": [
+      "Bhagyashri",
+      "Borse"
+    ]
+  },
+  "Regina Cassandra": {
+    "code": "HN80",
+    "aliases": [
+      "Regina",
+      "Cassandra"
+    ]
+  },
+  "Sonal Chauhan": {
+    "code": "HN81",
+    "aliases": [
+      "Sonal",
+      "Chauhan"
+    ]
+  },
+  "Vedhika": {
+    "code": "HN82",
+    "aliases": []
+  },
+  "Srinidhi Shetty": {
+    "code": "HN83",
+    "aliases": [
+      "Srinidhi",
+      "Shetty"
+    ]
+  },
+  "Mouni Roy": {
+    "code": "HN84",
+    "aliases": [
+      "Mouni",
+      "Roy"
+    ]
+  },
+  "Priya Bhavani Shankar": {
+    "code": "HN85",
+    "aliases": [
+      "Priya",
+      "Bhavani",
+      "Shankar"
+    ]
+  },
+  "Sayyeshaa": {
+    "code": "HN86",
+    "aliases": []
+  },
+  "Kashmira Pardeshi": {
+    "code": "HN87",
+    "aliases": [
+      "Kashmira",
+      "Pardeshi"
+    ]
+  },
+  "Pragya Nagra": {
+    "code": "HN88",
+    "aliases": [
+      "Pragya",
+      "Nagra"
+    ]
+  },
+  "Tanya Hope": {
+    "code": "HN89",
+    "aliases": [
+      "Tanya",
+      "Hope"
+    ]
+  },
+  "Dimple Hayathi": {
+    "code": "HN90",
+    "aliases": [
+      "Dimple",
+      "Hayathi"
+    ]
+  },
+  "Meenakshi Chaudhary": {
+    "code": "HN91",
+    "aliases": [
+      "Meenakshi",
+      "Chaudhary"
+    ]
+  },
+  "Kavya Thapar": {
+    "code": "HN92",
+    "aliases": [
+      "Kavya",
+      "Thapar"
+    ]
+  },
+  "Tabu": {
+    "code": "HN93",
+    "aliases": []
+  },
+  "Apsara Rani": {
+    "code": "HN94",
+    "aliases": [
+      "Apsara",
+      "Rani"
+    ]
+  },
+  "Kayadu Lohar": {
+    "code": "HN95",
+    "aliases": [
+      "Kayadu",
+      "Lohar"
+    ]
+  },
+  "Anupama Parameswaran": {
+    "code": "HN96",
+    "aliases": [
+      "Anupama",
+      "Parameswaran"
+    ]
+  },
+  "Nidhhi Agerwal": {
+    "code": "HN97",
+    "aliases": [
+      "Nidhhi",
+      "Agerwal"
+    ]
+  },
+  "Nabha Natesh": {
+    "code": "HN98",
+    "aliases": [
+      "Nabha",
+      "Natesh"
+    ]
+  },
+  "Priyanka Mohan": {
+    "code": "HN99",
+    "aliases": []
+  },
+  "Neha Shetty": {
+    "code": "HN100",
+    "aliases": []
+  },
+  "Raai Laxmi": {
+    "code": "HN101",
+    "aliases": [
+      "Raai",
+      "Laxmi"
+    ]
+  },
+  "Andrea Jeremiah": {
+    "code": "HN102",
+    "aliases": [
+      "Andrea",
+      "Jeremiah"
+    ]
+  },
+  "Varalaxmi Sarathkumar": {
+    "code": "HN103",
+    "aliases": [
+      "Varalaxmi"
+    ]
+  },
+  "Anjali": {
+    "code": "HN104",
+    "aliases": []
+  },
+  "Gayatri Rao": {
+    "code": "HN105",
+    "aliases": []
+  },
+  "Sadha": {
+    "code": "HN106",
+    "aliases": []
+  }
+}

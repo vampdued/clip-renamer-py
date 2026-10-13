@@ -1,0 +1,20 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+
+# Virtual environments
+.venv/
+env/
+venv/
+
+# Application runtime logs and caches
+app.log
+.thumbnails/
+.opencode/
+tmdb_photos/
+tmdb_cache.db
+rename_history.json
+settings.json

@@ -1,0 +1,8 @@
+# Clip Renamer 0.9.x Python dependencies.
+# Installed by build.ps1 inside the venv before the PyInstaller build.
+PySide6
+pyinstaller
+requests
+keyring
+# keyring's Windows Credential Manager backend needs pywin32 on his machine.
+pywin32; sys_platform=='win32'
