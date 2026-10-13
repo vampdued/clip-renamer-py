@@ -3,9 +3,14 @@
     "aliases": [
       "dp",
       "deepika",
-      "padukone"
+      "padukone",
+      "Deepika Prakash Padukone"
     ],
-    "code": "HN1"
+    "code": "TMDB53975",
+    "tmdb_id": 53975,
+    "profile_path": "/rzvvBQ0r6oiqDdzcsdTRB7jN4Rx.jpg",
+    "local_photo": "tmdb_photos\\tmdb_53975.jpg",
+    "known_for": "xXx: Return of Xander Cage, Padmaavat, Piku"
   },
   "Alia Bhatt": {
     "aliases": [
@@ -13,7 +18,11 @@
       "bhatt",
       "ab"
     ],
-    "code": "HN2"
+    "code": "TMDB1108120",
+    "tmdb_id": 1108120,
+    "profile_path": "/lAgBZgHKTo6amIO9CfNxUbm1usH.jpg",
+    "local_photo": "tmdb_photos\\tmdb_1108120.jpg",
+    "known_for": "Heart of Stone, Dear Zindagi, RRR"
   },
   "Kareena Kapoor Khan": {
     "aliases": [
@@ -35,9 +44,15 @@
     "aliases": [
       "anushka",
       "sharma",
-      "as"
+      "as",
+      "安努舒卡·莎玛",
+      "ანუშკა შარმა"
     ],
-    "code": "HN5"
+    "code": "TMDB81928",
+    "tmdb_id": 81928,
+    "profile_path": "/fPhX9mefBzco5ntQUZNJZG56Gbi.jpg",
+    "local_photo": "tmdb_photos\\tmdb_81928.jpg",
+    "known_for": "PK, Rab Ne Bana Di Jodi, Sultan"
   },
   "Taapsee Pannu": {
     "aliases": [
@@ -101,7 +116,11 @@
       "panday",
       "ap"
     ],
-    "code": "HN13"
+    "code": "TMDB1973077",
+    "tmdb_id": 1973077,
+    "profile_path": "/AgywmKnKdOJ7HvlNKBc3hADsF1S.jpg",
+    "local_photo": "tmdb_photos\\tmdb_1973077.jpg",
+    "known_for": "CTRL, Student of the Year 2, Kho Gaye Hum Kahan"
   },
   "Janhvi Kapoor": {
     "aliases": [
@@ -173,7 +192,11 @@
       "shetty",
       "as"
     ],
-    "code": "HN22"
+    "code": "TMDB88167",
+    "tmdb_id": 88167,
+    "profile_path": "/zpe6Es8kdNOXuPdXiJvqxzsmN6z.jpg",
+    "local_photo": "tmdb_photos\\tmdb_88167.jpg",
+    "known_for": "Bāhubali 2: The Conclusion, Bāhubali: The Beginning, Bhaagamathie"
   },
   "Keerthy Suresh": {
     "aliases": [
@@ -195,9 +218,14 @@
     "aliases": [
       "kajal",
       "aggarwal",
-      "ka"
+      "ka",
+      "Kajal Aggarwal Kitchlu"
     ],
-    "code": "HN25"
+    "code": "TMDB113809",
+    "tmdb_id": 113809,
+    "profile_path": "/wDzYjnDRNzyigCPBEwc9gf1hZ0Q.jpg",
+    "local_photo": "tmdb_photos\\tmdb_113809.jpg",
+    "known_for": "Singham, Magadheera, Thuppakki"
   },
   "Pooja Hegde": {
     "aliases": [
@@ -205,7 +233,11 @@
       "hegde",
       "ph"
     ],
-    "code": "HN26"
+    "code": "TMDB587753",
+    "tmdb_id": 587753,
+    "profile_path": "/9wdyzZz0Fu81pnKNDBVOcxkPBIp.jpg",
+    "local_photo": "tmdb_photos\\tmdb_587753.jpg",
+    "known_for": "Ala Vaikunthapurramuloo, Mohenjo Daro, Beast"
   },
   "Rakul Preet Singh": {
     "aliases": [
@@ -267,17 +299,33 @@
     "aliases": [
       "hansika",
       "motwani",
-      "hm"
+      "hm",
+      "  Hanshika Motwani",
+      "  Hansika Mothwani",
+      "  Hanshika Mothwani",
+      "هانسیکا موتوانی"
     ],
-    "code": "HN34"
+    "code": "TMDB237967",
+    "tmdb_id": 237967,
+    "profile_path": "/3xCuu8Wwj8TCCtYjVTiXt1nGTtn.jpg",
+    "local_photo": "tmdb_photos\\tmdb_237967.jpg",
+    "known_for": "Koi... Mil Gaya, Singam 2, Velayudham"
   },
   "Amala Paul": {
     "aliases": [
       "amala",
       "paul",
-      "ap"
+      "ap",
+      "Amala Paul Varghese",
+      "Anaka",
+      "அமலா பால்",
+      "آمالا پال"
     ],
-    "code": "HN35"
+    "code": "TMDB223164",
+    "tmdb_id": 223164,
+    "profile_path": "/11tTCca9pl89XaPhaE2o8UQLUVr.jpg",
+    "local_photo": "tmdb_photos\\tmdb_223164.jpg",
+    "known_for": "Ratsasan, Thalaivaa, Velaiyilla Pattathari"
   },
   "Nazriya Nazim": {
     "aliases": [
@@ -329,15 +377,24 @@
       "rajesh",
       "ar"
     ],
-    "code": "HN41"
+    "code": "TMDB1114583",
+    "tmdb_id": 1114583,
+    "profile_path": "/yM13Up2NnSPHZ03eepxPjWMjsY9.jpg",
+    "local_photo": "tmdb_photos\\tmdb_1114583.jpg",
+    "known_for": "Vada Chennai, Kanaa, Kaaka Muttai"
   },
   "Aishwarya Lekshmi": {
     "aliases": [
       "aishwarya",
       "lekshmi",
-      "al"
+      "al",
+      "Aishwarya Lakshmi"
     ],
-    "code": "HN42"
+    "code": "TMDB1861484",
+    "tmdb_id": 1861484,
+    "profile_path": "/b3yxjhc62X0JZghaRTYNMVrI78a.jpg",
+    "local_photo": "tmdb_photos\\tmdb_1861484.jpg",
+    "known_for": "Gatta Kusthi, Mayaanadhi, Varathan"
   },
   "Anna Ben": {
     "aliases": [
@@ -345,7 +402,11 @@
       "ben",
       "ab"
     ],
-    "code": "HN43"
+    "code": "TMDB2236873",
+    "tmdb_id": 2236873,
+    "profile_path": "/d0vvDEO6MWeRnc6lj1d11TnIt5i.jpg",
+    "local_photo": "tmdb_photos\\tmdb_2236873.jpg",
+    "known_for": "Helen, Kappela, Kumbalangi Nights"
   },
   "Malavika Mohanan": {
     "aliases": [
@@ -399,9 +460,14 @@
     "aliases": [
       "bhumi",
       "pednekar",
-      "bp"
+      "bp",
+      "Bhumi Satish Pednekar"
     ],
-    "code": "HN50"
+    "code": "TMDB1434137",
+    "tmdb_id": 1434137,
+    "profile_path": "/bdTjdiCRdnQJOUFoLcAsZKhcb64.jpg",
+    "local_photo": "tmdb_photos\\tmdb_1434137.jpg",
+    "known_for": "Dum Laga Ke Haisha, Toilet: A Love Story, Bala"
   },
   "Sanya Malhotra": {
     "aliases": [
@@ -417,7 +483,11 @@
       "patani",
       "dp"
     ],
-    "code": "HN52"
+    "code": "TMDB1546398",
+    "tmdb_id": 1546398,
+    "profile_path": "/jeFgIW3d3BP6MkfnMlmEGP33Oyq.jpg",
+    "local_photo": "tmdb_photos\\tmdb_1546398.jpg",
+    "known_for": "Kung Fu Yoga, M.S. Dhoni: The Untold Story, Baaghi 2"
   },
   "Shriya Saran": {
     "aliases": [
@@ -434,7 +504,11 @@
       "hydari",
       "arh"
     ],
-    "code": "HN54"
+    "code": "TMDB88797",
+    "tmdb_id": 88797,
+    "profile_path": "/iVbsdPXzs4CjlG98qIxG2lsQl31.jpg",
+    "local_photo": "tmdb_photos\\tmdb_88797.jpg",
+    "known_for": "Rockstar, The Girl on the Train, Wazir"
   },
   "Sakshi Tanwar": {
     "aliases": [
@@ -496,17 +570,27 @@
     "aliases": [
       "fatima",
       "shaikh",
-      "fss"
+      "fss",
+      "Baby Sana"
     ],
-    "code": "HN62"
+    "code": "TMDB1046204",
+    "tmdb_id": 1046204,
+    "profile_path": "/eVOziSvi6PLL5vkROHO1sbsKUFW.jpg",
+    "local_photo": "tmdb_photos\\tmdb_1046204.jpg",
+    "known_for": "Dangal, Thugs of Hindostan, Ludo"
   },
   "Anushka Sen": {
     "aliases": [
       "anushka",
       "sen",
-      "as"
+      "as",
+      "Anu"
     ],
-    "code": "HN63"
+    "code": "TMDB2358771",
+    "tmdb_id": 2358771,
+    "profile_path": "/mjbo9pv7n37LuhKzbgDYKZ0BtPs.jpg",
+    "local_photo": "tmdb_photos\\tmdb_2358771.jpg",
+    "known_for": "Baalveer, Am I Next, Dil Dosti Dilemma"
   },
   "Mansi Parekh": {
     "aliases": [
@@ -522,7 +606,11 @@
       "goenka",
       "ag"
     ],
-    "code": "HN65"
+    "code": "TMDB1886195",
+    "tmdb_id": 1886195,
+    "profile_path": "/yU73MlKR4rTtxWXPqeqIBxsKY3q.jpg",
+    "local_photo": "tmdb_photos\\tmdb_1886195.jpg",
+    "known_for": "War, Asur, Padmaavat"
   },
   "Karishma Sharma": {
     "aliases": [
@@ -549,8 +637,12 @@
     "aliases": []
   },
   "Akriti Singh": {
-    "code": "HN70",
-    "aliases": []
+    "code": "TMDB2055031",
+    "aliases": [],
+    "tmdb_id": 2055031,
+    "profile_path": "/reWe25vC5Lrds4qLLynExkK4Eax.jpg",
+    "local_photo": "tmdb_photos\\tmdb_2055031.jpg",
+    "known_for": "X Videos, 3 Storeys, The Softer Kiss"
   },
   "Priya Prakash Varrier": {
     "code": "HN71",
@@ -570,17 +662,29 @@
     "aliases": []
   },
   "Anasuya Bharadwaj": {
-    "code": "HN74",
+    "code": "TMDB1587861",
     "aliases": [
-      "Anasuya"
-    ]
+      "Anasuya",
+      "Anasuya Bharadhwaj",
+      "Anusuya Bharadwaj",
+      "Anasuya Bharathwaj",
+      "Anusya"
+    ],
+    "tmdb_id": 1587861,
+    "profile_path": "/cZMxb2I5XZHVrRG9RrpbffFxTuZ.jpg",
+    "local_photo": "tmdb_photos\\tmdb_1587861.jpg",
+    "known_for": "Pushpa: The Rise, Pushpa 2 - The Rule, Rangasthalam"
   },
   "Esha Gupta": {
-    "code": "HN75",
+    "code": "TMDB1040950",
     "aliases": [
       "Esha",
       "Gupta"
-    ]
+    ],
+    "tmdb_id": 1040950,
+    "profile_path": "/zNvRvv4Ifu1kRMzHecSzD3pn62y.jpg",
+    "local_photo": "tmdb_photos\\tmdb_1040950.jpg",
+    "known_for": "Rustom, Raaz 3, Jannat 2"
   },
   "Urvashi Rautela": {
     "code": "HN76",
@@ -604,11 +708,22 @@
     ]
   },
   "Bhagyashri Borse": {
-    "code": "HN79",
+    "code": "TMDB4485095",
     "aliases": [
       "Bhagyashri",
-      "Borse"
-    ]
+      "Borse",
+      "Bhagyashree Borse",
+      "Bagyashree Borse",
+      "Bagyashri Borse",
+      "Bhagyasri Borse",
+      "Bhagyasree Borse",
+      "Bagyasree Borse",
+      "Bagyasri Borse"
+    ],
+    "tmdb_id": 4485095,
+    "profile_path": "/3gVgbXl0YC1xxrFatf0pEkFbK4Q.jpg",
+    "local_photo": "tmdb_photos\\tmdb_4485095.jpg",
+    "known_for": "Kaantha, Kingdom, Mr Bachchan"
   },
   "Regina Cassandra": {
     "code": "HN80",
@@ -676,11 +791,18 @@
     ]
   },
   "Dimple Hayathi": {
-    "code": "HN90",
+    "code": "TMDB1906653",
     "aliases": [
       "Dimple",
-      "Hayathi"
-    ]
+      "Hayathi",
+      "Dimple Hayati",
+      "డింపుల్",
+      "డింపుల్ హయాతి"
+    ],
+    "tmdb_id": 1906653,
+    "profile_path": "/nJi5MT8JMdcNiwqKyRMkjyaDIb0.jpg",
+    "local_photo": "tmdb_photos\\tmdb_1906653.jpg",
+    "known_for": "Atrangi Re, Khiladi, Veerame Vaagai Soodum"
   },
   "Meenakshi Chaudhary": {
     "code": "HN91",
@@ -701,11 +823,19 @@
     "aliases": []
   },
   "Apsara Rani": {
-    "code": "HN94",
+    "code": "TMDB2563623",
     "aliases": [
       "Apsara",
-      "Rani"
-    ]
+      "Rani",
+      "Anketa Maha rana",
+      "Anketha Maharana",
+      "Ankita Maharana",
+      "Anketa Maharana"
+    ],
+    "tmdb_id": 2563623,
+    "profile_path": "/b6VazpsQpAD6aNE2NkTDVXQ6Arm.jpg",
+    "local_photo": "tmdb_photos\\tmdb_2563623.jpg",
+    "known_for": "Thriller, Krack, Dangerous"
   },
   "Kayadu Lohar": {
     "code": "HN95",
@@ -715,11 +845,18 @@
     ]
   },
   "Anupama Parameswaran": {
-    "code": "HN96",
+    "code": "TMDB1470724",
     "aliases": [
       "Anupama",
-      "Parameswaran"
-    ]
+      "Parameswaran",
+      "Anupama E. Parameswaran",
+      "അനുപമ പരമേശ്വരൻ",
+      "آنوپاما پارامیسواران"
+    ],
+    "tmdb_id": 1470724,
+    "profile_path": "/8Jyh1J0RUP8DzOvUGC10uYbLmaD.jpg",
+    "local_photo": "tmdb_photos\\tmdb_1470724.jpg",
+    "known_for": "Premam, Dragon, Karthikeya 2"
   },
   "Nidhhi Agerwal": {
     "code": "HN97",
@@ -751,11 +888,15 @@
     ]
   },
   "Andrea Jeremiah": {
-    "code": "HN102",
+    "code": "TMDB580225",
     "aliases": [
       "Andrea",
       "Jeremiah"
-    ]
+    ],
+    "tmdb_id": 580225,
+    "profile_path": "/rYuhyicWBWguymMQ5B02IfENdvI.jpg",
+    "local_photo": "tmdb_photos\\tmdb_580225.jpg",
+    "known_for": "Vada Chennai, Vishwaroopam, Taramani"
   },
   "Varalaxmi Sarathkumar": {
     "code": "HN103",
@@ -764,8 +905,15 @@
     ]
   },
   "Anjali": {
-    "code": "HN104",
-    "aliases": []
+    "code": "TMDB123068",
+    "aliases": [
+      " பாலதிரிபுரசுந்தரி",
+      "Balatripurasundari Anjali"
+    ],
+    "tmdb_id": 123068,
+    "profile_path": "/aTLJCkl6mBXnb5ekKQytd7zTfne.jpg",
+    "local_photo": "tmdb_photos\\tmdb_123068.jpg",
+    "known_for": "Engaeyum Eppothum, Peranbu, Angadi Theru"
   },
   "Gayatri Rao": {
     "code": "HN105",

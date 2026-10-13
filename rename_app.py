@@ -1320,9 +1320,15 @@ class ClipRenamerApp(QMainWindow):
             self._enrich_tmdb_cache(name, tid, person.get("known_for") or "")
 
     def _enrich_tmdb_cache(self, name: str, tid: int, known_for: str):
-        token = tmdb.get_token()
-        if not token or getattr(self, "tmdb_cache", None) is None:
+        if not tmdb.has_token() or getattr(self, "tmdb_cache", None) is None:
             return
+        # Skip if already cached locally
+        try:
+            if self.tmdb_cache.find_by_id(int(tid)) is not None:
+                return
+        except Exception:
+            pass
+        token = tmdb.get_token()
         import threading
         def work():
             try:

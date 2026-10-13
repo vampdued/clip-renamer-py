@@ -19,6 +19,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
 from typing import Any, Dict, List, Optional, Set
 
@@ -734,10 +735,16 @@ class TmdbCache:
 
     def __init__(self, db_path: str = CACHE_DB):
         self.db_path = db_path
-        self._conn = sqlite3.connect(db_path)
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(db_path, check_same_thread=False, timeout=30.0)
         self._conn.row_factory = sqlite3.Row
-        self._conn.executescript(_SCHEMA)
-        self._conn.commit()
+        with self._lock:
+            try:
+                self._conn.execute("PRAGMA journal_mode=WAL;")
+            except Exception:
+                pass
+            self._conn.executescript(_SCHEMA)
+            self._conn.commit()
 
     # -- reads ------------------------------------------------------
     def _row_to_record(self, row: sqlite3.Row) -> Dict[str, Any]:
@@ -749,10 +756,11 @@ class TmdbCache:
         return rec
 
     def find_by_id(self, tmdb_id: int) -> Optional[Dict[str, Any]]:
-        cur = self._conn.execute(
-            "SELECT * FROM tmdb_person WHERE tmdb_id = ?", (int(tmdb_id),))
-        row = cur.fetchone()
-        return self._row_to_record(row) if row else None
+        with self._lock:
+            cur = self._conn.execute(
+                "SELECT * FROM tmdb_person WHERE tmdb_id = ?", (int(tmdb_id),))
+            row = cur.fetchone()
+            return self._row_to_record(row) if row else None
 
     def find_by_name(self, name: str) -> Optional[Dict[str, Any]]:
         """Exact name-or-alias match (case-insensitive). Used by the
@@ -782,37 +790,40 @@ class TmdbCache:
         return hits
 
     def all_records(self) -> List[Dict[str, Any]]:
-        cur = self._conn.execute(
-            "SELECT * FROM tmdb_person ORDER BY name COLLATE NOCASE")
-        return [self._row_to_record(r) for r in cur.fetchall()]
+        with self._lock:
+            cur = self._conn.execute(
+                "SELECT * FROM tmdb_person ORDER BY name COLLATE NOCASE")
+            return [self._row_to_record(r) for r in cur.fetchall()]
 
     # -- writes -----------------------------------------------------
     def save(self, person: Dict[str, Any]) -> None:
         """Insert or replace the full person record."""
-        self._conn.execute(
-            """INSERT INTO tmdb_person
-               (tmdb_id, name, aliases, profile_path, local_photo, known_for,
-                biography, birthday, place_of_birth, popularity, fetched_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(tmdb_id) DO UPDATE SET
-                 name=excluded.name, aliases=excluded.aliases,
-                 profile_path=excluded.profile_path,
-                 local_photo=COALESCE(excluded.local_photo, tmdb_person.local_photo),
-                 known_for=excluded.known_for, biography=excluded.biography,
-                 birthday=excluded.birthday,
-                 place_of_birth=excluded.place_of_birth,
-                 popularity=excluded.popularity, fetched_at=excluded.fetched_at""",
-            (int(person["tmdb_id"]), person.get("name") or "",
-             json.dumps(person.get("aliases") or []),
-             person.get("profile_path"), person.get("local_photo"),
-             person.get("known_for"), person.get("biography"),
-             person.get("birthday"), person.get("place_of_birth"),
-             person.get("popularity"), person.get("fetched_at")
-             or time.strftime("%Y-%m-%dT%H:%M:%S")))
-        self._conn.commit()
+        with self._lock:
+            self._conn.execute(
+                """INSERT INTO tmdb_person
+                   (tmdb_id, name, aliases, profile_path, local_photo, known_for,
+                    biography, birthday, place_of_birth, popularity, fetched_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(tmdb_id) DO UPDATE SET
+                     name=excluded.name, aliases=excluded.aliases,
+                     profile_path=excluded.profile_path,
+                     local_photo=COALESCE(excluded.local_photo, tmdb_person.local_photo),
+                     known_for=excluded.known_for, biography=excluded.biography,
+                     birthday=excluded.birthday,
+                     place_of_birth=excluded.place_of_birth,
+                     popularity=excluded.popularity, fetched_at=excluded.fetched_at""",
+                (int(person["tmdb_id"]), person.get("name") or "",
+                 json.dumps(person.get("aliases") or []),
+                 person.get("profile_path"), person.get("local_photo"),
+                 person.get("known_for"), person.get("biography"),
+                 person.get("birthday"), person.get("place_of_birth"),
+                 person.get("popularity"), person.get("fetched_at")
+                 or time.strftime("%Y-%m-%dT%H:%M:%S")))
+            self._conn.commit()
 
     def close(self) -> None:
-        try:
-            self._conn.close()
-        except Exception:
-            pass
+        with self._lock:
+            try:
+                self._conn.close()
+            except Exception:
+                pass

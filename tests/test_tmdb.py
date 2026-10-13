@@ -318,3 +318,33 @@ def test_verify_worker_ok(monkeypatch):
     assert data["status"] == "ok"
     assert data["token_configured"] is True
 
+
+def test_cache_multithreaded_concurrent_writes(tmp_path):
+    import threading
+    cache = tmdb.TmdbCache(str(tmp_path / "threads.db"))
+    errors = []
+
+    def worker_job(worker_id):
+        try:
+            rec = tmdb.person_record(
+                tmdb_id=worker_id,
+                name=f"Actress {worker_id}",
+                aliases=[f"alias_{worker_id}"],
+            )
+            cache.save(rec)
+            found = cache.find_by_id(worker_id)
+            assert found is not None
+            assert found["name"] == f"Actress {worker_id}"
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker_job, args=(i,)) for i in range(1, 11)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert len(errors) == 0, f"Thread errors encountered: {errors}"
+    assert len(cache.all_records()) == 10
+    cache.close()
+
