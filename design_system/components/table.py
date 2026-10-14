@@ -37,10 +37,16 @@ class DSTableWidget(QTableWidget):
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setStretchLastSection(True)
 
-    def set_columns(self, headers: List[str]):
-        """Sets column count and header titles in one call."""
+    def set_columns(self, headers: List[str], center_columns: Optional[List[int]] = None):
+        """Sets column count and header titles in one call, optionally centering specific columns."""
         self.setColumnCount(len(headers))
         self.setHorizontalHeaderLabels(headers)
+        if center_columns:
+            for col in center_columns:
+                if 0 <= col < len(headers):
+                    item = self.horizontalHeaderItem(col)
+                    if item:
+                        item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
 
     def selected_row_indices(self) -> List[int]:
         """Returns sorted list of unique selected row indices."""

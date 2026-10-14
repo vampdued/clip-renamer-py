@@ -453,7 +453,7 @@ class ClipRenamerApp(QMainWindow):
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(6)
 
-        self.select_files_btn = QPushButton("+ Add Files…")
+        self.select_files_btn = QPushButton("Add Files…")
         self.select_files_btn.clicked.connect(self.select_files)
         left_layout.addWidget(self.select_files_btn)
 
@@ -463,7 +463,7 @@ class ClipRenamerApp(QMainWindow):
         self.select_none_action = self.select_menu.addAction("Select None", self.select_no_files)
         self.invert_action = self.select_menu.addAction("Invert Selection", self.invert_selection)
 
-        self.select_btn = QPushButton("Select ▾")
+        self.select_btn = QPushButton("Select")
         self.select_btn.setMenu(self.select_menu)
         left_layout.addWidget(self.select_btn)
 
@@ -522,8 +522,10 @@ class ClipRenamerApp(QMainWindow):
 
         # Main Table
         self.file_table = DSTableWidget()
-        self.file_table.setColumnCount(self.TOTAL_COLUMNS)
-        self.file_table.setHorizontalHeaderLabels(["Original", "Movie/Series", "Year", "Res", "Source", "Format", "Heroines", "Scene", "Duration", "New Name"])
+        self.file_table.set_columns(
+            ["Original", "Movie/Series", "Year", "Res", "Source", "Format", "Heroines", "Scene", "Duration", "New Name"],
+            center_columns=[self.COL_YEAR, self.COL_RESOLUTION, self.COL_MEDIA_FORMAT, self.COL_DURATION]
+        )
         self.file_table.editable_columns = {self.COL_MOVIE, self.COL_YEAR, self.COL_SOURCE, self.COL_HEROINES, self.COL_SCENE}
         self.file_table.itemPlayRequested.connect(self._play_clip_by_row)
         self.file_table.itemInspectRequested.connect(self._inspect_clip_by_row)
@@ -532,9 +534,26 @@ class ClipRenamerApp(QMainWindow):
         self.file_table.itemsCopyRequested.connect(self._copy_table_items)
         self.file_table.addFilesRequested.connect(self.select_files)
         header = self.file_table.horizontalHeader()
+        header.setMinimumSectionSize(55)
         for col in range(self.TOTAL_COLUMNS):
             header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(True)
+
+        # Default clean column widths if not restored from user settings
+        default_widths = {
+            self.COL_ORIGINAL: 200,
+            self.COL_MOVIE: 160,
+            self.COL_YEAR: 65,
+            self.COL_RESOLUTION: 85,
+            self.COL_SOURCE: 95,
+            self.COL_MEDIA_FORMAT: 80,
+            self.COL_HEROINES: 140,
+            self.COL_SCENE: 110,
+            self.COL_DURATION: 85,
+            self.COL_NEW_NAME: 220,
+        }
+        for col, width in default_widths.items():
+            self.file_table.setColumnWidth(col, width)
 
 
         # Rich Table Media Badges & Tabular Alignment
@@ -703,7 +722,7 @@ class ClipRenamerApp(QMainWindow):
         yr_src_layout.addSpacing(4)
         yr_src_layout.addWidget(src_lbl)
         yr_src_layout.addWidget(self.source_edit, 1)
-        single_form_layout.addRow("Year / Source:", yr_src_layout)
+        single_form_layout.addRow("Year:", yr_src_layout)
 
         single_form_layout.addRow("Heroines:", self.heroines_edit)
 
@@ -757,7 +776,7 @@ class ClipRenamerApp(QMainWindow):
         bulk_year_source_layout.addWidget(QLabel("Source:"))
         bulk_year_source_layout.addWidget(self.bulk_source_edit)
         bulk_year_source_layout.addStretch(1)
-        bulk_form_layout.addRow("Year / Source:", bulk_year_source_layout)
+        bulk_form_layout.addRow("Year:", bulk_year_source_layout)
         bulk_form_layout.addRow("Heroines:", self.bulk_heroines_edit)
         bulk_form_layout.addRow("Scene:", self.bulk_scene_edit)
         bulk_form_layout.addRow("", self.bulk_use_original_for_scene_checkbox)
@@ -1302,23 +1321,25 @@ class ClipRenamerApp(QMainWindow):
         row = self.file_table.rowCount()
         self.file_table.insertRow(row)
         
-        def create_item(text, editable=False, data_role_val=None):
+        def create_item(text, editable=False, data_role_val=None, align=None):
             item = QTableWidgetItem(str(text))
             if not editable:
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             if data_role_val is not None:
                 item.setData(Qt.ItemDataRole.UserRole, data_role_val)
+            if align is not None:
+                item.setTextAlignment(align)
             return item
 
         self.file_table.setItem(row, self.COL_ORIGINAL, create_item(video.filename, data_role_val=video.filepath))
         self.file_table.setItem(row, self.COL_MOVIE, create_item(video.movie_name, editable=True))
-        self.file_table.setItem(row, self.COL_YEAR, create_item(video.year, editable=True))
-        self.file_table.setItem(row, self.COL_RESOLUTION, create_item(video.media_info.get('resolution', '')))
+        self.file_table.setItem(row, self.COL_YEAR, create_item(video.year, editable=True, align=Qt.AlignmentFlag.AlignCenter))
+        self.file_table.setItem(row, self.COL_RESOLUTION, create_item(video.media_info.get('resolution', ''), align=Qt.AlignmentFlag.AlignCenter))
         self.file_table.setItem(row, self.COL_SOURCE, create_item(video.source, editable=True))
-        self.file_table.setItem(row, self.COL_MEDIA_FORMAT, create_item(video.media_info.get('media_format', 'UNK')))
+        self.file_table.setItem(row, self.COL_MEDIA_FORMAT, create_item(video.media_info.get('media_format', 'UNK'), align=Qt.AlignmentFlag.AlignCenter))
         self.file_table.setItem(row, self.COL_HEROINES, create_item(", ".join(video.heroines), editable=True))
         self.file_table.setItem(row, self.COL_SCENE, create_item(video.scene_tag, editable=True))
-        self.file_table.setItem(row, self.COL_DURATION, create_item(video.media_info.get('duration', 'Unknown')))
+        self.file_table.setItem(row, self.COL_DURATION, create_item(video.media_info.get('duration', 'Unknown'), align=Qt.AlignmentFlag.AlignCenter))
         self.file_table.setItem(row, self.COL_NEW_NAME, create_item(video.new_filename))
         self._update_empty_state()
 
