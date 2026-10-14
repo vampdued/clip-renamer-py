@@ -32,10 +32,10 @@ class DSLineEdit(QLineEdit):
         if clearable:
             self.setClearButtonEnabled(True)
 
-    def set_leading_icon(self, icon_name: str, color_override: Optional[str] = None):
+    def set_leading_icon(self, icon_name: str, color_override: Optional[str] = None, size: int = 14):
         self._leading_icon_name = icon_name
         self._leading_icon_color = color_override
-        icon = get_icon(icon_name, color_override=color_override, size=16)
+        icon = get_icon(icon_name, color_override=color_override, size=size)
         if self._leading_action:
             self.removeAction(self._leading_action)
         self._leading_action = self.addAction(icon, QLineEdit.ActionPosition.LeadingPosition)
@@ -50,7 +50,8 @@ class DSSearchInput(DSLineEdit):
     def __init__(self, placeholder: str = "Search… (Ctrl+F)", parent: Optional[QWidget] = None):
         super().__init__(placeholder=placeholder, leading_icon="search", clearable=False, parent=parent)
         self.setObjectName("PillSearch")
-        self.setMinimumWidth(180)
+        self.setMinimumWidth(240)
+        self.setMaximumWidth(420)
         self._clear_color: Optional[str] = None
 
         # Setup live vector clear action

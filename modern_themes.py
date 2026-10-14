@@ -175,21 +175,23 @@ class ThemeManager:
             background-color: {c['COMMAND_BAR_BG']};
             border-bottom: 1px solid {c['BORDER_COLOR']};
         }}
-        QLineEdit#PillSearch, QLineEdit#SearchFilterEdit {{
+        QLineEdit#PillSearch, QLineEdit#CommandBarSearch, QLineEdit#SearchFilterEdit {{
             background-color: {c['WINDOW_BG']};
             color: {c['TEXT_COLOR']};
             border: 1px solid {c['BORDER_COLOR']};
-            border-radius: 14px;
-            padding: 4px 12px;
+            border-radius: {r_md}px;
+            padding: 4px 8px;
             font-size: 9pt;
-            min-width: 180px;
+            min-width: 240px;
+            max-width: 420px;
+            min-height: 22px;
         }}
-        QLineEdit#PillSearch:hover, QLineEdit#SearchFilterEdit:hover {{
+        QLineEdit#PillSearch:hover, QLineEdit#CommandBarSearch:hover, QLineEdit#SearchFilterEdit:hover {{
             border-color: {c['PRIMARY_ACCENT']};
         }}
-        QLineEdit#PillSearch:focus, QLineEdit#SearchFilterEdit:focus {{
+        QLineEdit#PillSearch:focus, QLineEdit#CommandBarSearch:focus, QLineEdit#SearchFilterEdit:focus {{
             border: 2px solid {c['PRIMARY_ACCENT']};
-            padding: 3px 11px;
+            padding: 3px 7px;
             background-color: {c['WIDGET_BG']};
         }}
         QLabel#SelectionCountPill {{

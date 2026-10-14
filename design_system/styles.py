@@ -137,20 +137,21 @@ def build_stylesheet(c: ColorTokens, typography: TypographyTokens = TypographyTo
             color: {c.TEXT_DISABLED};
             border-color: {c.BORDER_SUBTLE};
         }}
-        QLineEdit#PillSearch {{
+        QLineEdit#PillSearch, QLineEdit#CommandBarSearch {{
             background-color: {c.BG_SURFACE};
             border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: {spatial.RADIUS_PILL}px;
-            padding: 5px 12px;
+            border-radius: {spatial.RADIUS_MD}px;
+            padding: 5px 8px;
             font-size: {typography.SIZE_BODY}pt;
-            min-width: 180px;
+            min-width: 240px;
+            max-width: 420px;
         }}
-        QLineEdit#PillSearch:hover {{
+        QLineEdit#PillSearch:hover, QLineEdit#CommandBarSearch:hover {{
             border-color: {c.BORDER_STRONG};
         }}
-        QLineEdit#PillSearch:focus {{
+        QLineEdit#PillSearch:focus, QLineEdit#CommandBarSearch:focus {{
             border: 2px solid {c.BORDER_FOCUS};
-            padding: 4px 11px;
+            padding: 4px 7px;
             background-color: {c.BG_SURFACE};
         }}
 
