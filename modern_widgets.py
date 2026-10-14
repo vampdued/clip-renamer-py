@@ -10,10 +10,10 @@ from __future__ import annotations
 
 from typing import Optional, Callable, Tuple
 from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QSize, Signal, QModelIndex, QRectF, QPointF
-from PySide6.QtGui import QIcon, QAction, QPixmap, QPainter, QFontMetrics, QColor, QDragEnterEvent, QDropEvent, QCursor, QPen, QPolygonF
+from PySide6.QtGui import QIcon, QAction, QPixmap, QPainter, QFontMetrics, QColor, QDragEnterEvent, QDropEvent, QCursor, QPen, QBrush, QPolygonF
 from PySide6.QtWidgets import (
 	QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QSizePolicy,
-	QFrame, QLineEdit, QStyle, QSpacerItem, QStyledItemDelegate, QStyleOptionViewItem
+	QFrame, QLineEdit, QStyle, QSpacerItem, QStyledItemDelegate, QStyleOptionViewItem, QApplication
 )
 from modern_icons import get_icon
 
@@ -232,28 +232,58 @@ class ResponsiveThumbnailLabel(QLabel):
 
 
 class BadgeItemDelegate(QStyledItemDelegate):
-	"""Paints modern pill badges for Resolution (4K, 1080p, 720p) and Format (HDR10, DoVi, SDR)."""
+	"""Paints modern 4px rounded tag badges with crisp 1px borders and ClearType text for Resolution and Format."""
 	def __init__(self, parent: Optional[QWidget] = None, theme_manager: Optional[object] = None, col_type: str = "resolution"):
 		super().__init__(parent)
 		self.theme_manager = theme_manager
 		self.col_type = col_type
 
-	def _get_badge_colors(self, text: str, colors: dict) -> Tuple[str, str]:
+	def _get_badge_colors(self, text: str, colors: dict) -> Tuple[str, str, str]:
 		val = text.upper().strip()
 		if self.col_type == "resolution":
 			if any(k in val for k in ("4K", "2160", "UHD")):
-				return colors.get("BADGE_4K_BG", "#451a03"), colors.get("BADGE_4K_FG", "#fcd34d")
+				return (
+					colors.get("BADGE_4K_BG", "#fef3c7"),
+					colors.get("BADGE_4K_FG", "#92400e"),
+					colors.get("BADGE_4K_BORDER", "#fcd34d"),
+				)
 			elif any(k in val for k in ("1080", "FHD")):
-				return colors.get("BADGE_1080_BG", "#082f49"), colors.get("BADGE_1080_FG", "#7dd3fc")
+				return (
+					colors.get("BADGE_1080_BG", "#e0f2fe"),
+					colors.get("BADGE_1080_FG", "#0369a1"),
+					colors.get("BADGE_1080_BORDER", "#7dd3fc"),
+				)
+			elif any(k in val for k in ("720", "HD")):
+				return (
+					colors.get("BADGE_720_BG", "#f0fdf4"),
+					colors.get("BADGE_720_FG", "#15803d"),
+					colors.get("BADGE_720_BORDER", "#86efac"),
+				)
 			else:
-				return colors.get("PILL_BG", "#262b32"), colors.get("PILL_FG", "#94a3b8")
+				return (
+					colors.get("PILL_BG", "#f1f5f9"),
+					colors.get("PILL_FG", "#475569"),
+					colors.get("PILL_BORDER", "#cbd5e1"),
+				)
 		else:  # format
 			if any(k in val for k in ("HDR", "DOVI", "DV", "VISION")):
-				return colors.get("BADGE_HDR_BG", "#3b0764"), colors.get("BADGE_HDR_FG", "#d8b4fe")
+				return (
+					colors.get("BADGE_HDR_BG", "#f3e8ff"),
+					colors.get("BADGE_HDR_FG", "#7e22ce"),
+					colors.get("BADGE_HDR_BORDER", "#d8b4fe"),
+				)
 			elif "SDR" in val:
-				return colors.get("BADGE_SDR_BG", "#262b32"), colors.get("BADGE_SDR_FG", "#94a3b8")
+				return (
+					colors.get("BADGE_SDR_BG", "#f8fafc"),
+					colors.get("BADGE_SDR_FG", "#475569"),
+					colors.get("BADGE_SDR_BORDER", "#cbd5e1"),
+				)
 			else:
-				return colors.get("PILL_BG", "#262b32"), colors.get("PILL_FG", "#94a3b8")
+				return (
+					colors.get("PILL_BG", "#f1f5f9"),
+					colors.get("PILL_FG", "#475569"),
+					colors.get("PILL_BORDER", "#cbd5e1"),
+				)
 
 	def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex):
 		text = index.data(Qt.ItemDataRole.DisplayRole)
@@ -261,39 +291,55 @@ class BadgeItemDelegate(QStyledItemDelegate):
 			super().paint(painter, option, index)
 			return
 
-		painter.save()
-		painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-		# Draw row selection background if row is selected
-		if option.state & QStyle.StateFlag.State_Selected:
-			painter.fillRect(option.rect, option.palette.highlight())
+		# 1. Paint underlying cell background (handles alternating rows, selection highlight, bottom border)
+		opt = QStyleOptionViewItem(option)
+		self.initStyleOption(opt, index)
+		opt.text = ""  # Prevent default delegate from drawing plain text
+		widget = option.widget
+		style = widget.style() if widget else QApplication.style()
+		style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, widget)
 
 		colors = self.theme_manager.colors() if self.theme_manager and hasattr(self.theme_manager, 'colors') else {}
-		bg_col, fg_col = self._get_badge_colors(str(text), colors)
+		bg_col, fg_col, border_col = self._get_badge_colors(str(text), colors)
 
+		# 2. Adaptive selection: on highlighted rows, use crisp card background so badge pops
+		is_selected = bool(option.state & QStyle.StateFlag.State_Selected)
+		if is_selected:
+			badge_bg = colors.get("WIDGET_BG", "#ffffff")
+			badge_border = border_col
+			badge_fg = fg_col
+		else:
+			badge_bg = bg_col
+			badge_border = border_col
+			badge_fg = fg_col
+
+		# 3. Typography & Sizing
 		font = painter.font()
 		font.setPointSize(8)
 		font.setBold(True)
-		painter.setFont(font)
 		fm = QFontMetrics(font)
 		text_w = fm.horizontalAdvance(str(text))
 		text_h = fm.height()
 
-		pill_w = min(option.rect.width() - 8, max(44, text_w + 14))
+		pill_w = min(option.rect.width() - 8, max(46, text_w + 14))
 		pill_h = min(option.rect.height() - 6, max(20, text_h + 4))
-		x = option.rect.x() + (option.rect.width() - pill_w) // 2
-		y = option.rect.y() + (option.rect.height() - pill_h) // 2
+		x = option.rect.x() + (option.rect.width() - pill_w) / 2.0
+		y = option.rect.y() + (option.rect.height() - pill_h) / 2.0
 		pill_rect = QRectF(x, y, pill_w, pill_h)
 
-		# Rounded pill background
-		painter.setPen(Qt.PenStyle.NoPen)
-		painter.setBrush(QColor(bg_col))
+		painter.save()
+		# 4. Anti-aliased 1px border & badge container
+		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+		painter.setPen(QPen(QColor(badge_border), 1.0))
+		painter.setBrush(QBrush(QColor(badge_bg)))
 		painter.drawRoundedRect(pill_rect, 4.0, 4.0)
 
-		# Centered text
-		painter.setPen(QColor(fg_col))
+		# 5. Crisp ClearType text rendering (disable shape antialiasing to preserve subpixel hinting)
+		painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+		painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+		painter.setFont(font)
+		painter.setPen(QColor(badge_fg))
 		painter.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, str(text))
-
 		painter.restore()
 
 
