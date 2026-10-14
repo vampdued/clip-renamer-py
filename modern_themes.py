@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Optional
 from PySide6.QtGui import QPalette, QColor
+from modern_icons import get_qss_icon_path
 
 
 @dataclass(frozen=True)
@@ -151,6 +152,13 @@ class ThemeManager:
         pad_lg = DESIGN_TOKENS["spacing"]["lg"]
         row_h = DESIGN_TOKENS["row_height"]
 
+        chevron_down_muted = get_qss_icon_path("chevron_down", c["TEXT_MUTED"])
+        chevron_down_text = get_qss_icon_path("chevron_down", c["TEXT_COLOR"])
+        chevron_down_accent = get_qss_icon_path("chevron_down", c["PRIMARY_ACCENT"])
+        chevron_right_muted = get_qss_icon_path("chevron_right", c["TEXT_MUTED"])
+        chevron_right_sel = get_qss_icon_path("chevron_right", c["TABLE_SEL_FG"])
+        check_accent = get_qss_icon_path("check", c["PRIMARY_ACCENT"])
+
         return f"""
         /* === Global Reset & Base Typography === */
         QWidget {{
@@ -227,6 +235,31 @@ class ThemeManager:
             color: {c['TEXT_MUTED']};
             border-color: {c['BORDER_SUBTLE']};
             background-color: {c['WINDOW_BG']};
+        }}
+        QPushButton::menu-indicator {{
+            image: url("{chevron_down_muted}");
+            subcontrol-origin: padding;
+            subcontrol-position: center right;
+            right: 8px;
+            width: 10px;
+            height: 10px;
+        }}
+        QPushButton::menu-indicator:hover {{
+            image: url("{chevron_down_text}");
+        }}
+        QComboBox::drop-down {{
+            subcontrol-origin: padding;
+            subcontrol-position: center right;
+            width: 20px;
+            border: none;
+        }}
+        QComboBox::down-arrow {{
+            image: url("{chevron_down_muted}");
+            width: 10px;
+            height: 10px;
+        }}
+        QComboBox::down-arrow:hover {{
+            image: url("{chevron_down_accent}");
         }}
 
         /* === Action Buttons === */
@@ -366,7 +399,7 @@ class ThemeManager:
             padding: 4px;
         }}
         QMenu::item {{
-            padding: 5px 24px 5px 12px;
+            padding: 5px 24px 5px 24px;
             border-radius: {r_sm - 1}px;
         }}
         QMenu::item:selected {{
@@ -377,6 +410,25 @@ class ThemeManager:
             height: 1px;
             background-color: {c['BORDER_COLOR']};
             margin: 4px 6px;
+        }}
+        QMenu::right-arrow {{
+            image: url("{chevron_right_muted}");
+            width: 9px;
+            height: 9px;
+            margin-right: 8px;
+        }}
+        QMenu::right-arrow:selected {{
+            image: url("{chevron_right_sel}");
+        }}
+        QMenu::indicator {{
+            width: 14px;
+            height: 14px;
+            margin-left: 5px;
+        }}
+        QMenu::indicator:checked {{
+            image: url("{check_accent}");
+            width: 14px;
+            height: 14px;
         }}
 
         /* === Splitter === */
@@ -404,17 +456,13 @@ class ThemeManager:
         }}
         QPushButton#InspectorCloseBtn {{
             background: transparent;
-            border: none;
-            color: {c['TEXT_MUTED']};
-            font-size: 13pt;
-            font-weight: bold;
+            border: 1px solid transparent;
             border-radius: 4px;
-            padding: 0;
-            line-height: 1;
+            padding: 2px;
         }}
         QPushButton#InspectorCloseBtn:hover {{
             background-color: {c['BORDER_SUBTLE']};
-            color: {c['TEXT_COLOR']};
+            border-color: {c['BORDER_COLOR']};
         }}
         QPushButton#CopyPreviewBtn {{
             background: transparent;

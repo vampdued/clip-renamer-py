@@ -17,7 +17,7 @@ import xml.etree.ElementTree as ET
 from PySide6.QtCore import (
     Qt, QAbstractTableModel, QModelIndex, QSortFilterProxyModel,
     Signal, Slot, QTimer, QMimeData, QByteArray, QSettings, QRunnable, QThreadPool, QObject, qVersion,
-    QEvent
+    QEvent, QSize
 )
 from PySide6.QtGui import (
     QAction, QKeySequence, QStandardItemModel, QStandardItem, QIcon,
@@ -339,7 +339,7 @@ class ClipRenamerApp(QMainWindow):
         def tool_exists(cmd: str) -> bool:
             try:
                 # On Windows, 'where'; using subprocess to see if exit code success; fallback to invoking with -version
-                proc = subprocess.run([cmd, '-version'], capture_output=True, text=True, timeout=5)
+                proc = subprocess.run([cmd, '-version'], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=5)
                 return proc.returncode == 0
             except Exception:
                 return False
@@ -671,10 +671,12 @@ class ClipRenamerApp(QMainWindow):
         header_hlayout.addWidget(inspector_title)
         header_hlayout.addStretch(1)
 
-        self.sidebar_close_btn = QPushButton("×")
+        self.sidebar_close_btn = QPushButton()
         self.sidebar_close_btn.setObjectName("InspectorCloseBtn")
         self.sidebar_close_btn.setToolTip("Close Inspector (Ctrl+B)")
         self.sidebar_close_btn.setFixedSize(22, 22)
+        self.sidebar_close_btn.setIcon(self.icon_manager.get_icon("close"))
+        self.sidebar_close_btn.setIconSize(QSize(13, 13))
         self.sidebar_close_btn.clicked.connect(self.toggle_sidebar)
         header_hlayout.addWidget(self.sidebar_close_btn)
 
@@ -989,6 +991,12 @@ class ClipRenamerApp(QMainWindow):
             self.remove_files_btn.setIcon(self.icon_manager.get_icon("remove"))
         if hasattr(self, 'copy_preview_btn'):
             self.copy_preview_btn.setIcon(self.icon_manager.get_icon("copy"))
+        if hasattr(self, 'sidebar_close_btn'):
+            self.sidebar_close_btn.setIcon(self.icon_manager.get_icon("close"))
+        if hasattr(self, 'invert_action'):
+            self.invert_action.setIcon(self.icon_manager.get_icon("invert"))
+        if hasattr(self, 'search_edit') and hasattr(self.search_edit, '_clear_action'):
+            self.search_edit._clear_action.setIcon(self.icon_manager.get_icon("close", size=14))
         self.preview_all_btn.setIcon(self.icon_manager.get_icon("preview"))
         self.history_btn.setIcon(self.icon_manager.get_icon("history"))
         self.rename_btn.setIcon(self.icon_manager.get_icon("rename", color_override=theme_colors["SUCCESS_FG"]))
@@ -1540,7 +1548,9 @@ class ClipRenamerApp(QMainWindow):
             startupinfo.wShowWindow = subprocess.SW_HIDE
 
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, check=True, startupinfo=startupinfo, timeout=15)
+            result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', check=True, startupinfo=startupinfo, timeout=15)
+            if not result or not result.stdout:
+                return default_error_info
             data = json.loads(result.stdout)
             if 'streams' in data and data['streams']:
                 stream = data['streams'][0]

@@ -4,7 +4,8 @@ Provides crisp, theme-aware Feather/Lucide vector icons rendered directly via QS
 Avoids external font dependencies, fuzzy rasterized PNGs, and platform-specific emoji glitches.
 """
 from __future__ import annotations
-
+import os
+import tempfile
 from typing import Dict, Optional
 from PySide6.QtCore import QByteArray, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
@@ -42,7 +43,35 @@ SVG_REGISTRY: Dict[str, str] = {
     "external_link": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>""",
     "film": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 3v18"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/></svg>""",
     "play": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>""",
+
+    # Navigation & Chevrons
+    "chevron_down": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>""",
+    "chevron_right": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>""",
+    "chevron_left": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>""",
+    "chevron_up": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>""",
 }
+
+_QSS_ICON_DIR = os.path.join(tempfile.gettempdir(), "clip_renamer_qss_icons")
+
+def get_qss_icon_path(name: str, color: str = "#24292f") -> str:
+    """Generates a standalone crisp SVG on disk for use in QSS url() rules, returning a normalized forward-slash path."""
+    os.makedirs(_QSS_ICON_DIR, exist_ok=True)
+    clean_color = color.replace("#", "").replace(" ", "").replace("(", "").replace(")", "").replace(",", "_").lower()
+    filename = f"{name}_{clean_color}.svg"
+    filepath = os.path.join(_QSS_ICON_DIR, filename)
+
+    svg = SVG_REGISTRY.get(name)
+    if not svg:
+        if name == "edit": svg = SVG_REGISTRY.get("pencil")
+        elif name == "delete": svg = SVG_REGISTRY.get("trash")
+        elif name == "add": svg = SVG_REGISTRY.get("plus")
+    
+    if svg:
+        svg_colored = svg.replace('stroke="currentColor"', f'stroke="{color}"')
+        with open(filepath, "w", encoding="utf-8") as f:
+            f.write(svg_colored)
+
+    return filepath.replace("\\", "/")
 
 
 
