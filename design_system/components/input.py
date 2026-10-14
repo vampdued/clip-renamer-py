@@ -23,6 +23,8 @@ class DSLineEdit(QLineEdit):
 
         self._leading_action: Optional[QAction] = None
         self._clear_action: Optional[QAction] = None
+        self._leading_icon_name: Optional[str] = None
+        self._leading_icon_color: Optional[str] = None
 
         if leading_icon:
             self.set_leading_icon(leading_icon)
@@ -31,6 +33,8 @@ class DSLineEdit(QLineEdit):
             self.setClearButtonEnabled(True)
 
     def set_leading_icon(self, icon_name: str, color_override: Optional[str] = None):
+        self._leading_icon_name = icon_name
+        self._leading_icon_color = color_override
         icon = get_icon(icon_name, color_override=color_override, size=16)
         if self._leading_action:
             self.removeAction(self._leading_action)
@@ -38,18 +42,59 @@ class DSLineEdit(QLineEdit):
 
 
 class DSSearchInput(DSLineEdit):
-    """Search input with integrated search icon, automatic clear button, and escape key support."""
+    """Search input with integrated search icon, live vector clear action, and escape key support."""
 
     searchChanged = Signal(str)
+    textCleared = Signal()
 
     def __init__(self, placeholder: str = "Search… (Ctrl+F)", parent: Optional[QWidget] = None):
-        super().__init__(placeholder=placeholder, leading_icon="search", clearable=True, parent=parent)
-        self.textChanged.connect(self.searchChanged.emit)
+        super().__init__(placeholder=placeholder, leading_icon="search", clearable=False, parent=parent)
+        self.setObjectName("PillSearch")
+        self.setMinimumWidth(180)
+        self._clear_color: Optional[str] = None
+
+        # Setup live vector clear action
+        self._clear_action = QAction(self)
+        self._clear_action.setToolTip("Clear search (Esc)")
+        self.set_clear_icon(self._clear_color or "#94a3b8")
+        self.addAction(self._clear_action, QLineEdit.ActionPosition.TrailingPosition)
+        self._clear_action.triggered.connect(self._on_clear_triggered)
+        self._clear_action.setVisible(bool(self.text()))
+
+        self.textChanged.connect(self._on_search_text_changed)
+
+    def isClearButtonEnabled(self) -> bool:
+        return True
+
+    def set_clear_icon(self, color: str = "#94a3b8"):
+        """Sets the tint color of the vector clear action icon."""
+        self._clear_color = color
+        icon = get_icon("close", color_override=color, size=14)
+        if hasattr(self, "_clear_action") and self._clear_action:
+            self._clear_action.setIcon(icon)
+
+    def update_icons(self, icon_color: Optional[str] = None, clear_color: Optional[str] = None):
+        """Updates both the leading search icon and trailing clear icon with theme colors."""
+        if icon_color:
+            self.set_leading_icon("search", color_override=icon_color)
+        if clear_color or icon_color:
+            self.set_clear_icon(clear_color or icon_color)
+
+    def _on_clear_triggered(self):
+        self.clear()
+        self.textCleared.emit()
+        self.setFocus()
+
+    def _on_search_text_changed(self, text: str):
+        if hasattr(self, "_clear_action") and self._clear_action:
+            self._clear_action.setVisible(bool(text))
+        self.searchChanged.emit(text)
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape:
             self.clear()
             self.clearFocus()
+            self.textCleared.emit()
             event.accept()
         else:
             super().keyPressEvent(event)

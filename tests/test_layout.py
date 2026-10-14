@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication, QTableWidgetItem
 app = QApplication.instance() or QApplication([])
 
 from rename_app import ClipRenamerApp
+from design_system import DSButton, DSSearchInput
 
 
 @pytest.fixture
@@ -107,10 +108,28 @@ def test_modern_command_bar_and_invert_selection(renamer_app):
     # Verify 3-zone layout elements
     assert renamer_app.command_bar.objectName() == "CommandBar"
     assert hasattr(renamer_app, "select_files_btn")
+    assert isinstance(renamer_app.select_files_btn, DSButton)
+    assert renamer_app.select_files_btn.property("variant") == "primary"
+    assert renamer_app.select_files_btn.property("buttonSize") == "sm"
+
     assert hasattr(renamer_app, "select_btn")
+    assert isinstance(renamer_app.select_btn, DSButton)
+    assert renamer_app.select_btn.property("variant") == "default"
+    assert renamer_app.select_btn.property("buttonSize") == "sm"
     assert hasattr(renamer_app, "select_menu")
+
+    assert hasattr(renamer_app, "remove_files_btn")
+    assert isinstance(renamer_app.remove_files_btn, DSButton)
+    assert renamer_app.remove_files_btn.property("variant") == "danger"
+    assert renamer_app.remove_files_btn.property("buttonSize") == "sm"
+
+    assert isinstance(renamer_app.search_edit, DSSearchInput)
     assert renamer_app.search_edit.objectName() == "PillSearch"
+
     assert renamer_app.selection_count_label.objectName() == "SelectionCountPill"
+
+    assert isinstance(renamer_app.sidebar_toggle_btn, DSButton)
+    assert renamer_app.sidebar_toggle_btn.isCheckable()
     assert renamer_app.sidebar_toggle_btn.objectName() == "InspectorToggleBtn"
 
     # Add 2 rows and test invert_selection

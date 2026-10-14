@@ -49,6 +49,7 @@ SVG_REGISTRY: Dict[str, str] = {
     "chevron_right": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>""",
     "chevron_left": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>""",
     "chevron_up": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>""",
+    "sidebar": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="15" y1="3" x2="15" y2="21"></line></svg>""",
 }
 
 _QSS_ICON_DIR = os.path.join(tempfile.gettempdir(), "clip_renamer_qss_icons")
@@ -98,10 +99,12 @@ class IconManager:
             # Fallback alias lookups
             if name == "edit":
                 svg = SVG_REGISTRY.get("pencil")
-            elif name == "delete":
+            elif name in ("delete", "remove"):
                 svg = SVG_REGISTRY.get("trash")
-            elif name == "add":
+            elif name in ("add", "create"):
                 svg = SVG_REGISTRY.get("plus")
+            elif name in ("inspector", "panel"):
+                svg = SVG_REGISTRY.get("sidebar")
 
         if not svg:
             return QIcon()

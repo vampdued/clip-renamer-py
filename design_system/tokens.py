@@ -186,6 +186,7 @@ class SpatialTokens:
     RADIUS_MD: int = 6
     RADIUS_LG: int = 8
     RADIUS_XL: int = 12
+    RADIUS_PILL: int = 14
 
     HEIGHT_SM: int = 28
     HEIGHT_MD: int = 32

@@ -57,6 +57,21 @@ class DSButton(QPushButton):
 
     def set_vector_icon(self, name: str, color_override: Optional[str] = None):
         self._icon_name = name
+        self._icon_color = color_override
+
+        # High-contrast defaults for themed variants if not explicitly specified
+        if color_override is None:
+            if self._variant in ("primary", "commit"):
+                color_override = "#ffffff"
+            elif self._variant == "danger":
+                color_override = "#ef4444"
+
         icon_px = 14 if self._size == "sm" else (20 if self._size == "lg" else 16)
         icon = get_icon(name, color_override=color_override, size=icon_px)
         self.setIcon(icon)
+
+    def refresh_icon(self, color_override: Optional[str] = None):
+        """Refreshes the vector icon, optionally updating its tint color."""
+        if self._icon_name:
+            self.set_vector_icon(self._icon_name, color_override=color_override or self._icon_color)
+

@@ -39,7 +39,7 @@ from modern_widgets import (
     CollapsibleSection, CommandToolBar, SearchLineEdit, ResponsiveThumbnailLabel,
     BadgeItemDelegate, MonospaceItemDelegate, EmptyDropZoneOverlay
 )
-from design_system import DSTableWidget, DSButton, DSLineEdit, DSSegmentedTabs, DSCard, DSBadge
+from design_system import DSTableWidget, DSButton, DSLineEdit, DSSearchInput, DSSegmentedTabs, DSCard, DSBadge, DSMenu
 from version import __version__
 import rename_logic
 import tmdb
@@ -453,17 +453,17 @@ class ClipRenamerApp(QMainWindow):
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(6)
 
-        self.select_files_btn = QPushButton("Add Files…")
+        self.select_files_btn = DSButton("Add Files…", variant="primary", size="sm", icon_name="plus")
         self.select_files_btn.clicked.connect(self.select_files)
         left_layout.addWidget(self.select_files_btn)
 
-        self.select_menu = QMenu(self)
+        self.select_menu = DSMenu(self)
         self.select_all_action = self.select_menu.addAction("Select All", self.select_all_files)
         self.select_all_action.setShortcut(QKeySequence.StandardKey.SelectAll)
         self.select_none_action = self.select_menu.addAction("Select None", self.select_no_files)
         self.invert_action = self.select_menu.addAction("Invert Selection", self.invert_selection)
 
-        self.select_btn = QPushButton("Select")
+        self.select_btn = DSButton("Select", variant="default", size="sm", icon_name="select_all")
         self.select_btn.setMenu(self.select_menu)
         left_layout.addWidget(self.select_btn)
 
@@ -471,7 +471,7 @@ class ClipRenamerApp(QMainWindow):
         self.select_all_btn = self.select_all_action
         self.select_none_btn = self.select_none_action
 
-        self.remove_files_btn = QPushButton("Remove")
+        self.remove_files_btn = DSButton("Remove", variant="danger", size="sm", icon_name="trash")
         self.remove_files_btn.clicked.connect(self.remove_selected_files)
         left_layout.addWidget(self.remove_files_btn)
 
@@ -479,10 +479,9 @@ class ClipRenamerApp(QMainWindow):
         self.command_bar.add_spacer()
 
         # Center zone: Search pill with Ctrl+F shortcut
-        self.search_edit = SearchLineEdit()
+        self.search_edit = DSSearchInput(placeholder="Search clips… (Ctrl+F)")
         self.search_edit.setObjectName("PillSearch")
-        self.search_edit.setPlaceholderText("Search clips… (Ctrl+F)")
-        self.search_edit.textChanged.connect(self.filter_table)
+        self.search_edit.searchChanged.connect(self.filter_table)
         self.search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
         self.search_shortcut.activated.connect(lambda: (self.search_edit.setFocus(), self.search_edit.selectAll()))
         self.command_bar._layout.addWidget(self.search_edit)
@@ -499,7 +498,7 @@ class ClipRenamerApp(QMainWindow):
         self.selection_count_label.setObjectName("SelectionCountPill")
         right_layout.addWidget(self.selection_count_label)
 
-        self.sidebar_toggle_btn = QPushButton("Inspector")
+        self.sidebar_toggle_btn = DSButton("Inspector", variant="default", size="sm", icon_name="sidebar")
         self.sidebar_toggle_btn.setObjectName("InspectorToggleBtn")
         self.sidebar_toggle_btn.setCheckable(True)
         self.sidebar_toggle_btn.setChecked(True)
@@ -980,23 +979,40 @@ class ClipRenamerApp(QMainWindow):
         self.history_action.setIcon(self.icon_manager.get_icon("history"))
         
         if hasattr(self, 'select_files_btn'):
-            self.select_files_btn.setIcon(self.icon_manager.get_icon("folder"))
+            if isinstance(self.select_files_btn, DSButton):
+                self.select_files_btn.set_vector_icon("plus", color_override="#ffffff")
+            else:
+                self.select_files_btn.setIcon(self.icon_manager.get_icon("plus", color_override="#ffffff"))
         if hasattr(self, 'select_btn'):
-            self.select_btn.setIcon(self.icon_manager.get_icon("select_all"))
+            if isinstance(self.select_btn, DSButton):
+                self.select_btn.set_vector_icon("select_all", color_override=theme_colors["ICON_COLOR"])
+            else:
+                self.select_btn.setIcon(self.icon_manager.get_icon("select_all"))
         if hasattr(self, 'select_all_btn'):
             self.select_all_btn.setIcon(self.icon_manager.get_icon("select_all"))
         if hasattr(self, 'select_none_btn'):
             self.select_none_btn.setIcon(self.icon_manager.get_icon("clear"))
         if hasattr(self, 'remove_files_btn'):
-            self.remove_files_btn.setIcon(self.icon_manager.get_icon("remove"))
+            if isinstance(self.remove_files_btn, DSButton):
+                self.remove_files_btn.set_vector_icon("trash", color_override=theme_colors.get("DANGER_BG", "#ef4444"))
+            else:
+                self.remove_files_btn.setIcon(self.icon_manager.get_icon("remove"))
+        if hasattr(self, 'sidebar_toggle_btn'):
+            if isinstance(self.sidebar_toggle_btn, DSButton):
+                self.sidebar_toggle_btn.set_vector_icon("sidebar", color_override=theme_colors["ICON_COLOR"])
+            else:
+                self.sidebar_toggle_btn.setIcon(self.icon_manager.get_icon("sidebar"))
         if hasattr(self, 'copy_preview_btn'):
             self.copy_preview_btn.setIcon(self.icon_manager.get_icon("copy"))
         if hasattr(self, 'sidebar_close_btn'):
             self.sidebar_close_btn.setIcon(self.icon_manager.get_icon("close"))
         if hasattr(self, 'invert_action'):
             self.invert_action.setIcon(self.icon_manager.get_icon("invert"))
-        if hasattr(self, 'search_edit') and hasattr(self.search_edit, '_clear_action'):
-            self.search_edit._clear_action.setIcon(self.icon_manager.get_icon("close", size=14))
+        if hasattr(self, 'search_edit'):
+            if hasattr(self.search_edit, 'update_icons'):
+                self.search_edit.update_icons(icon_color=theme_colors["ICON_COLOR"], clear_color=theme_colors["ICON_COLOR"])
+            elif hasattr(self.search_edit, '_clear_action'):
+                self.search_edit._clear_action.setIcon(self.icon_manager.get_icon("close", size=14))
         self.preview_all_btn.setIcon(self.icon_manager.get_icon("preview"))
         self.history_btn.setIcon(self.icon_manager.get_icon("history"))
         self.rename_btn.setIcon(self.icon_manager.get_icon("rename", color_override=theme_colors["SUCCESS_FG"]))

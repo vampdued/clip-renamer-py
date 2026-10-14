@@ -134,3 +134,44 @@ def test_theme_manager_apply():
 
     mgr.apply(app, "light")
     assert mgr.current_theme == "light"
+
+
+def test_ds_search_input_live_clear_and_signals():
+    search = DSSearchInput(placeholder="Search clips…")
+    assert search.placeholderText() == "Search clips…"
+    assert search.objectName() == "PillSearch"
+    assert hasattr(search, "_clear_action")
+    assert not search._clear_action.isVisible()
+
+    # Track signals
+    changed_queries = []
+    cleared_count = []
+    search.searchChanged.connect(lambda q: changed_queries.append(q))
+    search.textCleared.connect(lambda: cleared_count.append(True))
+
+    # Typing text shows clear button
+    search.setText("matrix")
+    assert changed_queries == ["matrix"]
+    assert search._clear_action.isVisible()
+
+    # Triggering clear action clears text and emits textCleared
+    search._clear_action.trigger()
+    assert search.text() == ""
+    assert len(cleared_count) == 1
+    assert not search._clear_action.isVisible()
+
+    # Escape key clears text and emits textCleared
+    search.setText("avatar")
+    assert search._clear_action.isVisible()
+    esc = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
+    search.keyPressEvent(esc)
+    assert search.text() == ""
+    assert len(cleared_count) == 2
+    assert not search._clear_action.isVisible()
+
+    # update_icons works cleanly
+    search.update_icons(icon_color="#ffffff", clear_color="#ef4444")
+    assert not search._leading_action.icon().isNull()
+    assert not search._clear_action.icon().isNull()
+
+

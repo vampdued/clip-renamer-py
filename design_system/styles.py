@@ -137,6 +137,22 @@ def build_stylesheet(c: ColorTokens, typography: TypographyTokens = TypographyTo
             color: {c.TEXT_DISABLED};
             border-color: {c.BORDER_SUBTLE};
         }}
+        QLineEdit#PillSearch {{
+            background-color: {c.BG_SURFACE};
+            border: 1px solid {c.BORDER_DEFAULT};
+            border-radius: {spatial.RADIUS_PILL}px;
+            padding: 5px 12px;
+            font-size: {typography.SIZE_BODY}pt;
+            min-width: 180px;
+        }}
+        QLineEdit#PillSearch:hover {{
+            border-color: {c.BORDER_STRONG};
+        }}
+        QLineEdit#PillSearch:focus {{
+            border: 2px solid {c.BORDER_FOCUS};
+            padding: 4px 11px;
+            background-color: {c.BG_SURFACE};
+        }}
 
         /* === Tables (DSTableWidget & QTableWidget) === */
         QTableWidget, QTableView {{

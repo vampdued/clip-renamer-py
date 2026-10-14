@@ -175,15 +175,21 @@ class ThemeManager:
             background-color: {c['COMMAND_BAR_BG']};
             border-bottom: 1px solid {c['BORDER_COLOR']};
         }}
-        QLineEdit#SearchFilterEdit {{
+        QLineEdit#PillSearch, QLineEdit#SearchFilterEdit {{
             background-color: {c['WINDOW_BG']};
+            color: {c['TEXT_COLOR']};
             border: 1px solid {c['BORDER_COLOR']};
-            border-radius: {r_pill}px;
+            border-radius: 14px;
             padding: 4px 12px;
             font-size: 9pt;
+            min-width: 180px;
         }}
-        QLineEdit#SearchFilterEdit:focus {{
-            border: 1px solid {c['PRIMARY_ACCENT']};
+        QLineEdit#PillSearch:hover, QLineEdit#SearchFilterEdit:hover {{
+            border-color: {c['PRIMARY_ACCENT']};
+        }}
+        QLineEdit#PillSearch:focus, QLineEdit#SearchFilterEdit:focus {{
+            border: 2px solid {c['PRIMARY_ACCENT']};
+            padding: 3px 11px;
             background-color: {c['WIDGET_BG']};
         }}
         QLabel#SelectionCountPill {{
@@ -201,7 +207,7 @@ class ThemeManager:
             padding: 4px 10px;
             font-weight: 600;
         }}
-        QPushButton#InspectorToggleBtn:checked {{
+        QPushButton#InspectorToggleBtn:checked, QPushButton[variant="default"]:checked {{
             background-color: {c['TABLE_SEL_BG']};
             color: {c['TABLE_SEL_FG']};
             border: 1px solid {c['PRIMARY_ACCENT']};
@@ -262,41 +268,75 @@ class ThemeManager:
             image: url("{chevron_down_accent}");
         }}
 
-        /* === Action Buttons === */
-        QPushButton.primary-action, QPushButton[class~="primary-action"] {{
-            background-color: {c['SUCCESS_BG']};
-            color: {c['SUCCESS_FG']};
-            border: 1px solid {c['SUCCESS_BG']};
-            font-weight: bold;
-        }}
-        QPushButton.primary-action:hover, QPushButton[class~="primary-action"]:hover {{
-            background-color: {c['SUCCESS_HOVER']};
-            border-color: {c['SUCCESS_HOVER']};
-        }}
-        QPushButton.accent-action, QPushButton[class~="accent-action"] {{
+        /* === Action Buttons & DSButton Variants === */
+        QPushButton[variant="primary"], QPushButton.accent-action, QPushButton[class~="accent-action"] {{
             background-color: {c['PRIMARY_ACCENT']};
             color: #ffffff;
             border: 1px solid {c['PRIMARY_ACCENT']};
             font-weight: 600;
         }}
-        QPushButton.accent-action:hover, QPushButton[class~="accent-action"]:hover {{
+        QPushButton[variant="primary"]:hover, QPushButton.accent-action:hover, QPushButton[class~="accent-action"]:hover {{
             background-color: {c['PRIMARY_HOVER']};
             border-color: {c['PRIMARY_HOVER']};
         }}
-        QPushButton.danger-action, QPushButton[class~="danger-action"] {{
+        QPushButton[variant="primary"]:pressed {{
+            background-color: {c['PRIMARY_ACCENT']};
+        }}
+
+        QPushButton[variant="commit"], QPushButton.primary-action, QPushButton[class~="primary-action"] {{
+            background-color: {c['SUCCESS_BG']};
+            color: {c['SUCCESS_FG']};
+            border: 1px solid {c['SUCCESS_BG']};
+            font-weight: bold;
+        }}
+        QPushButton[variant="commit"]:hover, QPushButton.primary-action:hover, QPushButton[class~="primary-action"]:hover {{
+            background-color: {c['SUCCESS_HOVER']};
+            border-color: {c['SUCCESS_HOVER']};
+        }}
+
+        QPushButton[variant="danger"], QPushButton.danger-action, QPushButton[class~="danger-action"] {{
             color: {c['DANGER_BG']};
+            background-color: {c['WIDGET_BG']};
             border: 1px solid {c['BORDER_COLOR']};
             font-weight: 500;
         }}
-        QPushButton.danger-action:hover, QPushButton[class~="danger-action"]:hover {{
+        QPushButton[variant="danger"]:hover, QPushButton.danger-action:hover, QPushButton[class~="danger-action"]:hover {{
             background-color: {c['DANGER_BG']};
             color: #ffffff;
             border-color: {c['DANGER_BG']};
         }}
-        QPushButton.danger-action:disabled, QPushButton[class~="danger-action"]:disabled {{
+        QPushButton[variant="danger"]:disabled, QPushButton.danger-action:disabled, QPushButton[class~="danger-action"]:disabled {{
             color: {c['TEXT_MUTED']};
             background-color: transparent;
             border-color: {c['BORDER_SUBTLE']};
+        }}
+
+        QPushButton[variant="ghost"] {{
+            background-color: transparent;
+            border: 1px solid transparent;
+            color: {c['TEXT_MUTED']};
+        }}
+        QPushButton[variant="ghost"]:hover {{
+            background-color: {c['WIDGET_BG']};
+            border-color: {c['BORDER_COLOR']};
+            color: {c['TEXT_COLOR']};
+        }}
+
+        /* DSButton Sizes */
+        QPushButton[buttonSize="sm"] {{
+            padding: 3px 10px;
+            font-size: 8.5pt;
+            min-height: 24px;
+        }}
+        QPushButton[buttonSize="md"] {{
+            padding: {pad_sm}px {pad_lg}px;
+            font-size: 9.5pt;
+            min-height: 28px;
+        }}
+        QPushButton[buttonSize="lg"] {{
+            padding: 8px 18px;
+            font-size: 10.5pt;
+            min-height: 34px;
         }}
 
         /* === Empty Drop Zone === */

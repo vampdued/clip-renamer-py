@@ -104,28 +104,14 @@ class CommandToolBar(QWidget):
 		return btn
 
 
-class SearchLineEdit(QLineEdit):
-	"""Line edit with built-in clear button and search icon padding."""
-	textCleared = Signal()
+from design_system.components.input import DSSearchInput
 
+
+class SearchLineEdit(DSSearchInput):
+	"""Line edit with built-in clear button and search icon padding (subclass of DSSearchInput)."""
 	def __init__(self, parent: Optional[QWidget] = None):
-		super().__init__(parent)
-		self.setPlaceholderText("Search…")
-		self._clear_action = QAction(self)
-		self._clear_action.setIcon(get_icon("close", color_override="#94a3b8", size=14))
-		self.addAction(self._clear_action, QLineEdit.ActionPosition.TrailingPosition)
-		self._clear_action.triggered.connect(self._on_clear)
-		self.textChanged.connect(self._on_text_changed)
-		self.setMinimumWidth(160)
+		super().__init__(placeholder="Search…", parent=parent)
 
-	def _on_clear(self):
-		if self.text():
-			self.clear()
-			self.textCleared.emit()
-
-	def _on_text_changed(self, text: str):
-		self._clear_action.setVisible(bool(text))
-		# Consumers can connect textChanged directly for filtering
 
 
 class ResponsiveThumbnailLabel(QLabel):
