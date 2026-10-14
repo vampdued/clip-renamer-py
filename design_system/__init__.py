@@ -1,0 +1,78 @@
+"""design_system — Modular, accessible, LCD-calibrated PySide6 Design System."""
+from __future__ import annotations
+from typing import Literal
+from PySide6.QtGui import QPalette, QColor
+from PySide6.QtWidgets import QApplication
+
+from design_system.tokens import ColorTokens, TypographyTokens, SpatialTokens, get_tokens
+from design_system.styles import build_stylesheet
+from design_system.icons import get_icon, set_global_icon_color
+from design_system.components import (
+    DSButton,
+    DSLineEdit,
+    DSSearchInput,
+    DSBadge,
+    DSCard,
+    DSSegmentedTabs,
+    DSTableWidget,
+    DSMenu,
+    DSProgressBar,
+    DSDialog,
+)
+
+
+class ThemeManager:
+    """Manages theme application, palette synchronization, and dynamic QSS compilation."""
+
+    def __init__(self):
+        self.current_theme: Literal["dark", "light"] = "dark"
+
+    def apply(self, app: QApplication, theme_name: Literal["dark", "light"] = "dark"):
+        self.current_theme = theme_name
+        tokens = get_tokens(theme_name)
+
+        # 1. Update native QPalette for fallback and native controls
+        palette = QPalette()
+        palette.setColor(QPalette.ColorRole.Window, QColor(tokens.BG_CANVAS))
+        palette.setColor(QPalette.ColorRole.WindowText, QColor(tokens.TEXT_PRIMARY))
+        palette.setColor(QPalette.ColorRole.Base, QColor(tokens.BG_SURFACE))
+        palette.setColor(QPalette.ColorRole.AlternateBase, QColor(tokens.BG_SUBTLE))
+        palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(tokens.BG_ELEVATED))
+        palette.setColor(QPalette.ColorRole.ToolTipText, QColor(tokens.TEXT_PRIMARY))
+        palette.setColor(QPalette.ColorRole.Text, QColor(tokens.TEXT_PRIMARY))
+        palette.setColor(QPalette.ColorRole.Button, QColor(tokens.BG_SURFACE))
+        palette.setColor(QPalette.ColorRole.ButtonText, QColor(tokens.TEXT_PRIMARY))
+        palette.setColor(QPalette.ColorRole.Highlight, QColor(tokens.ACCENT_PRIMARY))
+        palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+        palette.setColor(QPalette.ColorRole.Mid, QColor(tokens.TEXT_MUTED))
+        palette.setColor(QPalette.ColorRole.Midlight, QColor(tokens.BORDER_DEFAULT))
+
+        app.setPalette(palette)
+
+        # 2. Update global SVG icon color
+        set_global_icon_color(tokens.ICON_COLOR)
+
+        # 3. Apply compiled QSS stylesheet
+        stylesheet = build_stylesheet(tokens)
+        app.setStyleSheet(stylesheet)
+
+
+__all__ = [
+    "ThemeManager",
+    "ColorTokens",
+    "TypographyTokens",
+    "SpatialTokens",
+    "get_tokens",
+    "get_icon",
+    "set_global_icon_color",
+    "DSButton",
+    "DSLineEdit",
+    "DSSearchInput",
+    "DSBadge",
+    "DSCard",
+    "DSSegmentedTabs",
+    "DSTableWidget",
+    "DSMenu",
+    "DSProgressBar",
+    "DSDialog",
+]

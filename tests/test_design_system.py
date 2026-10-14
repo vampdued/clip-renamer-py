@@ -1,0 +1,136 @@
+"""Unit tests for the modular PySide6 Design System."""
+import pytest
+from PySide6.QtCore import Qt, QEvent
+from PySide6.QtGui import QKeyEvent
+from PySide6.QtWidgets import QApplication
+
+app = QApplication.instance() or QApplication([])
+
+from design_system import (
+    ThemeManager, ColorTokens, TypographyTokens, SpatialTokens, get_tokens,
+    DSButton, DSLineEdit, DSSearchInput, DSBadge, DSCard,
+    DSSegmentedTabs, DSTableWidget, DSMenu, DSProgressBar, DSDialog
+)
+from design_system.styles import build_stylesheet
+
+
+def test_design_system_tokens():
+    dark = get_tokens("dark")
+    light = get_tokens("light")
+
+    assert dark.BG_CANVAS == "#181b20"
+    assert dark.ACCENT_PRIMARY == "#3b82f6"
+    assert dark.ACCENT_COMMIT == "#10b981"
+    assert dark.TEXT_PRIMARY == "#f1f5f9"
+
+    assert light.BG_CANVAS == "#f8fafc"
+    assert light.ACCENT_PRIMARY == "#2563eb"
+    assert light.ACCENT_COMMIT == "#059669"
+    assert light.TEXT_PRIMARY == "#0f172a"
+
+
+def test_design_system_stylesheet_compilation():
+    dark_tokens = get_tokens("dark")
+    qss_dark = build_stylesheet(dark_tokens)
+    assert "QPushButton[variant=\"primary\"]" in qss_dark
+    assert dark_tokens.ACCENT_PRIMARY in qss_dark
+
+    light_tokens = get_tokens("light")
+    qss_light = build_stylesheet(light_tokens)
+    assert light_tokens.ACCENT_PRIMARY in qss_light
+
+
+def test_ds_button_variants_and_sizes():
+    btn = DSButton("Test", variant="primary", size="sm", icon_name="plus")
+    assert btn.property("variant") == "primary"
+    assert btn.property("buttonSize") == "sm"
+    assert not btn.icon().isNull()
+
+    # Change variant and size
+    btn.set_variant("commit")
+    assert btn.property("variant") == "commit"
+
+    btn.set_size("lg")
+    assert btn.property("buttonSize") == "lg"
+
+
+    # Callback execution
+    clicked = []
+    btn_callback = DSButton("Click Me", callback=lambda: clicked.append(True))
+    btn_callback.click()
+    assert len(clicked) == 1
+
+
+def test_ds_line_edit_and_search_input():
+    edit = DSLineEdit(placeholder="Enter name…", leading_icon="film", clearable=True)
+    assert edit.placeholderText() == "Enter name…"
+    assert edit.isClearButtonEnabled()
+
+    search = DSSearchInput(placeholder="Search…")
+    assert search.placeholderText() == "Search…"
+
+    # Search signal
+    results = []
+    search.searchChanged.connect(lambda s: results.append(s))
+    search.setText("test query")
+    assert "test query" in results
+
+    # Escape key clears search
+    esc_event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
+    search.keyPressEvent(esc_event)
+    assert search.text() == ""
+
+
+def test_ds_badge_variants():
+    badge = DSBadge("4K", variant="4k", theme="dark")
+    assert "4K" in badge.text()
+
+    # Re-apply for light mode
+    badge.apply_variant("1080p", theme="light")
+    assert "#dbeafe" in badge.styleSheet()
+
+
+def test_ds_segmented_tabs():
+    tabs = DSSegmentedTabs(["Tab 1", "Tab 2", "Tab 3"])
+    assert tabs.current_index() == 0
+
+    selected = []
+    tabs.currentChanged.connect(lambda idx: selected.append(idx))
+
+    tabs.set_current_index(1)
+    assert tabs.current_index() == 1
+    assert selected == [1]
+
+    # Keyboard arrow navigation
+    left_key = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Left, Qt.KeyboardModifier.NoModifier)
+    tabs.keyPressEvent(left_key)
+    assert tabs.current_index() == 0
+
+    right_key = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Right, Qt.KeyboardModifier.NoModifier)
+    tabs.keyPressEvent(right_key)
+    assert tabs.current_index() == 1
+
+
+def test_ds_table_widget():
+    table = DSTableWidget()
+    table.set_columns(["Col 1", "Col 2", "Col 3"])
+    assert table.columnCount() == 3
+    assert table.alternatingRowColors()
+    assert table.verticalHeader().defaultSectionSize() == 32
+
+
+def test_ds_dialog():
+    dlg = DSDialog(title="Test Modal", subtitle="Subtitle test", icon_name="sparkles")
+    assert dlg.windowTitle() == "Test Modal"
+    btn = dlg.add_action_button("OK", variant="primary")
+    assert isinstance(btn, DSButton)
+    assert btn.property("variant") == "primary"
+
+
+def test_theme_manager_apply():
+    mgr = ThemeManager()
+    mgr.apply(app, "dark")
+    assert mgr.current_theme == "dark"
+
+    mgr.apply(app, "light")
+    assert mgr.current_theme == "light"
