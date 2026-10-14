@@ -9,8 +9,8 @@ Provided components:
 from __future__ import annotations
 
 from typing import Optional, Callable, Tuple
-from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QSize, Signal, QModelIndex, QRectF
-from PySide6.QtGui import QIcon, QAction, QPixmap, QPainter, QFontMetrics, QColor, QDragEnterEvent, QDropEvent
+from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QSize, Signal, QModelIndex, QRectF, QPointF
+from PySide6.QtGui import QIcon, QAction, QPixmap, QPainter, QFontMetrics, QColor, QDragEnterEvent, QDropEvent, QCursor, QPen, QPolygonF
 from PySide6.QtWidgets import (
 	QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QSizePolicy,
 	QFrame, QLineEdit, QStyle, QSpacerItem, QStyledItemDelegate, QStyleOptionViewItem
@@ -130,7 +130,9 @@ class SearchLineEdit(QLineEdit):
 
 
 class ResponsiveThumbnailLabel(QLabel):
-	"""Thumbnail label that scales pixmaps to fill available width at 16:9 ratio with graceful empty states."""
+	"""Thumbnail label that scales pixmaps to fill available width at 16:9 ratio with graceful empty states and hover play overlay."""
+	clicked = Signal()
+
 	def __init__(self, parent: Optional[QWidget] = None):
 		super().__init__(parent)
 		self.setObjectName("ThumbnailLabel")
@@ -140,6 +142,8 @@ class ResponsiveThumbnailLabel(QLabel):
 		self.setMaximumHeight(220)
 		self._pixmap: Optional[QPixmap] = None
 		self._placeholder_text = "Select a video to preview"
+		self._is_hovered: bool = False
+		self.setMouseTracking(True)
 		self._update_display()
 
 	def set_pixmap(self, pixmap: Optional[QPixmap]):
@@ -150,6 +154,8 @@ class ResponsiveThumbnailLabel(QLabel):
 		else:
 			self._pixmap = None
 			self._placeholder_text = "No preview available" if pixmap is not None else "Select a video to preview"
+			self._is_hovered = False
+			self.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
 			self._update_display()
 
 	def setPixmap(self, pixmap: QPixmap):
@@ -159,6 +165,8 @@ class ResponsiveThumbnailLabel(QLabel):
 	def set_empty_message(self, message: str = "Select a video to preview"):
 		self._pixmap = None
 		self._placeholder_text = message
+		self._is_hovered = False
+		self.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
 		self._update_display()
 
 	def _update_display(self):
@@ -180,6 +188,47 @@ class ResponsiveThumbnailLabel(QLabel):
 		super().resizeEvent(event)
 		if self._pixmap:
 			self._rescale()
+
+	def enterEvent(self, event):
+		super().enterEvent(event)
+		if self._pixmap and not self._pixmap.isNull():
+			self._is_hovered = True
+			self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+			self.update()
+
+	def leaveEvent(self, event):
+		super().leaveEvent(event)
+		self._is_hovered = False
+		self.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
+		self.update()
+
+	def mousePressEvent(self, event):
+		if event.button() == Qt.MouseButton.LeftButton and self._pixmap and not self._pixmap.isNull():
+			self.clicked.emit()
+		super().mousePressEvent(event)
+
+	def paintEvent(self, event):
+		super().paintEvent(event)
+		if self._pixmap and not self._pixmap.isNull() and self._is_hovered:
+			painter = QPainter(self)
+			painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+			cx, cy = self.rect().center().x(), self.rect().center().y()
+
+			# Semi-transparent dark circular backdrop with soft border
+			painter.setBrush(QColor(15, 23, 42, 200))
+			painter.setPen(QPen(QColor(255, 255, 255, 220), 1.5))
+			painter.drawEllipse(QPointF(cx, cy), 24, 24)
+
+			# Crisp white play triangle
+			painter.setBrush(QColor(255, 255, 255))
+			painter.setPen(Qt.PenStyle.NoPen)
+			tri = QPolygonF([
+				QPointF(cx - 5, cy - 8),
+				QPointF(cx - 5, cy + 8),
+				QPointF(cx + 8, cy)
+			])
+			painter.drawPolygon(tri)
+			painter.end()
 
 
 class BadgeItemDelegate(QStyledItemDelegate):

@@ -39,7 +39,7 @@ from modern_widgets import (
     CollapsibleSection, CommandToolBar, SearchLineEdit, ResponsiveThumbnailLabel,
     BadgeItemDelegate, MonospaceItemDelegate, EmptyDropZoneOverlay
 )
-from design_system import DSTableWidget
+from design_system import DSTableWidget, DSButton, DSLineEdit, DSSegmentedTabs, DSCard, DSBadge
 from version import __version__
 import rename_logic
 import tmdb
@@ -510,15 +510,16 @@ class ClipRenamerApp(QMainWindow):
         self.command_bar._layout.addWidget(right_box)
 
         # Bulk edit controls
-        self.bulk_movie_edit = QLineEdit()
-        self.bulk_year_edit = QLineEdit(); self.bulk_year_edit.setFixedWidth(60)
-        self.bulk_source_edit = QLineEdit(); self.bulk_source_edit.setFixedWidth(80)
+        self.bulk_movie_edit = DSLineEdit(placeholder="Set movie for all selected…", clearable=True)
+        self.bulk_year_edit = DSLineEdit(placeholder="YYYY")
+        self.bulk_year_edit.setFixedWidth(64)
+        self.bulk_source_edit = DSLineEdit(placeholder="e.g. WEB-DL")
+        self.bulk_source_edit.setFixedWidth(85)
         self.bulk_heroines_edit = TmdbHeroineEdit(self.heroine_names, self.heroine_data, self.tmdb_cache, self)
         self.bulk_heroines_edit.person_chosen.connect(self._on_person_chosen)
-        self.bulk_scene_edit = QLineEdit()
+        self.bulk_scene_edit = DSLineEdit(placeholder="Set scene for all selected…", clearable=True)
         self.bulk_use_original_for_scene_checkbox = QCheckBox("Use Original Filename for Scene")
-        self.bulk_apply_btn = QPushButton("Apply Bulk Edits")
-        self.bulk_apply_btn.setProperty("class", "primary-action")
+        self.bulk_apply_btn = DSButton("Apply Bulk Edits", variant="primary", size="md", icon_name="pencil")
 
         # Main Table
         self.file_table = DSTableWidget()
@@ -570,23 +571,24 @@ class ClipRenamerApp(QMainWindow):
         self.file_table.viewport().installEventFilter(self)
 
         # Single file edit controls
-        self.movie_edit = QLineEdit()
-        self.year_edit = QLineEdit(); self.year_edit.setFixedWidth(60)
-        self.source_edit = QLineEdit()
+        self.movie_edit = DSLineEdit(placeholder="Movie or series title…", clearable=True)
+        self.year_edit = DSLineEdit(placeholder="YYYY")
+        self.year_edit.setFixedWidth(64)
+        self.source_edit = DSLineEdit(placeholder="e.g. WEB-DL")
         self.heroines_edit = TmdbHeroineEdit(self.heroine_names, self.heroine_data, self.tmdb_cache, self)
         self.heroines_edit.person_chosen.connect(self._on_person_chosen)
-        self.scene_tag_edit = QLineEdit()
-        self.use_original_filename_as_scene_btn = QPushButton("From Filename")
+        self.scene_tag_edit = DSLineEdit(placeholder="e.g. Song, Climax…", clearable=True)
+        self.use_original_filename_as_scene_btn = DSButton("From Filename", variant="default", size="sm")
         self.use_original_filename_as_scene_btn.setToolTip("Set scene tag from original video filename")
         self.resolution_label = QLabel("N/A")
         self.media_format_label = QLabel("N/A")
         self.duration_label = QLabel("N/A")
         self.preview_label = QLabel(); self.preview_label.setWordWrap(True)
-        self.update_btn = QPushButton("Update Details for Selected")
-        self.update_btn.setProperty("class", "primary-action")
+        self.update_btn = DSButton("Update Details for Selected", variant="commit", size="md", icon_name="check")
 
-        # Thumbnail preview
+        # Thumbnail preview with hover play overlay & click-to-play
         self.thumbnail_label = ResponsiveThumbnailLabel()
+        self.thumbnail_label.clicked.connect(self.play_selected_video)
 
         # Global action buttons
         self.rename_btn = QPushButton(" Rename Selected Files")
@@ -703,6 +705,12 @@ class ClipRenamerApp(QMainWindow):
         # Sidebar Tabs (Single Edit & Bulk Edit)
         self.sidebar_tabs = QTabWidget()
         self.sidebar_tabs.setObjectName("SidebarTabs")
+        self.sidebar_tabs.tabBar().hide()
+
+        self.segmented_tabs = DSSegmentedTabs(["Single Edit", "Bulk Edit"])
+        self.segmented_tabs.currentChanged.connect(self.sidebar_tabs.setCurrentIndex)
+        self.sidebar_tabs.currentChanged.connect(self.segmented_tabs.set_current_index)
+        sidebar_layout.addWidget(self.segmented_tabs)
 
         # Tab 0: Single Edit Form
         single_edit_scroll = QScrollArea()
@@ -736,8 +744,8 @@ class ClipRenamerApp(QMainWindow):
         preview_card = QFrame()
         preview_card.setObjectName("PreviewCard")
         preview_card_layout = QVBoxLayout(preview_card)
-        preview_card_layout.setContentsMargins(8, 8, 8, 8)
-        preview_card_layout.setSpacing(4)
+        preview_card_layout.setContentsMargins(10, 8, 10, 8)
+        preview_card_layout.setSpacing(6)
 
         preview_header = QHBoxLayout()
         preview_title = QLabel("NEW FILENAME PREVIEW")
@@ -745,8 +753,7 @@ class ClipRenamerApp(QMainWindow):
         preview_header.addWidget(preview_title)
         preview_header.addStretch(1)
 
-        self.copy_preview_btn = QPushButton("Copy")
-        self.copy_preview_btn.setIcon(self.icon_manager.get_icon("copy"))
+        self.copy_preview_btn = DSButton("Copy", variant="ghost", size="sm", icon_name="copy")
         self.copy_preview_btn.setObjectName("CopyPreviewBtn")
         self.copy_preview_btn.setToolTip("Copy new filename to clipboard")
         self.copy_preview_btn.clicked.connect(self.copy_preview_to_clipboard)
@@ -1011,10 +1018,28 @@ class ClipRenamerApp(QMainWindow):
 
 
     def copy_preview_to_clipboard(self):
-        text = self.preview_label.text().strip()
-        if text and text != "N/A":
+        text = getattr(self, '_raw_preview_text', None)
+        if not text:
+            import re
+            text = self.preview_label.text().strip()
+            text = re.sub(r'<[^>]+>', '', text).strip()
+        if text and text != "N/A" and "No preview" not in text:
             QApplication.clipboard().setText(text)
             self.statusBar().showMessage("Copied new filename to clipboard.", 2500)
+            if hasattr(self, 'copy_preview_btn'):
+                self.copy_preview_btn.setText("Copied!")
+                self.copy_preview_btn.setIcon(self.icon_manager.get_icon("check"))
+                QTimer.singleShot(1500, self._reset_copy_btn)
+
+    def _reset_copy_btn(self):
+        if hasattr(self, 'copy_preview_btn'):
+            self.copy_preview_btn.setText("Copy")
+            self.copy_preview_btn.setIcon(self.icon_manager.get_icon("copy"))
+
+    def play_selected_video(self):
+        selected_rows = self.file_table.selected_row_indices() if hasattr(self.file_table, 'selected_row_indices') else [idx.row() for idx in self.file_table.selectionModel().selectedRows()]
+        if selected_rows:
+            self._play_clip_by_row(selected_rows[0])
 
     def invert_selection(self):
         selection_model = self.file_table.selectionModel()
@@ -1720,12 +1745,16 @@ class ClipRenamerApp(QMainWindow):
     def update_preview_from_form(self):
         selected_row_indices = self.file_table.selectionModel().selectedRows()
         if not selected_row_indices:
-            self.preview_label.clear(); return
+            self._raw_preview_text = ""
+            self.preview_label.clear()
+            return
         
         selected_row = selected_row_indices[0].row()
         video = self._get_video_for_row(selected_row)
         if not video:
-            self.preview_label.clear(); return
+            self._raw_preview_text = ""
+            self.preview_label.clear()
+            return
 
         heroine_list = [h.strip() for h in self.heroines_edit.text().split(',') if h.strip()]
         heroine_codes = self.match_heroines(heroine_list)
@@ -1736,7 +1765,42 @@ class ClipRenamerApp(QMainWindow):
             heroine_codes, self.scene_tag_edit.text(), video.ext,
             video.media_info.get('media_format', '')
         )
-        self.preview_label.setText(new_filename)
+        self._raw_preview_text = new_filename
+        self.preview_label.setText(self._highlight_filename_syntax(new_filename))
+
+    def _highlight_filename_syntax(self, filename: str) -> str:
+        if not filename:
+            return '<span style="color: palette(mid); font-style: italic;">No preview available</span>'
+        
+        is_dark = getattr(self, 'current_theme', 'light') == "dark"
+        
+        c_year = "#94a3b8" if is_dark else "#475569"
+        c_spec = "#f59e0b" if is_dark else "#b45309"
+        c_heroine = "#c084fc" if is_dark else "#7c3aed"
+        c_ext = "#64748b" if is_dark else "#94a3b8"
+        c_badge_bg = "rgba(245, 158, 11, 0.14)" if is_dark else "rgba(180, 83, 9, 0.10)"
+
+        import html, re
+        escaped = html.escape(filename)
+
+        # 1. Bracketed technical specs: [2160p HDR WEB-DL]
+        escaped = re.sub(
+            r'\[(.*?)\]',
+            rf'<span style="background-color: {c_badge_bg}; color: {c_spec}; font-weight: 600; padding: 1px 5px; border-radius: 4px;">[\1]</span>',
+            escaped
+        )
+
+        # 2. Year tags: (2024) or .2024.
+        escaped = re.sub(r'\((\d{4})\)', rf'(<span style="color: {c_year}; font-weight: 600;">\1</span>)', escaped)
+        escaped = re.sub(r'\.(\d{4})\.', rf'.<span style="color: {c_year}; font-weight: 600;">\1</span>.', escaped)
+
+        # 3. TMDB and heroine tags: TMDB12345 or code identifiers
+        escaped = re.sub(r'(TMDB\d+)', rf'<span style="color: {c_heroine}; font-weight: 600;">\1</span>', escaped, flags=re.IGNORECASE)
+
+        # 4. Extension: .mp4, .mkv
+        escaped = re.sub(r'(\.[a-zA-Z0-9]{3,4})$', rf'<span style="color: {c_ext};">\1</span>', escaped)
+
+        return f'<div style="font-family: Consolas, monospace; font-size: 8.5pt; line-height: 1.4;">{escaped}</div>'
 
     @Slot()
     def update_selected_from_form(self):
