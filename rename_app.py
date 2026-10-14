@@ -20,7 +20,8 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QAction, QKeySequence, QStandardItemModel, QStandardItem, QIcon,
-    QDragEnterEvent, QDropEvent, QPixmap, QFontMetrics, QPainter, QPalette, QColor, QActionGroup
+    QDragEnterEvent, QDropEvent, QPixmap, QFontMetrics, QPainter, QPalette, QColor, QActionGroup,
+    QShortcut
 )
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
@@ -28,12 +29,15 @@ from PySide6.QtWidgets import (
     QPushButton, QLabel, QLineEdit, QCheckBox, QTableWidget, QTableWidgetItem,
     QFileDialog, QMessageBox, QGroupBox, QHeaderView, QCompleter, QTextEdit, QDialog,
     QDialogButtonBox, QMenu, QStyleFactory, QSplitter, QComboBox, QProgressBar, QFrame,
-    QScrollArea, QTabWidget
+    QScrollArea, QTabWidget, QTableWidgetSelectionRange
 )
 
 # New theming & modern widgets
 from modern_themes import ThemeManager
-from modern_widgets import CollapsibleSection, CommandToolBar, SearchLineEdit, ResponsiveThumbnailLabel
+from modern_widgets import (
+    CollapsibleSection, CommandToolBar, SearchLineEdit, ResponsiveThumbnailLabel,
+    BadgeItemDelegate, MonospaceItemDelegate
+)
 from version import __version__
 import rename_logic
 import tmdb
@@ -308,7 +312,6 @@ class ClipRenamerApp(QMainWindow):
         self.setGeometry(100, 100, 1400, 900)
         self.setMinimumSize(1200, 750)
         self.current_theme = "light"
-        self.current_density = "comfortable"  # new
         self.theme_manager = ThemeManager()
         self.icon_manager = IconManager()
         self.history_file = 'rename_history.json'
@@ -402,7 +405,6 @@ class ClipRenamerApp(QMainWindow):
                     settings = json.load(f)
                     self.current_theme = settings.get("theme", "light")
                     self.last_selected_dir = settings.get("last_dir", os.path.expanduser("~"))
-                    self.current_density = settings.get("density", "comfortable")
                     self.collision_strategy = settings.get("collision_strategy", "ask") if settings.get("collision_strategy", "ask") in COLLISION_STRATEGIES else "ask"
                     self.generate_nfo = settings.get("generate_nfo", True)
                     self._saved_geometry_b64 = settings.get("win_geometry")
@@ -413,7 +415,6 @@ class ClipRenamerApp(QMainWindow):
         except (json.JSONDecodeError, IOError):
             self.current_theme = "light"
             self.last_selected_dir = os.path.expanduser("~")
-            self.current_density = "comfortable"
             self.collision_strategy = "ask"
             self.generate_nfo = True
             self._saved_geometry_b64 = None
@@ -426,7 +427,6 @@ class ClipRenamerApp(QMainWindow):
         settings = {
             "theme": self.current_theme,
             "last_dir": self.last_selected_dir,
-            "density": self.current_density,
             "collision_strategy": getattr(self, 'collision_strategy', 'ask'),
             "generate_nfo": getattr(self, 'generate_nfo', True)
         }
@@ -475,26 +475,71 @@ class ClipRenamerApp(QMainWindow):
     def create_widgets(self):
         self.central_widget = QWidget()
         self.setCentralWidget(self.central_widget)
-        # Command toolbar (top)
+        # Command toolbar (top 3-zone layout)
         self.command_bar = CommandToolBar()
-        self.select_files_btn = self.command_bar.add_button("Select", None, self.select_files)
-        self.select_all_btn = self.command_bar.add_button("All", None, self.select_all_files)
-        self.select_none_btn = self.command_bar.add_button("None", None, self.select_no_files)
-        self.remove_files_btn = self.command_bar.add_button("Remove", None, self.remove_selected_files)
+        self.command_bar.setObjectName("CommandBar")
+
+        # Left zone: Add Files, Select dropdown, Remove
+        left_box = QWidget()
+        left_layout = QHBoxLayout(left_box)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(6)
+
+        self.select_files_btn = QPushButton("+ Add Files…")
+        self.select_files_btn.clicked.connect(self.select_files)
+        left_layout.addWidget(self.select_files_btn)
+
+        self.select_menu = QMenu(self)
+        self.select_all_action = self.select_menu.addAction("Select All", self.select_all_files)
+        self.select_all_action.setShortcut(QKeySequence.StandardKey.SelectAll)
+        self.select_none_action = self.select_menu.addAction("Select None", self.select_no_files)
+        self.invert_action = self.select_menu.addAction("Invert Selection", self.invert_selection)
+
+        self.select_btn = QPushButton("Select ▾")
+        self.select_btn.setMenu(self.select_menu)
+        left_layout.addWidget(self.select_btn)
+
+        # Backwards-compatibility aliases for tests and icon manager
+        self.select_all_btn = self.select_all_action
+        self.select_none_btn = self.select_none_action
+
+        self.remove_files_btn = QPushButton("Remove")
+        self.remove_files_btn.clicked.connect(self.remove_selected_files)
+        left_layout.addWidget(self.remove_files_btn)
+
+        self.command_bar._layout.addWidget(left_box)
         self.command_bar.add_spacer()
-        self.selection_count_label = QLabel("0 files")
-        self.selection_count_label.setStyleSheet("font-weight: bold; padding: 0 8px;")
-        self.command_bar._layout.addWidget(self.selection_count_label)
+
+        # Center zone: Search pill with Ctrl+F shortcut
         self.search_edit = SearchLineEdit()
+        self.search_edit.setObjectName("PillSearch")
+        self.search_edit.setPlaceholderText("Search clips… (Ctrl+F)")
         self.search_edit.textChanged.connect(self.filter_table)
+        self.search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
+        self.search_shortcut.activated.connect(lambda: (self.search_edit.setFocus(), self.search_edit.selectAll()))
         self.command_bar._layout.addWidget(self.search_edit)
 
+        self.command_bar.add_spacer()
+
+        # Right zone: Selection count pill + Inspector toggle
+        right_box = QWidget()
+        right_layout = QHBoxLayout(right_box)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(8)
+
+        self.selection_count_label = QLabel("0 files")
+        self.selection_count_label.setObjectName("SelectionCountPill")
+        right_layout.addWidget(self.selection_count_label)
+
         self.sidebar_toggle_btn = QPushButton("Inspector")
+        self.sidebar_toggle_btn.setObjectName("InspectorToggleBtn")
         self.sidebar_toggle_btn.setCheckable(True)
         self.sidebar_toggle_btn.setChecked(True)
         self.sidebar_toggle_btn.setToolTip("Toggle Right Sidebar Inspector (Ctrl+B)")
         self.sidebar_toggle_btn.clicked.connect(self.toggle_sidebar)
-        self.command_bar._layout.addWidget(self.sidebar_toggle_btn)
+        right_layout.addWidget(self.sidebar_toggle_btn)
+
+        self.command_bar._layout.addWidget(right_box)
 
         # Bulk edit controls
         self.bulk_movie_edit = QLineEdit()
@@ -519,6 +564,11 @@ class ClipRenamerApp(QMainWindow):
         for col in range(self.TOTAL_COLUMNS):
             header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(True)
+
+        # Rich Table Media Badges & Tabular Alignment
+        self.file_table.setItemDelegateForColumn(self.COL_RESOLUTION, BadgeItemDelegate(self.file_table, self.theme_manager, "resolution"))
+        self.file_table.setItemDelegateForColumn(self.COL_MEDIA_FORMAT, BadgeItemDelegate(self.file_table, self.theme_manager, "format"))
+        self.file_table.setItemDelegateForColumn(self.COL_DURATION, MonospaceItemDelegate(self.file_table))
 
         # Single file edit controls
         self.movie_edit = QLineEdit()
@@ -592,10 +642,32 @@ class ClipRenamerApp(QMainWindow):
 
         # 3. Right Sidebar Inspector Panel
         self.sidebar_widget = QWidget()
+        self.sidebar_widget.setObjectName("SidebarWidget")
         self.sidebar_widget.setMinimumWidth(320)
         sidebar_layout = QVBoxLayout(self.sidebar_widget)
         sidebar_layout.setContentsMargins(0, 0, 0, 0)
-        sidebar_layout.setSpacing(8)
+        sidebar_layout.setSpacing(6)
+
+        # Inspector Header bar with title and close button
+        inspector_header = QFrame()
+        inspector_header.setObjectName("InspectorHeader")
+        header_hlayout = QHBoxLayout(inspector_header)
+        header_hlayout.setContentsMargins(8, 4, 8, 4)
+        header_hlayout.setSpacing(6)
+
+        inspector_title = QLabel("CLIP INSPECTOR")
+        inspector_title.setObjectName("InspectorTitle")
+        header_hlayout.addWidget(inspector_title)
+        header_hlayout.addStretch(1)
+
+        self.sidebar_close_btn = QPushButton("×")
+        self.sidebar_close_btn.setObjectName("InspectorCloseBtn")
+        self.sidebar_close_btn.setToolTip("Close Inspector (Ctrl+B)")
+        self.sidebar_close_btn.setFixedSize(22, 22)
+        self.sidebar_close_btn.clicked.connect(self.toggle_sidebar)
+        header_hlayout.addWidget(self.sidebar_close_btn)
+
+        sidebar_layout.addWidget(inspector_header)
 
         # Pinned Thumbnail Preview & Media Info at top of sidebar
         preview_box = QFrame()
@@ -631,6 +703,7 @@ class ClipRenamerApp(QMainWindow):
 
         # Sidebar Tabs (Single Edit & Bulk Edit)
         self.sidebar_tabs = QTabWidget()
+        self.sidebar_tabs.setObjectName("SidebarTabs")
 
         # Tab 0: Single Edit Form
         single_edit_scroll = QScrollArea()
@@ -660,17 +733,28 @@ class ClipRenamerApp(QMainWindow):
         scene_tag_layout.addWidget(self.use_original_filename_as_scene_btn)
         single_form_layout.addRow("Scene Tag:", scene_tag_layout)
 
-        # Styled Preview Card
+        # Styled Preview Card with Quick Copy
         preview_card = QFrame()
         preview_card.setObjectName("PreviewCard")
         preview_card_layout = QVBoxLayout(preview_card)
-        preview_card_layout.setContentsMargins(6, 6, 6, 6)
-        preview_card_layout.setSpacing(2)
-        preview_title = QLabel("New Name Preview:")
-        preview_title.setStyleSheet("color: palette(mid); font-weight: bold; font-size: 8pt;")
+        preview_card_layout.setContentsMargins(8, 8, 8, 8)
+        preview_card_layout.setSpacing(4)
+
+        preview_header = QHBoxLayout()
+        preview_title = QLabel("NEW FILENAME PREVIEW")
+        preview_title.setStyleSheet("font-weight: 700; font-size: 7.5pt; letter-spacing: 0.5px; color: palette(mid);")
+        preview_header.addWidget(preview_title)
+        preview_header.addStretch(1)
+
+        self.copy_preview_btn = QPushButton("📋 Copy")
+        self.copy_preview_btn.setObjectName("CopyPreviewBtn")
+        self.copy_preview_btn.setToolTip("Copy new filename to clipboard")
+        self.copy_preview_btn.clicked.connect(self.copy_preview_to_clipboard)
+        preview_header.addWidget(self.copy_preview_btn)
+
+        preview_card_layout.addLayout(preview_header)
         self.preview_label.setObjectName("PreviewText")
         self.preview_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        preview_card_layout.addWidget(preview_title)
         preview_card_layout.addWidget(self.preview_label)
 
         single_form_layout.addRow(preview_card)
@@ -750,12 +834,6 @@ class ClipRenamerApp(QMainWindow):
         self.dark_theme_action.setCheckable(True)
         self.dark_theme_action.triggered.connect(lambda: self.set_theme("dark"))
 
-        # Density actions
-        self.compact_density_action = QAction("Compact Mode", self)
-        self.compact_density_action.setCheckable(True)
-        self.compact_density_action.setChecked(self.current_density == "compact")
-        self.compact_density_action.triggered.connect(self.toggle_density)
-
         self.theme_action_group = QActionGroup(self)
         self.theme_action_group.addAction(self.light_theme_action)
         self.theme_action_group.addAction(self.dark_theme_action)
@@ -803,11 +881,9 @@ class ClipRenamerApp(QMainWindow):
         view_menu.addAction(self.toggle_sidebar_action)
 
         settings_menu = menubar.addMenu("&Settings")
-        theme_menu = settings_menu.addMenu("Theme & Density")
+        theme_menu = settings_menu.addMenu("&Theme")
         theme_menu.addAction(self.light_theme_action)
         theme_menu.addAction(self.dark_theme_action)
-        theme_menu.addSeparator()
-        theme_menu.addAction(self.compact_density_action)
         settings_menu.addSeparator()
         collision_menu = settings_menu.addMenu("File Collision Strategy")
         for strat in COLLISION_STRATEGIES:
@@ -896,19 +972,16 @@ class ClipRenamerApp(QMainWindow):
         self.save_settings()
 
     def apply_theme(self, theme_name: str):
-        # Theme and density applied through ThemeManager
         colors = self.theme_manager.colors(theme_name)
         app = QApplication.instance()
-        self.theme_manager.apply(app, theme_name, density=self.current_density)  # sets palette + stylesheet
+        self.theme_manager.apply(app, theme_name)  # sets palette + stylesheet
         # update icon color
         self.icon_manager.set_theme_color(colors["ICON_COLOR"])
         self.update_all_icons(colors)
-        # minimal preview label border retained
-        self.preview_label.setStyleSheet("QLabel { border: 1px solid %s; padding: 4px; }" % colors["BORDER_COLOR"])        
+        self.preview_label.setStyleSheet("")
         self.thumbnail_label.setStyleSheet("")  # style via QSS object name
         # Add specific styling for progress dialog bar without polluting global QSS
         app.setStyleSheet(app.styleSheet() + f"\nQProgressBar#FileLoadProgressBar {{ padding: 2px; text-align: center; border: 1px solid {colors['BORDER_COLOR']}; border-radius: 4px; }} QProgressBar#FileLoadProgressBar::chunk {{ margin: 0px; border-radius: 3px; }}")
-
 
     def update_all_icons(self, theme_colors):
         """Regenerates all icons in the UI to match the new theme."""
@@ -916,19 +989,39 @@ class ClipRenamerApp(QMainWindow):
         self.preview_all_action.setIcon(self.icon_manager.get_icon("preview"))
         self.history_action.setIcon(self.icon_manager.get_icon("history"))
         
-        self.select_files_btn.setIcon(self.icon_manager.get_icon("folder"))
-        self.select_all_btn.setIcon(self.icon_manager.get_icon("select_all"))
-        self.select_none_btn.setIcon(self.icon_manager.get_icon("clear"))
-        self.remove_files_btn.setIcon(self.icon_manager.get_icon("remove"))
+        if hasattr(self, 'select_files_btn'):
+            self.select_files_btn.setIcon(self.icon_manager.get_icon("folder"))
+        if hasattr(self, 'select_btn'):
+            self.select_btn.setIcon(self.icon_manager.get_icon("select_all"))
+        if hasattr(self, 'select_all_btn'):
+            self.select_all_btn.setIcon(self.icon_manager.get_icon("select_all"))
+        if hasattr(self, 'select_none_btn'):
+            self.select_none_btn.setIcon(self.icon_manager.get_icon("clear"))
+        if hasattr(self, 'remove_files_btn'):
+            self.remove_files_btn.setIcon(self.icon_manager.get_icon("remove"))
         self.preview_all_btn.setIcon(self.icon_manager.get_icon("preview"))
         self.history_btn.setIcon(self.icon_manager.get_icon("history"))
         self.rename_btn.setIcon(self.icon_manager.get_icon("rename", color_override=theme_colors["SUCCESS_FG"]))
 
-    def toggle_density(self):
-        self.current_density = "compact" if self.current_density != "compact" else "comfortable"
-        self.compact_density_action.setChecked(self.current_density == "compact")
-        self.apply_theme(self.current_theme)
-        self.save_settings()
+    def copy_preview_to_clipboard(self):
+        text = self.preview_label.text().strip()
+        if text and text != "N/A":
+            QApplication.clipboard().setText(text)
+            self.statusBar().showMessage("Copied new filename to clipboard.", 2500)
+
+    def invert_selection(self):
+        selection_model = self.file_table.selectionModel()
+        if not selection_model:
+            return
+        total = self.file_table.rowCount()
+        cols = self.file_table.columnCount()
+        for row in range(total):
+            is_sel = selection_model.isRowSelected(row, self.file_table.rootIndex())
+            self.file_table.setRangeSelected(
+                QTableWidgetSelectionRange(row, 0, row, cols - 1),
+                not is_sel
+            )
+        self.update_selection_counter()
 
     def set_collision_strategy(self, strategy: str):
         if strategy not in COLLISION_STRATEGIES:

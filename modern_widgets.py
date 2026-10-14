@@ -8,12 +8,12 @@ Provided components:
 """
 from __future__ import annotations
 
-from typing import Optional, Callable
-from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QSize, Signal
-from PySide6.QtGui import QIcon, QAction, QPixmap
+from typing import Optional, Callable, Tuple
+from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QSize, Signal, QModelIndex, QRectF
+from PySide6.QtGui import QIcon, QAction, QPixmap, QPainter, QFontMetrics, QColor
 from PySide6.QtWidgets import (
 	QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QSizePolicy,
-	QFrame, QLineEdit, QStyle, QSpacerItem
+	QFrame, QLineEdit, QStyle, QSpacerItem, QStyledItemDelegate, QStyleOptionViewItem
 )
 
 
@@ -179,4 +179,80 @@ class ResponsiveThumbnailLabel(QLabel):
 		super().resizeEvent(event)
 		if self._pixmap:
 			self._rescale()
+
+
+class BadgeItemDelegate(QStyledItemDelegate):
+	"""Paints modern pill badges for Resolution (4K, 1080p, 720p) and Format (HDR10, DoVi, SDR)."""
+	def __init__(self, parent: Optional[QWidget] = None, theme_manager: Optional[object] = None, col_type: str = "resolution"):
+		super().__init__(parent)
+		self.theme_manager = theme_manager
+		self.col_type = col_type
+
+	def _get_badge_colors(self, text: str, colors: dict) -> Tuple[str, str]:
+		val = text.upper().strip()
+		if self.col_type == "resolution":
+			if any(k in val for k in ("4K", "2160", "UHD")):
+				return colors.get("BADGE_4K_BG", "#451a03"), colors.get("BADGE_4K_FG", "#fcd34d")
+			elif any(k in val for k in ("1080", "FHD")):
+				return colors.get("BADGE_1080_BG", "#082f49"), colors.get("BADGE_1080_FG", "#7dd3fc")
+			else:
+				return colors.get("PILL_BG", "#262b32"), colors.get("PILL_FG", "#94a3b8")
+		else:  # format
+			if any(k in val for k in ("HDR", "DOVI", "DV", "VISION")):
+				return colors.get("BADGE_HDR_BG", "#3b0764"), colors.get("BADGE_HDR_FG", "#d8b4fe")
+			elif "SDR" in val:
+				return colors.get("BADGE_SDR_BG", "#262b32"), colors.get("BADGE_SDR_FG", "#94a3b8")
+			else:
+				return colors.get("PILL_BG", "#262b32"), colors.get("PILL_FG", "#94a3b8")
+
+	def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex):
+		text = index.data(Qt.ItemDataRole.DisplayRole)
+		if not text or str(text).strip() in ("…", "Loading", "Unknown", "UNK", "N/A", ""):
+			super().paint(painter, option, index)
+			return
+
+		painter.save()
+		painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+		# Draw row selection background if row is selected
+		if option.state & QStyle.StateFlag.State_Selected:
+			painter.fillRect(option.rect, option.palette.highlight())
+
+		colors = self.theme_manager.colors() if self.theme_manager and hasattr(self.theme_manager, 'colors') else {}
+		bg_col, fg_col = self._get_badge_colors(str(text), colors)
+
+		font = painter.font()
+		font.setPointSize(8)
+		font.setBold(True)
+		painter.setFont(font)
+		fm = QFontMetrics(font)
+		text_w = fm.horizontalAdvance(str(text))
+		text_h = fm.height()
+
+		pill_w = min(option.rect.width() - 8, max(44, text_w + 14))
+		pill_h = min(option.rect.height() - 6, max(20, text_h + 4))
+		x = option.rect.x() + (option.rect.width() - pill_w) // 2
+		y = option.rect.y() + (option.rect.height() - pill_h) // 2
+		pill_rect = QRectF(x, y, pill_w, pill_h)
+
+		# Rounded pill background
+		painter.setPen(Qt.PenStyle.NoPen)
+		painter.setBrush(QColor(bg_col))
+		painter.drawRoundedRect(pill_rect, 4.0, 4.0)
+
+		# Centered text
+		painter.setPen(QColor(fg_col))
+		painter.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, str(text))
+
+		painter.restore()
+
+
+class MonospaceItemDelegate(QStyledItemDelegate):
+	"""Paints duration/code cells with clean monospaced tabular font and centered alignment."""
+	def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex):
+		opt = QStyleOptionViewItem(option)
+		opt.font.setFamily("Consolas")
+		opt.displayAlignment = Qt.AlignmentFlag.AlignCenter
+		super().paint(painter, opt, index)
+
 

@@ -101,3 +101,87 @@ def test_status_bar_unified_actions(renamer_app):
     assert renamer_app.preview_all_btn.parent() == renamer_app.status_actions_widget
     assert renamer_app.history_btn.parent() == renamer_app.status_actions_widget
     assert renamer_app.rename_btn.parent() == renamer_app.status_actions_widget
+
+
+def test_modern_command_bar_and_invert_selection(renamer_app):
+    # Verify 3-zone layout elements
+    assert renamer_app.command_bar.objectName() == "CommandBar"
+    assert hasattr(renamer_app, "select_files_btn")
+    assert hasattr(renamer_app, "select_btn")
+    assert hasattr(renamer_app, "select_menu")
+    assert renamer_app.search_edit.objectName() == "PillSearch"
+    assert renamer_app.selection_count_label.objectName() == "SelectionCountPill"
+    assert renamer_app.sidebar_toggle_btn.objectName() == "InspectorToggleBtn"
+
+    # Add 2 rows and test invert_selection
+    table = renamer_app.file_table
+    for r in range(2):
+        table.insertRow(r)
+        for c in range(table.columnCount()):
+            table.setItem(r, c, QTableWidgetItem(f"Row {r} Col {c}"))
+
+    # Select row 0
+    table.selectRow(0)
+    assert len(table.selectionModel().selectedRows()) == 1
+    assert table.selectionModel().selectedRows()[0].row() == 0
+
+    # Invert selection -> row 1 selected, row 0 unselected
+    renamer_app.invert_selection()
+    assert len(table.selectionModel().selectedRows()) == 1
+    assert table.selectionModel().selectedRows()[0].row() == 1
+
+
+def test_table_delegates_installed(renamer_app):
+    from modern_widgets import BadgeItemDelegate, MonospaceItemDelegate
+    del_res = renamer_app.file_table.itemDelegateForColumn(renamer_app.COL_RESOLUTION)
+    del_fmt = renamer_app.file_table.itemDelegateForColumn(renamer_app.COL_MEDIA_FORMAT)
+    del_dur = renamer_app.file_table.itemDelegateForColumn(renamer_app.COL_DURATION)
+
+    assert isinstance(del_res, BadgeItemDelegate)
+    assert isinstance(del_fmt, BadgeItemDelegate)
+    assert isinstance(del_dur, MonospaceItemDelegate)
+
+    # Test badge color derivation
+    colors = renamer_app.theme_manager.colors("dark")
+    bg_4k, fg_4k = del_res._get_badge_colors("4K", colors)
+    assert bg_4k == colors["BADGE_4K_BG"]
+    assert fg_4k == colors["BADGE_4K_FG"]
+
+    bg_1080, fg_1080 = del_res._get_badge_colors("1080p", colors)
+    assert bg_1080 == colors["BADGE_1080_BG"]
+
+    bg_hdr, fg_hdr = del_fmt._get_badge_colors("HDR10", colors)
+    assert bg_hdr == colors["BADGE_HDR_BG"]
+
+
+def test_inspector_header_and_clipboard_copy(renamer_app):
+    assert hasattr(renamer_app, "sidebar_close_btn")
+    assert hasattr(renamer_app, "copy_preview_btn")
+
+    # Clicking close button toggles sidebar
+    assert not renamer_app.sidebar_widget.isHidden()
+    renamer_app.sidebar_close_btn.click()
+    assert renamer_app.sidebar_widget.isHidden()
+    renamer_app.toggle_sidebar()
+    assert not renamer_app.sidebar_widget.isHidden()
+
+    # Test copy preview to clipboard
+    renamer_app.preview_label.setText("TestMovie.2024.1080p.WEBDL.HN0.mkv")
+    renamer_app.copy_preview_to_clipboard()
+    assert QApplication.clipboard().text() == "TestMovie.2024.1080p.WEBDL.HN0.mkv"
+
+
+def test_no_compact_density_and_clean_theme_menu(renamer_app):
+    # Verify compact density has been scrapped
+    assert not hasattr(renamer_app, "compact_density_action")
+    assert not hasattr(renamer_app, "toggle_density")
+
+    # Verify settings dict contains no density key
+    renamer_app.save_settings()
+    import json
+    import rename_app
+    with open(rename_app.SETTINGS_FILE, "r") as f:
+        settings = json.load(f)
+    assert "density" not in settings
+    assert settings.get("theme") in ("light", "dark")
+

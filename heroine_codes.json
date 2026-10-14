@@ -30,15 +30,31 @@
       "kapoor",
       "kk"
     ],
-    "code": "HN3"
+    "code": "TMDB37233",
+    "tmdb_id": 37233,
+    "profile_path": "/kp9xnwDALUt6nuPBGuJHlvnxGnM.jpg",
+    "local_photo": "tmdb_photos\\tmdb_37233.jpg",
+    "known_for": "3 Idiots, Jab We Met, Bajrangi Bhaijaan"
   },
   "Katrina Kaif": {
     "aliases": [
       "katrina",
       "kaif",
-      "kk"
+      "kk",
+      "Katrina Rosemary Turcotte",
+      "Kat",
+      "कैटरीना कैफ",
+      "کترینہ کیف / کاترینا کایف",
+      "カトリーナ・カイフ",
+      "Κατρίνα Κεφ",
+      "കത്രീന കൈഫ്",
+      "కత్రినా కైఫ్"
     ],
-    "code": "HN4"
+    "code": "TMDB81869",
+    "tmdb_id": 81869,
+    "profile_path": "/qwZM9VC8Ubi6RNRa9RGa3kWnmAD.jpg",
+    "local_photo": "tmdb_photos\\tmdb_81869.jpg",
+    "known_for": "Jab Tak Hai Jaan, Bang Bang!, Ek Tha Tiger"
   },
   "Anushka Sharma": {
     "aliases": [
@@ -66,9 +82,14 @@
     "aliases": [
       "kiara",
       "advani",
-      "ka"
+      "ka",
+      "\tKiara Alia Advani"
     ],
-    "code": "HN7"
+    "code": "TMDB1340978",
+    "tmdb_id": 1340978,
+    "profile_path": "/2xmU03a6kTWUvuTPMdofiFLxdAw.jpg",
+    "local_photo": "tmdb_photos\\tmdb_1340978.jpg",
+    "known_for": "Lust Stories, Kabir Singh, Shershaah"
   },
   "Kriti Sanon": {
     "aliases": [
@@ -90,9 +111,14 @@
     "aliases": [
       "kangana",
       "ranaut",
-      "kr"
+      "kr",
+      "Kangna Ranaut"
     ],
-    "code": "HN10"
+    "code": "TMDB85470",
+    "tmdb_id": 85470,
+    "profile_path": "/GmIRKLKP3xEx1mgF7VrFurIEbz.jpg",
+    "local_photo": "tmdb_photos\\tmdb_85470.jpg",
+    "known_for": "Queen, Tanu Weds Manu: Returns, Kites"
   },
   "Priyanka Chopra Jonas": {
     "aliases": [
@@ -126,9 +152,14 @@
     "aliases": [
       "janhvi",
       "kapoor",
-      "jk"
+      "jk",
+      " Jhanvi Kapoor"
     ],
-    "code": "HN14"
+    "code": "TMDB1974970",
+    "tmdb_id": 1974970,
+    "profile_path": "/2VqBDc19br9CIitXUFkZ52q7V2o.jpg",
+    "local_photo": "tmdb_photos\\tmdb_1974970.jpg",
+    "known_for": "Ghost Stories, Gunjan Saxena: The Kargil Girl, Peddi"
   },
   "Sara Ali Khan": {
     "aliases": [
@@ -204,7 +235,11 @@
       "suresh",
       "ks"
     ],
-    "code": "HN23"
+    "code": "TMDB1295762",
+    "tmdb_id": 1295762,
+    "profile_path": "/fTdgSinsAitdujBBEUEA72GY0pv.jpg",
+    "local_photo": "tmdb_photos\\tmdb_1295762.jpg",
+    "known_for": "Mahanati, Sarkar, Bairavaa"
   },
   "Tamannaah Bhatia": {
     "aliases": [
@@ -540,7 +575,11 @@
       "dutta",
       "id"
     ],
-    "code": "HN58"
+    "code": "TMDB1527501",
+    "tmdb_id": 1527501,
+    "profile_path": "/fO1yfVsuy5z71SFJUvNtS2rcp8m.jpg",
+    "local_photo": "tmdb_photos\\tmdb_1527501.jpg",
+    "known_for": "Drishyam, Drishyam 2, Blank"
   },
   "Neha Sharma": {
     "aliases": [
@@ -618,7 +657,11 @@
       "sharma",
       "ks"
     ],
-    "code": "HN66"
+    "code": "TMDB2134879",
+    "tmdb_id": 2134879,
+    "profile_path": "/dXZVcDQ5Xf4boe4BTce9UAqEeI4.jpg",
+    "local_photo": "tmdb_photos\\tmdb_2134879.jpg",
+    "known_for": "Ek Villain Returns, Super 30, Pyaar Ka Punchnama 2"
   },
   "Priya Banerjee": {
     "aliases": [
@@ -629,8 +672,10 @@
     "code": "HN67"
   },
   "Karishma Kaul": {
-    "code": "HN68",
-    "aliases": []
+    "code": "TMDB2936155",
+    "aliases": [],
+    "tmdb_id": 2936155,
+    "known_for": "Irandam Kuththu"
   },
   "Meenal Sahu": {
     "code": "HN69",
@@ -769,13 +814,6 @@
     "code": "HN86",
     "aliases": []
   },
-  "Kashmira Pardeshi": {
-    "code": "HN87",
-    "aliases": [
-      "Kashmira",
-      "Pardeshi"
-    ]
-  },
   "Pragya Nagra": {
     "code": "HN88",
     "aliases": [
@@ -812,11 +850,18 @@
     ]
   },
   "Kavya Thapar": {
-    "code": "HN92",
+    "code": "TMDB2133328",
     "aliases": [
       "Kavya",
-      "Thapar"
-    ]
+      "Thapar",
+      "Kaavya Thapar",
+      "Kavya Tapar",
+      "Kaavya Tapar"
+    ],
+    "tmdb_id": 2133328,
+    "profile_path": "/e2eZQz4Zb7YiMXmnj6XvIxEKZ6g.jpg",
+    "local_photo": "tmdb_photos\\tmdb_2133328.jpg",
+    "known_for": "Pichaikkaran 2, Eagle, Ek Mini Katha"
   },
   "Tabu": {
     "code": "HN93",
@@ -838,11 +883,15 @@
     "known_for": "Thriller, Krack, Dangerous"
   },
   "Kayadu Lohar": {
-    "code": "HN95",
+    "code": "TMDB2578168",
     "aliases": [
       "Kayadu",
       "Lohar"
-    ]
+    ],
+    "tmdb_id": 2578168,
+    "profile_path": "/pHaMPnrfnWvTPZA4IOmZk8BHY0U.jpg",
+    "local_photo": "tmdb_photos\\tmdb_2578168.jpg",
+    "known_for": "Dragon, Pathonpatham Noottandu, Idhayam Murali"
   },
   "Anupama Parameswaran": {
     "code": "TMDB1470724",
@@ -922,5 +971,15 @@
   "Sadha": {
     "code": "HN106",
     "aliases": []
+  },
+  "Kashmira Pardesi": {
+    "code": "TMDB2501963",
+    "tmdb_id": 2501963,
+    "aliases": [
+      "Kashmira Pardeshi"
+    ],
+    "profile_path": "/3nT10oCJ9xU5Me6UzC3vGdBIlxG.jpg",
+    "local_photo": "tmdb_photos\\tmdb_2501963.jpg",
+    "known_for": "Mission Mangal, PT Sir, The Freelancer"
   }
 }
