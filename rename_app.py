@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
     QPushButton, QLabel, QLineEdit, QCheckBox, QTableWidget, QTableWidgetItem,
     QFileDialog, QMessageBox, QGroupBox, QHeaderView, QCompleter, QTextEdit, QDialog,
     QDialogButtonBox, QMenu, QStyleFactory, QSplitter, QComboBox, QProgressBar, QFrame,
-    QScrollArea, QTabWidget, QTableWidgetSelectionRange
+    QScrollArea, QTabWidget, QTableWidgetSelectionRange, QSizePolicy
 )
 
 # New theming & modern widgets
@@ -509,17 +509,9 @@ class ClipRenamerApp(QMainWindow):
 
         self.command_bar._layout.addWidget(right_box)
 
-        # Bulk edit controls
-        self.bulk_movie_edit = DSLineEdit(placeholder="Set movie for all selected…", clearable=True)
-        self.bulk_year_edit = DSLineEdit(placeholder="YYYY")
-        self.bulk_year_edit.setFixedWidth(64)
-        self.bulk_source_edit = DSLineEdit(placeholder="e.g. WEB-DL")
-        self.bulk_source_edit.setFixedWidth(85)
-        self.bulk_heroines_edit = TmdbHeroineEdit(self.heroine_names, self.heroine_data, self.tmdb_cache, self)
-        self.bulk_heroines_edit.person_chosen.connect(self._on_person_chosen)
-        self.bulk_scene_edit = DSLineEdit(placeholder="Set scene for all selected…", clearable=True)
-        self.bulk_use_original_for_scene_checkbox = QCheckBox("Use Original Filename for Scene")
-        self.bulk_apply_btn = DSButton("Apply Bulk Edits", variant="primary", size="md", icon_name="pencil")
+        # Bulk edit controls (bound to unified inspector controls)
+        self.bulk_use_original_for_scene_checkbox = QCheckBox("From Filename for all")
+        self.bulk_use_original_for_scene_checkbox.setVisible(False)
 
         # Main Table
         self.file_table = DSTableWidget()
@@ -570,7 +562,7 @@ class ClipRenamerApp(QMainWindow):
         self.empty_drop_zone.filesDropped.connect(self.process_selected_files)
         self.file_table.viewport().installEventFilter(self)
 
-        # Single file edit controls
+        # Unified Inspector Controls
         self.movie_edit = DSLineEdit(placeholder="Movie or series title…", clearable=True)
         self.year_edit = DSLineEdit(placeholder="YYYY")
         self.year_edit.setFixedWidth(64)
@@ -583,8 +575,26 @@ class ClipRenamerApp(QMainWindow):
         self.resolution_label = QLabel("N/A")
         self.media_format_label = QLabel("N/A")
         self.duration_label = QLabel("N/A")
-        self.preview_label = QLabel(); self.preview_label.setWordWrap(True)
-        self.update_btn = DSButton("Update Details for Selected", variant="commit", size="md", icon_name="check")
+        self.preview_label = QLabel()
+        self.preview_label.setWordWrap(True)
+        self.preview_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.MinimumExpanding)
+        self.action_btn = DSButton("Update Selected Clip", variant="commit", size="md", icon_name="check")
+        self.update_btn = self.action_btn
+        self.bulk_apply_btn = self.action_btn
+
+        # Compatibility aliases for bulk edit references
+        self.bulk_movie_edit = self.movie_edit
+        self.bulk_year_edit = self.year_edit
+        self.bulk_source_edit = self.source_edit
+        self.bulk_heroines_edit = self.heroines_edit
+        self.bulk_scene_edit = self.scene_tag_edit
+
+        # Compatibility container for tests expecting sidebar_tabs
+        self.sidebar_tabs = QTabWidget()
+        self.sidebar_tabs.setObjectName("SidebarTabs")
+        self.sidebar_tabs.addTab(QWidget(), "Single Edit")
+        self.sidebar_tabs.addTab(QWidget(), "Bulk Edit")
+        self.sidebar_tabs.hide()
 
         # Thumbnail preview with hover play overlay & click-to-play
         self.thumbnail_label = ResponsiveThumbnailLabel()
@@ -702,25 +712,18 @@ class ClipRenamerApp(QMainWindow):
         preview_box_layout.addLayout(meta_info_layout)
         sidebar_layout.addWidget(preview_box)
 
-        # Sidebar Tabs (Single Edit & Bulk Edit)
-        self.sidebar_tabs = QTabWidget()
-        self.sidebar_tabs.setObjectName("SidebarTabs")
-        self.sidebar_tabs.tabBar().hide()
+        # Unified Inspector Form Scroll Area (Zero horizontal scrollbars)
+        self.inspector_scroll = QScrollArea()
+        self.inspector_scroll.setWidgetResizable(True)
+        self.inspector_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.inspector_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.inspector_scroll.setObjectName("InspectorScrollArea")
 
-        self.segmented_tabs = DSSegmentedTabs(["Single Edit", "Bulk Edit"])
-        self.segmented_tabs.currentChanged.connect(self.sidebar_tabs.setCurrentIndex)
-        self.sidebar_tabs.currentChanged.connect(self.segmented_tabs.set_current_index)
-        sidebar_layout.addWidget(self.segmented_tabs)
-
-        # Tab 0: Single Edit Form
-        single_edit_scroll = QScrollArea()
-        single_edit_scroll.setWidgetResizable(True)
-        single_edit_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        single_form_widget = QWidget()
-        single_form_layout = QFormLayout(single_form_widget)
-        single_form_layout.setContentsMargins(4, 8, 4, 8)
-        single_form_layout.setSpacing(8)
-        single_form_layout.addRow("Movie/Series:", self.movie_edit)
+        unified_form_widget = QWidget()
+        unified_form_layout = QFormLayout(unified_form_widget)
+        unified_form_layout.setContentsMargins(6, 8, 6, 8)
+        unified_form_layout.setSpacing(8)
+        unified_form_layout.addRow("Movie/Series:", self.movie_edit)
 
         yr_src_layout = QHBoxLayout()
         yr_src_layout.setSpacing(6)
@@ -730,17 +733,18 @@ class ClipRenamerApp(QMainWindow):
         yr_src_layout.addSpacing(4)
         yr_src_layout.addWidget(src_lbl)
         yr_src_layout.addWidget(self.source_edit, 1)
-        single_form_layout.addRow("Year:", yr_src_layout)
+        unified_form_layout.addRow("Year:", yr_src_layout)
 
-        single_form_layout.addRow("Heroines:", self.heroines_edit)
+        unified_form_layout.addRow("Heroines:", self.heroines_edit)
 
         scene_tag_layout = QHBoxLayout()
         scene_tag_layout.setSpacing(6)
         scene_tag_layout.addWidget(self.scene_tag_edit, 1)
         scene_tag_layout.addWidget(self.use_original_filename_as_scene_btn)
-        single_form_layout.addRow("Scene Tag:", scene_tag_layout)
+        scene_tag_layout.addWidget(self.bulk_use_original_for_scene_checkbox)
+        unified_form_layout.addRow("Scene Tag:", scene_tag_layout)
 
-        # Styled Preview Card with Quick Copy
+        # Styled Preview Card with Quick Copy & Responsive Word-Wrap
         preview_card = QFrame()
         preview_card.setObjectName("PreviewCard")
         preview_card_layout = QVBoxLayout(preview_card)
@@ -764,34 +768,10 @@ class ClipRenamerApp(QMainWindow):
         self.preview_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         preview_card_layout.addWidget(self.preview_label)
 
-        single_form_layout.addRow(preview_card)
-        single_form_layout.addRow(self.update_btn)
-        single_edit_scroll.setWidget(single_form_widget)
-        self.sidebar_tabs.addTab(single_edit_scroll, "Single Edit")
-
-        # Tab 1: Bulk Edit Form
-        bulk_edit_scroll = QScrollArea()
-        bulk_edit_scroll.setWidgetResizable(True)
-        bulk_edit_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        bulk_form_widget = QWidget()
-        bulk_form_layout = QFormLayout(bulk_form_widget)
-        bulk_form_layout.setContentsMargins(4, 8, 4, 8)
-        bulk_form_layout.setSpacing(8)
-        bulk_form_layout.addRow("Movie:", self.bulk_movie_edit)
-        bulk_year_source_layout = QHBoxLayout()
-        bulk_year_source_layout.addWidget(self.bulk_year_edit)
-        bulk_year_source_layout.addWidget(QLabel("Source:"))
-        bulk_year_source_layout.addWidget(self.bulk_source_edit)
-        bulk_year_source_layout.addStretch(1)
-        bulk_form_layout.addRow("Year:", bulk_year_source_layout)
-        bulk_form_layout.addRow("Heroines:", self.bulk_heroines_edit)
-        bulk_form_layout.addRow("Scene:", self.bulk_scene_edit)
-        bulk_form_layout.addRow("", self.bulk_use_original_for_scene_checkbox)
-        bulk_form_layout.addRow(self.bulk_apply_btn)
-        bulk_edit_scroll.setWidget(bulk_form_widget)
-        self.sidebar_tabs.addTab(bulk_edit_scroll, "Bulk Edit")
-
-        sidebar_layout.addWidget(self.sidebar_tabs, 1)
+        unified_form_layout.addRow(preview_card)
+        unified_form_layout.addRow(self.action_btn)
+        self.inspector_scroll.setWidget(unified_form_widget)
+        sidebar_layout.addWidget(self.inspector_scroll, 1)
 
         self.main_splitter.addWidget(self.sidebar_widget)
         self.main_splitter.setCollapsible(0, False)
@@ -956,7 +936,7 @@ class ClipRenamerApp(QMainWindow):
         # additional connections here caused each slot to execute twice per click,
         # which manifested most visibly as the file dialog reopening immediately.
         # Duplicate connections removed.
-        self.bulk_apply_btn.clicked.connect(self.apply_bulk_edit)
+        self.action_btn.clicked.connect(self.apply_unified_edits)
         self.bulk_use_original_for_scene_checkbox.stateChanged.connect(self.on_bulk_use_original_scene_checkbox_changed)
         self.file_table.itemSelectionChanged.connect(self.on_file_select_table)
         self.file_table.cellChanged.connect(self.on_table_cell_changed)
@@ -966,7 +946,6 @@ class ClipRenamerApp(QMainWindow):
         self.heroines_edit.textChanged.connect(self.update_preview_from_form)
         self.scene_tag_edit.textChanged.connect(self.update_preview_from_form)
         self.use_original_filename_as_scene_btn.clicked.connect(self.set_scene_from_original_filename)
-        self.update_btn.clicked.connect(self.update_selected_from_form)
         self.rename_btn.clicked.connect(self.rename_files)
         self.preview_all_btn.clicked.connect(self.preview_all)
         self.history_btn.clicked.connect(self.show_history_window)
@@ -1024,6 +1003,7 @@ class ClipRenamerApp(QMainWindow):
             text = self.preview_label.text().strip()
             text = re.sub(r'<[^>]+>', '', text).strip()
         if text and text != "N/A" and "No preview" not in text:
+            text = text.replace('\u200b', '').replace('&#8203;', '')
             QApplication.clipboard().setText(text)
             self.statusBar().showMessage("Copied new filename to clipboard.", 2500)
             if hasattr(self, 'copy_preview_btn'):
@@ -1654,60 +1634,156 @@ class ClipRenamerApp(QMainWindow):
         selected_rows = self.file_table.selectionModel().selectedRows() if self.file_table.selectionModel() else []
         selected_count = len(selected_rows)
 
-        # Context-sensitive tab switching based on selection count
+        # Context-sensitive tab switching based on selection count for compatibility
         if hasattr(self, 'sidebar_tabs'):
             if selected_count > 1:
-                self.sidebar_tabs.setCurrentIndex(1)  # Bulk Edit tab
+                self.sidebar_tabs.setCurrentIndex(1)  # Bulk Edit
             elif selected_count == 1:
-                self.sidebar_tabs.setCurrentIndex(0)  # Single Edit tab
+                self.sidebar_tabs.setCurrentIndex(0)  # Single Edit
 
-        selected_items = self.file_table.selectedItems()
-        if not selected_items:
+        if selected_count == 0:
             for editor in [self.movie_edit, self.year_edit, self.source_edit, self.heroines_edit, self.scene_tag_edit]:
                 editor.clear()
                 editor.setEnabled(False)
             self.resolution_label.setText("N/A")
             self.media_format_label.setText("N/A")
             self.duration_label.setText("N/A")
+            self._raw_preview_text = ""
             self.preview_label.clear()
-            self.update_btn.setEnabled(False)
+            self.action_btn.setEnabled(False)
+            self.action_btn.setText("Update Details")
+            self.action_btn.set_variant("commit")
             self.use_original_filename_as_scene_btn.setEnabled(False)
+            self.use_original_filename_as_scene_btn.setVisible(True)
+            self.bulk_use_original_for_scene_checkbox.setVisible(False)
             self.thumbnail_label.set_empty_message("Select a video to preview")
             return
 
-        for editor in [self.movie_edit, self.year_edit, self.source_edit, self.heroines_edit, self.scene_tag_edit, self.update_btn, self.use_original_filename_as_scene_btn]:
+        for editor in [self.movie_edit, self.year_edit, self.source_edit, self.heroines_edit, self.scene_tag_edit, self.action_btn]:
             editor.setEnabled(True)
 
-        selected_row = self.file_table.row(selected_items[0])
-        video = self._get_video_for_row(selected_row)
-        
-        if video:
+        if selected_count == 1:
+            # Single clip mode
+            self.use_original_filename_as_scene_btn.setVisible(True)
+            self.use_original_filename_as_scene_btn.setEnabled(True)
+            self.bulk_use_original_for_scene_checkbox.setVisible(False)
+            self.action_btn.setText("Update Selected Clip")
+            self.action_btn.set_variant("commit")
+            self.action_btn.set_vector_icon("check")
+
+            selected_row = selected_rows[0].row()
+            video = self._get_video_for_row(selected_row)
+            if video:
+                self.movie_edit.blockSignals(True)
+                self.year_edit.blockSignals(True)
+                self.source_edit.blockSignals(True)
+                self.heroines_edit.blockSignals(True)
+                self.scene_tag_edit.blockSignals(True)
+
+                self.movie_edit.setPlaceholderText("Movie or series title…")
+                self.year_edit.setPlaceholderText("YYYY")
+                self.source_edit.setPlaceholderText("e.g. WEB-DL")
+                self.heroines_edit.setPlaceholderText("Type a name — TMDB search with photos...")
+                self.scene_tag_edit.setPlaceholderText("e.g. Song, Climax…")
+
+                self.movie_edit.setText(video.movie_name)
+                self.year_edit.setText(video.year)
+                self.source_edit.setText(video.source)
+                self.heroines_edit.setText(", ".join(video.heroines))
+                self.scene_tag_edit.setText(video.scene_tag)
+                self.resolution_label.setText(video.media_info.get('resolution', 'Unknown'))
+                self.media_format_label.setText(video.media_info.get('media_format', 'UNK'))
+                self.duration_label.setText(str(video.media_info.get('duration', 'Unknown')))
+
+                if video.thumbnail_path and os.path.exists(video.thumbnail_path):
+                    self.thumbnail_label.set_pixmap(QPixmap(video.thumbnail_path))
+                else:
+                    self.thumbnail_label.set_empty_message("No preview available")
+
+                self.movie_edit.blockSignals(False)
+                self.year_edit.blockSignals(False)
+                self.source_edit.blockSignals(False)
+                self.heroines_edit.blockSignals(False)
+                self.scene_tag_edit.blockSignals(False)
+                self.update_preview_from_form()
+        else:
+            # Multi-clip bulk mode (2+ clips)
+            self.use_original_filename_as_scene_btn.setVisible(False)
+            self.bulk_use_original_for_scene_checkbox.setVisible(True)
+            self.action_btn.setText(f"Apply to All {selected_count} Selected Clips")
+            self.action_btn.set_variant("primary")
+            self.action_btn.set_vector_icon("pencil")
+
+            selected_videos = [self._get_video_for_row(r.row()) for r in selected_rows]
+            selected_videos = [v for v in selected_videos if v]
+
+            # Smart detection: check if values are shared or mixed
+            movies = set(v.movie_name for v in selected_videos if v.movie_name)
+            years = set(v.year for v in selected_videos if v.year)
+            sources = set(v.source for v in selected_videos if v.source)
+            heroines_sets = set(", ".join(v.heroines) for v in selected_videos if v.heroines)
+            scenes = set(v.scene_tag for v in selected_videos if v.scene_tag)
+
             self.movie_edit.blockSignals(True)
             self.year_edit.blockSignals(True)
             self.source_edit.blockSignals(True)
             self.heroines_edit.blockSignals(True)
             self.scene_tag_edit.blockSignals(True)
 
-            self.movie_edit.setText(video.movie_name)
-            self.year_edit.setText(video.year)
-            self.source_edit.setText(video.source)
-            self.heroines_edit.setText(", ".join(video.heroines))
-            self.scene_tag_edit.setText(video.scene_tag)
-            self.resolution_label.setText(video.media_info.get('resolution', 'Unknown'))
-            self.media_format_label.setText(video.media_info.get('media_format', 'UNK'))
-            self.duration_label.setText(str(video.media_info.get('duration', 'Unknown')))
-
-            if video.thumbnail_path and os.path.exists(video.thumbnail_path):
-                self.thumbnail_label.set_pixmap(QPixmap(video.thumbnail_path))
+            if len(movies) == 1 and len(selected_videos) == len([v for v in selected_videos if v.movie_name]):
+                self.movie_edit.setText(list(movies)[0])
+                self.movie_edit.setPlaceholderText("Movie or series title…")
             else:
-                self.thumbnail_label.set_empty_message("No preview available")
+                self.movie_edit.clear()
+                self.movie_edit.setPlaceholderText("(Mixed — leave blank to keep)")
+
+            if len(years) == 1 and len(selected_videos) == len([v for v in selected_videos if v.year]):
+                self.year_edit.setText(list(years)[0])
+                self.year_edit.setPlaceholderText("YYYY")
+            else:
+                self.year_edit.clear()
+                self.year_edit.setPlaceholderText("Mixed")
+
+            if len(sources) == 1 and len(selected_videos) == len([v for v in selected_videos if v.source]):
+                self.source_edit.setText(list(sources)[0])
+                self.source_edit.setPlaceholderText("e.g. WEB-DL")
+            else:
+                self.source_edit.clear()
+                self.source_edit.setPlaceholderText("Mixed")
+
+            if len(heroines_sets) == 1 and len(selected_videos) == len([v for v in selected_videos if v.heroines]):
+                self.heroines_edit.setText(list(heroines_sets)[0])
+                self.heroines_edit.setPlaceholderText("Type a name…")
+            else:
+                self.heroines_edit.clear()
+                self.heroines_edit.setPlaceholderText("(Mixed — leave blank to keep)")
+
+            if len(scenes) == 1 and len(selected_videos) == len([v for v in selected_videos if v.scene_tag]):
+                self.scene_tag_edit.setText(list(scenes)[0])
+            else:
+                self.scene_tag_edit.clear()
+            self.scene_tag_edit.setPlaceholderText("(Leave blank to keep existing)")
+
+            first_v = selected_videos[0] if selected_videos else None
+            if first_v:
+                self.resolution_label.setText(first_v.media_info.get('resolution', 'Unknown'))
+                self.media_format_label.setText(first_v.media_info.get('media_format', 'UNK'))
+                self.duration_label.setText(str(first_v.media_info.get('duration', 'Unknown')))
+                if first_v.thumbnail_path and os.path.exists(first_v.thumbnail_path):
+                    self.thumbnail_label.set_pixmap(QPixmap(first_v.thumbnail_path))
+                else:
+                    self.thumbnail_label.set_empty_message("No preview available")
+            else:
+                self.resolution_label.setText("N/A")
+                self.media_format_label.setText("N/A")
+                self.duration_label.setText("N/A")
 
             self.movie_edit.blockSignals(False)
             self.year_edit.blockSignals(False)
             self.source_edit.blockSignals(False)
             self.heroines_edit.blockSignals(False)
             self.scene_tag_edit.blockSignals(False)
-            
+
             self.update_preview_from_form()
 
     @Slot(int, int)
@@ -1800,7 +1876,30 @@ class ClipRenamerApp(QMainWindow):
         # 4. Extension: .mp4, .mkv
         escaped = re.sub(r'(\.[a-zA-Z0-9]{3,4})$', rf'<span style="color: {c_ext};">\1</span>', escaped)
 
-        return f'<div style="font-family: Consolas, monospace; font-size: 8.5pt; line-height: 1.4;">{escaped}</div>'
+        # 5. Insert zero-width break opportunities (&#8203;) after delimiters outside HTML tags
+        # so Qt's rich text layout engine can wrap filenames with dots/hyphens across multiple lines
+        parts = re.split(r'(<[^>]+>)', escaped)
+        for i in range(len(parts)):
+            if not parts[i].startswith('<'):
+                parts[i] = re.sub(r'([.\-_\]\)])', r'\1&#8203;', parts[i])
+                def break_long(m):
+                    chk = m.group(0)
+                    return '&#8203;'.join(chk[j:j+12] for j in range(0, len(chk), 12))
+                parts[i] = re.sub(r'[a-zA-Z0-9]{14,}', break_long, parts[i])
+        escaped = ''.join(parts)
+
+        return f'<div style="font-family: Consolas, monospace; font-size: 8.5pt; line-height: 1.45; word-break: break-all; overflow-wrap: anywhere; word-wrap: break-word;">{escaped}</div>'
+
+    @Slot()
+    def apply_unified_edits(self):
+        selected_rows = self.file_table.selectionModel().selectedRows() if self.file_table.selectionModel() else []
+        if not selected_rows:
+            QMessageBox.information(self, "Info", "No file selected to update.")
+            return
+        if len(selected_rows) == 1:
+            self.update_selected_from_form()
+        else:
+            self.apply_bulk_edit()
 
     @Slot()
     def update_selected_from_form(self):

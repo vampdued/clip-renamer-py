@@ -212,4 +212,63 @@ def test_empty_drop_zone_overlay(renamer_app):
     assert not renamer_app.empty_drop_zone.isHidden()
 
 
+def test_unified_adaptive_inspector(renamer_app):
+    from rename_app import VideoFile
+    from PySide6.QtWidgets import QTableWidgetSelectionRange
+
+    v1 = VideoFile("C:/fake/path/Clip1.mp4")
+    v1.movie_name = "Nannaku Prematho"
+    v1.year = "2016"
+    v1.source = "WEB-DL"
+    v2 = VideoFile("C:/fake/path/Clip2.mp4")
+    v2.movie_name = "Nannaku Prematho"
+    v2.year = "2016"
+    v2.source = "HDTV"
+
+    renamer_app.video_files.extend([v1, v2])
+    renamer_app._add_video_to_table(v1)
+    renamer_app._add_video_to_table(v2)
+
+    # 1. Single selection mode
+    renamer_app.file_table.selectRow(0)
+    renamer_app.on_file_select_table()
+    assert renamer_app.action_btn.text() == "Update Selected Clip"
+    assert renamer_app.action_btn.property("variant") == "commit"
+    assert renamer_app.bulk_use_original_for_scene_checkbox.isHidden()
+    assert not renamer_app.use_original_filename_as_scene_btn.isHidden()
+
+    # 2. Multi-selection bulk mode (2 clips)
+    renamer_app.file_table.setRangeSelected(QTableWidgetSelectionRange(0, 0, 1, renamer_app.file_table.columnCount() - 1), True)
+    renamer_app.on_file_select_table()
+    assert "Apply to All 2 Selected Clips" in renamer_app.action_btn.text()
+    assert renamer_app.action_btn.property("variant") == "primary"
+    # Shared movie value is shown
+    assert renamer_app.movie_edit.text() == "Nannaku Prematho"
+    # Differing source value is cleared with placeholder
+    assert renamer_app.source_edit.text() == ""
+    assert renamer_app.source_edit.placeholderText() == "Mixed"
+    assert not renamer_app.bulk_use_original_for_scene_checkbox.isHidden()
+    assert renamer_app.use_original_filename_as_scene_btn.isHidden()
+
+
+def test_horizontal_scrollbar_eliminated_and_word_wrap(renamer_app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QSizePolicy
+
+    # Horizontal scrollbar policy on inspector scroll area must be ScrollBarAlwaysOff
+    assert hasattr(renamer_app, "inspector_scroll")
+    assert renamer_app.inspector_scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+
+    # Preview label must have word wrap enabled and horizontal size policy Ignored
+    assert renamer_app.preview_label.wordWrap() is True
+    assert renamer_app.preview_label.sizePolicy().horizontalPolicy() == QSizePolicy.Policy.Ignored
+
+    # Test syntax highlighter generates wrapping CSS
+    long_name = "[scloudx.lol].Nannaku.Prematho.Telugu.SUNNXT.WEB.DL.1080p.AVC.DD5.1.192KbpsAAC2.0.Halwa.5.5GB.2016.1080p.SRC.HN0.mp4"
+    html = renamer_app._highlight_filename_syntax(long_name)
+    assert "word-break: break-all" in html
+    assert "overflow-wrap: anywhere" in html
+
+
+
 
