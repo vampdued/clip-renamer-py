@@ -1,18 +1,30 @@
-"""design_system.components.table — Reusable DSTableWidget with tuned LCD contrast."""
+"""design_system.components.table — Reusable DSTableWidget with tuned LCD contrast and context menu."""
 from __future__ import annotations
-from typing import Optional, List
-from PySide6.QtCore import Qt, QModelIndex
+from typing import Optional, List, Set
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QContextMenuEvent, QMouseEvent, QKeyEvent
 from PySide6.QtWidgets import (
-    QTableWidget, QHeaderView, QStyledItemDelegate, QStyleOptionViewItem, QWidget
+    QTableWidget, QHeaderView, QWidget
 )
-from design_system.tokens import ColorTokens, TypographyTokens, get_tokens
+from design_system.components.menu import DSMenu
 
 
 class DSTableWidget(QTableWidget):
-    """High-contrast LCD-friendly table widget with alternating rows and standard row heights."""
+    """High-contrast LCD-friendly table widget with built-in context menu and keyboard shortcuts."""
+
+    # Action signals
+    itemPlayRequested = Signal(int)           # row index
+    itemInspectRequested = Signal(int)        # row index
+    itemOpenFolderRequested = Signal(int)     # row index
+    itemsRemoveRequested = Signal(list)       # list of row indices
+    itemsCopyRequested = Signal(list, str)    # (list of row indices, mode: 'name' | 'path')
+    addFilesRequested = Signal()              # empty area context menu action
 
     def __init__(self, rows: int = 0, columns: int = 0, parent: Optional[QWidget] = None):
         super().__init__(rows, columns, parent)
+
+        self.editable_columns: Set[int] = set()
+        self.context_menu_enabled: bool = True
 
         self.setAlternatingRowColors(True)
         self.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -29,3 +41,105 @@ class DSTableWidget(QTableWidget):
         """Sets column count and header titles in one call."""
         self.setColumnCount(len(headers))
         self.setHorizontalHeaderLabels(headers)
+
+    def selected_row_indices(self) -> List[int]:
+        """Returns sorted list of unique selected row indices."""
+        model = self.selectionModel()
+        if not model:
+            return []
+        return sorted(list(set(idx.row() for idx in model.selectedRows())))
+
+    def contextMenuEvent(self, event: QContextMenuEvent):
+        """Displays a themed, context-adaptive right-click menu."""
+        if not self.context_menu_enabled:
+            super().contextMenuEvent(event)
+            return
+
+        row = self.rowAt(event.pos().y())
+        menu = DSMenu(parent=self)
+
+        if row == -1 or row >= self.rowCount():
+            # Clicked on empty space below/beside table rows
+            menu.add_vector_action("Add Files…", icon_name="plus", shortcut="Ctrl+O", callback=self.addFilesRequested.emit)
+            menu.add_vector_action("Select All", icon_name="select_all", shortcut="Ctrl+A", callback=self.selectAll)
+        else:
+            sel_rows = self.selected_row_indices()
+            if row not in sel_rows:
+                self.selectRow(row)
+                sel_rows = [row]
+
+            count = len(sel_rows)
+            target_row = sel_rows[0]
+
+            if count == 1:
+                menu.add_vector_action("Play Video", icon_name="play", shortcut="Space", callback=lambda: self.itemPlayRequested.emit(target_row))
+                menu.add_vector_action("Inspect in Sidebar", icon_name="info", shortcut="Enter", callback=lambda: self.itemInspectRequested.emit(target_row))
+                menu.add_vector_action("Open Containing Folder", icon_name="folder", callback=lambda: self.itemOpenFolderRequested.emit(target_row))
+                menu.addSeparator()
+                menu.add_vector_action("Copy New Filename", icon_name="copy", shortcut="Ctrl+C", callback=lambda: self.itemsCopyRequested.emit(sel_rows, "name"))
+                menu.add_vector_action("Copy Original Path", icon_name="copy", shortcut="Ctrl+Shift+C", callback=lambda: self.itemsCopyRequested.emit(sel_rows, "path"))
+                menu.addSeparator()
+                menu.add_vector_action("Remove from List", icon_name="trash", shortcut="Del", callback=lambda: self.itemsRemoveRequested.emit(sel_rows))
+            else:
+                menu.add_vector_action(f"Inspect in Bulk Edit ({count} files)", icon_name="pencil", shortcut="Enter", callback=lambda: self.itemInspectRequested.emit(target_row))
+                menu.add_vector_action("Open Containing Folder", icon_name="folder", callback=lambda: self.itemOpenFolderRequested.emit(target_row))
+                menu.addSeparator()
+                menu.add_vector_action(f"Copy {count} New Filenames", icon_name="copy", shortcut="Ctrl+C", callback=lambda: self.itemsCopyRequested.emit(sel_rows, "name"))
+                menu.add_vector_action(f"Copy {count} Original Paths", icon_name="copy", shortcut="Ctrl+Shift+C", callback=lambda: self.itemsCopyRequested.emit(sel_rows, "path"))
+                menu.addSeparator()
+                menu.add_vector_action(f"Remove {count} Files from List", icon_name="trash", shortcut="Del", callback=lambda: self.itemsRemoveRequested.emit(sel_rows))
+
+        menu.exec(event.globalPos())
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent):
+        """Double-clicking non-editable cells triggers video playback; editable cells trigger inline edit."""
+        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        item = self.itemAt(pos)
+        if item:
+
+            row = item.row()
+            col = item.column()
+            if col in self.editable_columns:
+                super().mouseDoubleClickEvent(event)
+            else:
+                self.itemPlayRequested.emit(row)
+        else:
+            super().mouseDoubleClickEvent(event)
+
+    def keyPressEvent(self, event: QKeyEvent):
+        """Standard keyboard shortcuts for fast file manipulation."""
+        key = event.key()
+        modifiers = event.modifiers()
+        sel = self.selected_row_indices()
+
+        if key == Qt.Key.Key_Delete:
+            if sel:
+                self.itemsRemoveRequested.emit(sel)
+                event.accept()
+                return
+
+        elif key == Qt.Key.Key_Space:
+            if sel:
+                self.itemPlayRequested.emit(sel[0])
+                event.accept()
+                return
+
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if sel:
+                self.itemInspectRequested.emit(sel[0])
+                event.accept()
+                return
+
+        elif key == Qt.Key.Key_C and modifiers == (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier):
+            if sel:
+                self.itemsCopyRequested.emit(sel, "path")
+                event.accept()
+                return
+
+        elif key == Qt.Key.Key_C and modifiers == Qt.KeyboardModifier.ControlModifier:
+            if sel:
+                self.itemsCopyRequested.emit(sel, "name")
+                event.accept()
+                return
+
+        super().keyPressEvent(event)

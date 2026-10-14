@@ -39,6 +39,7 @@ from modern_widgets import (
     CollapsibleSection, CommandToolBar, SearchLineEdit, ResponsiveThumbnailLabel,
     BadgeItemDelegate, MonospaceItemDelegate, EmptyDropZoneOverlay
 )
+from design_system import DSTableWidget
 from version import __version__
 import rename_logic
 import tmdb
@@ -520,17 +521,21 @@ class ClipRenamerApp(QMainWindow):
         self.bulk_apply_btn.setProperty("class", "primary-action")
 
         # Main Table
-        self.file_table = QTableWidget()
+        self.file_table = DSTableWidget()
         self.file_table.setColumnCount(self.TOTAL_COLUMNS)
         self.file_table.setHorizontalHeaderLabels(["Original", "Movie/Series", "Year", "Res", "Source", "Format", "Heroines", "Scene", "Duration", "New Name"])
-        self.file_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.file_table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
-        self.file_table.setAlternatingRowColors(True)
-        self.file_table.verticalHeader().setVisible(False)
+        self.file_table.editable_columns = {self.COL_MOVIE, self.COL_YEAR, self.COL_SOURCE, self.COL_HEROINES, self.COL_SCENE}
+        self.file_table.itemPlayRequested.connect(self._play_clip_by_row)
+        self.file_table.itemInspectRequested.connect(self._inspect_clip_by_row)
+        self.file_table.itemOpenFolderRequested.connect(self._open_folder_by_row)
+        self.file_table.itemsRemoveRequested.connect(lambda rows: self.remove_selected_files())
+        self.file_table.itemsCopyRequested.connect(self._copy_table_items)
+        self.file_table.addFilesRequested.connect(self.select_files)
         header = self.file_table.horizontalHeader()
         for col in range(self.TOTAL_COLUMNS):
             header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(True)
+
 
         # Rich Table Media Badges & Tabular Alignment
         self.file_table.setItemDelegateForColumn(self.COL_RESOLUTION, BadgeItemDelegate(self.file_table, self.theme_manager, "resolution"))
@@ -2223,10 +2228,81 @@ class ClipRenamerApp(QMainWindow):
         path_item = self.file_table.item(row, self.COL_ORIGINAL) 
         if path_item:
             filepath_from_table = path_item.data(Qt.ItemDataRole.UserRole)
-            for vf in self.video_files:
-                if vf.filepath == filepath_from_table:
-                    return vf
+            if filepath_from_table:
+                norm_target = os.path.normpath(str(filepath_from_table))
+                for vf in self.video_files:
+                    if os.path.normpath(vf.filepath) == norm_target:
+                        return vf
+        if 0 <= row < len(self.video_files):
+            return self.video_files[row]
         return None
+
+
+    def _play_clip_by_row(self, row: int):
+        video = self._get_video_for_row(row)
+        if not video:
+            return
+        filepath = video.filepath
+        if os.path.exists(filepath):
+            try:
+                if sys.platform == 'win32':
+                    os.startfile(filepath)
+                elif sys.platform == 'darwin':
+                    subprocess.Popen(['open', filepath])
+                else:
+                    subprocess.Popen(['xdg-open', filepath])
+                self.statusBar().showMessage(f"Playing '{os.path.basename(filepath)}' in default media player…", 3000)
+            except Exception as e:
+                self.statusBar().showMessage(f"Could not open media player: {e}", 4000)
+        else:
+            QMessageBox.warning(self, "File Not Found", f"Video file not found at:\n{filepath}")
+
+    def _open_folder_by_row(self, row: int):
+        video = self._get_video_for_row(row)
+        if not video:
+            return
+        filepath = video.filepath
+        if os.path.exists(filepath):
+            try:
+                if sys.platform == 'win32':
+                    subprocess.Popen(['explorer', f'/select,{os.path.normpath(filepath)}'])
+                elif sys.platform == 'darwin':
+                    subprocess.Popen(['open', '-R', filepath])
+                else:
+                    subprocess.Popen(['xdg-open', os.path.dirname(filepath)])
+                self.statusBar().showMessage(f"Opened folder containing '{os.path.basename(filepath)}'", 3000)
+            except Exception as e:
+                self.statusBar().showMessage(f"Could not open folder: {e}", 4000)
+        else:
+            QMessageBox.warning(self, "File Not Found", f"File path not found:\n{filepath}")
+
+    def _inspect_clip_by_row(self, row: int):
+        if hasattr(self, 'sidebar_widget') and self.sidebar_widget.isHidden():
+            self.toggle_sidebar()
+        self.file_table.selectRow(row)
+        selected_rows = self.file_table.selectionModel().selectedRows() if self.file_table.selectionModel() else []
+        if hasattr(self, 'sidebar_tabs'):
+            self.sidebar_tabs.setCurrentIndex(0 if len(selected_rows) <= 1 else 1)
+        self.movie_edit.setFocus()
+
+    def _copy_table_items(self, rows: List[int], mode: str) -> str:
+        lines: List[str] = []
+        for r in rows:
+            video = self._get_video_for_row(r)
+            if video:
+                if mode == "name":
+                    lines.append(video.new_filename or video.filename)
+                elif mode == "path":
+                    lines.append(video.filepath)
+        if lines:
+            text = "\n".join(lines)
+            QApplication.clipboard().setText(text)
+            noun = "filename" if mode == "name" else "filepath"
+            plural = f"{len(lines)} {noun}s" if len(lines) > 1 else f"1 {noun}"
+            self.statusBar().showMessage(f"Copied {plural} to clipboard.", 2500)
+            return text
+        return ""
+
 
     @Slot()
     def show_history_window(self):
