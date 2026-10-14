@@ -10,11 +10,12 @@ from __future__ import annotations
 
 from typing import Optional, Callable, Tuple
 from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QSize, Signal, QModelIndex, QRectF
-from PySide6.QtGui import QIcon, QAction, QPixmap, QPainter, QFontMetrics, QColor
+from PySide6.QtGui import QIcon, QAction, QPixmap, QPainter, QFontMetrics, QColor, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
 	QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QSizePolicy,
 	QFrame, QLineEdit, QStyle, QSpacerItem, QStyledItemDelegate, QStyleOptionViewItem
 )
+from modern_icons import get_icon
 
 
 class CollapsibleSection(QWidget):
@@ -254,5 +255,133 @@ class MonospaceItemDelegate(QStyledItemDelegate):
 		opt.font.setFamily("Consolas")
 		opt.displayAlignment = Qt.AlignmentFlag.AlignCenter
 		super().paint(painter, opt, index)
+
+
+class EmptyDropZoneOverlay(QWidget):
+	"""Modern overlay displayed when no files are loaded into the table.
+	Provides a dashed drop card, vector film icon, + Add Files action, and shortcut hints.
+	"""
+	filesDropped = Signal(list)
+
+	def __init__(self, parent: Optional[QWidget] = None, on_add_clicked: Optional[Callable] = None):
+		super().__init__(parent)
+		self.setAcceptDrops(True)
+		self._on_add_clicked = on_add_clicked
+
+		root_layout = QVBoxLayout(self)
+		root_layout.setContentsMargins(24, 24, 24, 24)
+		root_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+		# Centered Card
+		self.card = QFrame()
+		self.card.setObjectName("DropZoneCard")
+		card_layout = QVBoxLayout(self.card)
+		card_layout.setContentsMargins(32, 28, 32, 28)
+		card_layout.setSpacing(12)
+		card_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+		# Film Vector Icon
+		self.icon_label = QLabel()
+		self.icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+		film_icon = get_icon("film", size=44)
+		self.icon_label.setPixmap(film_icon.pixmap(44, 44))
+		card_layout.addWidget(self.icon_label)
+
+		# Title & Subtitle
+		self.title_label = QLabel("Drop Video Clips Here")
+		self.title_label.setObjectName("DropZoneTitle")
+		self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+		card_layout.addWidget(self.title_label)
+
+		self.sub_label = QLabel("Drag & drop files or folders, or browse from disk")
+		self.sub_label.setObjectName("DropZoneSub")
+		self.sub_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+		card_layout.addWidget(self.sub_label)
+
+		# Add Files Button
+		self.add_btn = QPushButton("Add Files…")
+		self.add_btn.setObjectName("DropZoneAddBtn")
+		self.add_btn.setIcon(get_icon("plus", color_override="#ffffff"))
+		self.add_btn.setProperty("class", "primary-action")
+		self.add_btn.setMinimumHeight(34)
+		self.add_btn.setFixedWidth(160)
+		if on_add_clicked:
+			self.add_btn.clicked.connect(on_add_clicked)
+		card_layout.addWidget(self.add_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+
+		# Shortcut hints
+		hints_layout = QHBoxLayout()
+		hints_layout.setSpacing(10)
+		hints_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+		def make_hint(key: str, desc: str) -> QWidget:
+			box = QWidget()
+			h_lay = QHBoxLayout(box)
+			h_lay.setContentsMargins(0, 0, 0, 0)
+			h_lay.setSpacing(4)
+			pill = QLabel(key)
+			pill.setProperty("class", "shortcut-pill")
+			lbl = QLabel(desc)
+			lbl.setStyleSheet("color: palette(mid); font-size: 8pt;")
+			h_lay.addWidget(pill)
+			h_lay.addWidget(lbl)
+			return box
+
+		hints_layout.addWidget(make_hint("Ctrl+O", "Add"))
+		hints_layout.addWidget(make_hint("Ctrl+F", "Search"))
+		hints_layout.addWidget(make_hint("Ctrl+B", "Inspector"))
+
+		card_layout.addSpacing(6)
+		card_layout.addLayout(hints_layout)
+
+		root_layout.addWidget(self.card)
+
+	def update_theme_colors(self, colors: dict):
+		muted = colors.get("TEXT_MUTED", "#888888")
+		film_icon = get_icon("film", color_override=muted, size=48)
+		self.icon_label.setPixmap(film_icon.pixmap(48, 48))
+
+	def dragEnterEvent(self, event: QDragEnterEvent):
+
+		if event.mimeData().hasUrls():
+			self.card.setProperty("dragActive", True)
+			self.card.style().unpolish(self.card)
+			self.card.style().polish(self.card)
+			event.acceptProposedAction()
+		else:
+			event.ignore()
+
+	def dragLeaveEvent(self, event):
+		self.card.setProperty("dragActive", False)
+		self.card.style().unpolish(self.card)
+		self.card.style().polish(self.card)
+		event.accept()
+
+	def dropEvent(self, event: QDropEvent):
+		self.card.setProperty("dragActive", False)
+		self.card.style().unpolish(self.card)
+		self.card.style().polish(self.card)
+
+		import os
+		video_extensions = ('.mp4', '.mkv', '.avi', '.mov', '.webm')
+		files = []
+		if event.mimeData().hasUrls():
+			for url in event.mimeData().urls():
+				if url.isLocalFile():
+					path = url.toLocalFile()
+					if os.path.isfile(path) and path.lower().endswith(video_extensions):
+						files.append(path)
+					elif os.path.isdir(path):
+						for root, _, filenames in os.walk(path):
+							for fn in filenames:
+								if fn.lower().endswith(video_extensions):
+									files.append(os.path.join(root, fn))
+		if files:
+			self.filesDropped.emit(files)
+			event.acceptProposedAction()
+		else:
+			event.ignore()
+
+
 
 

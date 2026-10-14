@@ -16,7 +16,8 @@ import xml.etree.ElementTree as ET
 
 from PySide6.QtCore import (
     Qt, QAbstractTableModel, QModelIndex, QSortFilterProxyModel,
-    Signal, Slot, QTimer, QMimeData, QByteArray, QSettings, QRunnable, QThreadPool, QObject, qVersion
+    Signal, Slot, QTimer, QMimeData, QByteArray, QSettings, QRunnable, QThreadPool, QObject, qVersion,
+    QEvent
 )
 from PySide6.QtGui import (
     QAction, QKeySequence, QStandardItemModel, QStandardItem, QIcon,
@@ -36,7 +37,7 @@ from PySide6.QtWidgets import (
 from modern_themes import ThemeManager
 from modern_widgets import (
     CollapsibleSection, CommandToolBar, SearchLineEdit, ResponsiveThumbnailLabel,
-    BadgeItemDelegate, MonospaceItemDelegate
+    BadgeItemDelegate, MonospaceItemDelegate, EmptyDropZoneOverlay
 )
 from version import __version__
 import rename_logic
@@ -536,6 +537,14 @@ class ClipRenamerApp(QMainWindow):
         self.file_table.setItemDelegateForColumn(self.COL_MEDIA_FORMAT, BadgeItemDelegate(self.file_table, self.theme_manager, "format"))
         self.file_table.setItemDelegateForColumn(self.COL_DURATION, MonospaceItemDelegate(self.file_table))
 
+        # Empty Drop Zone Overlay
+        self.empty_drop_zone = EmptyDropZoneOverlay(
+            parent=self.file_table.viewport(),
+            on_add_clicked=self.select_files
+        )
+        self.empty_drop_zone.filesDropped.connect(self.process_selected_files)
+        self.file_table.viewport().installEventFilter(self)
+
         # Single file edit controls
         self.movie_edit = QLineEdit()
         self.year_edit = QLineEdit(); self.year_edit.setFixedWidth(60)
@@ -758,6 +767,8 @@ class ClipRenamerApp(QMainWindow):
         self.main_splitter.setCollapsible(1, True)
         self.main_splitter.setSizes([850, 380])
         main_layout.addWidget(self.main_splitter, 1)
+        self._update_empty_state()
+
 
     def create_actions(self):
         self.quit_action = QAction("&Quit", self)
@@ -971,6 +982,9 @@ class ClipRenamerApp(QMainWindow):
         self.preview_all_btn.setIcon(self.icon_manager.get_icon("preview"))
         self.history_btn.setIcon(self.icon_manager.get_icon("history"))
         self.rename_btn.setIcon(self.icon_manager.get_icon("rename", color_override=theme_colors["SUCCESS_FG"]))
+        if hasattr(self, 'empty_drop_zone'):
+            self.empty_drop_zone.update_theme_colors(theme_colors)
+
 
     def copy_preview_to_clipboard(self):
         text = self.preview_label.text().strip()
@@ -1068,6 +1082,21 @@ class ClipRenamerApp(QMainWindow):
         else:
             self.bulk_scene_edit.setEnabled(True)
             self.bulk_scene_edit.setPlaceholderText("")
+
+    def eventFilter(self, watched, event):
+        if hasattr(self, 'empty_drop_zone') and hasattr(self, 'file_table'):
+            if watched == self.file_table.viewport() and event.type() == QEvent.Type.Resize:
+                self.empty_drop_zone.setGeometry(self.file_table.viewport().rect())
+        return super().eventFilter(watched, event)
+
+    def _update_empty_state(self):
+        if not hasattr(self, 'empty_drop_zone') or not hasattr(self, 'file_table'):
+            return
+        is_empty = self.file_table.rowCount() == 0
+        self.empty_drop_zone.setVisible(is_empty)
+        if is_empty:
+            self.empty_drop_zone.setGeometry(self.file_table.viewport().rect())
+            self.empty_drop_zone.raise_()
 
     def dragEnterEvent(self, event: QDragEnterEvent):
         if event.mimeData().hasUrls():
@@ -1261,6 +1290,7 @@ class ClipRenamerApp(QMainWindow):
             self.file_table.removeRow(row)
         
         self.update_selection_counter()
+        self._update_empty_state()
         self.statusBar().showMessage(f"Removed {len(selected_rows)} files. {self.file_table.rowCount()} files remaining.")
 
     def _add_video_to_table(self, video: VideoFile):
@@ -1285,6 +1315,8 @@ class ClipRenamerApp(QMainWindow):
         self.file_table.setItem(row, self.COL_SCENE, create_item(video.scene_tag, editable=True))
         self.file_table.setItem(row, self.COL_DURATION, create_item(video.media_info.get('duration', 'Unknown')))
         self.file_table.setItem(row, self.COL_NEW_NAME, create_item(video.new_filename))
+        self._update_empty_state()
+
 
     def load_heroine_codes(self, filename='heroine_codes.json') -> Dict[str, Dict[str, Any]]:
         try:
@@ -2242,6 +2274,7 @@ class ClipRenamerApp(QMainWindow):
         all_filepaths = [vf.filepath for vf in self.video_files]
         self.video_files.clear()
         self.file_table.setRowCount(0)
+        self._update_empty_state()
         self.process_selected_files(all_filepaths)
 
 

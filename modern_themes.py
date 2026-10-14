@@ -250,6 +250,38 @@ class ThemeManager:
             border-color: {c['BORDER_SUBTLE']};
         }}
 
+        /* === Empty Drop Zone === */
+        QFrame#DropZoneCard {{
+            background-color: {c['WINDOW_BG']};
+            border: 2px dashed {c['BORDER_COLOR']};
+            border-radius: 12px;
+            padding: 28px 36px;
+            min-width: 380px;
+            max-width: 480px;
+        }}
+        QFrame#DropZoneCard[dragActive="true"] {{
+            border: 2px dashed {c['PRIMARY_ACCENT']};
+            background-color: {c['TABLE_SEL_BG']};
+        }}
+        QLabel#DropZoneTitle {{
+            font-size: 13pt;
+            font-weight: 700;
+            color: {c['TEXT_COLOR']};
+        }}
+        QLabel#DropZoneSub {{
+            font-size: 8.5pt;
+            color: {c['TEXT_MUTED']};
+        }}
+        QFrame.shortcut-pill {{
+            background-color: {c['PILL_BG']};
+            color: {c['PILL_FG']};
+            border: 1px solid {c['BORDER_COLOR']};
+            border-radius: 4px;
+            padding: 2px 7px;
+            font-size: 8pt;
+            font-weight: 600;
+        }}
+
         /* === File Table Grid === */
         QTableWidget {{
             background-color: {c['WIDGET_BG']};

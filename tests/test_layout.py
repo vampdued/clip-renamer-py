@@ -185,3 +185,31 @@ def test_no_compact_density_and_clean_theme_menu(renamer_app):
     assert "density" not in settings
     assert settings.get("theme") in ("light", "dark")
 
+
+def test_empty_drop_zone_overlay(renamer_app):
+    from modern_widgets import EmptyDropZoneOverlay
+    from rename_app import VideoFile
+
+    assert hasattr(renamer_app, "empty_drop_zone")
+    assert isinstance(renamer_app.empty_drop_zone, EmptyDropZoneOverlay)
+    assert renamer_app.empty_drop_zone.parent() == renamer_app.file_table.viewport()
+
+    # Initial state: table is empty, so drop zone is visible (not hidden)
+    assert renamer_app.file_table.rowCount() == 0
+    assert not renamer_app.empty_drop_zone.isHidden()
+
+    # Add a video to table -> drop zone becomes hidden
+    v = VideoFile("C:/fake/path/Sample_Video.mp4")
+    renamer_app.video_files.append(v)
+    renamer_app._add_video_to_table(v)
+    assert renamer_app.file_table.rowCount() == 1
+    assert renamer_app.empty_drop_zone.isHidden()
+
+    # Select and remove the video -> drop zone becomes unhidden again
+    renamer_app.file_table.selectRow(0)
+    renamer_app.remove_selected_files()
+    assert renamer_app.file_table.rowCount() == 0
+    assert not renamer_app.empty_drop_zone.isHidden()
+
+
+
