@@ -339,9 +339,10 @@ def test_import_dialog_indian_preference_toggle(sample_heroines):
 def test_modern_icons_registry():
     from modern_icons import get_icon, get_icon_manager
     mgr = get_icon_manager()
-    for name in ["sparkles", "plus", "pencil", "trash", "copy", "folder", "check", "search"]:
+    for name in ["sparkles", "plus", "pencil", "trash", "copy", "folder", "check", "search", "film", "play"]:
         icon = mgr.get_icon(name)
         assert not icon.isNull()
+
 
     # Test color tint override
     white_icon = get_icon("sparkles", color_override="#ffffff")
