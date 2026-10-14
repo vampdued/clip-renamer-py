@@ -334,3 +334,55 @@ def test_import_dialog_indian_preference_toggle(sample_heroines):
     dlg = TmdbImportDialog(existing_heroines=sample_heroines)
     assert hasattr(dlg, "indian_preference_check")
     assert dlg.indian_preference_check.isChecked()
+
+
+def test_modern_icons_registry():
+    from modern_icons import get_icon, get_icon_manager
+    mgr = get_icon_manager()
+    for name in ["sparkles", "plus", "pencil", "trash", "copy", "folder", "check", "search"]:
+        icon = mgr.get_icon(name)
+        assert not icon.isNull()
+
+    # Test color tint override
+    white_icon = get_icon("sparkles", color_override="#ffffff")
+    assert not white_icon.isNull()
+
+
+def test_actress_manager_dynamic_button_states_and_icons(sample_heroines):
+    dlg = ManageActressesDialog(heroine_data=sample_heroines)
+
+    # Initial state: no selection -> Edit and Delete must be disabled
+    assert not dlg.edit_btn.isEnabled()
+    assert not dlg.delete_btn.isEnabled()
+    assert "actresses" in dlg.count_badge.text()
+
+    # Emojis removed from button texts
+    import re
+    emoji_pattern = re.compile(r'[\U00010000-\U0010ffff]|[\u2600-\u27bf]|[\u2300-\u23ff]')
+    for btn in [dlg.add_tmdb_btn, dlg.add_manual_btn, dlg.edit_btn, dlg.delete_btn, dlg.save_btn]:
+        assert not emoji_pattern.search(btn.text()), f"Emoji found in {btn.text()}"
+
+    # Buttons have QIcon icons set
+    assert not dlg.add_tmdb_btn.icon().isNull()
+    assert not dlg.add_manual_btn.icon().isNull()
+    assert not dlg.edit_btn.icon().isNull()
+    assert not dlg.delete_btn.icon().isNull()
+    assert not dlg.save_btn.icon().isNull()
+
+    # Select 1 row: Edit and Delete enabled
+    dlg.table.selectRow(0)
+    assert dlg.edit_btn.isEnabled()
+    assert dlg.delete_btn.isEnabled()
+    assert "1 of" in dlg.count_badge.text()
+
+    # Select multiple rows: Edit disabled, Delete enabled
+    dlg.table.selectAll()
+    assert not dlg.edit_btn.isEnabled()
+    assert dlg.delete_btn.isEnabled()
+    assert "3 of 3 selected" in dlg.count_badge.text()
+
+    # Clear selection: Edit and Delete disabled
+    dlg.table.clearSelection()
+    assert not dlg.edit_btn.isEnabled()
+    assert not dlg.delete_btn.isEnabled()
+

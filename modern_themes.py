@@ -213,16 +213,41 @@ class ThemeManager:
             background-color: {c['WINDOW_BG']};
         }}
 
-        /* === Primary Action Buttons === */
-        QPushButton.primary-action {{
+        /* === Action Buttons === */
+        QPushButton.primary-action, QPushButton[class~="primary-action"] {{
             background-color: {c['SUCCESS_BG']};
             color: {c['SUCCESS_FG']};
             border: 1px solid {c['SUCCESS_BG']};
             font-weight: bold;
         }}
-        QPushButton.primary-action:hover {{
+        QPushButton.primary-action:hover, QPushButton[class~="primary-action"]:hover {{
             background-color: {c['SUCCESS_HOVER']};
             border-color: {c['SUCCESS_HOVER']};
+        }}
+        QPushButton.accent-action, QPushButton[class~="accent-action"] {{
+            background-color: {c['PRIMARY_ACCENT']};
+            color: #ffffff;
+            border: 1px solid {c['PRIMARY_ACCENT']};
+            font-weight: 600;
+        }}
+        QPushButton.accent-action:hover, QPushButton[class~="accent-action"]:hover {{
+            background-color: {c['PRIMARY_HOVER']};
+            border-color: {c['PRIMARY_HOVER']};
+        }}
+        QPushButton.danger-action, QPushButton[class~="danger-action"] {{
+            color: {c['DANGER_BG']};
+            border: 1px solid {c['BORDER_COLOR']};
+            font-weight: 500;
+        }}
+        QPushButton.danger-action:hover, QPushButton[class~="danger-action"]:hover {{
+            background-color: {c['DANGER_BG']};
+            color: #ffffff;
+            border-color: {c['DANGER_BG']};
+        }}
+        QPushButton.danger-action:disabled, QPushButton[class~="danger-action"]:disabled {{
+            color: {c['TEXT_MUTED']};
+            background-color: transparent;
+            border-color: {c['BORDER_SUBTLE']};
         }}
 
         /* === File Table Grid === */

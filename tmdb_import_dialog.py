@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
 
 import tmdb
 from tmdb_token_dialog import TmdbTokenDialog
+from modern_icons import get_icon
 
 THUMB_DIR = os.path.join(tmdb.PHOTO_DIR, ".thumbs")
 PORTRAIT_W = 50
@@ -173,7 +174,7 @@ class TmdbActressCard(QFrame):
 
         # Indian Cinema badge
         if person_data.get("is_indian"):
-            indian_pill = QLabel("🇮🇳 Indian Cinema")
+            indian_pill = QLabel("Indian Cinema [IN]")
             indian_pill.setStyleSheet("""
                 background-color: #2b2615;
                 color: #f5c542;
@@ -491,7 +492,7 @@ class TmdbImportDialog(QDialog):
         )
         search_box_layout.addWidget(self.female_only_check)
 
-        self.indian_preference_check = QCheckBox("🇮🇳 Indian preference")
+        self.indian_preference_check = QCheckBox("Indian preference (IN)")
         self.indian_preference_check.setChecked(True)
         self.indian_preference_check.setToolTip(
             "Prioritize Indian cinema actresses and expand local aliases (e.g. Samantha → Samantha Ruth Prabhu)."
@@ -499,22 +500,8 @@ class TmdbImportDialog(QDialog):
         search_box_layout.addWidget(self.indian_preference_check)
 
         self.search_button = QPushButton("Search TMDB")
-        self.search_button.setStyleSheet("""
-            QPushButton {
-                background-color: #3b9eff;
-                color: #ffffff;
-                font-weight: bold;
-                padding: 6px 14px;
-                border-radius: 4px;
-            }
-            QPushButton:hover {
-                background-color: #5bb0ff;
-            }
-            QPushButton:disabled {
-                background-color: #324456;
-                color: #728496;
-            }
-        """)
+        self.search_button.setIcon(get_icon("search", color_override="#ffffff"))
+        self.search_button.setProperty("class", "accent-action")
         self.search_button.clicked.connect(self.start_search)
         search_box_layout.addWidget(self.search_button)
 

@@ -38,6 +38,8 @@ from PySide6.QtWidgets import (
 
 import tmdb
 from tmdb_import_dialog import TmdbImportDialog
+from modern_icons import get_icon
+from modern_widgets import SearchLineEdit
 
 
 def _create_avatar_icon(name: str, width: int = 32, height: int = 42) -> QIcon:
@@ -290,21 +292,14 @@ class ManageActressesDialog(QDialog):
         top_bar = QHBoxLayout()
         top_bar.setSpacing(12)
 
-        self.filter_edit = QLineEdit()
+        self.filter_edit = SearchLineEdit()
+        self.filter_edit.setObjectName("PillSearch")
         self.filter_edit.setPlaceholderText("Filter by name, code, or alias…")
-        self.filter_edit.setClearButtonEnabled(True)
         self.filter_edit.textChanged.connect(self.filter_rows)
         top_bar.addWidget(self.filter_edit, 1)
 
         self.count_badge = QLabel("0 actresses")
-        self.count_badge.setStyleSheet("""
-            background-color: palette(base);
-            border: 1px solid palette(mid);
-            border-radius: 4px;
-            padding: 4px 10px;
-            font-size: 9pt;
-            font-weight: bold;
-        """)
+        self.count_badge.setObjectName("SelectionCountPill")
         top_bar.addWidget(self.count_badge)
 
         layout.addLayout(top_bar)
@@ -332,47 +327,43 @@ class ManageActressesDialog(QDialog):
         header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
 
         self.table.itemDoubleClicked.connect(self.edit_selected_actress)
+        self.table.itemSelectionChanged.connect(self._on_table_selection_changed)
         layout.addWidget(self.table, 1)
 
-        # Action Toolbar
+        # Action Toolbar (Grouped with vector icons)
         action_bar = QHBoxLayout()
         action_bar.setSpacing(8)
 
-        # Primary Add from TMDB Button
-        self.add_tmdb_btn = QPushButton("✨ Add from TMDB…")
-        self.add_tmdb_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #3b9eff;
-                color: #ffffff;
-                font-weight: bold;
-                padding: 6px 14px;
-                border-radius: 4px;
-            }
-            QPushButton:hover {
-                background-color: #5bb0ff;
-            }
-        """)
+        # Creation actions
+        self.add_tmdb_btn = QPushButton("Add from TMDB…")
+        self.add_tmdb_btn.setIcon(get_icon("sparkles", color_override="#ffffff"))
+        self.add_tmdb_btn.setProperty("class", "accent-action")
         self.add_tmdb_btn.clicked.connect(self.open_tmdb_import_dialog)
         action_bar.addWidget(self.add_tmdb_btn)
 
-        # Manual Add Button
-        self.add_manual_btn = QPushButton("➕ Add Manually…")
+        self.add_manual_btn = QPushButton("Add Manually…")
+        self.add_manual_btn.setIcon(get_icon("plus"))
         self.add_manual_btn.clicked.connect(self.add_manually)
         action_bar.addWidget(self.add_manual_btn)
 
-        # Edit Selected Button
-        self.edit_btn = QPushButton("✏️ Edit Aliases…")
+        # Separator between creation and contextual row actions
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.VLine)
+        sep.setFrameShadow(QFrame.Shadow.Sunken)
+        sep.setStyleSheet("color: palette(mid); margin: 2px 4px;")
+        action_bar.addWidget(sep)
+
+        # Contextual row actions (disabled until selection exists)
+        self.edit_btn = QPushButton("Edit Aliases…")
+        self.edit_btn.setIcon(get_icon("pencil"))
+        self.edit_btn.setEnabled(False)
         self.edit_btn.clicked.connect(self.edit_selected_actress)
         action_bar.addWidget(self.edit_btn)
 
-        # Delete Selected Button
-        self.delete_btn = QPushButton("🗑️ Delete Selected")
-        self.delete_btn.setStyleSheet("""
-            QPushButton:hover {
-                background-color: #c62828;
-                color: #ffffff;
-            }
-        """)
+        self.delete_btn = QPushButton("Delete Selected")
+        self.delete_btn.setIcon(get_icon("trash", color_override="#ef4444"))
+        self.delete_btn.setProperty("class", "danger-action")
+        self.delete_btn.setEnabled(False)
         self.delete_btn.clicked.connect(self.delete_selected_actresses)
         action_bar.addWidget(self.delete_btn)
 
@@ -394,22 +385,26 @@ class ManageActressesDialog(QDialog):
         footer.addWidget(self.cancel_btn)
 
         self.save_btn = QPushButton("Save Changes")
-        self.save_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #2f9e4d;
-                color: #ffffff;
-                font-weight: bold;
-                padding: 6px 18px;
-                border-radius: 4px;
-            }
-            QPushButton:hover {
-                background-color: #38b65a;
-            }
-        """)
+        self.save_btn.setIcon(get_icon("check", color_override="#ffffff"))
+        self.save_btn.setProperty("class", "primary-action")
         self.save_btn.clicked.connect(self.accept)
         footer.addWidget(self.save_btn)
 
         layout.addLayout(footer)
+
+    def _on_table_selection_changed(self) -> None:
+        """Dynamically enable/disable row actions and update selection count."""
+        selected_rows = sorted(list(set(index.row() for index in self.table.selectionModel().selectedRows()))) if self.table.selectionModel() else []
+        sel_count = len(selected_rows)
+        total_count = self.table.rowCount()
+
+        self.edit_btn.setEnabled(sel_count == 1)
+        self.delete_btn.setEnabled(sel_count > 0)
+
+        if sel_count > 0:
+            self.count_badge.setText(f"{sel_count} of {total_count} selected")
+        else:
+            self.count_badge.setText(f"{total_count} actresses")
 
     def get_next_hn_code(self) -> str:
         """Find the next sequential HN<num> code."""
@@ -504,7 +499,8 @@ class ManageActressesDialog(QDialog):
                 f"Showing {showing} of {total} ({staged_count} newly added)"
             )
         else:
-            self.count_badge.setText(f"Showing {showing} of {total} actresses")
+            self.count_badge.setText(f"{showing} actresses" if showing == total else f"Showing {showing} of {total} actresses")
+        self._on_table_selection_changed()
 
     def filter_rows(self) -> None:
         self.populate_table()

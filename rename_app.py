@@ -73,42 +73,8 @@ def configure_logging():
 ## Legacy inline theme system replaced by ThemeManager (modern_themes.py)
 
 
-# --- MODIFIED: SVG Icon Manager ---
-class IconManager:
-    """A class to manage and create QIcons from raw SVG data."""
-    def __init__(self):
-        self.theme_icon_color = "#000000"
-        self.svg_data = {
-            "folder": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>""",
-            "select_all": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="8" y1="12" x2="16" y2="12"></line><line x1="12" y1="8" x2="12" y2="16"></line></svg>""",
-            "clear": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="9" y1="12" x2="15" y2="12"></line></svg>""",
-            "remove": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>""",
-            "rename": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>""",
-            "preview": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>""",
-            "history": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>"""
-        }
-
-    def set_theme_color(self, color: str):
-        """Sets the base color for all icons based on the current theme."""
-        self.theme_icon_color = color
-
-    def get_icon(self, name: str, color_override: Optional[str] = None) -> QIcon:
-        """Gets an icon by name, using the theme color or a specific override."""
-        svg = self.svg_data.get(name)
-        if not svg:
-            return QIcon()
-
-        # Use the override color if provided, otherwise use the current theme color
-        final_color = color_override if color_override else self.theme_icon_color
-        svg = svg.replace('stroke="currentColor"', f'stroke="{final_color}"')
-
-        renderer = QSvgRenderer(QByteArray(svg.encode()))
-        pixmap = QPixmap(renderer.defaultSize())
-        pixmap.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(pixmap)
-        renderer.render(painter)
-        painter.end()
-        return QIcon(pixmap)
+# --- Centralized SVG Icon Manager ---
+from modern_icons import IconManager, get_icon_manager
 
 # --- NFO Generation Function ---
 def save_nfo(video_data, output_path):
@@ -746,7 +712,8 @@ class ClipRenamerApp(QMainWindow):
         preview_header.addWidget(preview_title)
         preview_header.addStretch(1)
 
-        self.copy_preview_btn = QPushButton("📋 Copy")
+        self.copy_preview_btn = QPushButton("Copy")
+        self.copy_preview_btn.setIcon(self.icon_manager.get_icon("copy"))
         self.copy_preview_btn.setObjectName("CopyPreviewBtn")
         self.copy_preview_btn.setToolTip("Copy new filename to clipboard")
         self.copy_preview_btn.clicked.connect(self.copy_preview_to_clipboard)
@@ -999,6 +966,8 @@ class ClipRenamerApp(QMainWindow):
             self.select_none_btn.setIcon(self.icon_manager.get_icon("clear"))
         if hasattr(self, 'remove_files_btn'):
             self.remove_files_btn.setIcon(self.icon_manager.get_icon("remove"))
+        if hasattr(self, 'copy_preview_btn'):
+            self.copy_preview_btn.setIcon(self.icon_manager.get_icon("copy"))
         self.preview_all_btn.setIcon(self.icon_manager.get_icon("preview"))
         self.history_btn.setIcon(self.icon_manager.get_icon("history"))
         self.rename_btn.setIcon(self.icon_manager.get_icon("rename", color_override=theme_colors["SUCCESS_FG"]))
