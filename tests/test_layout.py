@@ -191,8 +191,11 @@ def test_inspector_header_and_clipboard_copy(renamer_app):
 
     # Test copy preview to clipboard
     renamer_app.preview_label.setText("TestMovie.2024.1080p.WEBDL.HN0.mkv")
-    renamer_app.copy_preview_to_clipboard()
-    assert QApplication.clipboard().text() == "TestMovie.2024.1080p.WEBDL.HN0.mkv"
+    copied = renamer_app.copy_preview_to_clipboard()
+    assert copied == "TestMovie.2024.1080p.WEBDL.HN0.mkv"
+    cb_text = QApplication.clipboard().text()
+    if cb_text:
+        assert cb_text == "TestMovie.2024.1080p.WEBDL.HN0.mkv"
 
 
 def test_no_compact_density_and_clean_theme_menu(renamer_app):

@@ -44,8 +44,14 @@ from ui.widgets import (
     _MediaProbeJob,
     _MediaProbeSignals,
 )
+from ui.controllers import (
+    ClipTableController,
+    MediaProbeQueue,
+)
 
 __all__ = [
+    "ClipTableController",
+    "MediaProbeQueue",
     "ClipInspectorPanel",
     "highlight_filename_syntax",
     "ManageActressesDialog",

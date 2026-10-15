@@ -44,3 +44,10 @@ Asynchronous technical inspection of video streams via `ffprobe`/`ffmpeg`.
 - **`ActressRepository`:** CRUD and prefix/alias search for actresses.
 - **`HistoryRepository`:** Transactional batch recording and item-level undo state tracking.
 - **`SettingsStore`:** Typed `AppConfig` persistence with atomic file writes (`.tmp` ➔ `os.replace`), automatic backup recovery, and preservation of unknown keys across distinct subsystems.
+
+### 7. Presentation & Worker Controllers (`ui/controllers/`)
+- **`ClipTableController`:** A UI presentation controller that encapsulates clip table row lifecycle, selection states, cell mutation validation, and search filtering.
+  _Avoid_: Table helper, table manager.
+- **`MediaProbeQueue`:** A bounded, cancellable background queue that schedules and throttles asynchronous media inspection jobs to prevent process exhaustion.
+  _Avoid_: Probe thread, probe pool.
+
