@@ -258,12 +258,9 @@ class ClipRenamerApp(QMainWindow):
         self.rename_history: List[Dict[str, Any]] = self.load_history()
         self.heroine_data: Dict[str, Dict[str, Any]] = self.load_heroine_codes()
         self.heroine_names: List[str] = sorted(list(self.heroine_data.keys()))
-        # TMDB local cache (SQLite): identified actresses resolve offline.
-        try:
-            self.tmdb_cache = tmdb.TmdbCache()
-        except Exception as e:
-            print(f"Warning: TMDB cache unavailable: {e}")
-            self.tmdb_cache = None
+        # TMDB deep client: encapsulates credentials, proxy, SQLite cache, and photo storage.
+        self.tmdb_client = tmdb.TmdbClient()
+        self.tmdb_cache = self.tmdb_client.cache
         self.video_files: List[VideoFile] = []
         self.rename_engine = RenameEngine(self.heroine_data, self.tmdb_cache)
         self.last_selected_dir = os.path.expanduser("~")
@@ -1416,24 +1413,13 @@ class ClipRenamerApp(QMainWindow):
             self._enrich_tmdb_cache(name, tid, person.get("known_for") or "")
 
     def _enrich_tmdb_cache(self, name: str, tid: int, known_for: str):
-        if not tmdb.has_token() or getattr(self, "tmdb_cache", None) is None:
+        client = getattr(self, "tmdb_client", None)
+        if not client or not client.has_token():
             return
-        # Skip if already cached locally
-        try:
-            if self.tmdb_cache.find_by_id(int(tid)) is not None:
-                return
-        except Exception:
-            pass
-        token = tmdb.get_token()
         import threading
         def work():
             try:
-                details = tmdb.get_person_details(tid, token)
-                photo = tmdb.download_photo(details.get("profile_path"),
-                                            tmdb.PHOTO_DIR, tmdb_id=tid)
-                rec = tmdb.person_from_details(details, known_for=known_for,
-                                               local_photo=photo)
-                self.tmdb_cache.save(rec)
+                client.enrich_person(int(tid), known_for=known_for, strict=False)
             except Exception as e:
                 print(f"TMDB cache enrich failed for {name}: {e}")
         threading.Thread(target=work, daemon=True).start()
@@ -2224,6 +2210,11 @@ class ClipRenamerApp(QMainWindow):
         self.file_table.setRowCount(0)
         self._update_empty_state()
         self.process_selected_files(all_filepaths)
+
+    def closeEvent(self, event):
+        if getattr(self, "tmdb_client", None):
+            self.tmdb_client.close()
+        super().closeEvent(event)
 
 
 # --- Manage Actresses Dialog ---

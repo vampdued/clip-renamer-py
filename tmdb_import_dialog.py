@@ -374,33 +374,16 @@ class _ImportWorker(QRunnable):
                 return
 
             try:
-                # Fetch full details if raw details aren't attached
-                details = person.get("raw_details")
-                if not details:
-                    details = tmdb.get_person_details(tid, self.token)
-
-                profile_path = details.get("profile_path")
-                local_photo = None
-                if profile_path:
-                    local_photo = tmdb.download_photo(
-                        profile_path, tmdb.PHOTO_DIR, tmdb_id=tid
-                    )
-
-                known_for = person.get("known_for") or details.get(
-                    "known_for_department", ""
+                # Enrich person record & photo via deep TMDB client
+                record = tmdb.enrich_person(
+                    tid,
+                    known_for=person.get("known_for"),
+                    details=person.get("raw_details"),
+                    force_refresh=True,
+                    strict=True,
                 )
-
-                # Assemble full record
-                record = tmdb.person_from_details(
-                    details, known_for=known_for, local_photo=local_photo
-                )
-
-                # Cache in SQLite
-                if self.tmdb_cache:
-                    try:
-                        self.tmdb_cache.save(record)
-                    except Exception as cache_exc:
-                        print(f"Warning: could not save to tmdb_cache: {cache_exc}")
+                if not record:
+                    raise tmdb.TmdbError(f"Could not retrieve details for {name}")
 
                 # Format payload for codebook
                 entry = {
@@ -408,9 +391,9 @@ class _ImportWorker(QRunnable):
                     "code": f"TMDB{tid}",
                     "tmdb_id": tid,
                     "aliases": record.get("aliases") or [record["name"]],
-                    "profile_path": profile_path,
-                    "local_photo": local_photo,
-                    "known_for": known_for,
+                    "profile_path": record.get("profile_path"),
+                    "local_photo": record.get("local_photo"),
+                    "known_for": record.get("known_for"),
                     "birthday": record.get("birthday"),
                     "place_of_birth": record.get("place_of_birth"),
                     "biography": record.get("biography"),

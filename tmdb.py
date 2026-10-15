@@ -142,12 +142,12 @@ def clear_token() -> None:
         raise TmdbError("Could not verify clearing the TMDB token.") from None
 
 
-def get_proxy_url() -> Optional[str]:
-    """Read configured Cloudflare Worker proxy URL from settings.json."""
-    if not os.path.exists("settings.json"):
+def get_proxy_url(settings_path: str = "settings.json") -> Optional[str]:
+    """Read configured Cloudflare Worker proxy URL from settings file."""
+    if not os.path.exists(settings_path):
         return None
     try:
-        with open("settings.json", "r", encoding="utf-8") as f:
+        with open(settings_path, "r", encoding="utf-8") as f:
             data = json.load(f)
             url = (data.get("tmdb_proxy_url") or "").strip().rstrip("/")
             return url or None
@@ -155,12 +155,12 @@ def get_proxy_url() -> Optional[str]:
         return None
 
 
-def set_proxy_url(url: Optional[str]) -> None:
-    """Save Cloudflare Worker proxy URL to settings.json."""
+def set_proxy_url(url: Optional[str], settings_path: str = "settings.json") -> None:
+    """Save Cloudflare Worker proxy URL to settings file."""
     data = {}
-    if os.path.exists("settings.json"):
+    if os.path.exists(settings_path):
         try:
-            with open("settings.json", "r", encoding="utf-8") as f:
+            with open(settings_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
         except Exception:
             data = {}
@@ -170,7 +170,7 @@ def set_proxy_url(url: Optional[str]) -> None:
     else:
         data.pop("tmdb_proxy_url", None)
     try:
-        with open("settings.json", "w", encoding="utf-8") as f:
+        with open(settings_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
     except Exception as exc:
         print(f"Warning: could not save tmdb_proxy_url: {exc}")
@@ -827,3 +827,243 @@ class TmdbCache:
                 self._conn.close()
             except Exception:
                 pass
+
+
+# ------------------------------------------------------------- deep client ---
+
+class TmdbClient:
+    """Cohesive facade encapsulating TMDB credentials, Cloudflare Worker proxy,
+    SQLite cache, photo storage, network querying, and one-call actress enrichment.
+    """
+
+    def __init__(
+        self,
+        db_path: str = CACHE_DB,
+        photo_dir: str = PHOTO_DIR,
+        settings_path: str = "settings.json",
+        proxy_url: Optional[str] = None,
+        cache: Optional[TmdbCache] = None,
+    ):
+        self.db_path = db_path
+        self.photo_dir = photo_dir
+        self.settings_path = settings_path
+        self._explicit_proxy_url = proxy_url
+        if cache is not None:
+            self.cache: Optional[TmdbCache] = cache
+        else:
+            try:
+                self.cache = TmdbCache(db_path)
+            except Exception:
+                self.cache = None
+
+    # -- credentials & proxy --
+    def get_token(self) -> Optional[str]:
+        return get_token()
+
+    def set_token(self, token: str) -> None:
+        set_token(token)
+
+    def clear_token(self) -> None:
+        clear_token()
+
+    def get_proxy_url(self) -> Optional[str]:
+        if self._explicit_proxy_url is not None:
+            return self._explicit_proxy_url
+        return get_proxy_url(self.settings_path)
+
+    def set_proxy_url(self, url: Optional[str]) -> None:
+        cleaned = (url or "").strip().rstrip("/")
+        self._explicit_proxy_url = cleaned or None
+        set_proxy_url(cleaned, settings_path=self.settings_path)
+
+    def has_token(self) -> bool:
+        return bool(self.get_token() or self.get_proxy_url())
+
+    def verify_token(self, token: str, timeout: Optional[float] = None) -> Dict[str, Any]:
+        return verify_token(token, timeout=timeout)
+
+    def verify_worker(self, url: str, timeout: Optional[float] = None) -> Dict[str, Any]:
+        return verify_worker(url, timeout=timeout)
+
+    # -- endpoints & URLs --
+    def search_url(self) -> str:
+        proxy = self.get_proxy_url()
+        if proxy:
+            return f"{proxy}/api/search"
+        return f"{API_BASE}/search/person"
+
+    def details_url(self, tmdb_id: int) -> str:
+        proxy = self.get_proxy_url()
+        if proxy:
+            return f"{proxy}/api/person/{int(tmdb_id)}"
+        return f"{API_BASE}/person/{int(tmdb_id)}"
+
+    def photo_url(self, profile_path: Optional[str]) -> Optional[str]:
+        if not profile_path:
+            return None
+        proxy = self.get_proxy_url()
+        if proxy:
+            clean_path = profile_path.lstrip("/")
+            return f"{proxy}/image/w185/{clean_path}"
+        return f"{IMAGE_BASE}{profile_path}"
+
+    def download_photo(
+        self,
+        profile_path: Optional[str],
+        photo_dir: Optional[str] = None,
+        tmdb_id: Optional[int] = None,
+        is_thumb: bool = False,
+    ) -> Optional[str]:
+        target_dir = photo_dir or (os.path.join(self.photo_dir, ".thumbs") if is_thumb else self.photo_dir)
+        return download_photo(profile_path, photo_dir=target_dir, tmdb_id=tmdb_id)
+
+    # -- network lookups --
+    def search_person(self, query: str, token: Optional[str] = None, page: int = 1) -> List[Dict[str, Any]]:
+        tok = token or self.get_token()
+        proxy = self.get_proxy_url()
+        if not tok and not proxy:
+            raise TmdbError("TMDB token or Worker URL not set — add it in Settings → TMDB API Token.")
+        data = _request_json(self.search_url(), tok or "",
+                             {"query": query, "q": query, "page": page, "include_adult": "false"})
+        return data.get("results", []) or []
+
+    def get_person_details(self, tmdb_id: int, token: Optional[str] = None) -> Dict[str, Any]:
+        tok = token or self.get_token()
+        proxy = self.get_proxy_url()
+        if not tok and not proxy:
+            raise TmdbError("TMDB token or Worker URL not set — add it in Settings → TMDB API Token.")
+        return _request_json(self.details_url(tmdb_id), tok or "", {})
+
+    def search_or_lookup(
+        self,
+        query: str,
+        token: Optional[str] = None,
+        female_only: bool = True,
+        indian_preference: bool = False,
+        existing_heroines: Optional[Dict[str, Dict[str, Any]]] = None,
+    ) -> List[Dict[str, Any]]:
+        return search_or_lookup_person(
+            query=query,
+            token=token or self.get_token(),
+            female_only=female_only,
+            indian_preference=indian_preference,
+            existing_heroines=existing_heroines,
+        )
+
+    # -- cache proxy methods for direct caller convenience --
+    def find_by_id(self, tmdb_id: int) -> Optional[Dict[str, Any]]:
+        if self.cache is not None:
+            return self.cache.find_by_id(tmdb_id)
+        return None
+
+    def find_by_name(self, name: str) -> Optional[Dict[str, Any]]:
+        if self.cache is not None:
+            return self.cache.find_by_name(name)
+        return None
+
+    def search_prefix(self, prefix: str, limit: int = 8) -> List[Dict[str, Any]]:
+        if self.cache is not None:
+            return self.cache.search_prefix(prefix, limit=limit)
+        return []
+
+    def all_records(self) -> List[Dict[str, Any]]:
+        if self.cache is not None:
+            return self.cache.all_records()
+        return []
+
+    # -- deep enrichment logic --
+    def enrich_person(
+        self,
+        tmdb_id: int,
+        known_for: Optional[str] = None,
+        local_photo: Optional[str] = None,
+        force_refresh: bool = False,
+        strict: bool = False,
+        details: Optional[Dict[str, Any]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Fetch full details and portrait for an actress and commit to SQLite cache.
+
+        Returns the assembled canonical person record dict, or None on failure (when strict=False).
+        """
+        tid = int(tmdb_id)
+        # 1. Consult local cache first unless forced
+        if not force_refresh and self.cache is not None:
+            try:
+                cached = self.cache.find_by_id(tid)
+                if cached:
+                    return cached
+            except Exception as e:
+                if strict:
+                    raise TmdbError(f"Cache lookup failed for #{tid}: {e}") from e
+
+        # 2. Check credentials / proxy if details not already supplied
+        if details is None and not self.has_token():
+            if strict:
+                raise TmdbError("TMDB token or Worker URL not set — cannot fetch details.")
+            return None
+
+        # 3. Retrieve person details if not supplied
+        if details is None:
+            try:
+                details = self.get_person_details(tid)
+            except Exception:
+                if strict:
+                    raise
+                return None
+
+        # 4. Download portrait
+        photo_path = local_photo
+        profile_path = details.get("profile_path")
+        if not photo_path and profile_path:
+            try:
+                photo_path = self.download_photo(profile_path, tmdb_id=tid)
+            except Exception:
+                photo_path = None
+
+        # 5. Assemble record
+        rec = person_from_details(details, known_for=known_for, local_photo=photo_path)
+
+        # 6. Save to cache
+        if self.cache is not None:
+            try:
+                self.cache.save(rec)
+            except Exception as e:
+                if strict:
+                    raise TmdbError(f"Failed to cache record for #{tid}: {e}") from e
+
+        return rec
+
+    def close(self) -> None:
+        if self.cache is not None:
+            self.cache.close()
+
+
+_DEFAULT_CLIENT: Optional[TmdbClient] = None
+
+
+def get_default_client() -> TmdbClient:
+    global _DEFAULT_CLIENT
+    if _DEFAULT_CLIENT is None:
+        _DEFAULT_CLIENT = TmdbClient()
+    return _DEFAULT_CLIENT
+
+
+def enrich_person(
+    tmdb_id: int,
+    known_for: Optional[str] = None,
+    local_photo: Optional[str] = None,
+    force_refresh: bool = False,
+    strict: bool = False,
+    details: Optional[Dict[str, Any]] = None,
+    client: Optional[TmdbClient] = None,
+) -> Optional[Dict[str, Any]]:
+    c = client if client is not None else get_default_client()
+    return c.enrich_person(
+        tmdb_id=tmdb_id,
+        known_for=known_for,
+        local_photo=local_photo,
+        force_refresh=force_refresh,
+        strict=strict,
+        details=details,
+    )
+
