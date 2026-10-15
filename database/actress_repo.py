@@ -1,0 +1,344 @@
+"""database/actress_repo.py — Domain repository for Actress entities and Codebook lookups."""
+from __future__ import annotations
+
+import json
+import logging
+import time
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Union
+
+from .connection import AppDatabase
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ActressModel:
+    """Domain model representing an actress/heroine codebook entity."""
+    canonical_name: str
+    code: str
+    id: Optional[int] = None
+    tmdb_id: Optional[int] = None
+    imdb_id: Optional[str] = None
+    aliases: List[str] = field(default_factory=list)
+    known_for: Optional[str] = None
+    biography: Optional[str] = None
+    birthday: Optional[str] = None
+    place_of_birth: Optional[str] = None
+    profile_path: Optional[str] = None
+    local_photo: Optional[str] = None
+    popularity: Optional[float] = None
+    is_favorite: bool = False
+    tags: List[str] = field(default_factory=list)
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert model to dictionary for legacy compatibility."""
+        return {
+            "canonical_name": self.canonical_name,
+            "code": self.code,
+            "tmdb_id": self.tmdb_id,
+            "imdb_id": self.imdb_id,
+            "aliases": list(self.aliases),
+            "known_for": self.known_for,
+            "biography": self.biography,
+            "birthday": self.birthday,
+            "place_of_birth": self.place_of_birth,
+            "profile_path": self.profile_path,
+            "local_photo": self.local_photo,
+            "popularity": self.popularity,
+            "is_favorite": self.is_favorite,
+            "tags": list(self.tags),
+        }
+
+
+class ActressRepository:
+    """Data Access Layer for actress identity records."""
+
+    def __init__(self, db: AppDatabase) -> None:
+        self.db = db
+
+    def _row_to_model(self, row: Any) -> ActressModel:
+        aliases = []
+        if row["aliases_json"]:
+            try:
+                aliases = json.loads(row["aliases_json"])
+            except Exception:
+                aliases = []
+
+        tags = []
+        if row["tags_json"]:
+            try:
+                tags = json.loads(row["tags_json"])
+            except Exception:
+                tags = []
+
+        return ActressModel(
+            id=row["id"],
+            canonical_name=row["canonical_name"],
+            code=row["code"],
+            tmdb_id=row["tmdb_id"],
+            imdb_id=row["imdb_id"],
+            aliases=aliases,
+            known_for=row["known_for"],
+            biography=row["biography"],
+            birthday=row["birthday"],
+            place_of_birth=row["place_of_birth"],
+            profile_path=row["profile_path"],
+            local_photo=row["local_photo"],
+            popularity=row["popularity"],
+            is_favorite=bool(row["is_favorite"]),
+            tags=tags,
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    def count(self) -> int:
+        """Returns the total number of actress records in the database."""
+        row = self.db.fetchone("SELECT COUNT(*) FROM actresses")
+        return int(row[0]) if row else 0
+
+    def get_by_id(self, actress_id: int) -> Optional[ActressModel]:
+        """Retrieve an actress record by primary key."""
+        row = self.db.fetchone("SELECT * FROM actresses WHERE id = ?", (actress_id,))
+        return self._row_to_model(row) if row else None
+
+    def get_by_tmdb_id(self, tmdb_id: int) -> Optional[ActressModel]:
+        """Retrieve an actress record by unique TMDB ID."""
+        row = self.db.fetchone("SELECT * FROM actresses WHERE tmdb_id = ?", (tmdb_id,))
+        return self._row_to_model(row) if row else None
+
+    def find_by_name(self, name: str) -> Optional[ActressModel]:
+        """Finds an actress by exact canonical name or within aliases."""
+        clean = name.strip()
+        if not clean:
+            return None
+
+        # Exact match on canonical_name first (NOCASE index)
+        row = self.db.fetchone(
+            "SELECT * FROM actresses WHERE canonical_name = ? COLLATE NOCASE",
+            (clean,),
+        )
+        if row:
+            return self._row_to_model(row)
+
+        # Check aliases
+        all_rows = self.db.fetchall("SELECT * FROM actresses")
+        clean_lower = clean.lower()
+        for r in all_rows:
+            try:
+                aliases = json.loads(r["aliases_json"])
+                if any(clean_lower == a.strip().lower() for a in aliases):
+                    return self._row_to_model(r)
+            except Exception:
+                continue
+
+        return None
+
+    def search_prefix(self, prefix: str, limit: int = 10) -> List[ActressModel]:
+        """Finds actresses starting with or matching prefix for autocompletion."""
+        prefix_clean = prefix.strip()
+        if not prefix_clean:
+            return []
+
+        pattern = f"{prefix_clean}%"
+        # Match canonical name prefix
+        rows = self.db.fetchall(
+            """
+            SELECT * FROM actresses 
+            WHERE canonical_name LIKE ? 
+            ORDER BY is_favorite DESC, canonical_name ASC 
+            LIMIT ?
+            """,
+            (pattern, limit),
+        )
+
+        results = [self._row_to_model(r) for r in rows]
+        if len(results) >= limit:
+            return results
+
+        # Also search aliases for matches
+        seen_ids = {m.id for m in results}
+        all_rows = self.db.fetchall("SELECT * FROM actresses WHERE id NOT IN ({})".format(
+            ",".join(str(i) for i in seen_ids)
+        ) if seen_ids else "SELECT * FROM actresses")
+
+        prefix_lower = prefix_clean.lower()
+        for r in all_rows:
+            try:
+                aliases = json.loads(r["aliases_json"])
+                if any(a.lower().startswith(prefix_lower) for a in aliases):
+                    results.append(self._row_to_model(r))
+                    if len(results) >= limit:
+                        break
+            except Exception:
+                continue
+
+        return results
+
+    def get_all(self, order_by: str = "canonical_name", favorites_first: bool = False) -> List[ActressModel]:
+        """Retrieves all actress records, optionally ordering favorites first."""
+        order_clause = "canonical_name ASC"
+        if order_by == "popularity":
+            order_clause = "popularity DESC, canonical_name ASC"
+        elif order_by == "created_at":
+            order_clause = "created_at DESC"
+
+        if favorites_first:
+            query = f"SELECT * FROM actresses ORDER BY is_favorite DESC, {order_clause}"
+        else:
+            query = f"SELECT * FROM actresses ORDER BY {order_clause}"
+
+        rows = self.db.fetchall(query)
+        return [self._row_to_model(r) for r in rows]
+
+    def upsert(self, model: ActressModel) -> ActressModel:
+        """Insert or update an actress record."""
+        now = time.strftime("%Y-%m-%dT%H:%M:%S")
+        aliases_json = json.dumps(model.aliases or [], ensure_ascii=False)
+        tags_json = json.dumps(model.tags or [], ensure_ascii=False)
+
+        with self.db.transaction() as conn:
+            # Check if canonical name exists
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT id, created_at FROM actresses WHERE canonical_name = ? COLLATE NOCASE",
+                (model.canonical_name,),
+            )
+            existing = cur.fetchone()
+
+            if existing:
+                actress_id = existing[0]
+                created_at = existing[1] or now
+                cur.execute(
+                    """
+                    UPDATE actresses SET
+                        code = ?,
+                        tmdb_id = ?,
+                        imdb_id = ?,
+                        aliases_json = ?,
+                        known_for = ?,
+                        biography = ?,
+                        birthday = ?,
+                        place_of_birth = ?,
+                        profile_path = ?,
+                        local_photo = ?,
+                        popularity = ?,
+                        is_favorite = ?,
+                        tags_json = ?,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        model.code,
+                        model.tmdb_id,
+                        model.imdb_id,
+                        aliases_json,
+                        model.known_for,
+                        model.biography,
+                        model.birthday,
+                        model.place_of_birth,
+                        model.profile_path,
+                        model.local_photo,
+                        model.popularity,
+                        1 if model.is_favorite else 0,
+                        tags_json,
+                        now,
+                        actress_id,
+                    ),
+                )
+                model.id = actress_id
+                model.created_at = created_at
+                model.updated_at = now
+            else:
+                cur.execute(
+                    """
+                    INSERT INTO actresses (
+                        canonical_name, code, tmdb_id, imdb_id, aliases_json,
+                        known_for, biography, birthday, place_of_birth,
+                        profile_path, local_photo, popularity, is_favorite,
+                        tags_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        model.canonical_name,
+                        model.code,
+                        model.tmdb_id,
+                        model.imdb_id,
+                        aliases_json,
+                        model.known_for,
+                        model.biography,
+                        model.birthday,
+                        model.place_of_birth,
+                        model.profile_path,
+                        model.local_photo,
+                        model.popularity,
+                        1 if model.is_favorite else 0,
+                        tags_json,
+                        now,
+                        now,
+                    ),
+                )
+                model.id = cur.lastrowid
+                model.created_at = now
+                model.updated_at = now
+
+        return model
+
+    def delete(self, identifier: Union[int, str]) -> bool:
+        """Deletes an actress by primary key ID or canonical name."""
+        with self.db.transaction() as conn:
+            cur = conn.cursor()
+            if isinstance(identifier, int):
+                cur.execute("DELETE FROM actresses WHERE id = ?", (identifier,))
+            else:
+                cur.execute("DELETE FROM actresses WHERE canonical_name = ? COLLATE NOCASE", (identifier,))
+            return cur.rowcount > 0
+
+    def toggle_favorite(self, identifier: Union[int, str]) -> bool:
+        """Toggles the favorite flag of an actress, returning the new state."""
+        with self.db.transaction() as conn:
+            cur = conn.cursor()
+            if isinstance(identifier, int):
+                cur.execute("SELECT id, is_favorite FROM actresses WHERE id = ?", (identifier,))
+            else:
+                cur.execute("SELECT id, is_favorite FROM actresses WHERE canonical_name = ? COLLATE NOCASE", (identifier,))
+            row = cur.fetchone()
+            if not row:
+                return False
+
+            new_val = 0 if row["is_favorite"] else 1
+            cur.execute("UPDATE actresses SET is_favorite = ?, updated_at = ? WHERE id = ?", (
+                new_val,
+                time.strftime("%Y-%m-%dT%H:%M:%S"),
+                row["id"],
+            ))
+            return bool(new_val)
+
+    def as_codebook_dict(self) -> Dict[str, Dict[str, Any]]:
+        """
+        Legacy adapter: returns dictionary representation matching heroine_codes.json format.
+        Key is canonical_name, value is dict of attributes.
+        """
+        all_actresses = self.get_all(order_by="canonical_name")
+        result: Dict[str, Dict[str, Any]] = {}
+        for a in all_actresses:
+            entry: Dict[str, Any] = {
+                "code": a.code,
+                "aliases": a.aliases,
+            }
+            if a.tmdb_id is not None:
+                entry["tmdb_id"] = a.tmdb_id
+            if a.profile_path:
+                entry["profile_path"] = a.profile_path
+            if a.local_photo:
+                entry["local_photo"] = a.local_photo
+            if a.known_for:
+                entry["known_for"] = a.known_for
+            if a.is_favorite:
+                entry["is_favorite"] = True
+            if a.tags:
+                entry["tags"] = a.tags
+            result[a.canonical_name] = entry
+        return result

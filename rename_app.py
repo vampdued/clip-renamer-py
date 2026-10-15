@@ -43,6 +43,14 @@ from design_system import DSTableWidget, DSButton, DSLineEdit, DSSearchInput, DS
 from version import __version__
 import rename_logic
 import tmdb
+from database import (
+    AppDatabase,
+    get_database,
+    ActressModel,
+    ActressRepository,
+    HistoryRepository,
+    LegacyDataMigrator,
+)
 from tmdb_widgets import TmdbHeroineEdit
 from rename_engine import (
     VideoFile,
@@ -292,6 +300,14 @@ class ClipRenamerApp(QMainWindow):
         self.theme_manager = ThemeManager()
         self.icon_manager = IconManager()
         self.history_file = 'rename_history.json'
+
+        # Database & Data Access Layer
+        self.db = get_database("clip_renamer.db")
+        self.actress_repo = ActressRepository(self.db)
+        self.history_repo = HistoryRepository(self.db)
+        # Transparent auto-migration of legacy flat files into SQLite if DB is unpopulated
+        LegacyDataMigrator(self.db).run_auto_migration_if_needed()
+
         self.rename_history: List[Dict[str, Any]] = self.load_history()
         self.heroine_data: Dict[str, Dict[str, Any]] = self.load_heroine_codes()
         self.heroine_names: List[str] = sorted(list(self.heroine_data.keys()))
@@ -299,7 +315,9 @@ class ClipRenamerApp(QMainWindow):
         self.tmdb_client = tmdb.TmdbClient()
         self.tmdb_cache = self.tmdb_client.cache
         self.video_files: List[VideoFile] = []
-        self.rename_engine = RenameEngine(self.heroine_data, self.tmdb_cache)
+        self.rename_engine = RenameEngine(
+            self.heroine_data, self.tmdb_cache, actress_repo=self.actress_repo, history_repo=self.history_repo
+        )
         self.last_selected_dir = os.path.expanduser("~")
         self.processing_cancelled = False
         self.thumbnail_cache_dir = ".thumbnails"
@@ -1379,6 +1397,8 @@ class ClipRenamerApp(QMainWindow):
 
 
     def load_heroine_codes(self, filename='heroine_codes.json') -> Dict[str, Dict[str, Any]]:
+        if hasattr(self, "actress_repo") and self.actress_repo and self.actress_repo.count() > 0:
+            return self.actress_repo.as_codebook_dict()
         try:
             with open(filename, 'r', encoding='utf-8') as f:
                 data = json.load(f)
@@ -1387,6 +1407,10 @@ class ClipRenamerApp(QMainWindow):
             return {}
 
     def load_history(self) -> List[Dict[str, Any]]:
+        if hasattr(self, "history_repo") and self.history_repo and self.history_repo.count() > 0:
+            batches = self.history_repo.as_legacy_history()
+            if batches:
+                return batches
         if os.path.exists(self.history_file):
             try:
                 with open(self.history_file, 'r', encoding='utf-8') as f:
@@ -1428,6 +1452,25 @@ class ClipRenamerApp(QMainWindow):
                 if tid:
                     self._enrich_tmdb_cache(name, int(tid), "")
 
+            # Sync to actress_repo
+            if hasattr(self, "actress_repo") and self.actress_repo:
+                existing_models = {m.canonical_name: m for m in self.actress_repo.get_all()}
+                for old_name in set(existing_models.keys()) - set(self.heroine_data.keys()):
+                    self.actress_repo.delete(old_name)
+                for name, d in self.heroine_data.items():
+                    model = ActressModel(
+                        canonical_name=name,
+                        code=d.get("code", ""),
+                        tmdb_id=d.get("tmdb_id"),
+                        aliases=d.get("aliases", []),
+                        profile_path=d.get("profile_path"),
+                        local_photo=d.get("local_photo"),
+                        known_for=d.get("known_for"),
+                        is_favorite=bool(d.get("is_favorite", False)),
+                        tags=d.get("tags", []),
+                    )
+                    self.actress_repo.upsert(model)
+
     def show_tmdb_token_dialog(self):
         from tmdb_token_dialog import TmdbTokenDialog
         TmdbTokenDialog(self).exec()
@@ -1464,6 +1507,17 @@ class ClipRenamerApp(QMainWindow):
                 json.dump(self.heroine_data, f, indent=2, ensure_ascii=False)
         except IOError as e:
             print(f"Warning: could not save heroine_codes.json: {e}")
+
+        if hasattr(self, "actress_repo") and self.actress_repo:
+            model = ActressModel(
+                canonical_name=name,
+                code=code,
+                tmdb_id=tid,
+                aliases=new_aliases,
+                profile_path=person.get("profile_path"),
+            )
+            self.actress_repo.upsert(model)
+
         self.heroine_names = sorted(self.heroine_data.keys())
         for _w in (getattr(self, "heroines_edit", None),
                    getattr(self, "bulk_heroines_edit", None)):

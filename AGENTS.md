@@ -13,6 +13,7 @@ Keep business logic headless and decoupled from Qt GUI:
 - `media_utils.py`: `MediaInspector` encapsulating `ffprobe`/`ffmpeg` detection, HDR classification (`HDR10+`, `DoVi`), resolution categorization, and `probe_media()`.
 - `tmdb.py`: `TmdbClient` managing OS keyring tokens, Cloudflare Worker proxy, SQLite `tmdb_cache.db`, photo downloads, and `enrich_person()`.
 - `settings_store.py`: `SettingsStore` managing typed `AppConfig`, atomic write-replace (`.tmp` -> `os.replace`), corrupt file recovery (`.bak`), and unknown-key preservation.
+- `database/`: `AppDatabase` (SQLite WAL mode, transactions, versioned migrations via `MigrationEngine`), `ActressRepository` (CRUD, alias lookup, prefix search, tags, favorites), `HistoryRepository` (batch recording, item linking, undo state), and `LegacyDataMigrator` (auto-import from `heroine_codes.json`, `rename_history.json`, and `tmdb_cache.db` with `.bak` safety backups).
 - `rename_app.py`: PySide6 GUI controller. Delegates all planning, probing, caching, and persistence to the above modules.
 
 ## Preserved Files

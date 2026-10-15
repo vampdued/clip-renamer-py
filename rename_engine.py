@@ -340,9 +340,22 @@ def load_heroine_codes(filename: str) -> Dict[str, Dict[str, Any]]:
 class RenameEngine:
     """Deep module coordinating planning, collision resolution, batch moves, and undo."""
 
-    def __init__(self, heroine_data: Optional[Dict[str, Dict[str, Any]]] = None, tmdb_cache: Any = None):
-        self.heroine_data: Dict[str, Dict[str, Any]] = heroine_data or {}
-        self.tmdb_cache: Any = tmdb_cache
+    def __init__(
+        self,
+        heroine_data: Optional[Dict[str, Dict[str, Any]]] = None,
+        tmdb_cache: Any = None,
+        actress_repo: Any = None,
+        history_repo: Any = None,
+    ):
+        self.actress_repo = actress_repo
+        self.history_repo = history_repo
+        if heroine_data is not None:
+            self.heroine_data = heroine_data
+        elif self.actress_repo is not None:
+            self.heroine_data = self.actress_repo.as_codebook_dict()
+        else:
+            self.heroine_data = {}
+        self.tmdb_cache = tmdb_cache
 
     def format_filename(self, movie: str, year: Any, resolution: str, source: str,
                         heroine_codes: List[str], scene_tag: str, ext: str,
@@ -523,21 +536,48 @@ class RenameEngine:
                 result.operations.append(op_record)
 
         # Record history if files were successfully renamed
-        if result.renamed > 0 and opts.history_file:
-            history = load_history(opts.history_file)
-            history.append({
-                'timestamp': datetime.now().isoformat(),
-                'renames': current_batch_ops,
-                'safety_adjustments': result.safety_adjustments,
-                'path_too_long_skips': result.path_too_long_skips
-            })
-            save_history(history, opts.history_file)
+        if result.renamed > 0:
+            if self.history_repo:
+                try:
+                    from database.history_repo import RenameBatchModel, RenameItemModel
+                    items = [
+                        RenameItemModel(
+                            src_path=op.get("src", ""),
+                            dst_path=op.get("dst", ""),
+                            status=op.get("status", "success"),
+                            nfo_path=op.get("nfo_path"),
+                        )
+                        for op in current_batch_ops
+                        if op.get("src")
+                    ]
+                    batch_model = RenameBatchModel(
+                        timestamp=datetime.now().isoformat(),
+                        total_files=len(items),
+                        strategy_used=opts.collision_strategy,
+                        items=items,
+                    )
+                    self.history_repo.record_batch(batch_model)
+                except Exception as e:
+                    logger.warning("Could not record batch to history_repo: %s", e)
+
+            if opts.history_file:
+                history = load_history(opts.history_file)
+                history.append({
+                    'timestamp': datetime.now().isoformat(),
+                    'renames': current_batch_ops,
+                    'safety_adjustments': result.safety_adjustments,
+                    'path_too_long_skips': result.path_too_long_skips
+                })
+                save_history(history, opts.history_file)
 
         return result
 
     def undo_batch(self, history_index: int = -1, history_file: str = "rename_history.json") -> UndoResult:
         """Rolls back a batch rename entry by index, restoring original filenames and NFOs."""
         history = load_history(history_file)
+        if not history and self.history_repo:
+            history = self.history_repo.as_legacy_history()
+
         if not history:
             return UndoResult(0, ["No rename history found."])
 
@@ -573,7 +613,12 @@ class RenameEngine:
                 issues.append(f"Failed to restore {os.path.basename(dst)}: {e}")
 
         if success_count > 0:
-            history.pop(history_index)
-            save_history(history, history_file)
+            if entry.get("id") and self.history_repo:
+                self.history_repo.mark_undone(entry["id"])
+            if os.path.exists(history_file):
+                file_history = load_history(history_file)
+                if 0 <= history_index < len(file_history) or (history_index == -1 and file_history):
+                    file_history.pop(history_index)
+                    save_history(file_history, history_file)
 
         return UndoResult(success_count=success_count, issues=issues)
