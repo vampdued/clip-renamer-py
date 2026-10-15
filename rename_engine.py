@@ -9,10 +9,9 @@ Consolidates:
   6. Batch filesystem execution with progress callbacks, error containment, and Kodi NFO generation.
   7. Atomic rename history persistence and batch undo/rollback.
 """
+
 from __future__ import annotations
 
-import copy
-import hashlib
 import json
 import logging
 import os
@@ -22,20 +21,40 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime
 from difflib import get_close_matches
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set
 
 logger = logging.getLogger("rename_engine")
 
 WINDOWS_RESERVED_NAMES: Set[str] = {
-    "CON", "PRN", "AUX", "NUL",
-    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    "COM1",
+    "COM2",
+    "COM3",
+    "COM4",
+    "COM5",
+    "COM6",
+    "COM7",
+    "COM8",
+    "COM9",
+    "LPT1",
+    "LPT2",
+    "LPT3",
+    "LPT4",
+    "LPT5",
+    "LPT6",
+    "LPT7",
+    "LPT8",
+    "LPT9",
 }
 
 MAX_PATH_LEN = 240  # Conservative limit allowing parent directory headroom
 
 
 # ---------------------------------------------------------------- VideoFile ---
+
 
 class VideoFile:
     """Domain model representing a video file and its metadata."""
@@ -70,9 +89,11 @@ class VideoFile:
 
 # ---------------------------------------------------------------- Options & Results ---
 
+
 @dataclass
 class RenameOptions:
     """Configuration options for planning and execution."""
+
     collision_strategy: str = "ask"  # "ask", "skip", "suffix", "overwrite"
     generate_nfo: bool = False
     include_media_format: bool = True
@@ -84,6 +105,7 @@ class RenameOptions:
 @dataclass
 class RenamePlanItem:
     """Individual item in a rename plan."""
+
     video: VideoFile
     row: int
     original_name: str
@@ -96,6 +118,7 @@ class RenamePlanItem:
 @dataclass
 class RenamePlan:
     """Dry-run rename plan across candidate files."""
+
     items: List[RenamePlanItem] = field(default_factory=list)
 
     @property
@@ -122,6 +145,7 @@ class RenamePlan:
 @dataclass
 class RenameBatchResult:
     """Results from batch execution."""
+
     total_considered: int = 0
     renamed: int = 0
     skipped: int = 0
@@ -137,14 +161,17 @@ class RenameBatchResult:
 @dataclass
 class UndoResult:
     """Result from an undo operation."""
+
     success_count: int = 0
     issues: List[str] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------- Logic Helpers ---
 
-def match_heroines(input_names: List[str], heroine_data: Dict[str, Dict[str, Any]],
-                   tmdb_cache: Any = None) -> List[str]:
+
+def match_heroines(
+    input_names: List[str], heroine_data: Dict[str, Dict[str, Any]], tmdb_cache: Any = None
+) -> List[str]:
     """Matches a list of names to heroine codes, with fuzzy matching.
 
     Resolution order per name:
@@ -205,8 +232,13 @@ def match_heroines(input_names: List[str], heroine_data: Dict[str, Dict[str, Any
     return sorted(list(set(matched_codes)))
 
 
-def sanitize_token(text: Any, default_val: str = "UNK", is_movie_title: bool = False,
-                   allow_space: bool = False, max_len: Optional[int] = None) -> str:
+def sanitize_token(
+    text: Any,
+    default_val: str = "UNK",
+    is_movie_title: bool = False,
+    allow_space: bool = False,
+    max_len: Optional[int] = None,
+) -> str:
     """Sanitizes an individual filename token."""
     text_str = str(text) if text is not None else ""
     if not text_str.strip():
@@ -228,9 +260,17 @@ def sanitize_token(text: Any, default_val: str = "UNK", is_movie_title: bool = F
     return text_str if text_str else default_val
 
 
-def format_filename(movie: str, year: Any, resolution: str, source: str,
-                    heroine_codes: List[str], scene_tag: str, ext: str,
-                    media_format: str = "", include_media_format: bool = True) -> str:
+def format_filename(
+    movie: str,
+    year: Any,
+    resolution: str,
+    source: str,
+    heroine_codes: List[str],
+    scene_tag: str,
+    ext: str,
+    media_format: str = "",
+    include_media_format: bool = True,
+) -> str:
     """Formats all elements into a sanitized, Windows-safe filename string."""
     movie_clean = sanitize_token(movie, "MovieName", is_movie_title=True)
     year_clean = sanitize_token(year if year else "XXXX", "Year", max_len=4)
@@ -252,7 +292,9 @@ def format_filename(movie: str, year: Any, resolution: str, source: str,
 
     ext_lower = (ext if ext.startswith('.') else '.' + ext).lower()
 
-    parts = [part for part in [movie_clean, year_clean, res_clean, source_clean + media_format_part, heroine_part] if part]
+    parts = [
+        part for part in [movie_clean, year_clean, res_clean, source_clean + media_format_part, heroine_part] if part
+    ]
     filename_base = ".".join(parts)
 
     filename_final = filename_base + scene_part + ext_lower
@@ -275,6 +317,7 @@ def format_filename(movie: str, year: Any, resolution: str, source: str,
 
 
 # ---------------------------------------------------------------- NFO & History ---
+
 
 def save_nfo(video_data: Dict[str, Any], output_path: str) -> None:
     """Generates an NFO file in Kodi-compatible XML format alongside output_path."""
@@ -338,6 +381,7 @@ def load_heroine_codes(filename: str) -> Dict[str, Dict[str, Any]]:
 
 # ---------------------------------------------------------------- RenameEngine ---
 
+
 class RenameEngine:
     """Deep module coordinating planning, collision resolution, batch moves, and undo."""
 
@@ -358,13 +402,23 @@ class RenameEngine:
             self.heroine_data = {}
         self.tmdb_cache = tmdb_cache
 
-    def format_filename(self, movie: str, year: Any, resolution: str, source: str,
-                        heroine_codes: List[str], scene_tag: str, ext: str,
-                        media_format: str = "", include_media_format: bool = True,
-                        template_pattern: Optional[str] = None) -> str:
+    def format_filename(
+        self,
+        movie: str,
+        year: Any,
+        resolution: str,
+        source: str,
+        heroine_codes: List[str],
+        scene_tag: str,
+        ext: str,
+        media_format: str = "",
+        include_media_format: bool = True,
+        template_pattern: Optional[str] = None,
+    ) -> str:
         """Exposes canonical filename formatting, delegating to TemplateEngine if template specified."""
         if template_pattern:
             from template_engine import TemplateEngine
+
             return TemplateEngine.render(
                 pattern=template_pattern,
                 movie=movie,
@@ -377,9 +431,15 @@ class RenameEngine:
                 media_format=media_format if include_media_format else "",
             )
         return format_filename(
-            movie=movie, year=year, resolution=resolution, source=source,
-            heroine_codes=heroine_codes, scene_tag=scene_tag, ext=ext,
-            media_format=media_format, include_media_format=include_media_format
+            movie=movie,
+            year=year,
+            resolution=resolution,
+            source=source,
+            heroine_codes=heroine_codes,
+            scene_tag=scene_tag,
+            ext=ext,
+            media_format=media_format,
+            include_media_format=include_media_format,
         )
 
     def match_heroines(self, input_names: List[str]) -> List[str]:
@@ -420,22 +480,27 @@ class RenameEngine:
                     status += ", duplicate-name"
 
             seen_new_names.add(proposed)
-            plan_items.append(RenamePlanItem(
-                video=video,
-                row=row_idx,
-                original_name=os.path.basename(current_path),
-                proposed_name=proposed,
-                src_path=current_path,
-                dst_path=dst_path,
-                status=status
-            ))
+            plan_items.append(
+                RenamePlanItem(
+                    video=video,
+                    row=row_idx,
+                    original_name=os.path.basename(current_path),
+                    proposed_name=proposed,
+                    src_path=current_path,
+                    dst_path=dst_path,
+                    status=status,
+                )
+            )
 
         return RenamePlan(items=plan_items)
 
-    def execute_batch(self, plan: RenamePlan,
-                      options: Optional[RenameOptions] = None,
-                      on_collision: Optional[Callable[[str, str], str]] = None,
-                      on_progress: Optional[Callable[[int, int, str], None]] = None) -> RenameBatchResult:
+    def execute_batch(
+        self,
+        plan: RenamePlan,
+        options: Optional[RenameOptions] = None,
+        on_collision: Optional[Callable[[str, str], str]] = None,
+        on_progress: Optional[Callable[[int, int, str], None]] = None,
+    ) -> RenameBatchResult:
         """Executes the operations specified in plan with collision handling and undo recording.
 
         on_collision: optional callback taking (src_path, dst_path) -> 'overwrite'|'skip'|'suffix'|'cancel'.
@@ -494,7 +559,9 @@ class RenameEngine:
                     allowed_len = opts.max_path_len - len(base_dir) - len(extn) - 1
                     if allowed_len < 10:
                         result.path_too_long_skips += 1
-                        raise OSError(f"Destination path exceeds {opts.max_path_len} chars and cannot be safely truncated.")
+                        raise OSError(
+                            f"Destination path exceeds {opts.max_path_len} chars and cannot be safely truncated."
+                        )
                     truncated = name_no_ext[:allowed_len]
                     final_dst_path = os.path.join(base_dir, truncated + extn)
                     result.safety_adjustments += 1
@@ -519,8 +586,12 @@ class RenameEngine:
                         nfo_data = {
                             "title": f"{video.movie_name} - {video.scene_tag}" if video.scene_tag else video.movie_name,
                             "year": video.year,
-                            "plot": f"{video.scene_tag} scene featuring {', '.join(video.heroines)}" if video.heroines else video.scene_tag,
-                            "tags": [t for t in [video.scene_tag, video.source, video.media_info.get('resolution', '')] if t],
+                            "plot": f"{video.scene_tag} scene featuring {', '.join(video.heroines)}"
+                            if video.heroines
+                            else video.scene_tag,
+                            "tags": [
+                                t for t in [video.scene_tag, video.source, video.media_info.get('resolution', '')] if t
+                            ],
                             "actresses": video.heroines,
                         }
                         save_nfo(nfo_data, final_dst_path)
@@ -534,7 +605,7 @@ class RenameEngine:
                     'original_name': os.path.basename(src_path),
                     'new_name': os.path.basename(final_dst_path),
                     'status': 'renamed',
-                    'row': item.row
+                    'row': item.row,
                 }
                 current_batch_ops.append(op_record)
                 result.operations.append(op_record)
@@ -551,7 +622,7 @@ class RenameEngine:
                     'new_name': '',
                     'status': 'error',
                     'error': err_msg,
-                    'row': item.row
+                    'row': item.row,
                 }
                 current_batch_ops.append(op_record)
                 result.operations.append(op_record)
@@ -561,6 +632,7 @@ class RenameEngine:
             if self.history_repo:
                 try:
                     from database.history_repo import RenameBatchModel, RenameItemModel
+
                     items = [
                         RenameItemModel(
                             src_path=op.get("src", ""),
@@ -583,12 +655,14 @@ class RenameEngine:
 
             if opts.history_file:
                 history = load_history(opts.history_file)
-                history.append({
-                    'timestamp': datetime.now().isoformat(),
-                    'renames': current_batch_ops,
-                    'safety_adjustments': result.safety_adjustments,
-                    'path_too_long_skips': result.path_too_long_skips
-                })
+                history.append(
+                    {
+                        'timestamp': datetime.now().isoformat(),
+                        'renames': current_batch_ops,
+                        'safety_adjustments': result.safety_adjustments,
+                        'path_too_long_skips': result.path_too_long_skips,
+                    }
+                )
                 save_history(history, opts.history_file)
 
         return result

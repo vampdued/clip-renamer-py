@@ -1,7 +1,8 @@
 """ui.widgets.probe_worker — Asynchronous QRunnable worker for media probing and thumbnail generation."""
+
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from PySide6.QtCore import QObject, QRunnable, Signal
 
@@ -10,6 +11,7 @@ from media_utils import ToolAvailability, probe_media
 
 class MediaProbeSignals(QObject):
     """Signals emitted by MediaProbeJob upon completion."""
+
     result = Signal(dict)  # { filepath, media_info, thumbnail_path, errors, warnings, ffmpeg_missing, ffprobe_missing }
 
 

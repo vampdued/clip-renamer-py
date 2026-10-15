@@ -4,6 +4,7 @@ The token remains in the masked line edit after loading/saving, but is never
 written to application settings or included in status/error text.  Connection
 checks run on a worker thread and deliberately do not save the token.
 """
+
 from __future__ import annotations
 
 from typing import Optional
@@ -197,8 +198,7 @@ class TmdbTokenDialog(QDialog):
         curr_proxy = self.proxy_edit.text().strip()
         if not curr_tok and not curr_proxy:
             self._set_status("No token or Worker URL entered.", "neutral")
-        elif (curr_tok == (self._saved_token or "") and
-              curr_proxy == (self._saved_proxy or "")):
+        elif curr_tok == (self._saved_token or "") and curr_proxy == (self._saved_proxy or ""):
             self._set_status("Saved settings are active.", "saved")
         else:
             self._set_status("Unsaved configuration changes.", "unsaved")
@@ -258,9 +258,7 @@ class TmdbTokenDialog(QDialog):
         worker = _TokenCheckWorker(tok_val, proxy_val, _CHECK_TIMEOUT)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
-        worker.finished.connect(
-            lambda kind, msg, gen=generation: self._check_finished(gen, kind, msg)
-        )
+        worker.finished.connect(lambda kind, msg, gen=generation: self._check_finished(gen, kind, msg))
         worker.finished.connect(thread.quit)
         worker.finished.connect(worker.deleteLater)
         thread.finished.connect(self._thread_finished)

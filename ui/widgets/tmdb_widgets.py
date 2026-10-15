@@ -14,6 +14,7 @@ app can upsert the codebook and enrich the local cache.
 Comma-separated multi-name input keeps working — search applies to the
 segment under the cursor.
 """
+
 from __future__ import annotations
 
 import os
@@ -58,17 +59,18 @@ class _TmdbSearchJob(QRunnable):
                 tid = int(person.get("id"))
             except (TypeError, ValueError):
                 continue
-            thumb = tmdb.download_photo(
-                person.get("profile_path"), THUMB_DIR, tmdb_id=tid)
-            results.append({
-                "name": person.get("name") or "",
-                "tmdb_id": tid,
-                "gender": person.get("gender", 0),
-                "profile_path": person.get("profile_path"),
-                "thumb": thumb,
-                "known_for": tmdb.known_for_titles(person),
-                "source": "tmdb",
-            })
+            thumb = tmdb.download_photo(person.get("profile_path"), THUMB_DIR, tmdb_id=tid)
+            results.append(
+                {
+                    "name": person.get("name") or "",
+                    "tmdb_id": tid,
+                    "gender": person.get("gender", 0),
+                    "profile_path": person.get("profile_path"),
+                    "thumb": thumb,
+                    "known_for": tmdb.known_for_titles(person),
+                    "source": "tmdb",
+                }
+            )
         # The widget owns the signal object.  A dialog can close while this
         # request is still running, which deletes that QObject before the
         # thread-pool task gets here.  Treat that as a cancelled request rather
@@ -85,9 +87,9 @@ def _thumb_icon(path: Optional[str]) -> Optional[QIcon]:
     pix = QPixmap(path)
     if pix.isNull():
         return None
-    return QIcon(pix.scaled(THUMB_PX, THUMB_PX,
-                            Qt.AspectRatioMode.KeepAspectRatio,
-                            Qt.TransformationMode.SmoothTransformation))
+    return QIcon(
+        pix.scaled(THUMB_PX, THUMB_PX, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    )
 
 
 class TmdbHeroineEdit(QLineEdit):
@@ -96,8 +98,14 @@ class TmdbHeroineEdit(QLineEdit):
     person_chosen = Signal(dict)
     search_state = Signal(str)  # searching, results, empty, no-token, error
 
-    def __init__(self, heroine_names: List[str], heroine_data: Dict = None,
-                 tmdb_cache=None, parent=None, female_only: bool = True):
+    def __init__(
+        self,
+        heroine_names: List[str],
+        heroine_data: Dict = None,
+        tmdb_cache=None,
+        parent=None,
+        female_only: bool = True,
+    ):
         super().__init__(parent)
         self.heroine_names = heroine_names or []
         self.heroine_data = heroine_data or {}
@@ -137,7 +145,7 @@ class TmdbHeroineEdit(QLineEdit):
             self._prefix = ""
             seg_start = 0
         else:
-            self._prefix = full[:start + 1]
+            self._prefix = full[: start + 1]
             seg_start = start + 1
         self._suffix = full[pos:]
         return full[seg_start:pos].lstrip()
@@ -198,32 +206,34 @@ class TmdbHeroineEdit(QLineEdit):
                 cached = []
             for rec in cached:
                 seen.add(rec["name"].lower())
-                items.append({
-                    "name": rec["name"],
-                    "tmdb_id": rec.get("tmdb_id"),
-                    "thumb": rec.get("local_photo"),
-                    "known_for": rec.get("known_for") or "",
-                    "source": "cache",
-                    "aliases": rec.get("aliases") or [],
-                })
+                items.append(
+                    {
+                        "name": rec["name"],
+                        "tmdb_id": rec.get("tmdb_id"),
+                        "thumb": rec.get("local_photo"),
+                        "known_for": rec.get("known_for") or "",
+                        "source": "cache",
+                        "aliases": rec.get("aliases") or [],
+                    }
+                )
         # (2) legacy codebook names + aliases
         for full_name, data in (self.heroine_data or {}).items():
             if full_name.lower() in seen:
                 continue
             hit = full_name.lower().startswith(seg_l) or any(
-                a.lower().startswith(seg_l)
-                for a in data.get("aliases", []))
+                a.lower().startswith(seg_l) for a in data.get("aliases", [])
+            )
             if hit:
                 seen.add(full_name.lower())
-                items.append({
-                    "name": full_name,
-                    "tmdb_id": (data.get("tmdb_id")
-                                if isinstance(data.get("tmdb_id"), int)
-                                else None),
-                    "thumb": None,
-                    "known_for": data.get("code") or "",
-                    "source": "legacy",
-                })
+                items.append(
+                    {
+                        "name": full_name,
+                        "tmdb_id": (data.get("tmdb_id") if isinstance(data.get("tmdb_id"), int) else None),
+                        "thumb": None,
+                        "known_for": data.get("code") or "",
+                        "source": "legacy",
+                    }
+                )
                 if len(items) >= _MAX_RESULTS:
                     break
 
@@ -238,8 +248,7 @@ class TmdbHeroineEdit(QLineEdit):
         return items
 
     @Slot(int, list, bool)
-    def _on_live_results(self, seq: int, results: List[Dict[str, Any]],
-                         request_failed: bool = False):
+    def _on_live_results(self, seq: int, results: List[Dict[str, Any]], request_failed: bool = False):
         if not self._alive or seq != self._seq:
             return  # stale query — ignore
         # A local miss hides the popup, but a current live result should open
@@ -286,8 +295,7 @@ class TmdbHeroineEdit(QLineEdit):
             display_name = f"★ {name}" if is_fav else name
 
             sub = it.get("known_for") or ""
-            tag = {"cache": "local", "legacy": "codebook",
-                   "tmdb": "TMDB"}.get(it.get("source"), "")
+            tag = {"cache": "local", "legacy": "codebook", "tmdb": "TMDB"}.get(it.get("source"), "")
             if sub or tag:
                 label = f"{display_name}\n{sub + ' · ' if sub else ''}{tag}"
             else:
@@ -349,8 +357,7 @@ class TmdbHeroineEdit(QLineEdit):
                 self._popup.hide()
                 return
         else:
-            if event.key() == Qt.Key.Key_Down and len(
-                    self._active_segment().strip()) >= 2:
+            if event.key() == Qt.Key.Key_Down and len(self._active_segment().strip()) >= 2:
                 self._run_search()
                 return
         super().keyPressEvent(event)

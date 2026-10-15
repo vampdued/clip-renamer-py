@@ -1,10 +1,8 @@
 """design_system.components.dialog — Reusable DSDialog modal window."""
+
 from __future__ import annotations
 from typing import Optional
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QWidget, QFrame
-)
+from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QWidget, QFrame
 from design_system.components.button import DSButton
 from design_system.icons import get_icon
 

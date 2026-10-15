@@ -23,18 +23,36 @@ Dolby Vision information is stored in the `side_data_list` as "DOVI configuratio
 **Before:**
 ```python
 cmd = [
-    FFPROBE_PATH, '-v', 'error', '-select_streams', 'v:0',
-    '-show_entries', 'stream=width,height,codec_name,color_space,color_transfer,color_primaries',
-    '-show_entries', 'format=duration', '-of', 'json', filepath
+    FFPROBE_PATH,
+    '-v',
+    'error',
+    '-select_streams',
+    'v:0',
+    '-show_entries',
+    'stream=width,height,codec_name,color_space,color_transfer,color_primaries',
+    '-show_entries',
+    'format=duration',
+    '-of',
+    'json',
+    filepath,
 ]
 ```
 
 **After:**
 ```python
 cmd = [
-    FFPROBE_PATH, '-v', 'error', '-select_streams', 'v:0',
-    '-show_entries', 'stream',  # Request ALL stream data
-    '-show_entries', 'format=duration', '-of', 'json', filepath
+    FFPROBE_PATH,
+    '-v',
+    'error',
+    '-select_streams',
+    'v:0',
+    '-show_entries',
+    'stream',  # Request ALL stream data
+    '-show_entries',
+    'format=duration',
+    '-of',
+    'json',
+    filepath,
 ]
 ```
 
@@ -61,9 +79,13 @@ if side_data_list:
     for side_data in side_data_list:
         side_type = side_data.get('side_data_type', '')
         # Check for DOVI configuration record or other Dolby Vision indicators
-        if 'DOVI' in side_type or 'dovi' in side_type.lower() or \
-           'Dolby' in side_type or 'dolby' in side_type.lower() or \
-           side_data.get('dv_profile') is not None:
+        if (
+            'DOVI' in side_type
+            or 'dovi' in side_type.lower()
+            or 'Dolby' in side_type
+            or 'dolby' in side_type.lower()
+            or side_data.get('dv_profile') is not None
+        ):
             return "DoVi"
 ```
 

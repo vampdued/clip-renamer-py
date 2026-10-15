@@ -5,6 +5,7 @@ these tests lock the actual naming behavior instead: match_heroines and
 format_filename must behave exactly as 0.9.0 did when no TMDB cache is
 involved.
 """
+
 import os
 import sys
 
@@ -36,8 +37,7 @@ def test_match_no_match_omitted():
 
 
 def test_match_multi_sorted_unique():
-    assert match_heroines(["Alia Bhatt", "Deepika Padukone", "dp"], HEROINES) == [
-        "HN1", "HN2"]
+    assert match_heroines(["Alia Bhatt", "Deepika Padukone", "dp"], HEROINES) == ["HN1", "HN2"]
 
 
 def test_match_empty_heroine_data_initials():
@@ -46,20 +46,17 @@ def test_match_empty_heroine_data_initials():
 
 
 def test_format_filename_hn0_fallback():
-    name = format_filename("Bad Newz", 2024, "2160p", "AMZN", [], "Jaanam",
-                           ".mkv", "HDR10")
+    name = format_filename("Bad Newz", 2024, "2160p", "AMZN", [], "Jaanam", ".mkv", "HDR10")
     assert ".HN0." in name
     assert name == "Bad.Newz.2024.2160p.AMZN.HDR10.HN0.Jaanam.mkv"
 
 
 def test_format_filename_pattern():
-    name = format_filename("Dhamaka", 2022, "2160p", "NF", ["HN37"],
-                           "Dandakadiyal", ".mkv", "HDR")
+    name = format_filename("Dhamaka", 2022, "2160p", "NF", ["HN37"], "Dandakadiyal", ".mkv", "HDR")
     assert name == "Dhamaka.2022.2160p.NF.HDR.HN37.Dandakadiyal.mkv"
 
 
 def test_format_filename_sdr_excluded():
-    name = format_filename("Crew", 2024, "2160p", "DSNP", ["HN3", "HN8"],
-                           "Naina", ".mkv", "SDR")
+    name = format_filename("Crew", 2024, "2160p", "DSNP", ["HN3", "HN8"], "Naina", ".mkv", "SDR")
     assert ".SDR." not in name
     assert "HN3HN8" in name

@@ -1,4 +1,5 @@
 """ui.widgets package — Specialized input controls, background workers, and view delegates."""
+
 from ui.widgets.completer_edit import CommaSeparatedCompleterLineEdit
 from ui.widgets.modern_widgets import (
     BadgeItemDelegate,

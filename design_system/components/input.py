@@ -1,8 +1,9 @@
 """design_system.components.input — Reusable DSLineEdit and DSSearchInput."""
+
 from __future__ import annotations
 from typing import Optional
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QAction, QCursor
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QLineEdit, QWidget
 from design_system.icons import get_icon
 

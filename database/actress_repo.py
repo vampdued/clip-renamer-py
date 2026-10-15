@@ -1,4 +1,5 @@
 """database/actress_repo.py — Domain repository for Actress entities and Codebook lookups."""
+
 from __future__ import annotations
 
 import json
@@ -15,6 +16,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class ActressModel:
     """Domain model representing an actress/heroine codebook entity."""
+
     canonical_name: str
     code: str
     id: Optional[int] = None
@@ -146,9 +148,9 @@ class ActressRepository:
         # Match canonical name prefix
         rows = self.db.fetchall(
             """
-            SELECT * FROM actresses 
-            WHERE canonical_name LIKE ? 
-            ORDER BY is_favorite DESC, canonical_name ASC 
+            SELECT * FROM actresses
+            WHERE canonical_name LIKE ?
+            ORDER BY is_favorite DESC, canonical_name ASC
             LIMIT ?
             """,
             (pattern, limit),
@@ -160,9 +162,11 @@ class ActressRepository:
 
         # Also search aliases for matches
         seen_ids = {m.id for m in results}
-        all_rows = self.db.fetchall("SELECT * FROM actresses WHERE id NOT IN ({})".format(
-            ",".join(str(i) for i in seen_ids)
-        ) if seen_ids else "SELECT * FROM actresses")
+        all_rows = self.db.fetchall(
+            "SELECT * FROM actresses WHERE id NOT IN ({})".format(",".join(str(i) for i in seen_ids))
+            if seen_ids
+            else "SELECT * FROM actresses"
+        )
 
         prefix_lower = prefix_clean.lower()
         for r in all_rows:
@@ -303,17 +307,22 @@ class ActressRepository:
             if isinstance(identifier, int):
                 cur.execute("SELECT id, is_favorite FROM actresses WHERE id = ?", (identifier,))
             else:
-                cur.execute("SELECT id, is_favorite FROM actresses WHERE canonical_name = ? COLLATE NOCASE", (identifier,))
+                cur.execute(
+                    "SELECT id, is_favorite FROM actresses WHERE canonical_name = ? COLLATE NOCASE", (identifier,)
+                )
             row = cur.fetchone()
             if not row:
                 return False
 
             new_val = 0 if row["is_favorite"] else 1
-            cur.execute("UPDATE actresses SET is_favorite = ?, updated_at = ? WHERE id = ?", (
-                new_val,
-                time.strftime("%Y-%m-%dT%H:%M:%S"),
-                row["id"],
-            ))
+            cur.execute(
+                "UPDATE actresses SET is_favorite = ?, updated_at = ? WHERE id = ?",
+                (
+                    new_val,
+                    time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    row["id"],
+                ),
+            )
             return bool(new_val)
 
     def as_codebook_dict(self) -> Dict[str, Dict[str, Any]]:

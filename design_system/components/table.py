@@ -1,11 +1,10 @@
 """design_system.components.table — Reusable DSTableWidget with tuned LCD contrast and context menu."""
+
 from __future__ import annotations
 from typing import Optional, List, Set
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QContextMenuEvent, QMouseEvent, QKeyEvent
-from PySide6.QtWidgets import (
-    QTableWidget, QHeaderView, QWidget
-)
+from PySide6.QtWidgets import QTableWidget, QWidget
 from design_system.components.menu import DSMenu
 
 
@@ -13,12 +12,12 @@ class DSTableWidget(QTableWidget):
     """High-contrast LCD-friendly table widget with built-in context menu and keyboard shortcuts."""
 
     # Action signals
-    itemPlayRequested = Signal(int)           # row index
-    itemInspectRequested = Signal(int)        # row index
-    itemOpenFolderRequested = Signal(int)     # row index
-    itemsRemoveRequested = Signal(list)       # list of row indices
-    itemsCopyRequested = Signal(list, str)    # (list of row indices, mode: 'name' | 'path')
-    addFilesRequested = Signal()              # empty area context menu action
+    itemPlayRequested = Signal(int)  # row index
+    itemInspectRequested = Signal(int)  # row index
+    itemOpenFolderRequested = Signal(int)  # row index
+    itemsRemoveRequested = Signal(list)  # list of row indices
+    itemsCopyRequested = Signal(list, str)  # (list of row indices, mode: 'name' | 'path')
+    addFilesRequested = Signal()  # empty area context menu action
 
     def __init__(self, rows: int = 0, columns: int = 0, parent: Optional[QWidget] = None):
         super().__init__(rows, columns, parent)
@@ -66,7 +65,9 @@ class DSTableWidget(QTableWidget):
 
         if row == -1 or row >= self.rowCount():
             # Clicked on empty space below/beside table rows
-            menu.add_vector_action("Add Files…", icon_name="plus", shortcut="Ctrl+O", callback=self.addFilesRequested.emit)
+            menu.add_vector_action(
+                "Add Files…", icon_name="plus", shortcut="Ctrl+O", callback=self.addFilesRequested.emit
+            )
             menu.add_vector_action("Select All", icon_name="select_all", shortcut="Ctrl+A", callback=self.selectAll)
         else:
             sel_rows = self.selected_row_indices()
@@ -78,22 +79,75 @@ class DSTableWidget(QTableWidget):
             target_row = sel_rows[0]
 
             if count == 1:
-                menu.add_vector_action("Play Video", icon_name="play", shortcut="Space", callback=lambda: self.itemPlayRequested.emit(target_row))
-                menu.add_vector_action("Inspect in Sidebar", icon_name="info", shortcut="Enter", callback=lambda: self.itemInspectRequested.emit(target_row))
-                menu.add_vector_action("Open Containing Folder", icon_name="folder", callback=lambda: self.itemOpenFolderRequested.emit(target_row))
+                menu.add_vector_action(
+                    "Play Video",
+                    icon_name="play",
+                    shortcut="Space",
+                    callback=lambda: self.itemPlayRequested.emit(target_row),
+                )
+                menu.add_vector_action(
+                    "Inspect in Sidebar",
+                    icon_name="info",
+                    shortcut="Enter",
+                    callback=lambda: self.itemInspectRequested.emit(target_row),
+                )
+                menu.add_vector_action(
+                    "Open Containing Folder",
+                    icon_name="folder",
+                    callback=lambda: self.itemOpenFolderRequested.emit(target_row),
+                )
                 menu.addSeparator()
-                menu.add_vector_action("Copy New Filename", icon_name="copy", shortcut="Ctrl+C", callback=lambda: self.itemsCopyRequested.emit(sel_rows, "name"))
-                menu.add_vector_action("Copy Original Path", icon_name="copy", shortcut="Ctrl+Shift+C", callback=lambda: self.itemsCopyRequested.emit(sel_rows, "path"))
+                menu.add_vector_action(
+                    "Copy New Filename",
+                    icon_name="copy",
+                    shortcut="Ctrl+C",
+                    callback=lambda: self.itemsCopyRequested.emit(sel_rows, "name"),
+                )
+                menu.add_vector_action(
+                    "Copy Original Path",
+                    icon_name="copy",
+                    shortcut="Ctrl+Shift+C",
+                    callback=lambda: self.itemsCopyRequested.emit(sel_rows, "path"),
+                )
                 menu.addSeparator()
-                menu.add_vector_action("Remove from List", icon_name="trash", shortcut="Del", callback=lambda: self.itemsRemoveRequested.emit(sel_rows))
+                menu.add_vector_action(
+                    "Remove from List",
+                    icon_name="trash",
+                    shortcut="Del",
+                    callback=lambda: self.itemsRemoveRequested.emit(sel_rows),
+                )
             else:
-                menu.add_vector_action(f"Inspect in Bulk Edit ({count} files)", icon_name="pencil", shortcut="Enter", callback=lambda: self.itemInspectRequested.emit(target_row))
-                menu.add_vector_action("Open Containing Folder", icon_name="folder", callback=lambda: self.itemOpenFolderRequested.emit(target_row))
+                menu.add_vector_action(
+                    f"Inspect in Bulk Edit ({count} files)",
+                    icon_name="pencil",
+                    shortcut="Enter",
+                    callback=lambda: self.itemInspectRequested.emit(target_row),
+                )
+                menu.add_vector_action(
+                    "Open Containing Folder",
+                    icon_name="folder",
+                    callback=lambda: self.itemOpenFolderRequested.emit(target_row),
+                )
                 menu.addSeparator()
-                menu.add_vector_action(f"Copy {count} New Filenames", icon_name="copy", shortcut="Ctrl+C", callback=lambda: self.itemsCopyRequested.emit(sel_rows, "name"))
-                menu.add_vector_action(f"Copy {count} Original Paths", icon_name="copy", shortcut="Ctrl+Shift+C", callback=lambda: self.itemsCopyRequested.emit(sel_rows, "path"))
+                menu.add_vector_action(
+                    f"Copy {count} New Filenames",
+                    icon_name="copy",
+                    shortcut="Ctrl+C",
+                    callback=lambda: self.itemsCopyRequested.emit(sel_rows, "name"),
+                )
+                menu.add_vector_action(
+                    f"Copy {count} Original Paths",
+                    icon_name="copy",
+                    shortcut="Ctrl+Shift+C",
+                    callback=lambda: self.itemsCopyRequested.emit(sel_rows, "path"),
+                )
                 menu.addSeparator()
-                menu.add_vector_action(f"Remove {count} Files from List", icon_name="trash", shortcut="Del", callback=lambda: self.itemsRemoveRequested.emit(sel_rows))
+                menu.add_vector_action(
+                    f"Remove {count} Files from List",
+                    icon_name="trash",
+                    shortcut="Del",
+                    callback=lambda: self.itemsRemoveRequested.emit(sel_rows),
+                )
 
         menu.exec(event.globalPos())
 
@@ -102,7 +156,6 @@ class DSTableWidget(QTableWidget):
         pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
         item = self.itemAt(pos)
         if item:
-
             row = item.row()
             col = item.column()
             if col in self.editable_columns:
@@ -136,7 +189,9 @@ class DSTableWidget(QTableWidget):
                 event.accept()
                 return
 
-        elif key == Qt.Key.Key_C and modifiers == (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier):
+        elif key == Qt.Key.Key_C and modifiers == (
+            Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+        ):
             if sel:
                 self.itemsCopyRequested.emit(sel, "path")
                 event.accept()

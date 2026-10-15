@@ -1,4 +1,5 @@
 """database/connection.py — Thread-safe SQLite connection management with WAL mode and transaction support."""
+
 from __future__ import annotations
 
 import logging

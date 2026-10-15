@@ -1,8 +1,9 @@
 """design_system.components.button — Reusable DSButton with variant & size tokens."""
+
 from __future__ import annotations
 from typing import Optional, Literal, Callable
 from PySide6.QtCore import Qt, QSize
-from PySide6.QtGui import QIcon, QCursor
+from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QPushButton, QWidget
 from design_system.icons import get_icon
 
@@ -39,7 +40,6 @@ class DSButton(QPushButton):
         if callback:
             self.clicked.connect(callback)
 
-
     def set_variant(self, variant: ButtonVariant):
         self._variant = variant
         self.setProperty("variant", variant)
@@ -53,7 +53,6 @@ class DSButton(QPushButton):
         self.setIconSize(QSize(icon_px, icon_px))
         self.style().unpolish(self)
         self.style().polish(self)
-
 
     def set_vector_icon(self, name: str, color_override: Optional[str] = None):
         self._icon_name = name
@@ -74,4 +73,3 @@ class DSButton(QPushButton):
         """Refreshes the vector icon, optionally updating its tint color."""
         if self._icon_name:
             self.set_vector_icon(self._icon_name, color_override=color_override or self._icon_color)
-

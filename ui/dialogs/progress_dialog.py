@@ -1,4 +1,5 @@
 """progress_dialog.py — Modal progress dialog with animated percentage and elided file names."""
+
 from __future__ import annotations
 
 from typing import Optional
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
 
 class ProcessingDialog(QDialog):
     """Modal progress dialog for batch file operations and probe jobs."""
+
     cancelled = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:

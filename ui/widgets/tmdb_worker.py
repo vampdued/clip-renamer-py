@@ -1,4 +1,5 @@
 """tmdb_worker.py — Async background worker for bulk actress TMDB enrichment."""
+
 from __future__ import annotations
 
 import logging
@@ -7,7 +8,7 @@ from typing import Optional
 
 from PySide6.QtCore import QThread, Signal
 
-from database.actress_repo import ActressModel, ActressRepository
+from database.actress_repo import ActressRepository
 import tmdb
 
 logger = logging.getLogger(__name__)
@@ -17,7 +18,7 @@ class TmdbEnrichmentWorker(QThread):
     """Background worker scanning and enriching actresses with TMDB profiles, photos, and bios."""
 
     progress = Signal(int, int, str)  # current, total, name
-    actress_updated = Signal(object)   # ActressModel
+    actress_updated = Signal(object)  # ActressModel
     finished_summary = Signal(int, int)  # success_count, error_count
 
     def __init__(
@@ -42,10 +43,7 @@ class TmdbEnrichmentWorker(QThread):
         candidates = [a for a in all_actresses if a.tmdb_id is not None]
 
         if self.only_missing:
-            candidates = [
-                a for a in candidates
-                if not a.biography or not a.local_photo or not a.birthday
-            ]
+            candidates = [a for a in candidates if not a.biography or not a.local_photo or not a.birthday]
 
         total = len(candidates)
         if total == 0:

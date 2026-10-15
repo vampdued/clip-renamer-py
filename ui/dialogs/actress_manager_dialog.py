@@ -8,6 +8,7 @@ Provides a unified, visual management experience:
   - Background async TMDB batch enrichment engine.
   - Two-tier staging: changes are highlighted in the UI and committed atomically only on 'Save Changes'.
 """
+
 from __future__ import annotations
 
 import copy
@@ -18,7 +19,7 @@ import os
 import tempfile
 from typing import Any, Dict, List, Optional, Set
 
-from PySide6.QtCore import QSize, Qt, Signal, Slot
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
@@ -33,7 +34,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
-    QScrollArea,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -69,9 +69,7 @@ def _create_avatar_icon(name: str, width: int = 32, height: int = 42) -> QIcon:
     return QIcon(pix)
 
 
-def _load_portrait_icon(
-    data: Dict[str, Any], tmdb_cache=None, width: int = 36, height: int = 46
-) -> QIcon:
+def _load_portrait_icon(data: Dict[str, Any], tmdb_cache=None, width: int = 36, height: int = 46) -> QIcon:
     """Attempt to load a local portrait or thumbnail for the actress table."""
     tid = data.get("tmdb_id")
     local_photo = data.get("local_photo")
@@ -120,9 +118,7 @@ def _load_portrait_icon(
     return _create_avatar_icon(data.get("name", ""), width, height)
 
 
-def _load_large_portrait_pixmap(
-    data: Dict[str, Any], tmdb_cache=None, width: int = 160, height: int = 220
-) -> QPixmap:
+def _load_large_portrait_pixmap(data: Dict[str, Any], tmdb_cache=None, width: int = 160, height: int = 220) -> QPixmap:
     """Load high-res portrait for the detail drawer with rounded corners."""
     tid = data.get("tmdb_id")
     local_photo = data.get("local_photo")
@@ -196,6 +192,7 @@ def _calculate_age(birthday_str: Optional[str]) -> str:
 
 # -------------------------------------------------- Sub-Dialogs ---
 
+
 class ManualAddActressDialog(QDialog):
     """Clean dialog for adding an actress manually (offline / non-TMDB)."""
 
@@ -231,9 +228,7 @@ class ManualAddActressDialog(QDialog):
 
         layout.addLayout(form_layout)
 
-        button_box = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
+        button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         button_box.accepted.connect(self._validate_and_accept)
         button_box.rejected.connect(self.reject)
         layout.addWidget(button_box)
@@ -250,20 +245,14 @@ class ManualAddActressDialog(QDialog):
             self.code_edit.setFocus()
             return
         if name.casefold() in self.existing_names:
-            QMessageBox.warning(
-                self, "Duplicate Name", f"An actress named '{name}' already exists."
-            )
+            QMessageBox.warning(self, "Duplicate Name", f"An actress named '{name}' already exists.")
             self.name_edit.setFocus()
             return
 
         self.accept()
 
     def get_data(self) -> Dict[str, Any]:
-        aliases = [
-            a.strip()
-            for a in self.aliases_edit.text().split(",")
-            if a.strip()
-        ]
+        aliases = [a.strip() for a in self.aliases_edit.text().split(",") if a.strip()]
         return {
             "name": self.name_edit.text().strip(),
             "code": self.code_edit.text().strip().upper(),
@@ -309,9 +298,7 @@ class EditAliasesDialog(QDialog):
 
         layout.addLayout(form_layout)
 
-        button_box = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
-        )
+        button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         button_box.accepted.connect(self._validate_and_accept)
         button_box.rejected.connect(self.reject)
         layout.addWidget(button_box)
@@ -325,11 +312,7 @@ class EditAliasesDialog(QDialog):
         self.accept()
 
     def get_data(self) -> Dict[str, Any]:
-        aliases = [
-            a.strip()
-            for a in self.aliases_edit.text().split(",")
-            if a.strip()
-        ]
+        aliases = [a.strip() for a in self.aliases_edit.text().split(",") if a.strip()]
         return {
             "code": self.code_edit.text().strip().upper(),
             "aliases": aliases,
@@ -337,6 +320,7 @@ class EditAliasesDialog(QDialog):
 
 
 # -------------------------------------------------- Manage Actresses Dialog ---
+
 
 class ManageActressesDialog(QDialog):
     """Central management window for viewing, adding, editing, and deleting actresses."""
@@ -424,9 +408,7 @@ class ManageActressesDialog(QDialog):
 
         self.table = QTableWidget()
         self.table.setColumnCount(6)
-        self.table.setHorizontalHeaderLabels([
-            "Photo", "Name", "Code", "Aliases", "Tags", "Status"
-        ])
+        self.table.setHorizontalHeaderLabels(["Photo", "Name", "Code", "Aliases", "Tags", "Status"])
         self.table.setIconSize(QSize(36, 46))
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
@@ -647,7 +629,11 @@ class ManageActressesDialog(QDialog):
 
     def _on_table_selection_changed(self) -> None:
         """Dynamically enable/disable row actions, update count, and populate detail drawer."""
-        selected_rows = sorted(list(set(index.row() for index in self.table.selectionModel().selectedRows()))) if self.table.selectionModel() else []
+        selected_rows = (
+            sorted(list(set(index.row() for index in self.table.selectionModel().selectedRows())))
+            if self.table.selectionModel()
+            else []
+        )
         sel_count = len(selected_rows)
         total_count = self.table.rowCount()
 
@@ -834,7 +820,6 @@ class ManageActressesDialog(QDialog):
             self.table.setItem(row, 0, photo_item)
 
             # Col 1: Name (Kept exact for backwards compatibility with tests)
-            name_display = f"★ {name}" if is_fav else name
             name_item = QTableWidgetItem(name)
             name_font = name_item.font()
             name_font.setBold(True)
@@ -888,11 +873,11 @@ class ManageActressesDialog(QDialog):
         staged_count = len(self._staged_new)
         showing = self.table.rowCount()
         if staged_count > 0:
-            self.count_badge.setText(
-                f"Showing {showing} of {total} ({staged_count} newly added)"
-            )
+            self.count_badge.setText(f"Showing {showing} of {total} ({staged_count} newly added)")
         else:
-            self.count_badge.setText(f"{showing} actresses" if showing == total else f"Showing {showing} of {total} actresses")
+            self.count_badge.setText(
+                f"{showing} actresses" if showing == total else f"Showing {showing} of {total} actresses"
+            )
 
         self._update_filter_pills()
         self.table.blockSignals(False)
@@ -918,9 +903,7 @@ class ManageActressesDialog(QDialog):
         """Spawns background worker to backfill photos, bios, and birthdays from TMDB."""
         if not self.tmdb_client.has_token():
             QMessageBox.warning(
-                self,
-                "TMDB Access Required",
-                "Please configure a TMDB Read Token or Worker URL in Settings first."
+                self, "TMDB Access Required", "Please configure a TMDB Read Token or Worker URL in Settings first."
             )
             return
 
@@ -968,7 +951,7 @@ class ManageActressesDialog(QDialog):
             QMessageBox.information(
                 self,
                 "Enrichment Complete",
-                f"Successfully enriched {success} actresses from TMDB.\n({errors} skipped or failed)"
+                f"Successfully enriched {success} actresses from TMDB.\n({errors} skipped or failed)",
             )
 
         cancel_btn.clicked.connect(worker.cancel)
@@ -1022,12 +1005,22 @@ class ManageActressesDialog(QDialog):
                         merged_aliases.append(alias)
 
             entry = copy.deepcopy(old_entry)
-            entry.update({
-                "code": item.get("code") or f"TMDB{tid}",
-                "tmdb_id": tid,
-                "aliases": merged_aliases,
-            })
-            for opt_field in ("profile_path", "local_photo", "known_for", "biography", "birthday", "place_of_birth", "popularity"):
+            entry.update(
+                {
+                    "code": item.get("code") or f"TMDB{tid}",
+                    "tmdb_id": tid,
+                    "aliases": merged_aliases,
+                }
+            )
+            for opt_field in (
+                "profile_path",
+                "local_photo",
+                "known_for",
+                "biography",
+                "birthday",
+                "place_of_birth",
+                "popularity",
+            ):
                 if item.get(opt_field):
                     entry[opt_field] = item[opt_field]
 
@@ -1072,9 +1065,7 @@ class ManageActressesDialog(QDialog):
     def edit_selected_actress(self) -> None:
         selected_rows = self.table.selectionModel().selectedRows()
         if not selected_rows:
-            QMessageBox.information(
-                self, "Edit Actress", "Please select an actress row to edit."
-            )
+            QMessageBox.information(self, "Edit Actress", "Please select an actress row to edit.")
             return
 
         row = selected_rows[0].row()
@@ -1191,15 +1182,14 @@ class ManageActressesDialog(QDialog):
                     os.unlink(temp_name)
                 except OSError:
                     pass
-            QMessageBox.critical(
-                self, "Save Error", f"Could not save '{self.filename}': {exc}"
-            )
+            QMessageBox.critical(self, "Save Error", f"Could not save '{self.filename}': {exc}")
             return
 
         # Sync to SQLite database if repository is available
         if self.actress_repo is not None:
             try:
                 from database.actress_repo import ActressModel
+
                 existing_models = {m.canonical_name: m for m in self.actress_repo.get_all()}
                 # Remove deleted
                 for old_name in set(existing_models.keys()) - set(self.heroine_data.keys()):

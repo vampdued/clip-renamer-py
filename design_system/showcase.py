@@ -1,4 +1,5 @@
 """design_system.showcase — Interactive visual gallery of the PySide6 Design System."""
+
 from __future__ import annotations
 import sys
 import os
@@ -6,16 +7,29 @@ import os
 # Ensure package root is importable
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QGridLayout, QLabel, QScrollArea, QTableWidgetItem
+    QApplication,
+    QMainWindow,
+    QWidget,
+    QVBoxLayout,
+    QHBoxLayout,
+    QGridLayout,
+    QLabel,
+    QScrollArea,
+    QTableWidgetItem,
 )
 
 from design_system import (
-    ThemeManager, DSButton, DSLineEdit, DSSearchInput,
-    DSBadge, DSCard, DSSegmentedTabs, DSTableWidget,
-    DSProgressBar, DSDialog
+    ThemeManager,
+    DSButton,
+    DSLineEdit,
+    DSSearchInput,
+    DSBadge,
+    DSCard,
+    DSSegmentedTabs,
+    DSTableWidget,
+    DSProgressBar,
+    DSDialog,
 )
 
 
@@ -60,14 +74,16 @@ class DesignSystemShowcase(QMainWindow):
             text="Switch to Light Mode",
             variant="secondary",
             icon_name="sun",
-            callback=self.toggle_theme if hasattr(self, 'toggle_theme') else None
+            callback=self.toggle_theme if hasattr(self, 'toggle_theme') else None,
         )
         self.theme_btn.clicked.connect(self.toggle_theme)
         header_layout.addWidget(self.theme_btn)
         root_layout.addLayout(header_layout)
 
         # 2. Section: Button Variants & Sizes
-        btn_card = DSCard(title="BUTTON PRIMITIVES (DSButton)", subtitle="Typed variants, sizing scale, and vector SVG icons")
+        btn_card = DSCard(
+            title="BUTTON PRIMITIVES (DSButton)", subtitle="Typed variants, sizing scale, and vector SVG icons"
+        )
         btn_grid = QGridLayout()
         btn_grid.setSpacing(10)
 
@@ -98,7 +114,10 @@ class DesignSystemShowcase(QMainWindow):
         root_layout.addWidget(btn_card)
 
         # 3. Section: Inputs & Search
-        input_card = DSCard(title="TEXT INPUTS & SEARCH (DSLineEdit & DSSearchInput)", subtitle="Leading vector icons, clear button, and 2px focus ring")
+        input_card = DSCard(
+            title="TEXT INPUTS & SEARCH (DSLineEdit & DSSearchInput)",
+            subtitle="Leading vector icons, clear button, and 2px focus ring",
+        )
         input_layout = QHBoxLayout()
         input_layout.setSpacing(14)
 
@@ -116,7 +135,9 @@ class DesignSystemShowcase(QMainWindow):
         root_layout.addWidget(input_card)
 
         # 4. Section: Segmented Tabs & Badges
-        tabs_badge_card = DSCard(title="SEGMENTED TABS & STATUS BADGES", subtitle="Pill tab switcher and technical metadata chips")
+        tabs_badge_card = DSCard(
+            title="SEGMENTED TABS & STATUS BADGES", subtitle="Pill tab switcher and technical metadata chips"
+        )
         tabs_row = QHBoxLayout()
         tabs_row.setSpacing(20)
 
@@ -141,7 +162,9 @@ class DesignSystemShowcase(QMainWindow):
         table_card = DSCard(
             title="DATA TABLE & PROGRESS (DSTableWidget & DSProgressBar)",
             subtitle="Standard 32px rows, alternating LCD contrast, and smooth progress tracking",
-            header_action=DSButton("Open Test Dialog", variant="primary", size="sm", icon_name="sparkles", callback=self.open_sample_dialog)
+            header_action=DSButton(
+                "Open Test Dialog", variant="primary", size="sm", icon_name="sparkles", callback=self.open_sample_dialog
+            ),
         )
 
         table = DSTableWidget(rows=3, columns=5)
@@ -188,15 +211,16 @@ class DesignSystemShowcase(QMainWindow):
             self.theme_btn.setText("Switch to Dark Mode")
             self.theme_btn.set_vector_icon("moon")
 
-
     def open_sample_dialog(self):
         dlg = DSDialog(
             title="Standard Modal Window",
             subtitle="Reusable modal dialog with header, content area, and action footer.",
             icon_name="sparkles",
-            parent=self
+            parent=self,
         )
-        msg = QLabel("This dialog conforms to the design system with standardized paddings, typography, and action button hierarchy.")
+        msg = QLabel(
+            "This dialog conforms to the design system with standardized paddings, typography, and action button hierarchy."
+        )
         msg.setWordWrap(True)
         dlg.content_layout.addWidget(msg)
 

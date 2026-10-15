@@ -1,4 +1,5 @@
 """completer_edit.py — Custom autocompleting QLineEdit for comma-separated talent inputs."""
+
 from __future__ import annotations
 
 from typing import Dict, List, Optional
@@ -10,13 +11,14 @@ from PySide6.QtWidgets import QCompleter, QLineEdit, QWidget
 
 class CommaSeparatedCompleterLineEdit(QLineEdit):
     """Autocompleting line edit allowing comma-delimited multi-value token insertion."""
+
     completion_selected = Signal(str)
 
     def __init__(
         self,
         autocomplete_list: Optional[List[str]] = None,
         heroine_data: Optional[Dict] = None,
-        parent: Optional[QWidget] = None
+        parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
         self.autocomplete_list = autocomplete_list or []
@@ -38,7 +40,7 @@ class CommaSeparatedCompleterLineEdit(QLineEdit):
             self.completion_prefix = ""
             current_segment_start_in_full = 0
         else:
-            self.completion_prefix = full_text[:start_segment_idx + 1]
+            self.completion_prefix = full_text[: start_segment_idx + 1]
             current_segment_start_in_full = start_segment_idx + 1
         text_for_comp = full_text[current_segment_start_in_full:cursor_pos].lstrip()
         self.completion_suffix = full_text[cursor_pos:]
@@ -85,7 +87,7 @@ class CommaSeparatedCompleterLineEdit(QLineEdit):
             # Sort favorites to top, then alphabetical
             return sorted(
                 list(matches),
-                key=lambda name: (not bool(self.heroine_data.get(name, {}).get("is_favorite", False)), name.casefold())
+                key=lambda name: (not bool(self.heroine_data.get(name, {}).get("is_favorite", False)), name.casefold()),
             )
         else:
             for item in self.autocomplete_list:
@@ -106,7 +108,9 @@ class CommaSeparatedCompleterLineEdit(QLineEdit):
         if self.completer.popup().isVisible():
             if event.key() in [Qt.Key.Key_Enter, Qt.Key.Key_Return, Qt.Key.Key_Tab]:
                 if self.completer.popup().currentIndex().isValid():
-                    self.completer.activated.emit(self.completer.popup().currentIndex().data(Qt.ItemDataRole.DisplayRole))
+                    self.completer.activated.emit(
+                        self.completer.popup().currentIndex().data(Qt.ItemDataRole.DisplayRole)
+                    )
                     self.completer.popup().hide()
                     return
             elif event.key() == Qt.Key.Key_Escape:

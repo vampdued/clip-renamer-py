@@ -1,8 +1,7 @@
 """tests/test_template_engine.py — Unit and integration tests for template engine and subfolder batch execution."""
+
 import os
-import shutil
 import sys
-import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -12,17 +11,16 @@ from template_engine import (
     apply_modifier,
     clean_smart_separators,
     sanitize_path_component,
-    CANONICAL_PATTERN,
 )
 from rename_engine import (
     RenameEngine,
     RenameOptions,
     VideoFile,
-    format_filename,
 )
 
 
 # ---------------------------------------------------------------- Modifier Tests ---
+
 
 def test_apply_modifier_dot():
     assert apply_modifier("The Dark Knight", "dot") == "The.Dark.Knight"
@@ -51,6 +49,7 @@ def test_apply_modifier_empty_or_none():
 
 # ---------------------------------------------------------------- Separator Collapse Tests ---
 
+
 def test_clean_smart_separators_empty_scene_and_format():
     # Canonical pattern with no scene and no media format should not produce double dots or dangling dots
     raw = "War.2.2025.2160p.NF.HN7...mkv"
@@ -76,6 +75,7 @@ def test_clean_smart_separators_dangling_dash():
 
 # ---------------------------------------------------------------- Sanitization Tests ---
 
+
 def test_sanitize_path_component():
     assert sanitize_path_component("Illegal:Chars?Here*") == "IllegalCharsHere"
     assert sanitize_path_component("CON") == "_CON"
@@ -84,6 +84,7 @@ def test_sanitize_path_component():
 
 
 # ---------------------------------------------------------------- TemplateEngine Render Tests ---
+
 
 def test_render_canonical_matches_default():
     rendered = TemplateEngine.render(
@@ -174,6 +175,7 @@ def test_render_clean_space():
 
 
 # ---------------------------------------------------------------- RenameEngine Batch Integration Tests ---
+
 
 def test_rename_engine_subfolder_creation_and_undo(tmp_path):
     # Setup source directory and clip

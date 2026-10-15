@@ -1,14 +1,12 @@
 """design_system.components.badge — Reusable DSBadge status and metadata chips."""
+
 from __future__ import annotations
 from typing import Optional, Literal
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QWidget
-from design_system.tokens import ColorTokens, get_tokens, TypographyTokens
+from design_system.tokens import get_tokens, TypographyTokens
 
-BadgeVariant = Literal[
-    "accent", "success", "warning", "danger", "neutral",
-    "4k", "1080p", "720p", "hdr", "dovi"
-]
+BadgeVariant = Literal["accent", "success", "warning", "danger", "neutral", "4k", "1080p", "720p", "hdr", "dovi"]
 
 
 class DSBadge(QLabel):

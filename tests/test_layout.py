@@ -1,4 +1,5 @@
 """Unit tests for layout redesign: horizontal splitter, right sidebar inspector, tabs, and selection counters."""
+
 import os
 import sys
 import pytest
@@ -152,6 +153,7 @@ def test_modern_command_bar_and_invert_selection(renamer_app):
 
 def test_table_delegates_installed(renamer_app):
     from modern_widgets import BadgeItemDelegate, MonospaceItemDelegate
+
     del_res = renamer_app.file_table.itemDelegateForColumn(renamer_app.COL_RESOLUTION)
     del_fmt = renamer_app.file_table.itemDelegateForColumn(renamer_app.COL_MEDIA_FORMAT)
     del_dur = renamer_app.file_table.itemDelegateForColumn(renamer_app.COL_DURATION)
@@ -202,6 +204,7 @@ def test_no_compact_density_and_clean_theme_menu(renamer_app):
     renamer_app.save_settings()
     import json
     import rename_app
+
     with open(rename_app.SETTINGS_FILE, "r") as f:
         settings = json.load(f)
     assert "density" not in settings
@@ -260,7 +263,9 @@ def test_unified_adaptive_inspector(renamer_app):
     assert not renamer_app.use_original_filename_as_scene_btn.isHidden()
 
     # 2. Multi-selection bulk mode (2 clips)
-    renamer_app.file_table.setRangeSelected(QTableWidgetSelectionRange(0, 0, 1, renamer_app.file_table.columnCount() - 1), True)
+    renamer_app.file_table.setRangeSelected(
+        QTableWidgetSelectionRange(0, 0, 1, renamer_app.file_table.columnCount() - 1), True
+    )
     renamer_app.on_file_select_table()
     assert "Apply to All 2 Selected Clips" in renamer_app.action_btn.text()
     assert renamer_app.action_btn.property("variant") == "primary"
@@ -290,7 +295,3 @@ def test_horizontal_scrollbar_eliminated_and_word_wrap(renamer_app):
     html = renamer_app._highlight_filename_syntax(long_name)
     assert "word-break: break-all" in html
     assert "overflow-wrap: anywhere" in html
-
-
-
-

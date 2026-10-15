@@ -1,4 +1,5 @@
 """Tests for application logo and icon integration."""
+
 import os
 import sys
 import pytest
@@ -9,7 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 app = QApplication.instance() or QApplication([])
 
-from rename_app import get_app_icon, get_app_logo_pixmap, get_app_logo_path, ClipRenamerApp
+from rename_app import get_app_icon, get_app_logo_pixmap, ClipRenamerApp
 
 
 @pytest.fixture

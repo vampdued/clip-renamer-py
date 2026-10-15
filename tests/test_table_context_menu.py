@@ -1,9 +1,8 @@
 """Unit tests for modernized DSTableWidget and File Table Context Menu."""
-import os
-import sys
+
 import pytest
-from PySide6.QtCore import Qt, QPoint, QEvent
-from PySide6.QtGui import QContextMenuEvent, QMouseEvent, QKeyEvent
+from PySide6.QtCore import Qt, QEvent
+from PySide6.QtGui import QMouseEvent, QKeyEvent
 from PySide6.QtWidgets import QApplication, QTableWidgetItem
 
 app = QApplication.instance() or QApplication([])
@@ -26,8 +25,11 @@ def renamer_app(tmp_path, monkeypatch):
 def test_file_table_is_ds_table_widget(renamer_app):
     assert isinstance(renamer_app.file_table, DSTableWidget)
     assert renamer_app.file_table.editable_columns == {
-        renamer_app.COL_MOVIE, renamer_app.COL_YEAR, renamer_app.COL_SOURCE,
-        renamer_app.COL_HEROINES, renamer_app.COL_SCENE
+        renamer_app.COL_MOVIE,
+        renamer_app.COL_YEAR,
+        renamer_app.COL_SOURCE,
+        renamer_app.COL_HEROINES,
+        renamer_app.COL_SCENE,
     }
 
 
@@ -64,7 +66,9 @@ def test_table_keyboard_shortcuts():
     assert copied == [([1], "name")]
 
     # 5. Ctrl+Shift+C emits itemsCopyRequested('path')
-    ctrl_shift_c = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+    ctrl_shift_c = QKeyEvent(
+        QEvent.Type.KeyPress, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+    )
     table.keyPressEvent(ctrl_shift_c)
     assert copied[-1] == ([1], "path")
 
@@ -80,7 +84,13 @@ def test_table_double_click_behavior():
     table.setItem(0, 0, QTableWidgetItem("Video.mp4"))
     rect = table.visualItemRect(table.item(0, 0))
     pos = rect.center()
-    dbl_click = QMouseEvent(QEvent.Type.MouseButtonDblClick, pos, Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    dbl_click = QMouseEvent(
+        QEvent.Type.MouseButtonDblClick,
+        pos,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
     table.mouseDoubleClickEvent(dbl_click)
     assert played == [0]
 
@@ -102,5 +112,3 @@ def test_table_copy_clipboard(renamer_app, tmp_path):
     # Test copy paths
     copied_path = renamer_app._copy_table_items([0], "path")
     assert copied_path == str(tmp_path / "Clip1.mp4")
-
-

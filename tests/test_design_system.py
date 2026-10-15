@@ -1,5 +1,5 @@
 """Unit tests for the modular PySide6 Design System."""
-import pytest
+
 from PySide6.QtCore import Qt, QEvent
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication
@@ -7,9 +7,15 @@ from PySide6.QtWidgets import QApplication
 app = QApplication.instance() or QApplication([])
 
 from design_system import (
-    ThemeManager, ColorTokens, TypographyTokens, SpatialTokens, get_tokens,
-    DSButton, DSLineEdit, DSSearchInput, DSBadge, DSCard,
-    DSSegmentedTabs, DSTableWidget, DSMenu, DSProgressBar, DSDialog
+    ThemeManager,
+    get_tokens,
+    DSButton,
+    DSLineEdit,
+    DSSearchInput,
+    DSBadge,
+    DSSegmentedTabs,
+    DSTableWidget,
+    DSDialog,
 )
 from design_system.styles import build_stylesheet
 
@@ -52,7 +58,6 @@ def test_ds_button_variants_and_sizes():
 
     btn.set_size("lg")
     assert btn.property("buttonSize") == "lg"
-
 
     # Callback execution
     clicked = []
@@ -173,5 +178,3 @@ def test_ds_search_input_live_clear_and_signals():
     search.update_icons(icon_color="#ffffff", clear_color="#ef4444")
     assert not search._leading_action.icon().isNull()
     assert not search._clear_action.icon().isNull()
-
-

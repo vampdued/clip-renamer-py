@@ -5,6 +5,7 @@ Organized into:
 - ui.widgets: Specialized input controls, completers, and thumbnail workers
 - ui.theme: Feather vector icons, design tokens, and Studio themes
 """
+
 from ui.dialogs import (
     ManageActressesDialog,
     ProcessingDialog,

@@ -7,10 +7,11 @@ Provides a polished Modern Media Studio aesthetic (Studio Dark & Studio Light):
  - Rich media badge chips for Resolution (4K, 1080p) and Format (HDR10, DoVi, SDR).
  - Polished segmented tab bar, rounded pill search, and studio inspector styling.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Optional
+from typing import Dict
 from PySide6.QtGui import QPalette, QColor
 from ui.theme.modern_icons import get_qss_icon_path
 
@@ -149,7 +150,6 @@ class ThemeManager:
         c = theme.colors
         r_sm = DESIGN_TOKENS["radius"]["sm"]
         r_md = DESIGN_TOKENS["radius"]["md"]
-        r_pill = DESIGN_TOKENS["radius"]["pill"]
         pad_sm = DESIGN_TOKENS["spacing"]["sm"]
         pad_md = DESIGN_TOKENS["spacing"]["md"]
         pad_lg = DESIGN_TOKENS["spacing"]["lg"]

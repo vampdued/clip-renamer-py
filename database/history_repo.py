@@ -1,4 +1,5 @@
 """database/history_repo.py — Domain repository for Rename Batches and Item histories."""
+
 from __future__ import annotations
 
 import logging
@@ -17,6 +18,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class RenameItemModel:
     """Domain model representing a single renamed file entry."""
+
     src_path: str
     dst_path: str
     status: str
@@ -44,6 +46,7 @@ class RenameItemModel:
 @dataclass
 class RenameBatchModel:
     """Domain model representing a batch rename session."""
+
     timestamp: str
     total_files: int
     batch_uuid: str = ""

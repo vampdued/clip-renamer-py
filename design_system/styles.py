@@ -3,12 +3,14 @@
 Translates ColorTokens, TypographyTokens, and SpatialTokens into a complete,
 accessible, and high-performance Qt stylesheet.
 """
+
 from __future__ import annotations
-from design_system.tokens import ColorTokens, TypographyTokens, SpatialTokens, get_tokens
+from design_system.tokens import ColorTokens, TypographyTokens, SpatialTokens
 
 
-def build_stylesheet(c: ColorTokens, typography: TypographyTokens = TypographyTokens(),
-                     spatial: SpatialTokens = SpatialTokens()) -> str:
+def build_stylesheet(
+    c: ColorTokens, typography: TypographyTokens = TypographyTokens(), spatial: SpatialTokens = SpatialTokens()
+) -> str:
     """Generates the full CSS/QSS stylesheet string from the given tokens."""
     return f"""
         /* === Global Window & Font Defaults === */

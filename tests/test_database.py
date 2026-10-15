@@ -1,4 +1,5 @@
 """tests/test_database.py — Unit and integration tests for SQLite persistence and Repository layer."""
+
 import json
 import os
 import sqlite3
@@ -27,9 +28,7 @@ def temp_db():
 def test_database_initialization_and_pragmas(temp_db):
     """Test that database initializes with migrations, WAL mode, and foreign keys."""
     # Check tables
-    tables = [
-        r[0] for r in temp_db.fetchall("SELECT name FROM sqlite_master WHERE type='table'")
-    ]
+    tables = [r[0] for r in temp_db.fetchall("SELECT name FROM sqlite_master WHERE type='table'")]
     assert "schema_migrations" in tables
     assert "actresses" in tables
     assert "rename_batches" in tables
@@ -196,9 +195,7 @@ def test_history_undo_batch_file_rollback(temp_db):
         batch = RenameBatchModel(
             timestamp="2026-10-15T12:00:00",
             total_files=1,
-            items=[
-                RenameItemModel(src_path=src_file, dst_path=dst_file, status="success", nfo_path=dst_nfo)
-            ]
+            items=[RenameItemModel(src_path=src_file, dst_path=dst_file, status="success", nfo_path=dst_nfo)],
         )
         saved = repo.record_batch(batch)
 

@@ -1,4 +1,5 @@
 """database package — SQLite-backed data access layer for Clip Renamer."""
+
 from __future__ import annotations
 
 from .connection import AppDatabase, get_database, reset_database_instance

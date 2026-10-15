@@ -1,9 +1,10 @@
 """template_dialog.py — Interactive visual template builder and preset manager."""
+
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+import os
+from typing import Dict, Optional
 
-from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QComboBox,
@@ -42,7 +43,9 @@ class TemplateBuilderDialog(QDialog):
         self.all_presets: Dict[str, str] = {**FACTORY_PRESETS, **self.custom_presets}
 
         self.active_preset_name = current_preset if current_preset in self.all_presets else "Canonical (Default)"
-        self.active_pattern = current_pattern or self.all_presets.get(self.active_preset_name, FACTORY_PRESETS["Canonical (Default)"])
+        self.active_pattern = current_pattern or self.all_presets.get(
+            self.active_preset_name, FACTORY_PRESETS["Canonical (Default)"]
+        )
 
         self._build_ui()
         self._update_preview()
@@ -176,9 +179,7 @@ class TemplateBuilderDialog(QDialog):
         layout.addWidget(preview_frame)
 
         # 5. Dialog Buttons
-        button_box = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
+        button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         button_box.accepted.connect(self.accept)
         button_box.rejected.connect(self.reject)
         layout.addWidget(button_box)
@@ -232,9 +233,11 @@ class TemplateBuilderDialog(QDialog):
             return
 
         reply = QMessageBox.question(
-            self, "Delete Preset", f"Delete custom preset '{current}'?",
+            self,
+            "Delete Preset",
+            f"Delete custom preset '{current}'?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No
+            QMessageBox.StandardButton.No,
         )
         if reply == QMessageBox.StandardButton.Yes:
             self.custom_presets.pop(current, None)
@@ -269,4 +272,3 @@ class TemplateBuilderDialog(QDialog):
 
     def get_custom_presets(self) -> Dict[str, str]:
         return dict(self.custom_presets)
-

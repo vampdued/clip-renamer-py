@@ -1,12 +1,12 @@
 """Tests for deep SettingsStore module: typing, persistence, unknown-key preservation, and corrupt file recovery."""
+
 import json
 import os
 import sys
-import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from settings_store import AppConfig, SettingsStore, get_settings_store
+from settings_store import AppConfig, SettingsStore
 
 
 def test_default_config():

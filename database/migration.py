@@ -1,4 +1,5 @@
 """database/migration.py — Legacy data migrator importing JSON and sqlite caches into clip_renamer.db."""
+
 from __future__ import annotations
 
 import json
@@ -20,6 +21,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class MigrationSummary:
     """Summary of imported legacy records."""
+
     actresses_imported: int = 0
     batches_imported: int = 0
     items_imported: int = 0

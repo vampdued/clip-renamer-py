@@ -1,4 +1,5 @@
 """design_system.components.tabs — Reusable DSSegmentedTabs pill controller."""
+
 from __future__ import annotations
 from typing import List, Optional
 from PySide6.QtCore import Qt, Signal
@@ -43,7 +44,7 @@ class DSSegmentedTabs(QFrame):
             return
         self._current_index = index
         for i, btn in enumerate(self._buttons):
-            is_active = (i == index)
+            is_active = i == index
             btn.setProperty("active", is_active)
             btn.style().unpolish(btn)
             btn.style().polish(btn)

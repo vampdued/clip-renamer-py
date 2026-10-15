@@ -1,0 +1,51 @@
+[project]
+name = "clip-renamer"
+version = "0.10.0"
+description = "Modern media clip renamer with TMDB integration, media inspection, and custom naming templates."
+readme = "README_PACKAGED.md"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6",
+    "requests",
+    "keyring",
+    "pywin32; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "ruff>=0.17.0",
+    "pyinstaller",
+]
+
+[tool.ruff]
+line-length = 120
+indent-width = 4
+target-version = "py310"
+exclude = [
+    ".git",
+    ".venv",
+    ".pytest_cache",
+    ".thumbnails",
+    "tmdb_photos",
+    "dist",
+    "build",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = [
+    "E501",  # Line too long (managed by formatter and long HTML/regex literals)
+    "E402",  # Module level import not at top of file (used in tests with sys.path/QApplication setup)
+    "F403",  # 'from module import *' used; unable to detect undefined names (facade re-exports)
+    "F405",  # undefined or defined from star imports in facades
+]
+
+[tool.ruff.format]
+indent-style = "space"
+quote-style = "preserve"
+line-ending = "auto"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

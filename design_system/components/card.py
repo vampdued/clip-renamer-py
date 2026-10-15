@@ -1,4 +1,5 @@
 """design_system.components.card — Reusable DSCard container panel."""
+
 from __future__ import annotations
 from typing import Optional
 from PySide6.QtCore import Qt

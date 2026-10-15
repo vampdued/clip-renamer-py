@@ -1,4 +1,5 @@
 """ui.dialogs package — Modal workflows, managers, and preview tools."""
+
 from ui.dialogs.actress_manager_dialog import ManageActressesDialog, _calculate_age
 from ui.dialogs.dry_run_dialog import RenamePlanDialog
 from ui.dialogs.history_dialog import RenameHistoryDialog

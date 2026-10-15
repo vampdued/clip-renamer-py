@@ -1,4 +1,5 @@
 """dry_run_dialog.py — Preview dialog simulating planned renames with collision highlights and CSV export."""
+
 from __future__ import annotations
 
 import csv
@@ -99,7 +100,9 @@ class RenamePlanDialog(QDialog):
                 writer = csv.writer(f)
                 writer.writerow(["row", "original", "proposed", "status", "src_path", "dst_path"])
                 for p in self.plan:
-                    writer.writerow([p['row'], p['original_name'], p['proposed_name'], p['status'], p['src_path'], p['dst_path']])
+                    writer.writerow(
+                        [p['row'], p['original_name'], p['proposed_name'], p['status'], p['src_path'], p['dst_path']]
+                    )
             QMessageBox.information(self, "Export", "Plan exported successfully.")
         except Exception as e:
             QMessageBox.warning(self, "Export Error", f"Could not export plan: {e}")

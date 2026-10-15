@@ -1,5 +1,5 @@
 """Unit tests for redesigned actress management and TMDB import dialogs."""
-import copy
+
 import json
 import os
 import sys
@@ -13,13 +13,11 @@ from PySide6.QtWidgets import QApplication
 # Ensure QApplication exists for GUI widgets
 app = QApplication.instance() or QApplication([])
 
-from tmdb_import_dialog import TmdbImportDialog, TmdbActressCard
-from actress_manager_dialog import (
+from ui.dialogs.tmdb_import_dialog import TmdbImportDialog, TmdbActressCard
+from ui.dialogs.actress_manager_dialog import (
     ManageActressesDialog,
     ManualAddActressDialog,
     EditAliasesDialog,
-    _create_avatar_icon,
-    _load_portrait_icon,
 )
 import tmdb
 
@@ -45,6 +43,7 @@ def sample_heroines():
 
 
 # -------------------------------------------------- TmdbActressCard Tests ---
+
 
 def test_tmdb_actress_card():
     data = {
@@ -76,6 +75,7 @@ def test_tmdb_actress_card_in_library():
 
 
 # -------------------------------------------------- TmdbImportDialog Tests ---
+
 
 def test_tmdb_import_dialog_conflict_detection(sample_heroines):
     dlg = TmdbImportDialog(existing_heroines=sample_heroines)
@@ -114,6 +114,7 @@ def test_tmdb_import_dialog_selection_logic(sample_heroines):
 
 
 # ------------------------------------------------ ManageActressesDialog Tests ---
+
 
 def test_manage_actresses_dialog_populate_and_filter(sample_heroines, tmp_path):
     target_json = str(tmp_path / "heroines.json")
@@ -186,6 +187,7 @@ def test_manage_actresses_dialog_atomic_save(sample_heroines, tmp_path, monkeypa
 
     # Mock QMessageBox.question to simulate user clicking Yes
     from PySide6.QtWidgets import QMessageBox
+
     monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes)
 
     dlg.accept()
@@ -198,6 +200,7 @@ def test_manage_actresses_dialog_atomic_save(sample_heroines, tmp_path, monkeypa
 
 
 # ----------------------------------------------- Indian Preference Tests ---
+
 
 def test_find_alias_expansions():
     library = {
@@ -263,25 +266,30 @@ def test_search_or_lookup_person_indian_preference(monkeypatch):
             "aliases": ["samantha"],
         }
     }
+
     # Mock search_person to return Hollywood Samantha for query "samantha"
     # and Samantha Ruth Prabhu for query "Samantha Ruth Prabhu"
     def fake_search(query, token=None, page=1):
         if "ruth prabhu" in query.lower():
-            return [{
-                "id": 225312,
-                "name": "Samantha Ruth Prabhu",
-                "gender": 1,
-                "popularity": 1.49,
-                "known_for": [{"original_language": "te", "title": "Ye Maaya Chesave"}],
-            }]
+            return [
+                {
+                    "id": 225312,
+                    "name": "Samantha Ruth Prabhu",
+                    "gender": 1,
+                    "popularity": 1.49,
+                    "known_for": [{"original_language": "te", "title": "Ye Maaya Chesave"}],
+                }
+            ]
         elif query.lower() == "samantha":
-            return [{
-                "id": 111111,
-                "name": "Samantha Sloyan",
-                "gender": 1,
-                "popularity": 8.5,
-                "known_for": [{"original_language": "en", "title": "Midnight Mass"}],
-            }]
+            return [
+                {
+                    "id": 111111,
+                    "name": "Samantha Sloyan",
+                    "gender": 1,
+                    "popularity": 8.5,
+                    "known_for": [{"original_language": "en", "title": "Midnight Mass"}],
+                }
+            ]
         return []
 
     monkeypatch.setattr(tmdb, "search_person", fake_search)
@@ -311,6 +319,7 @@ def test_search_or_lookup_person_indian_preference(monkeypatch):
 
 def test_actress_card_indian_badge():
     from PySide6.QtWidgets import QLabel
+
     data_indian = {
         "name": "Samantha Ruth Prabhu",
         "tmdb_id": 225312,
@@ -338,11 +347,11 @@ def test_import_dialog_indian_preference_toggle(sample_heroines):
 
 def test_modern_icons_registry():
     from modern_icons import get_icon, get_icon_manager
+
     mgr = get_icon_manager()
     for name in ["sparkles", "plus", "pencil", "trash", "copy", "folder", "check", "search", "film", "play"]:
         icon = mgr.get_icon(name)
         assert not icon.isNull()
-
 
     # Test color tint override
     white_icon = get_icon("sparkles", color_override="#ffffff")
@@ -359,6 +368,7 @@ def test_actress_manager_dynamic_button_states_and_icons(sample_heroines):
 
     # Emojis removed from button texts
     import re
+
     emoji_pattern = re.compile(r'[\U00010000-\U0010ffff]|[\u2600-\u27bf]|[\u2300-\u23ff]')
     for btn in [dlg.add_tmdb_btn, dlg.add_manual_btn, dlg.edit_btn, dlg.delete_btn, dlg.save_btn]:
         assert not emoji_pattern.search(btn.text()), f"Emoji found in {btn.text()}"
@@ -386,4 +396,3 @@ def test_actress_manager_dynamic_button_states_and_icons(sample_heroines):
     dlg.table.clearSelection()
     assert not dlg.edit_btn.isEnabled()
     assert not dlg.delete_btn.isEnabled()
-

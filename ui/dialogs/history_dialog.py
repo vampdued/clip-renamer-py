@@ -1,4 +1,5 @@
 """history_dialog.py — Interactive rename history browser and batch rollback dialog."""
+
 from __future__ import annotations
 
 import os
@@ -122,7 +123,9 @@ class RenameHistoryDialog(QDialog):
         entry = self.history_data[history_index]
         details_lines = [f"<b>Timestamp:</b> {entry.get('timestamp', 'N/A')}<br>"]
         for op in entry.get('renames', []):
-            details_lines.append(f"<code>{os.path.basename(op.get('src', '?'))}</code> → <code>{os.path.basename(op.get('dst', '?'))}</code><br>")
+            details_lines.append(
+                f"<code>{os.path.basename(op.get('src', '?'))}</code> → <code>{os.path.basename(op.get('dst', '?'))}</code><br>"
+            )
 
         self.details_text.setHtml("".join(details_lines))
         self.undo_button.setEnabled(True)
@@ -137,9 +140,11 @@ class RenameHistoryDialog(QDialog):
         history_index = history_index_item.data(Qt.ItemDataRole.UserRole)
 
         reply = QMessageBox.question(
-            self, "Confirm Undo", "Are you sure you want to undo this batch?",
+            self,
+            "Confirm Undo",
+            "Are you sure you want to undo this batch?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No
+            QMessageBox.StandardButton.No,
         )
         if reply == QMessageBox.StandardButton.Yes:
             self.undo_callback(history_index)

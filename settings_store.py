@@ -7,6 +7,7 @@ Provides:
   never clobber each other's persisted settings.
 - Automatic recovery from corrupted JSON files with .bak backup.
 """
+
 from __future__ import annotations
 
 import json
@@ -14,7 +15,7 @@ import logging
 import os
 import shutil
 import threading
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,7 @@ VALID_COLLISION_STRATEGIES = {"ask", "skip", "suffix", "overwrite"}
 @dataclass
 class AppConfig:
     """Strongly-typed application configuration and UI layout state."""
+
     theme: str = "light"
     last_dir: str = field(default_factory=lambda: os.path.expanduser("~"))
     collision_strategy: str = DEFAULT_COLLISION_STRATEGY

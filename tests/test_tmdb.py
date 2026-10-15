@@ -1,5 +1,5 @@
 """Tests for tmdb.py: cache, resolver integration, API client (mocked)."""
-import json
+
 import os
 import sys
 
@@ -14,12 +14,20 @@ from rename_engine import match_heroines, format_filename
 
 # ------------------------------------------------------------------ cache ---
 
+
 def _rec(tid=505710, name="Zendaya", aliases=None):
     return tmdb.person_record(
-        tmdb_id=tid, name=name, aliases=aliases or ["zendaya", "Z"],
-        profile_path="/abc.jpg", local_photo="/tmp/x.jpg",
-        known_for="Dune, Euphoria", biography="bio", birthday="1996-09-01",
-        place_of_birth="Oakland", popularity=42.0)
+        tmdb_id=tid,
+        name=name,
+        aliases=aliases or ["zendaya", "Z"],
+        profile_path="/abc.jpg",
+        local_photo="/tmp/x.jpg",
+        known_for="Dune, Euphoria",
+        biography="bio",
+        birthday="1996-09-01",
+        place_of_birth="Oakland",
+        popularity=42.0,
+    )
 
 
 def test_cache_save_and_find_by_name(tmp_path):
@@ -88,8 +96,7 @@ def test_match_heroines_mixed_sorted_concatenated(tmp_path):
     cache.save(_rec())
     codes = match_heroines(["Zendaya", "Deepika Padukone"], HEROINES, cache)
     assert codes == ["HN1", "TMDB505710"]
-    name = format_filename("Dune Part Two", 2024, "2160p", "NF", codes, "",
-                           ".mkv", "HDR")
+    name = format_filename("Dune Part Two", 2024, "2160p", "NF", codes, "", ".mkv", "HDR")
     assert name == "Dune.Part.Two.2024.2160p.NF.HDR.HN1TMDB505710.mkv"
     cache.close()
 
@@ -98,22 +105,23 @@ def test_match_heroines_broken_cache_never_crashes(tmp_path):
     class BadCache:
         def find_by_name(self, _n):
             raise RuntimeError("db gone")
+
     assert match_heroines(["Deepika Padukone"], HEROINES, BadCache()) == ["HN1"]
 
 
 # ------------------------------------------------------------------- urls ---
+
 
 def test_urls():
     assert tmdb.search_url() == "https://api.themoviedb.org/3/search/person"
     assert tmdb.details_url(505710) == "https://api.themoviedb.org/3/person/505710"
     assert tmdb.photo_url("/abc.jpg") == "https://image.tmdb.org/t/p/w185/abc.jpg"
     assert tmdb.photo_url(None) is None
-    assert tmdb.known_for_titles(
-        {"known_for": [{"title": "Dune"}, {"name": "Euphoria"}]}) == \
-        "Dune, Euphoria"
+    assert tmdb.known_for_titles({"known_for": [{"title": "Dune"}, {"name": "Euphoria"}]}) == "Dune, Euphoria"
 
 
 # ------------------------------------------------------------- api mock ---
+
 
 class _Resp:
     def __init__(self, status=200, payload=None, text=""):
@@ -131,13 +139,22 @@ def _patch_get(monkeypatch, resp=None, exc=None):
         if exc:
             raise exc
         return resp
+
     monkeypatch.setattr(tmdb.requests, "get", fake_get)
 
 
 def test_search_person_ok(monkeypatch):
-    _patch_get(monkeypatch, _Resp(200, {"results": [
-        {"id": 505710, "name": "Zendaya", "profile_path": "/p.jpg",
-         "known_for": [{"title": "Dune"}]}]}))
+    _patch_get(
+        monkeypatch,
+        _Resp(
+            200,
+            {
+                "results": [
+                    {"id": 505710, "name": "Zendaya", "profile_path": "/p.jpg", "known_for": [{"title": "Dune"}]}
+                ]
+            },
+        ),
+    )
     out = tmdb.search_person("zendaya", token="T")
     assert out[0]["id"] == 505710
 
@@ -161,6 +178,7 @@ def test_search_person_500(monkeypatch):
 
 def test_search_person_network_error(monkeypatch):
     import requests as rq
+
     _patch_get(monkeypatch, exc=rq.ConnectionError("down"))
     with pytest.raises(TmdbError):
         tmdb.search_person("x", token="T")
@@ -173,20 +191,26 @@ def test_search_person_no_token(monkeypatch):
 
 
 def test_get_person_details_ok(monkeypatch):
-    _patch_get(monkeypatch, _Resp(200, {"id": 505710, "name": "Zendaya",
-                                       "also_known_as": ["Z"],
-                                       "biography": "bio"}))
+    _patch_get(monkeypatch, _Resp(200, {"id": 505710, "name": "Zendaya", "also_known_as": ["Z"], "biography": "bio"}))
     d = tmdb.get_person_details(505710, token="T")
     assert d["name"] == "Zendaya"
 
 
 def test_person_from_details_record():
     rec = tmdb.person_from_details(
-        {"id": 1, "name": "A", "also_known_as": ["A2"],
-         "biography": "b", "birthday": "2000-01-01",
-         "place_of_birth": "X", "profile_path": "/p.jpg",
-         "popularity": 3.5},
-        known_for="F1", local_photo="/tmp/p.jpg")
+        {
+            "id": 1,
+            "name": "A",
+            "also_known_as": ["A2"],
+            "biography": "b",
+            "birthday": "2000-01-01",
+            "place_of_birth": "X",
+            "profile_path": "/p.jpg",
+            "popularity": 3.5,
+        },
+        known_for="F1",
+        local_photo="/tmp/p.jpg",
+    )
     assert rec["tmdb_id"] == 1
     assert "A2" in rec["aliases"] and "A" in rec["aliases"]
     assert rec["local_photo"] == "/tmp/p.jpg"
@@ -199,6 +223,7 @@ def test_download_photo_no_profile(tmp_path):
 
 
 # ---------------------------------------------------------------- keyring ---
+
 
 def test_keyring_roundtrip_fake_backend(monkeypatch):
     store = {}
@@ -225,6 +250,7 @@ def test_keyring_roundtrip_fake_backend(monkeypatch):
 
 
 # ------------------------------------------------------------- query helpers ---
+
 
 def test_parse_search_query():
     # Plain text name
@@ -257,14 +283,20 @@ def test_split_search_input():
 
 
 def test_search_or_lookup_person_id(monkeypatch):
-    _patch_get(monkeypatch, _Resp(200, {
-        "id": 115440,
-        "name": "Sydney Sweeney",
-        "gender": 1,
-        "also_known_as": ["Sydney"],
-        "known_for_department": "Acting",
-        "profile_path": "/syd.jpg",
-    }))
+    _patch_get(
+        monkeypatch,
+        _Resp(
+            200,
+            {
+                "id": 115440,
+                "name": "Sydney Sweeney",
+                "gender": 1,
+                "also_known_as": ["Sydney"],
+                "known_for_department": "Acting",
+                "profile_path": "/syd.jpg",
+            },
+        ),
+    )
     res = tmdb.search_or_lookup_person("115440", token="T", female_only=True)
     assert len(res) == 1
     assert res[0]["name"] == "Sydney Sweeney"
@@ -273,13 +305,19 @@ def test_search_or_lookup_person_id(monkeypatch):
 
 
 def test_search_or_lookup_person_female_filter(monkeypatch):
-    _patch_get(monkeypatch, _Resp(200, {
-        "id": 999,
-        "name": "John Doe",
-        "gender": 2, # male
-        "also_known_as": [],
-        "known_for_department": "Acting",
-    }))
+    _patch_get(
+        monkeypatch,
+        _Resp(
+            200,
+            {
+                "id": 999,
+                "name": "John Doe",
+                "gender": 2,  # male
+                "also_known_as": [],
+                "known_for_department": "Acting",
+            },
+        ),
+    )
     # Female only -> filters out male
     res = tmdb.search_or_lookup_person("999", token="T", female_only=True)
     assert len(res) == 0
@@ -291,6 +329,7 @@ def test_search_or_lookup_person_female_filter(monkeypatch):
 
 
 # --------------------------------------------- Cloudflare Worker Tests ---
+
 
 def test_worker_proxy_urls(monkeypatch):
     monkeypatch.setattr(tmdb, "get_proxy_url", lambda: "https://my-worker.workers.dev")
@@ -312,6 +351,7 @@ def test_verify_worker_ok(monkeypatch):
     def fake_get(url, **kwargs):
         assert url == "https://my-worker.workers.dev/health"
         return _Resp(200, {"status": "ok", "token_configured": True})
+
     monkeypatch.setattr(tmdb.requests, "get", fake_get)
 
     data = tmdb.verify_worker("https://my-worker.workers.dev")
@@ -321,6 +361,7 @@ def test_verify_worker_ok(monkeypatch):
 
 def test_cache_multithreaded_concurrent_writes(tmp_path):
     import threading
+
     cache = tmdb.TmdbCache(str(tmp_path / "threads.db"))
     errors = []
 
@@ -347,4 +388,3 @@ def test_cache_multithreaded_concurrent_writes(tmp_path):
     assert len(errors) == 0, f"Thread errors encountered: {errors}"
     assert len(cache.all_records()) == 10
     cache.close()
-

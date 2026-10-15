@@ -1,4 +1,5 @@
 """design_system — Modular, accessible, LCD-calibrated PySide6 Design System."""
+
 from __future__ import annotations
 from typing import Literal
 from PySide6.QtGui import QPalette, QColor

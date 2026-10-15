@@ -1,4 +1,5 @@
 """design_system.components.menu — Reusable DSMenu with vector icons and shortcut alignment."""
+
 from __future__ import annotations
 from typing import Optional, Callable
 from PySide6.QtGui import QAction, QKeySequence

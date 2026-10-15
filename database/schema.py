@@ -1,4 +1,5 @@
 """database/schema.py — DDL schemas, indexes, and versioned migration engine."""
+
 from __future__ import annotations
 
 import logging

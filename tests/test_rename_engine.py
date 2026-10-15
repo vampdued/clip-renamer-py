@@ -1,8 +1,8 @@
 """Headless unit tests for rename_engine.py."""
+
 import os
 import sys
 import xml.etree.ElementTree as ET
-import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -11,9 +11,7 @@ from rename_engine import (
     RenameEngine,
     RenameOptions,
     format_filename,
-    save_nfo,
     load_history,
-    save_history,
     WINDOWS_RESERVED_NAMES,
 )
 

@@ -3,9 +3,10 @@
 Calibrated specifically for LCD (IPS/TN/VA) panels to eliminate backlight bleed,
 prevent halation contrast glare, and strictly satisfy WCAG AA/AAA standards.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
-from typing import Dict, Literal
+from typing import Literal
 
 
 @dataclass(frozen=True)
@@ -30,14 +31,14 @@ class ColorTokens:
     TEXT_DISABLED: str
 
     # Semantic Accents
-    ACCENT_PRIMARY: str    # Cobalt Blue (UI focus, active tabs, inputs, primary CTA)
+    ACCENT_PRIMARY: str  # Cobalt Blue (UI focus, active tabs, inputs, primary CTA)
     ACCENT_PRIMARY_HOVER: str
-    ACCENT_COMMIT: str     # Emerald Green (reserved strictly for final rename/apply actions)
+    ACCENT_COMMIT: str  # Emerald Green (reserved strictly for final rename/apply actions)
     ACCENT_COMMIT_HOVER: str
-    ACCENT_DANGER: str     # Crimson Red (destructive delete/warning)
+    ACCENT_DANGER: str  # Crimson Red (destructive delete/warning)
     ACCENT_DANGER_HOVER: str
-    ACCENT_WARNING: str    # Amber (warnings, collisions)
-    ACCENT_INFO: str       # Info blue
+    ACCENT_WARNING: str  # Amber (warnings, collisions)
+    ACCENT_INFO: str  # Info blue
 
     # Selection & Highlights
     SELECTION_BG: str
@@ -68,18 +69,15 @@ DARK_TOKENS = ColorTokens(
     BG_ELEVATED="#2a2f3a",
     BG_SUBTLE="#1c2027",
     BG_HOVER="#2c3340",
-
     BORDER_SUBTLE="#262c37",
     BORDER_DEFAULT="#323846",
     BORDER_STRONG="#475163",
     BORDER_FOCUS="#3b82f6",
-
     # Contrast ratios: Primary ~11.2:1 (WCAG AAA), Secondary ~5.5:1 (WCAG AA)
     TEXT_PRIMARY="#f1f5f9",
     TEXT_SECONDARY="#94a3b8",
     TEXT_MUTED="#64748b",
     TEXT_DISABLED="#475569",
-
     ACCENT_PRIMARY="#3b82f6",
     ACCENT_PRIMARY_HOVER="#60a5fa",
     ACCENT_COMMIT="#10b981",
@@ -88,10 +86,8 @@ DARK_TOKENS = ColorTokens(
     ACCENT_DANGER_HOVER="#f87171",
     ACCENT_WARNING="#f59e0b",
     ACCENT_INFO="#0284c7",
-
     SELECTION_BG="#1e3a5f",
     SELECTION_FG="#ffffff",
-
     BADGE_4K_BG="#3b1b22",
     BADGE_4K_FG="#fca5a5",
     BADGE_1080_BG="#172e42",
@@ -104,7 +100,6 @@ DARK_TOKENS = ColorTokens(
     BADGE_DOVI_FG="#d8b4fe",
     BADGE_MUTED_BG="#232936",
     BADGE_MUTED_FG="#94a3b8",
-
     ICON_COLOR="#94a3b8",
 )
 
@@ -115,18 +110,15 @@ LIGHT_TOKENS = ColorTokens(
     BG_ELEVATED="#f1f5f9",
     BG_SUBTLE="#f8fafc",
     BG_HOVER="#eef2f6",
-
     BORDER_SUBTLE="#edf2f7",
     BORDER_DEFAULT="#e2e8f0",
     BORDER_STRONG="#cbd5e1",
     BORDER_FOCUS="#2563eb",
-
     # Contrast ratios: Primary ~14.2:1 (WCAG AAA), Secondary ~7.1:1 (WCAG AAA)
     TEXT_PRIMARY="#0f172a",
     TEXT_SECONDARY="#475569",
     TEXT_MUTED="#94a3b8",
     TEXT_DISABLED="#cbd5e1",
-
     ACCENT_PRIMARY="#2563eb",
     ACCENT_PRIMARY_HOVER="#1d4ed8",
     ACCENT_COMMIT="#059669",
@@ -135,10 +127,8 @@ LIGHT_TOKENS = ColorTokens(
     ACCENT_DANGER_HOVER="#b91c1c",
     ACCENT_WARNING="#d97706",
     ACCENT_INFO="#0284c7",
-
     SELECTION_BG="#e0edff",
     SELECTION_FG="#0f172a",
-
     BADGE_4K_BG="#fee2e2",
     BADGE_4K_FG="#991b1b",
     BADGE_1080_BG="#dbeafe",
@@ -151,7 +141,6 @@ LIGHT_TOKENS = ColorTokens(
     BADGE_DOVI_FG="#6b21a8",
     BADGE_MUTED_BG="#f1f5f9",
     BADGE_MUTED_FG="#64748b",
-
     ICON_COLOR="#475569",
 )
 
@@ -161,11 +150,11 @@ class TypographyTokens:
     FONT_FAMILY_SANS: str = '"Segoe UI", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", Roboto, sans-serif'
     FONT_FAMILY_MONO: str = '"Consolas", "Cascadia Code", "JetBrains Mono", "Courier New", monospace'
 
-    SIZE_DISPLAY: int = 13     # 17px
-    SIZE_SECTION: int = 11     # 15px
-    SIZE_BODY: int = 10        # 13px
-    SIZE_CAPTION: int = 8      # 11px
-    SIZE_MONO_BADGE: int = 8   # 11px
+    SIZE_DISPLAY: int = 13  # 17px
+    SIZE_SECTION: int = 11  # 15px
+    SIZE_BODY: int = 10  # 13px
+    SIZE_CAPTION: int = 8  # 11px
+    SIZE_MONO_BADGE: int = 8  # 11px
 
     WEIGHT_REGULAR: int = 400
     WEIGHT_MEDIUM: int = 500

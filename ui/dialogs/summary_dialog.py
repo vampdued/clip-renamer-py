@@ -1,4 +1,5 @@
 """summary_dialog.py — Post-execution summary dialog reporting batch rename metrics, issues, and CSV export."""
+
 from __future__ import annotations
 
 import csv
@@ -99,13 +100,15 @@ class RenameSummaryDialog(QDialog):
                 writer = csv.writer(f)
                 writer.writerow(["original_name", "new_name", "status", "src_path", "dst_path"])
                 for op in summary.get('operations', []):
-                    writer.writerow([
-                        op.get('original_name', ''),
-                        op.get('new_name', ''),
-                        op.get('status', ''),
-                        op.get('src', ''),
-                        op.get('dst', '')
-                    ])
+                    writer.writerow(
+                        [
+                            op.get('original_name', ''),
+                            op.get('new_name', ''),
+                            op.get('status', ''),
+                            op.get('src', ''),
+                            op.get('dst', ''),
+                        ]
+                    )
             QMessageBox.information(self, "Export", "Results exported.")
         except Exception as e:
             QMessageBox.warning(self, "Export Error", f"Could not export results: {e}")

@@ -1,7 +1,7 @@
 """tests/test_actress_hub.py — Unit and integration tests for Rich Actress & Identity Hub."""
+
 import os
 import sys
-import tempfile
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -10,10 +10,9 @@ from PySide6.QtWidgets import QApplication
 
 app = QApplication.instance() or QApplication([])
 
-from actress_manager_dialog import ManageActressesDialog, _calculate_age
-from tmdb_worker import TmdbEnrichmentWorker
-from tmdb_widgets import TmdbHeroineEdit
-from rename_app import CommaSeparatedCompleterLineEdit
+from ui import ManageActressesDialog, TmdbHeroineEdit, CommaSeparatedCompleterLineEdit
+from ui.dialogs.actress_manager_dialog import _calculate_age
+from ui.widgets.tmdb_worker import TmdbEnrichmentWorker
 from database.connection import AppDatabase
 from database.actress_repo import ActressModel, ActressRepository
 
@@ -127,7 +126,8 @@ def test_autocomplete_favorites_prioritization(sample_hub_data):
     # What about matching "e"? Keerthy Suresh (keerthy), Deepika (deepika)
     # What about matching with "a"? All or some
     # Let's search with letter that matches both Pooja and Deepika:
-    matches_all = completer_edit.get_matches("d")  # matches Deepika and Pooja (alias "ph" doesn't start with d, but Deepika starts with d)
+    matches_all = completer_edit.get_matches("d")
+    assert "Deepika Padukone" in matches_all
     # Let's search with empty or common:
     sample_hub_data["Deepika Padukone"]["aliases"].append("p1")
     matches = completer_edit.get_matches("p")
@@ -151,16 +151,20 @@ def test_tmdb_enrichment_worker(tmp_path):
     repo = ActressRepository(db)
 
     # Seed actresses
-    repo.upsert(ActressModel(
-        canonical_name="Alia Bhatt",
-        code="HN2",
-        tmdb_id=1108120,
-    ))
-    repo.upsert(ActressModel(
-        canonical_name="Manual Star",
-        code="HN99",
-        tmdb_id=None,  # No TMDB ID, should be skipped
-    ))
+    repo.upsert(
+        ActressModel(
+            canonical_name="Alia Bhatt",
+            code="HN2",
+            tmdb_id=1108120,
+        )
+    )
+    repo.upsert(
+        ActressModel(
+            canonical_name="Manual Star",
+            code="HN99",
+            tmdb_id=None,  # No TMDB ID, should be skipped
+        )
+    )
 
     # Mock client
     class MockTmdbClient:

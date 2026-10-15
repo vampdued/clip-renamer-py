@@ -8,6 +8,7 @@ Encapsulates:
 - Fast clipboard copy with micro-animation
 - Single vs. Bulk editing mode state management
 """
+
 from __future__ import annotations
 
 import html
@@ -15,7 +16,6 @@ import re
 from typing import Any, Dict, List, Optional
 
 from PySide6.QtCore import Qt, QSize, Signal, Slot, QTimer
-from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -61,7 +61,9 @@ def highlight_filename_syntax(filename: str, is_dark: bool = False) -> str:
     escaped = re.sub(r'\.(\d{4})\.', rf'.<span style="color: {c_year}; font-weight: 600;">\1</span>.', escaped)
 
     # 3. TMDB and heroine tags: TMDB12345 or code identifiers
-    escaped = re.sub(r'(TMDB\d+)', rf'<span style="color: {c_heroine}; font-weight: 600;">\1</span>', escaped, flags=re.IGNORECASE)
+    escaped = re.sub(
+        r'(TMDB\d+)', rf'<span style="color: {c_heroine}; font-weight: 600;">\1</span>', escaped, flags=re.IGNORECASE
+    )
 
     # 4. Extension: .mp4, .mkv
     escaped = re.sub(r'(\.[a-zA-Z0-9]{3,4})$', rf'<span style="color: {c_ext};">\1</span>', escaped)
@@ -74,7 +76,7 @@ def highlight_filename_syntax(filename: str, is_dark: bool = False) -> str:
 
             def break_long(m):
                 chk = m.group(0)
-                return '&#8203;'.join(chk[j:j + 12] for j in range(0, len(chk), 12))
+                return '&#8203;'.join(chk[j : j + 12] for j in range(0, len(chk), 12))
 
             parts[i] = re.sub(r'[a-zA-Z0-9]{14,}', break_long, parts[i])
     escaped = ''.join(parts)

@@ -13,6 +13,7 @@ Three jobs, kept separate:
 Photos are downloaded to ``tmdb_photos/`` on select so they stay visible
 offline.
 """
+
 from __future__ import annotations
 
 import json
@@ -63,6 +64,7 @@ class TmdbNetworkError(TmdbError):
 
 # ---------------------------------------------------------------- token ---
 
+
 def _read_token_strict() -> Optional[str]:
     """Read the token while preserving keyring failures for callers that save.
 
@@ -77,8 +79,8 @@ def _read_token_strict() -> Optional[str]:
     except Exception:
         # Do not include backend exception text: some keyring implementations
         # can include account or credential material in their messages.
-        raise TmdbError("Could not read the TMDB token from the OS keyring.") \
-            from None
+        raise TmdbError("Could not read the TMDB token from the OS keyring.") from None
+
 
 def get_token() -> Optional[str]:
     """Read the TMDB Read Access Token from the OS keyring.
@@ -105,13 +107,11 @@ def set_token(token: str) -> None:
     try:
         keyring.set_password(SERVICE_NAME, ACCOUNT_NAME, value)
     except Exception:
-        raise TmdbError("Could not save the TMDB token to the OS keyring.") \
-            from None
+        raise TmdbError("Could not save the TMDB token to the OS keyring.") from None
     try:
         stored = _read_token_strict()
     except TmdbError:
-        raise TmdbError("Token was saved but could not be verified in the OS keyring.") \
-            from None
+        raise TmdbError("Token was saved but could not be verified in the OS keyring.") from None
     if stored != value:
         raise TmdbError("Token was saved but could not be verified in the OS keyring.")
 
@@ -183,6 +183,7 @@ def has_token() -> bool:
 
 # ------------------------------------------------------------- API urls ---
 
+
 def search_url() -> str:
     proxy = get_proxy_url()
     if proxy:
@@ -230,20 +231,21 @@ def _get_session() -> Any:
             adapter = HTTPAdapter(max_retries=retries)
             _SESSION.mount("https://", adapter)
             _SESSION.mount("http://", adapter)
-        _SESSION.headers.update({
-            "User-Agent": (
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/124.0.0.0 Safari/537.36 ClipRenamer/1.0"
-            )
-        })
+        _SESSION.headers.update(
+            {
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/124.0.0.0 Safari/537.36 ClipRenamer/1.0"
+                )
+            }
+        )
     return _SESSION
 
 
 def _http_get(url: str, **kwargs) -> Any:
     if requests is None:
-        raise TmdbError("The 'requests' package is not installed "
-                        "(pip install -r requirements.txt).")
+        raise TmdbError("The 'requests' package is not installed (pip install -r requirements.txt).")
     if _ORIGINAL_REQUESTS_GET is not None and requests.get != _ORIGINAL_REQUESTS_GET:
         return requests.get(url, **kwargs)
     session = _get_session()
@@ -260,20 +262,17 @@ def _headers(token: Optional[str] = None) -> Dict[str, str]:
     return headers
 
 
-def _request_json(url: str, token: str, params: Dict[str, Any],
-                  timeout: Optional[float] = None) -> Dict[str, Any]:
+def _request_json(url: str, token: str, params: Dict[str, Any], timeout: Optional[float] = None) -> Dict[str, Any]:
     if requests is None:
-        raise TmdbError("The 'requests' package is not installed "
-                        "(pip install -r requirements.txt).")
+        raise TmdbError("The 'requests' package is not installed (pip install -r requirements.txt).")
     try:
-        resp = _http_get(url, headers=_headers(token), params=params,
-                         timeout=timeout or _REQUEST_TIMEOUT)
+        resp = _http_get(url, headers=_headers(token), params=params, timeout=timeout or _REQUEST_TIMEOUT)
     except requests.RequestException:
         raise TmdbNetworkError("Network error talking to TMDB.") from None
     if resp.status_code == 401:
         raise TmdbAuthError(
-            "TMDB rejected the token (401). Paste a fresh Read Access "
-            "Token in Settings → TMDB API Token.")
+            "TMDB rejected the token (401). Paste a fresh Read Access Token in Settings → TMDB API Token."
+        )
     if resp.status_code != 200:
         raise TmdbError(f"TMDB API error ({resp.status_code}).")
     try:
@@ -292,8 +291,7 @@ def verify_token(token: str, timeout: Optional[float] = None) -> Dict[str, Any]:
     value = (token or "").strip()
     if not value:
         raise TmdbError("TMDB token cannot be empty.")
-    bounded_timeout = _REQUEST_TIMEOUT if timeout is None else max(
-        0.1, min(float(timeout), float(_REQUEST_TIMEOUT)))
+    bounded_timeout = _REQUEST_TIMEOUT if timeout is None else max(0.1, min(float(timeout), float(_REQUEST_TIMEOUT)))
     return _request_json(authentication_url(), value, {}, bounded_timeout)
 
 
@@ -301,20 +299,19 @@ def verify_token(token: str, timeout: Optional[float] = None) -> Dict[str, Any]:
 check_token = verify_token
 
 
-def search_person(query: str, token: Optional[str] = None,
-                  page: int = 1) -> List[Dict[str, Any]]:
+def search_person(query: str, token: Optional[str] = None, page: int = 1) -> List[Dict[str, Any]]:
     """Search TMDB people. Returns the raw ``results`` list (may be empty)."""
     token = token or get_token()
     proxy = get_proxy_url()
     if not token and not proxy:
         raise TmdbError("TMDB token or Worker URL not set — add it in Settings → TMDB API Token.")
-    data = _request_json(search_url(), token or "",
-                         {"query": query, "q": query, "page": page, "include_adult": "false"})
+    data = _request_json(
+        search_url(), token or "", {"query": query, "q": query, "page": page, "include_adult": "false"}
+    )
     return data.get("results", []) or []
 
 
-def get_person_details(tmdb_id: int,
-                       token: Optional[str] = None) -> Dict[str, Any]:
+def get_person_details(tmdb_id: int, token: Optional[str] = None) -> Dict[str, Any]:
     """Full person record from TMDB (biography, aliases, birthday, …)."""
     token = token or get_token()
     proxy = get_proxy_url()
@@ -325,14 +322,8 @@ def get_person_details(tmdb_id: int,
 
 # ----------------------------------------------------------- query helpers ---
 
-RE_TMDB_PERSON_URL = re.compile(
-    r"(?:https?://)?(?:www\.)?themoviedb\.org/person/(\d+)(?:-[^/\s?]*)?",
-    re.IGNORECASE
-)
-RE_TMDB_ID_CODE = re.compile(
-    r"^(?:TMDB[:\s-]*)?(\d+)$",
-    re.IGNORECASE
-)
+RE_TMDB_PERSON_URL = re.compile(r"(?:https?://)?(?:www\.)?themoviedb\.org/person/(\d+)(?:-[^/\s?]*)?", re.IGNORECASE)
+RE_TMDB_ID_CODE = re.compile(r"^(?:TMDB[:\s-]*)?(\d+)$", re.IGNORECASE)
 
 
 def parse_search_query(raw_query: str) -> Dict[str, Any]:
@@ -506,20 +497,22 @@ def search_or_lookup_person(
         if female_only and gender not in (1, 0, None):
             return []
         is_ind = is_indian_person(details)
-        return [{
-            "name": details.get("name") or "",
-            "tmdb_id": int(details.get("id", tid)),
-            "gender": gender,
-            "profile_path": details.get("profile_path"),
-            "known_for": details.get("known_for_department") or "",
-            "birthday": details.get("birthday") or "",
-            "place_of_birth": details.get("place_of_birth") or "",
-            "biography": details.get("biography") or "",
-            "aliases": details.get("also_known_as") or [],
-            "source": "tmdb_direct",
-            "is_indian": is_ind,
-            "raw_details": details,
-        }]
+        return [
+            {
+                "name": details.get("name") or "",
+                "tmdb_id": int(details.get("id", tid)),
+                "gender": gender,
+                "profile_path": details.get("profile_path"),
+                "known_for": details.get("known_for_department") or "",
+                "birthday": details.get("birthday") or "",
+                "place_of_birth": details.get("place_of_birth") or "",
+                "biography": details.get("biography") or "",
+                "aliases": details.get("also_known_as") or [],
+                "source": "tmdb_direct",
+                "is_indian": is_ind,
+                "raw_details": details,
+            }
+        ]
     else:
         # Search by name
         name_query = str(parsed["value"]).strip()
@@ -574,20 +567,23 @@ def search_or_lookup_person(
             if is_alias_match:
                 is_ind = True
 
-            results.append({
-                "name": p_name,
-                "tmdb_id": tid,
-                "gender": gender,
-                "profile_path": person.get("profile_path"),
-                "known_for": known_for_titles(person),
-                "known_for_items": person.get("known_for") or [],
-                "source": "tmdb_search",
-                "is_indian": is_ind,
-                "is_alias_match": is_alias_match,
-                "popularity": float(person.get("popularity") or 0.0),
-            })
+            results.append(
+                {
+                    "name": p_name,
+                    "tmdb_id": tid,
+                    "gender": gender,
+                    "profile_path": person.get("profile_path"),
+                    "known_for": known_for_titles(person),
+                    "known_for_items": person.get("known_for") or [],
+                    "source": "tmdb_search",
+                    "is_indian": is_ind,
+                    "is_alias_match": is_alias_match,
+                    "popularity": float(person.get("popularity") or 0.0),
+                }
+            )
 
         if indian_preference:
+
             def _rank_key(item: Dict[str, Any]):
                 score = 0
                 if item.get("is_alias_match"):
@@ -603,9 +599,10 @@ def search_or_lookup_person(
 
 # ---------------------------------------------------------------- photo ---
 
-def download_photo(profile_path: Optional[str],
-                   photo_dir: str = PHOTO_DIR,
-                   tmdb_id: Optional[int] = None) -> Optional[str]:
+
+def download_photo(
+    profile_path: Optional[str], photo_dir: str = PHOTO_DIR, tmdb_id: Optional[int] = None
+) -> Optional[str]:
     """Download a profile photo; returns the local path, or None on failure.
 
     Never raises — a missing photo must not break identification.
@@ -617,8 +614,7 @@ def download_photo(profile_path: Optional[str],
         os.makedirs(photo_dir, exist_ok=True)
     except OSError:
         return None
-    fname = f"tmdb_{tmdb_id}.jpg" if tmdb_id else \
-        f"tmdb_{abs(hash(profile_path)) % 10**8}.jpg"
+    fname = f"tmdb_{tmdb_id}.jpg" if tmdb_id else f"tmdb_{abs(hash(profile_path)) % 10**8}.jpg"
     dest = os.path.join(photo_dir, fname)
     if os.path.exists(dest) and os.path.getsize(dest) > 0:
         return dest
@@ -653,15 +649,18 @@ CREATE INDEX IF NOT EXISTS idx_tmdb_person_name ON tmdb_person(name);
 """
 
 
-def person_record(tmdb_id: int, name: str,
-                  aliases: Optional[List[str]] = None,
-                  profile_path: Optional[str] = None,
-                  local_photo: Optional[str] = None,
-                  known_for: Optional[str] = None,
-                  biography: Optional[str] = None,
-                  birthday: Optional[str] = None,
-                  place_of_birth: Optional[str] = None,
-                  popularity: Optional[float] = None) -> Dict[str, Any]:
+def person_record(
+    tmdb_id: int,
+    name: str,
+    aliases: Optional[List[str]] = None,
+    profile_path: Optional[str] = None,
+    local_photo: Optional[str] = None,
+    known_for: Optional[str] = None,
+    biography: Optional[str] = None,
+    birthday: Optional[str] = None,
+    place_of_birth: Optional[str] = None,
+    popularity: Optional[float] = None,
+) -> Dict[str, Any]:
     """Build the canonical full person record stored in the cache."""
     return {
         "tmdb_id": int(tmdb_id),
@@ -678,9 +677,9 @@ def person_record(tmdb_id: int, name: str,
     }
 
 
-def person_from_details(details: Dict[str, Any],
-                        known_for: Optional[str] = None,
-                        local_photo: Optional[str] = None) -> Dict[str, Any]:
+def person_from_details(
+    details: Dict[str, Any], known_for: Optional[str] = None, local_photo: Optional[str] = None
+) -> Dict[str, Any]:
     """Assemble a full record from a TMDB person-details payload."""
     aliases = [a for a in (details.get("also_known_as") or []) if a]
     if details.get("name") and details["name"] not in aliases:
@@ -702,7 +701,7 @@ def person_from_details(details: Dict[str, Any],
 def known_for_titles(result: Dict[str, Any]) -> str:
     """'Movie A, Show B' from a search/person result's known_for list."""
     titles = []
-    for item in (result.get("known_for") or []):
+    for item in result.get("known_for") or []:
         title = item.get("title") or item.get("name")
         if title and title not in titles:
             titles.append(title)
@@ -738,8 +737,7 @@ class TmdbCache:
 
     def find_by_id(self, tmdb_id: int) -> Optional[Dict[str, Any]]:
         with self._lock:
-            cur = self._conn.execute(
-                "SELECT * FROM tmdb_person WHERE tmdb_id = ?", (int(tmdb_id),))
+            cur = self._conn.execute("SELECT * FROM tmdb_person WHERE tmdb_id = ?", (int(tmdb_id),))
             row = cur.fetchone()
             return self._row_to_record(row) if row else None
 
@@ -763,8 +761,7 @@ class TmdbCache:
             return []
         hits: List[Dict[str, Any]] = []
         for rec in self.all_records():
-            if rec["name"].lower().startswith(p) or \
-                    any(a.lower().startswith(p) for a in rec["aliases"]):
+            if rec["name"].lower().startswith(p) or any(a.lower().startswith(p) for a in rec["aliases"]):
                 hits.append(rec)
                 if len(hits) >= limit:
                     break
@@ -772,8 +769,7 @@ class TmdbCache:
 
     def all_records(self) -> List[Dict[str, Any]]:
         with self._lock:
-            cur = self._conn.execute(
-                "SELECT * FROM tmdb_person ORDER BY name COLLATE NOCASE")
+            cur = self._conn.execute("SELECT * FROM tmdb_person ORDER BY name COLLATE NOCASE")
             return [self._row_to_record(r) for r in cur.fetchall()]
 
     # -- writes -----------------------------------------------------
@@ -793,13 +789,20 @@ class TmdbCache:
                      birthday=excluded.birthday,
                      place_of_birth=excluded.place_of_birth,
                      popularity=excluded.popularity, fetched_at=excluded.fetched_at""",
-                (int(person["tmdb_id"]), person.get("name") or "",
-                 json.dumps(person.get("aliases") or []),
-                 person.get("profile_path"), person.get("local_photo"),
-                 person.get("known_for"), person.get("biography"),
-                 person.get("birthday"), person.get("place_of_birth"),
-                 person.get("popularity"), person.get("fetched_at")
-                 or time.strftime("%Y-%m-%dT%H:%M:%S")))
+                (
+                    int(person["tmdb_id"]),
+                    person.get("name") or "",
+                    json.dumps(person.get("aliases") or []),
+                    person.get("profile_path"),
+                    person.get("local_photo"),
+                    person.get("known_for"),
+                    person.get("biography"),
+                    person.get("birthday"),
+                    person.get("place_of_birth"),
+                    person.get("popularity"),
+                    person.get("fetched_at") or time.strftime("%Y-%m-%dT%H:%M:%S"),
+                ),
+            )
             self._conn.commit()
 
     def close(self) -> None:
@@ -811,6 +814,7 @@ class TmdbCache:
 
 
 # ------------------------------------------------------------- deep client ---
+
 
 class TmdbClient:
     """Cohesive facade encapsulating TMDB credentials, Cloudflare Worker proxy,
@@ -904,8 +908,9 @@ class TmdbClient:
         proxy = self.get_proxy_url()
         if not tok and not proxy:
             raise TmdbError("TMDB token or Worker URL not set — add it in Settings → TMDB API Token.")
-        data = _request_json(self.search_url(), tok or "",
-                             {"query": query, "q": query, "page": page, "include_adult": "false"})
+        data = _request_json(
+            self.search_url(), tok or "", {"query": query, "q": query, "page": page, "include_adult": "false"}
+        )
         return data.get("results", []) or []
 
     def get_person_details(self, tmdb_id: int, token: Optional[str] = None) -> Dict[str, Any]:
@@ -1047,4 +1052,3 @@ def enrich_person(
         strict=strict,
         details=details,
     )
-

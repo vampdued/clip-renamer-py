@@ -1,4 +1,5 @@
 """design_system.components — Reusable UI Components for PySide6."""
+
 from design_system.components.button import DSButton
 from design_system.components.input import DSLineEdit, DSSearchInput
 from design_system.components.badge import DSBadge

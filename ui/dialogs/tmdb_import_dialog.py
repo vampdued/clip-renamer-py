@@ -7,6 +7,7 @@ Provides a dedicated, distraction-free workflow for:
   - Single and bulk selection with 'Import Selected (N)'.
   - Background asynchronous execution for responsive UI and offline photo caching.
 """
+
 from __future__ import annotations
 
 import os
@@ -14,15 +15,13 @@ from typing import Any, Dict, List, Optional, Set
 
 from PySide6.QtCore import (
     QObject,
-    QPoint,
     QRunnable,
-    QSize,
     Qt,
     QThreadPool,
     Signal,
     Slot,
 )
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -34,7 +33,6 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
-    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -243,9 +241,7 @@ class TmdbActressCard(QFrame):
             if not pix.isNull():
                 self.photo_label.setPixmap(_rounded_pixmap(pix))
                 return
-        self.photo_label.setPixmap(
-            _create_placeholder_pixmap(self.person_data.get("name") or "")
-        )
+        self.photo_label.setPixmap(_create_placeholder_pixmap(self.person_data.get("name") or ""))
 
     def _on_check_toggled(self, checked: bool) -> None:
         self.toggled.emit(self.tmdb_id, checked)
@@ -257,6 +253,7 @@ class TmdbActressCard(QFrame):
 
 
 # ------------------------------------------------------------- Workers ---
+
 
 class _SearchJobSignals(QObject):
     progress = Signal(str)
@@ -410,6 +407,7 @@ class _ImportWorker(QRunnable):
 
 # -------------------------------------------------------- Main Dialog ---
 
+
 class TmdbImportDialog(QDialog):
     """Standalone dialog for searching and importing actresses from TMDB."""
 
@@ -461,18 +459,14 @@ class TmdbImportDialog(QDialog):
         search_box_layout.setSpacing(8)
 
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText(
-            "e.g. Margot Robbie, https://www.themoviedb.org/person/115440, 234352…"
-        )
+        self.search_edit.setPlaceholderText("e.g. Margot Robbie, https://www.themoviedb.org/person/115440, 234352…")
         self.search_edit.returnPressed.connect(self.start_search)
         self.search_edit.setClearButtonEnabled(True)
         search_box_layout.addWidget(self.search_edit, 1)
 
         self.female_only_check = QCheckBox("Female only")
         self.female_only_check.setChecked(True)
-        self.female_only_check.setToolTip(
-            "Filter search results to female actresses only."
-        )
+        self.female_only_check.setToolTip("Filter search results to female actresses only.")
         search_box_layout.addWidget(self.female_only_check)
 
         self.indian_preference_check = QCheckBox("Indian preference (IN)")
@@ -716,9 +710,7 @@ class TmdbImportDialog(QDialog):
         self.import_button.setEnabled(count > 0)
 
     def start_import(self) -> None:
-        selected_people = [
-            p for p in self._results_data if int(p.get("tmdb_id", 0)) in self._selected_ids
-        ]
+        selected_people = [p for p in self._results_data if int(p.get("tmdb_id", 0)) in self._selected_ids]
         if not selected_people:
             return
 
