@@ -1,156 +1,301 @@
-import os
-import subprocess
-import json
-import hashlib
-import re
-from typing import Dict, Any, Optional, Tuple, List
+"""media_utils.py — Deep module for media probing and thumbnail generation.
 
-# --- Constants ---
+Consolidates:
+  1. ffprobe stream and side-data parsing (Dolby Vision, HDR10+, HDR10, HLG, SDR).
+  2. Resolution standardization and duration formatting.
+  3. ffmpeg frame capture and SHA-256 thumbnail disk caching.
+  4. Non-fatal ToolAvailability probing for ffmpeg/ffprobe binaries.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+import subprocess
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Tuple
+
+logger = logging.getLogger("media_utils")
+
 FFMPEG_PATH = 'ffmpeg'
 FFPROBE_PATH = 'ffprobe'
 
-# --- Functions ---
 
-def get_media_info(filepath: str) -> Dict[str, Any]:
-    """
-    Runs ffprobe to get media information for a video file.
-    """
-    # Request full stream data to get side_data properly populated
-    cmd = [
-        FFPROBE_PATH, '-v', 'error', '-select_streams', 'v:0',
-        '-show_entries', 'stream',
-        '-show_entries', 'format=duration', '-of', 'json', filepath
-    ]
-    default_error_info = {'width': 0, 'height': 0, 'video_codec': 'N/A', 'duration': 'N/A', 'media_format': 'UNK'}
-    
-    startupinfo = None
-    if os.name == 'nt':
-        startupinfo = subprocess.STARTUPINFO()
-        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        startupinfo.wShowWindow = subprocess.SW_HIDE
+@dataclass
+class ToolAvailability:
+    """Status of external CLI tools."""
+    ffmpeg: bool = False
+    ffprobe: bool = False
 
-    try:
-        result = subprocess.run(cmd, capture_output=True, text=True, check=True, startupinfo=startupinfo, timeout=15)
-        data = json.loads(result.stdout)
-        if 'streams' in data and data['streams']:
-            stream = data['streams'][0]
-            info = {
-                'width': int(stream.get('width', 0)),
-                'height': int(stream.get('height', 0)),
-                'video_codec': stream.get('codec_name', 'N/A'),
-                'media_format': _determine_media_format(stream.get('color_space'), stream.get('color_transfer'), stream.get('color_primaries'), stream.get('side_data_list', []), filepath)
-            }
-            duration_str = data.get('format', {}).get('duration')
-            if duration_str:
-                try:
-                    secs = float(duration_str)
-                    if secs < 3600:
-                        m, s = divmod(secs, 60)
-                        info['duration'] = f"{int(m):02d}:{int(s):02d}"
-                    else:
-                        h, r = divmod(secs, 3600)
-                        m, s = divmod(r, 60)
-                        info['duration'] = f"{int(h):01d}:{int(m):02d}:{int(s):02d}"
-                except (ValueError, TypeError):
-                    info['duration'] = "Unknown"
-            else:
-                info['duration'] = "Unknown"
-            return info
-        return default_error_info
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError) as e:
-        print(f"ffprobe failed for {os.path.basename(filepath)}: {e}")
-        # Re-raise FileNotFoundError so the main app can catch it and disable features.
-        if isinstance(e, FileNotFoundError):
-            raise e
-        return default_error_info
+    @property
+    def all_available(self) -> bool:
+        return self.ffmpeg and self.ffprobe
 
-def generate_thumbnail(filepath: str, cache_dir: str) -> Optional[str]:
-    """
-    Generates a high-quality thumbnail for the video if it doesn't already exist.
-    """
-    try:
-        path_hash = hashlib.sha256(filepath.encode('utf-8')).hexdigest()
-        thumbnail_filename = f"{path_hash}.jpg"
-        thumbnail_filepath = os.path.join(cache_dir, thumbnail_filename)
 
-        if os.path.exists(thumbnail_filepath):
-            return thumbnail_filepath
+@dataclass
+class MediaProbeResult:
+    """Consolidated media probing and thumbnail output."""
+    filepath: str
+    media_info: Dict[str, Any] = field(default_factory=dict)
+    thumbnail_path: Optional[str] = None
+    warnings: List[str] = field(default_factory=list)
+    errors: List[str] = field(default_factory=list)
+    ffmpeg_missing: bool = False
+    ffprobe_missing: bool = False
+
+
+class MediaInspector:
+    """Deep module coordinating media analysis and thumbnail creation."""
+
+    def __init__(self, ffmpeg_path: str = FFMPEG_PATH, ffprobe_path: str = FFPROBE_PATH,
+                 probe_timeout: float = 15.0, thumb_timeout: float = 20.0):
+        self.ffmpeg_path = ffmpeg_path
+        self.ffprobe_path = ffprobe_path
+        self.probe_timeout = probe_timeout
+        self.thumb_timeout = thumb_timeout
+
+    def check_tools(self) -> ToolAvailability:
+        """Checks if ffmpeg and ffprobe are available and executable."""
+        def tool_exists(cmd: str) -> bool:
+            try:
+                proc = subprocess.run(
+                    [cmd, '-version'],
+                    capture_output=True,
+                    text=True,
+                    encoding='utf-8',
+                    errors='replace',
+                    timeout=5,
+                    startupinfo=self._get_startupinfo()
+                )
+                return proc.returncode == 0
+            except Exception:
+                return False
+
+        return ToolAvailability(
+            ffmpeg=tool_exists(self.ffmpeg_path),
+            ffprobe=tool_exists(self.ffprobe_path)
+        )
+
+    def determine_media_format(self, color_space: Optional[str], color_transfer: Optional[str],
+                               color_primaries: Optional[str], side_data_list: Optional[List[Dict[str, Any]]],
+                               filepath: str) -> str:
+        """Determines HDR/Dolby Vision format from ffprobe metadata and filename heuristics."""
+        # 1. Dolby Vision metadata from stream side_data_list (most reliable)
+        if side_data_list:
+            for side_data in side_data_list:
+                side_type = side_data.get('side_data_type', '')
+                if ('DOVI' in side_type or 'dovi' in side_type.lower() or
+                    'Dolby' in side_type or 'dolby' in side_type.lower() or
+                    side_data.get('dv_profile') is not None):
+                    return "DoVi"
+
+        # 2. Filename heuristic for Dolby Vision
+        if re.search(r'\b(DoVi|DV|Dolby\.?Vision)\b', os.path.basename(filepath), re.IGNORECASE):
+            return "DoVi"
+
+        # 3. HDR10 / HDR10+ / HLG color transfer curves
+        if color_transfer and color_transfer.lower() in ['smpte2084', 'smpte-st-2084', 'pq', 'smpt2084']:
+            if re.search(r'(?i)\bHDR10\+(?=[._\s-]|$)', os.path.basename(filepath)):
+                return "HDR10+"
+            return "HDR10"
+        elif color_transfer and color_transfer.lower() in ['arib-std-b67', 'hlg']:
+            return "HLG"
+
+        # 4. Fallback: generic HDR in filename
+        if re.search(r'\bHDR\b', os.path.basename(filepath), re.IGNORECASE):
+            return "HDR"
+
+        return "SDR"
+
+    def get_standard_resolution(self, width: int, height: int) -> str:
+        """Converts pixel dimensions to standard labels ('1080p', '2160p', etc.)."""
+        standard_resolutions: List[Tuple[int, int, str]] = [
+            (7680, 4320, "4320p"), (3840, 2160, "2160p"), (2560, 1440, "1440p"),
+            (1920, 1080, "1080p"), (1280, 720, "720p"),   (854, 480, "480p"),
+            (640, 360, "360p"),
+        ]
+        if width == 0 or height == 0:
+            return "Unknown"
+
+        for std_w, std_h, lbl in standard_resolutions:
+            if width == std_w and height == std_h:
+                return lbl
+
+        for std_w, std_h, lbl in standard_resolutions:
+            if abs(width - std_w) <= 40:
+                if (height <= std_h + 20 and height >= std_h * 0.70) or \
+                   (height >= std_h - 20 and height <= std_h * 1.30):
+                    return lbl
+
+        if height >= 3800: return "4320p"
+        if height >= 1800: return "2160p"
+        if height >= 1200: return "1440p"
+        if height >= 1000: return "1080p"
+        if height >= 680:  return "720p"
+        if height >= 440:  return "480p"
+        if height >= 320:  return "360p"
+        return f"{height}p"
+
+    def get_media_info(self, filepath: str, use_standard_res: bool = True) -> Dict[str, Any]:
+        """Runs ffprobe to extract stream dimensions, duration, codec, and HDR format."""
+        default_error_info = {
+            'width': 0, 'height': 0, 'video_codec': 'N/A', 'duration': 'N/A',
+            'media_format': 'UNK', 'resolution': 'Unknown'
+        }
+
+        if not os.path.exists(filepath):
+            return default_error_info
 
         cmd = [
-            FFMPEG_PATH, '-v', 'error', '-ss', '00:00:05', '-i', filepath,
-            '-vframes', '1', '-q:v', '2', '-vf', 'scale=640:-1', thumbnail_filepath
+            self.ffprobe_path, '-v', 'error', '-select_streams', 'v:0',
+            '-show_entries', 'stream',
+            '-show_entries', 'format=duration', '-of', 'json', filepath
         ]
-        
-        startupinfo = None
+
+        try:
+            result = subprocess.run(
+                cmd, capture_output=True, text=True, encoding='utf-8',
+                errors='replace', check=True, startupinfo=self._get_startupinfo(),
+                timeout=self.probe_timeout
+            )
+            if not result or not result.stdout:
+                return default_error_info
+
+            data = json.loads(result.stdout)
+            if 'streams' in data and data['streams']:
+                stream = data['streams'][0]
+                width = int(stream.get('width', 0))
+                height = int(stream.get('height', 0))
+                codec = stream.get('codec_name', 'N/A')
+                media_format = self.determine_media_format(
+                    stream.get('color_space'),
+                    stream.get('color_transfer'),
+                    stream.get('color_primaries'),
+                    stream.get('side_data_list', []),
+                    filepath
+                )
+                resolution = self.get_standard_resolution(width, height) if use_standard_res else (f"{height}p" if height else "Unknown")
+
+                info = {
+                    'width': width,
+                    'height': height,
+                    'video_codec': codec,
+                    'media_format': media_format,
+                    'resolution': resolution,
+                }
+
+                duration_str = data.get('format', {}).get('duration')
+                if duration_str:
+                    try:
+                        secs = float(duration_str)
+                        if secs < 3600:
+                            m, s = divmod(secs, 60)
+                            info['duration'] = f"{int(m):02d}:{int(s):02d}"
+                        else:
+                            h, r = divmod(secs, 3600)
+                            m, s = divmod(r, 60)
+                            info['duration'] = f"{int(h):01d}:{int(m):02d}:{int(s):02d}"
+                    except (ValueError, TypeError):
+                        info['duration'] = "Unknown"
+                else:
+                    info['duration'] = "Unknown"
+
+                return info
+
+            return default_error_info
+
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError) as e:
+            logger.warning(f"ffprobe failed for {os.path.basename(filepath)}: {e}")
+            return default_error_info
+
+    def generate_thumbnail(self, filepath: str, cache_dir: str, scale_width: int = 320) -> Optional[str]:
+        """Generates a high-quality video thumbnail using ffmpeg."""
+        if not os.path.exists(filepath):
+            return None
+
+        try:
+            os.makedirs(cache_dir, exist_ok=True)
+            path_hash = hashlib.sha256(filepath.encode('utf-8')).hexdigest()
+            thumbnail_filename = f"{path_hash}.jpg"
+            thumbnail_filepath = os.path.join(cache_dir, thumbnail_filename)
+
+            if os.path.exists(thumbnail_filepath):
+                return thumbnail_filepath
+
+            cmd = [
+                self.ffmpeg_path, '-v', 'error', '-ss', '00:00:05', '-i', filepath,
+                '-vframes', '1', '-q:v', '3', '-vf', f'scale={scale_width}:-1', thumbnail_filepath
+            ]
+
+            subprocess.run(
+                cmd, check=True, startupinfo=self._get_startupinfo(), timeout=self.thumb_timeout
+            )
+
+            return thumbnail_filepath if os.path.exists(thumbnail_filepath) else None
+
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as e:
+            logger.warning(f"Thumbnail generation failed for {os.path.basename(filepath)}: {e}")
+            return None
+        except Exception as e:
+            logger.exception(f"Unexpected thumbnail error for {os.path.basename(filepath)}: {e}")
+            return None
+
+    def probe_media(self, filepath: str, cache_dir: Optional[str] = None,
+                    probe_enabled: bool = True, extract_thumbnail: bool = True,
+                    use_standard_res: bool = True,
+                    tools: Optional[ToolAvailability] = None) -> MediaProbeResult:
+        """Unified entry point for complete media inspection and thumbnailing."""
+        tool_status = tools if tools is not None else self.check_tools()
+        warnings: List[str] = []
+        errors: List[str] = []
+
+        # 1. Probe stream info
+        media_info = {'width': 0, 'height': 0, 'video_codec': 'N/A', 'duration': 'N/A', 'media_format': 'UNK', 'resolution': 'Unknown'}
+        if probe_enabled:
+            if tool_status.ffprobe:
+                media_info = self.get_media_info(filepath, use_standard_res=use_standard_res)
+                if media_info.get('width', 0) == 0 and media_info.get('video_codec') == 'N/A':
+                    warnings.append(f"Probe failed for {os.path.basename(filepath)}")
+            else:
+                warnings.append(f"ffprobe not available for {os.path.basename(filepath)}")
+
+        # 2. Thumbnail extraction
+        thumb_path: Optional[str] = None
+        if extract_thumbnail and cache_dir:
+            if tool_status.ffmpeg:
+                thumb_path = self.generate_thumbnail(filepath, cache_dir)
+                if not thumb_path:
+                    warnings.append(f"Thumbnail generation failed for {os.path.basename(filepath)}")
+            else:
+                warnings.append(f"ffmpeg not available for {os.path.basename(filepath)}")
+
+        return MediaProbeResult(
+            filepath=filepath,
+            media_info=media_info,
+            thumbnail_path=thumb_path,
+            warnings=warnings,
+            errors=errors,
+            ffmpeg_missing=not tool_status.ffmpeg,
+            ffprobe_missing=not tool_status.ffprobe
+        )
+
+    def _get_startupinfo(self) -> Optional[Any]:
         if os.name == 'nt':
             startupinfo = subprocess.STARTUPINFO()
             startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             startupinfo.wShowWindow = subprocess.SW_HIDE
-
-        subprocess.run(cmd, check=True, startupinfo=startupinfo, timeout=20)
-        
-        return thumbnail_filepath if os.path.exists(thumbnail_filepath) else None
-
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as e:
-        print(f"Could not generate thumbnail for {os.path.basename(filepath)}: {e}")
-        if isinstance(e, FileNotFoundError):
-            raise e
-        return None
-    except Exception as e:
-        print(f"An unexpected error occurred during thumbnail generation for {os.path.basename(filepath)}: {e}")
+            return startupinfo
         return None
 
-def _determine_media_format(color_space: str, color_transfer: str, color_primaries: str, side_data_list: List[Dict], filepath: str) -> str:
-    """Helper function to determine HDR format."""
-    # Check side_data_list for Dolby Vision metadata (most reliable)
-    if side_data_list:
-        for side_data in side_data_list:
-            side_type = side_data.get('side_data_type', '')
-            # Check for DOVI configuration record or other Dolby Vision indicators
-            if 'DOVI' in side_type or 'dovi' in side_type.lower() or \
-               'Dolby' in side_type or 'dolby' in side_type.lower() or \
-               side_data.get('dv_profile') is not None:
-                return "DoVi"
-    
-    # Check filename for Dolby Vision indicators
-    if re.search(r'\b(DoVi|DV|Dolby\.?Vision)\b', os.path.basename(filepath), re.IGNORECASE):
-        return "DoVi"
-    
-    # Check color_transfer for HDR10/HLG
-    if color_transfer and color_transfer.lower() in ['smpte2084', 'smpte-st-2084', 'pq', 'smpt2084']:
-        if re.search(r'\bHDR10\+\b', os.path.basename(filepath), re.IGNORECASE): 
-            return "HDR10+"
-        return "HDR10"
-    elif color_transfer and color_transfer.lower() in ['arib-std-b67', 'hlg']:
-        return "HLG"
-    
-    # Fallback: check filename for generic HDR
-    if re.search(r'\bHDR\b', os.path.basename(filepath), re.IGNORECASE):
-        return "HDR"
-    
-    return "SDR"
 
-def get_standard_resolution(width: int, height: int) -> str:
-    """Converts pixel dimensions to a standard resolution string like '1080p'."""
-    standard_resolutions: List[Tuple[int, int, str]] = [
-        (7680, 4320, "4320p"), (3840, 2160, "2160p"), (2560, 1440, "1440p"),
-        (1920, 1080, "1080p"), (1280, 720, "720p"),   (854, 480, "480p"),
-        (640, 360, "360p"),
-    ]
-    if width == 0 or height == 0: return "Unknown"
-    for std_w, std_h, lbl in standard_resolutions:
-        if width == std_w and height == std_h: return lbl
-    for std_w, std_h, lbl in standard_resolutions:
-        if abs(width - std_w) <= 40:
-            if (height <= std_h + 20 and height >= std_h * 0.70) or \
-               (height >= std_h - 20 and height <= std_h * 1.30) :
-                return lbl
-    
-    if height >= 3800: return "4320p"
-    if height >= 1800: return "2160p"
-    if height >= 1200: return "1440p"
-    if height >= 1000: return "1080p"
-    if height >= 680:  return "720p"
-    if height >= 440:  return "480p"
-    if height >= 320:  return "360p"
-    return f"{height}p"
+# Module-level singleton and facades
+_default_inspector = MediaInspector()
+
+check_tools = _default_inspector.check_tools
+probe_media = _default_inspector.probe_media
+get_media_info = _default_inspector.get_media_info
+generate_thumbnail = _default_inspector.generate_thumbnail
+get_standard_resolution = _default_inspector.get_standard_resolution
+_determine_media_format = _default_inspector.determine_media_format

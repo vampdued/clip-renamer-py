@@ -54,6 +54,15 @@ from rename_engine import (
     WINDOWS_RESERVED_NAMES,
     MAX_PATH_LEN,
 )
+from media_utils import (
+    MediaInspector,
+    ToolAvailability,
+    check_tools,
+    probe_media,
+    get_media_info,
+    generate_thumbnail,
+    get_standard_resolution,
+)
 
 # Supported video extensions
 VIDEO_EXTS = {'.mp4', '.mkv', '.avi', '.mov', '.webm'}
@@ -300,15 +309,9 @@ class ClipRenamerApp(QMainWindow):
 
     def detect_backend_tools_once(self):
         """Detect availability of ffmpeg/ffprobe once at startup and inform user if missing."""
-        def tool_exists(cmd: str) -> bool:
-            try:
-                # On Windows, 'where'; using subprocess to see if exit code success; fallback to invoking with -version
-                proc = subprocess.run([cmd, '-version'], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=5)
-                return proc.returncode == 0
-            except Exception:
-                return False
-        self.ffmpeg_available = tool_exists(FFMPEG_PATH)
-        self.ffprobe_available = tool_exists(FFPROBE_PATH)
+        tools = check_tools()
+        self.ffmpeg_available = tools.ffmpeg
+        self.ffprobe_available = tools.ffprobe
         self.logger.info(f"Tool detect: ffmpeg_available={self.ffmpeg_available} ffprobe_available={self.ffprobe_available}")
         missing_msgs = []
         if not self.ffmpeg_available:
@@ -1461,142 +1464,16 @@ class ClipRenamerApp(QMainWindow):
                 self.select_files_action.setEnabled(True)
 
     def generate_thumbnail_for_video(self, video: VideoFile) -> Optional[str]:
-        try:
-            path_hash = hashlib.sha256(video.filepath.encode('utf-8')).hexdigest()
-            thumbnail_filename = f"{path_hash}.jpg"
-            thumbnail_filepath = os.path.join(self.thumbnail_cache_dir, thumbnail_filename)
-
-            if os.path.exists(thumbnail_filepath):
-                return thumbnail_filepath
-
-            cmd = [
-                FFMPEG_PATH, '-v', 'error', '-ss', '00:00:05', '-i', video.filepath,
-                '-vframes', '1', '-q:v', '3', '-vf', 'scale=320:-1', thumbnail_filepath
-            ]
-            
-            startupinfo = None
-            if os.name == 'nt':
-                startupinfo = subprocess.STARTUPINFO()
-                startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-                startupinfo.wShowWindow = subprocess.SW_HIDE
-
-            subprocess.run(cmd, check=True, startupinfo=startupinfo, timeout=20)
-            
-            return thumbnail_filepath if os.path.exists(thumbnail_filepath) else None
-
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as e:
-            # Suppress UI in background; central summary will inform user.
-            self.logger.warning(f"Thumbnail generation failed for {video.filename}: {e}")
-            return None
-        except Exception as e:
-            self.logger.exception(f"Unexpected thumbnail error for {video.filename}: {e}")
-            return None
+        return generate_thumbnail(video.filepath, self.thumbnail_cache_dir)
 
     def get_media_info(self, filepath: str) -> Dict[str, Any]:
-        # Request full stream data to get side_data properly populated for Dolby Vision detection
-        cmd = [
-            FFPROBE_PATH, '-v', 'error', '-select_streams', 'v:0',
-            '-show_entries', 'stream',
-            '-show_entries', 'format=duration', '-of', 'json', filepath
-        ]
-        default_error_info = {'width': 0, 'height': 0, 'video_codec': 'N/A', 'duration': 'N/A', 'media_format': 'UNK'}
-        
-        startupinfo = None
-        if os.name == 'nt':
-            startupinfo = subprocess.STARTUPINFO()
-            startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-            startupinfo.wShowWindow = subprocess.SW_HIDE
-
-        try:
-            result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', check=True, startupinfo=startupinfo, timeout=15)
-            if not result or not result.stdout:
-                return default_error_info
-            data = json.loads(result.stdout)
-            if 'streams' in data and data['streams']:
-                stream = data['streams'][0]
-                info = {
-                    'width': int(stream.get('width', 0)),
-                    'height': int(stream.get('height', 0)),
-                    'video_codec': stream.get('codec_name', 'N/A'),
-                    'media_format': self.determine_media_format(stream.get('color_space'), stream.get('color_transfer'), stream.get('color_primaries'), stream.get('side_data_list', []), filepath)
-                }
-                duration_str = data.get('format', {}).get('duration')
-                if duration_str:
-                    try:
-                        secs = float(duration_str)
-                        if secs < 3600:
-                            m, s = divmod(secs, 60)
-                            info['duration'] = f"{int(m):02d}:{int(s):02d}"
-                        else:
-                            h, r = divmod(secs, 3600)
-                            m, s = divmod(r, 60)
-                            info['duration'] = f"{int(h):01d}:{int(m):02d}:{int(s):02d}"
-                    except (ValueError, TypeError):
-                        info['duration'] = "Unknown"
-                else:
-                    info['duration'] = "Unknown"
-                return info
-            return default_error_info
-        except FileNotFoundError:
-            # Suppress UI here; will be reported once via aggregation.
-            return default_error_info
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, json.JSONDecodeError) as e:
-            self.logger.warning(f"ffprobe failed for {os.path.basename(filepath)}: {e}")
-            return default_error_info
+        return get_media_info(filepath)
 
     def determine_media_format(self, color_space: str, color_transfer: str, color_primaries: str, side_data_list: List[Dict], filepath: str) -> str:
-        """Helper method to determine HDR format from ffprobe data."""
-        # Check side_data_list for Dolby Vision metadata (most reliable)
-        if side_data_list:
-            for side_data in side_data_list:
-                side_type = side_data.get('side_data_type', '')
-                # Check for DOVI configuration record or other Dolby Vision indicators
-                if 'DOVI' in side_type or 'dovi' in side_type.lower() or \
-                   'Dolby' in side_type or 'dolby' in side_type.lower() or \
-                   side_data.get('dv_profile') is not None:
-                    return "DoVi"
-        
-        # Check filename for Dolby Vision indicators
-        if re.search(r'\b(DoVi|DV|Dolby\.?Vision)\b', os.path.basename(filepath), re.IGNORECASE):
-            return "DoVi"
-        
-        # Check color_transfer for HDR10/HLG
-        if color_transfer and color_transfer.lower() in ['smpte2084', 'smpte-st-2084', 'pq', 'smpt2084']:
-            if re.search(r'\bHDR10\+\b', os.path.basename(filepath), re.IGNORECASE): 
-                return "HDR10+"
-            return "HDR10"
-        elif color_transfer and color_transfer.lower() in ['arib-std-b67', 'hlg']:
-            return "HLG"
-        
-        # Fallback: check filename for generic HDR
-        if re.search(r'\bHDR\b', os.path.basename(filepath), re.IGNORECASE):
-            return "HDR"
-        
-        return "SDR"
+        return _determine_media_format(color_space, color_transfer, color_primaries, side_data_list, filepath)
 
     def get_standard_resolution(self, width: int, height: int) -> str:
-        standard_resolutions: List[Tuple[int, int, str]] = [
-            (7680, 4320, "4320p"), (3840, 2160, "2160p"), (2560, 1440, "1440p"),
-            (1920, 1080, "1080p"), (1280, 720, "720p"),   (854, 480, "480p"),
-            (640, 360, "360p"),
-        ]
-        if width == 0 or height == 0: return "Unknown"
-        for std_w, std_h, lbl in standard_resolutions:
-            if width == std_w and height == std_h: return lbl
-        for std_w, std_h, lbl in standard_resolutions:
-            if abs(width - std_w) <= 40:
-                if (height <= std_h + 20 and height >= std_h * 0.70) or \
-                   (height >= std_h - 20 and height <= std_h * 1.30) :
-                    return lbl
-        
-        if height >= 3800: return "4320p"
-        if height >= 1800: return "2160p"
-        if height >= 1200: return "1440p"
-        if height >= 1000: return "1080p"
-        if height >= 680:  return "720p"
-        if height >= 440:  return "480p"
-        if height >= 320:  return "360p"
-        return f"{height}p"
+        return get_standard_resolution(width, height)
 
     @Slot()
     def on_file_select_table(self):
@@ -2567,37 +2444,27 @@ class _MediaProbeJob(QRunnable):
         self.signals = _MediaProbeSignals()
 
     def run(self):
-        errors: List[str] = []
-        warnings: List[str] = []
-        ffmpeg_missing = False
-        ffprobe_missing = False
-        # Media info
-        if self.probe_enabled:
-            media_info = self.app_ref.get_media_info(self.filepath)
-            if media_info.get('width', 0) == 0 and media_info.get('height', 0) == 0 and media_info.get('video_codec') == 'N/A':
-                ffprobe_missing = not self.app_ref.ffprobe_available
-                if ffprobe_missing:
-                    warnings.append(f"Probe failed for {os.path.basename(self.filepath)}")
-        else:
-            media_info = {'width': 0, 'height': 0, 'video_codec': 'N/A', 'duration': 'N/A', 'media_format': 'UNK'}
-        # Thumbnail
-        thumb = None
-        if self.thumb_enabled:
-            thumb = self.app_ref.generate_thumbnail_for_video(VideoFile(self.filepath))
-            if not thumb and self.app_ref.ffmpeg_available:
-                warnings.append(f"Thumbnail generation failed for {os.path.basename(self.filepath)}")
-            if not self.app_ref.ffmpeg_available:
-                ffmpeg_missing = True
-        else:
-            ffmpeg_missing = not self.app_ref.ffmpeg_available
+        cache_dir = getattr(self.app_ref, 'thumbnail_cache_dir', None)
+        tools = ToolAvailability(
+            ffmpeg=self.app_ref.ffmpeg_available,
+            ffprobe=self.app_ref.ffprobe_available
+        )
+        result = probe_media(
+            filepath=self.filepath,
+            cache_dir=cache_dir,
+            probe_enabled=self.probe_enabled,
+            extract_thumbnail=self.thumb_enabled,
+            use_standard_res=self.use_standard_res,
+            tools=tools
+        )
         payload = {
-            'filepath': self.filepath,
-            'media_info': media_info,
-            'thumbnail_path': thumb,
-            'errors': errors,
-            'warnings': warnings,
-            'ffmpeg_missing': ffmpeg_missing,
-            'ffprobe_missing': ffprobe_missing
+            'filepath': result.filepath,
+            'media_info': result.media_info,
+            'thumbnail_path': result.thumbnail_path,
+            'errors': result.errors,
+            'warnings': result.warnings,
+            'ffmpeg_missing': result.ffmpeg_missing,
+            'ffprobe_missing': result.ffprobe_missing
         }
         self.signals.result.emit(payload)
 
