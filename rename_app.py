@@ -44,6 +44,16 @@ from version import __version__
 import rename_logic
 import tmdb
 from tmdb_widgets import TmdbHeroineEdit
+from rename_engine import (
+    VideoFile,
+    save_nfo,
+    RenameEngine,
+    RenameOptions,
+    RenamePlan,
+    RenameBatchResult,
+    WINDOWS_RESERVED_NAMES,
+    MAX_PATH_LEN,
+)
 
 # Supported video extensions
 VIDEO_EXTS = {'.mp4', '.mkv', '.avi', '.mov', '.webm'}
@@ -51,8 +61,6 @@ FFMPEG_PATH = 'ffmpeg' # Assume in PATH or set absolute path
 FFPROBE_PATH = 'ffprobe' # Assume in PATH or set absolute path
 SETTINGS_FILE = 'settings.json'
 COLLISION_STRATEGIES = ["ask", "skip", "suffix", "overwrite"]
-WINDOWS_RESERVED_NAMES = {"CON","PRN","AUX","NUL","COM1","COM2","COM3","COM4","COM5","COM6","COM7","COM8","COM9","LPT1","LPT2","LPT3","LPT4","LPT5","LPT6","LPT7","LPT8","LPT9"}
-MAX_PATH_LEN = 240  # conservative limit (under 260 allowing directory)
 LOG_FILE = 'app.log'
 
 def configure_logging():
@@ -78,51 +86,6 @@ def configure_logging():
 # --- Centralized SVG Icon Manager ---
 from modern_icons import IconManager, get_icon_manager
 
-# --- NFO Generation Function ---
-def save_nfo(video_data, output_path):
-    movie = ET.Element("movie")
-    title = ET.SubElement(movie, "title")
-    title.text = video_data.get("title", "Untitled Clip")
-    year = ET.SubElement(movie, "year")
-    year.text = str(video_data.get("year", "2025"))
-    plot = ET.SubElement(movie, "plot")
-    plot.text = video_data.get("plot", "")
-    for tag_text in video_data.get("tags", []):
-        tag = ET.SubElement(movie, "tag")
-        tag.text = tag_text
-    for actress in video_data.get("actresses", []):
-        actor = ET.SubElement(movie, "actor")
-        name = ET.SubElement(actor, "name")
-        name.text = actress
-    tree = ET.ElementTree(movie)
-    nfo_filename = os.path.splitext(output_path)[0] + ".nfo"
-    tree.write(nfo_filename, encoding="utf-8", xml_declaration=True)
-
-# --- VideoFile Class ---
-class VideoFile:
-    def __init__(self, filepath: str):
-        self.filepath = filepath
-        self.filename = os.path.basename(filepath)
-        self.directory = os.path.dirname(filepath)
-        self.ext = os.path.splitext(filepath)[1].lower()
-        self.original_basename_no_ext = os.path.splitext(self.filename)[0]
-        self.media_info: Dict[str, Any] = {}
-        self.thumbnail_path: Optional[str] = None
-        self.movie_name = ""
-        self.year = ""
-        self.source = ""
-        self.heroines: List[str] = []
-        self.scene_tag = ""
-        self.new_filename = ""
-        year_match = re.search(r'\b(19[5-9]\d|20\d{2})\b', self.filename)
-        if year_match:
-            self.year = year_match.group()
-        base_name = os.path.splitext(self.filename)[0]
-        name_no_year = re.sub(r'\b(19[5-9]\d|20\d{2})\b', '', base_name).strip()
-        self.movie_name = ' '.join(re.sub(r'[._-]+', ' ', name_no_year).split()).strip()
-
-    def __repr__(self):
-        return f"<VideoFile: {self.filename}>"
 
 # --- Custom AutocompleteLineEdit for Comma-Separated Values ---
 class CommaSeparatedCompleterLineEdit(QLineEdit):
@@ -293,6 +256,7 @@ class ClipRenamerApp(QMainWindow):
             print(f"Warning: TMDB cache unavailable: {e}")
             self.tmdb_cache = None
         self.video_files: List[VideoFile] = []
+        self.rename_engine = RenameEngine(self.heroine_data, self.tmdb_cache)
         self.last_selected_dir = os.path.expanduser("~")
         self.processing_cancelled = False
         self.thumbnail_cache_dir = ".thumbnails"
@@ -1080,37 +1044,16 @@ class ClipRenamerApp(QMainWindow):
         if not self.rename_history:
             self.statusBar().showMessage("No rename history to undo.")
             return
-        last_index = len(self.rename_history) - 1
-        entry = self.rename_history[last_index]
-        success = 0
-        issues = []
-        for op in reversed(entry.get('renames', [])):
-            src = op.get('src')
-            dst = op.get('dst')
-            try:
-                # We want to move dst back to src if dst exists and src not conflicting
-                if dst and os.path.exists(dst):
-                    if src and not os.path.exists(src):
-                        shutil.move(dst, src)
-                        success += 1
-                    else:
-                        issues.append(f"Original exists: {os.path.basename(src)}")
-                else:
-                    issues.append(f"Missing: {os.path.basename(dst) if dst else '?'}")
-            except Exception as e:
-                issues.append(f"Error: {e}")
-        if success > 0:
-            self.rename_history.pop(last_index)
-            self.save_history()
-            # Refresh table to reflect restored names
+        undo_result = self.rename_engine.undo_batch(-1, self.history_file)
+        self.rename_history = self.load_history()
+        if undo_result.success_count > 0:
             self.refresh_file_list()
-        msg = f"Undid {success} file(s)."
-        if issues:
-            msg += f" Issues: {len(issues)}"
+        msg = f"Undid {undo_result.success_count} file(s)."
+        if undo_result.issues:
+            msg += f" Issues: {len(undo_result.issues)}"
         self.statusBar().showMessage(msg)
-        if issues:
-            # Optional detail message
-            print("Undo issues:\n- " + "\n- ".join(issues))
+        if undo_result.issues:
+            print("Undo issues:\n- " + "\n- ".join(undo_result.issues))
 
     def filter_table(self, text: str):
         text_lower = text.lower().strip()
@@ -1404,6 +1347,7 @@ class ClipRenamerApp(QMainWindow):
             # The dialog owns persistence.  Assign only after its atomic write
             # succeeded, so Cancel (and a failed Save) cannot touch the parent.
             self.heroine_data = copy.deepcopy(dialog.heroine_data)
+            self.rename_engine.heroine_data = self.heroine_data
             self.heroine_names = sorted(list(self.heroine_data.keys()))
             for row in range(self.file_table.rowCount()):
                 heroine_cell = self.file_table.cellWidget(row, self.COL_HEROINES)
@@ -1975,262 +1919,120 @@ class ClipRenamerApp(QMainWindow):
         self.scene_tag_edit.setText(video.original_basename_no_ext)
 
     def match_heroines(self, input_names: List[str]) -> List[str]:
-        # Single source of truth lives in rename_logic; the TMDB cache
-        # is consulted first so identified actresses resolve offline.
-        return rename_logic.match_heroines(
-            input_names, self.heroine_data, getattr(self, "tmdb_cache", None))
-
+        return self.rename_engine.match_heroines(input_names)
 
     def format_filename(self, movie: str, year: Any, resolution: str, source: str, 
                         heroine_codes: List[str], scene_tag: str, ext: str, media_format: str = "") -> str:
-        def sanitize(text: Any, default_val: str = "UNK", is_movie_title: bool = False, allow_space=False, max_len: Optional[int] = None) -> str:
-            text_str = str(text) if text is not None else ""
-            if not text_str.strip():
-                return default_val if not (is_movie_title and not text_str) else ""
-
-            text_str = re.sub(r'[<>:"/\\|?*]', '', text_str)
-            text_str = text_str.replace('&', 'and')
-
-            if is_movie_title:
-                text_str = re.sub(r'\s+', '.', text_str.strip())
-            elif allow_space:
-                text_str = text_str.strip()
-            else:
-                text_str = re.sub(r'\s+', '', text_str.strip())
-
-            if max_len and len(text_str) > max_len:
-                text_str = text_str[:max_len]
-
-            return text_str if text_str else default_val
-
-        movie_clean = sanitize(movie, "MovieName", is_movie_title=True)
-        year_clean = sanitize(year if year else "XXXX", "Year", max_len=4)
-        res_clean = sanitize(resolution if resolution and resolution.strip() else "Res", "Res", max_len=10)
-        source_clean = sanitize(source.upper() if source and source.strip() else "SRC", "SRC", max_len=10)
-        
-        heroine_part = "".join(sorted(list(set(h.strip().upper() for h in heroine_codes if h.strip()))))
-        if not heroine_part: heroine_part = "HN0"
-        
-        scene_clean = sanitize(scene_tag, "", allow_space=True)
-        scene_part = ""
-        if scene_clean:
-            scene_part = "." + re.sub(r'[\s.]+', '.', scene_clean).strip('.')
-        
-        media_format_part = ""
-        if self.media_format_action.isChecked() and media_format and media_format.upper() not in ["UNK", "SDR", ""]:
-            media_format_part = "." + sanitize(media_format.upper(), max_len=10)
-
-        ext_lower = (ext if ext.startswith('.') else '.' + ext).lower()
-        
-        parts = [part for part in [movie_clean, year_clean, res_clean, source_clean + media_format_part, heroine_part] if part]
-        filename_base = ".".join(parts)
-        
-        filename_final = filename_base + scene_part + ext_lower
-        
-        filename_final = re.sub(r'\.+', '.', filename_final).strip('.')
-        if not filename_final.endswith(ext_lower):
-            base, _ = os.path.splitext(filename_final)
-            filename_final = base + ext_lower
-
-        # Reserved device name protection (windows) – operate on base (without extension)
-        base_no_ext, ext_part = os.path.splitext(filename_final)
-        if base_no_ext.upper() in WINDOWS_RESERVED_NAMES:
-            filename_final = base_no_ext + "_FILE" + ext_part
-        # Avoid trailing dot/space (Windows invalid)
-        filename_final = filename_final.rstrip(' .')
-        if not filename_final:
-            filename_final = "RENAMED" + ext_lower
-        return filename_final
+        include_media_format = getattr(self, "media_format_action", None) is None or self.media_format_action.isChecked()
+        return self.rename_engine.format_filename(
+            movie=movie, year=year, resolution=resolution, source=source,
+            heroine_codes=heroine_codes, scene_tag=scene_tag, ext=ext,
+            media_format=media_format, include_media_format=include_media_format
+        )
 
     @Slot()
     def rename_files(self):
-        files_to_rename_data = []
         selected_indices = self.file_table.selectionModel().selectedRows()
         selected_rows = [index.row() for index in selected_indices]
 
         if not selected_rows:
             QMessageBox.information(self, "Info", "No files selected for renaming.")
             return
-        
-        for row_idx in selected_rows:
-            if row_idx < 0 or row_idx >= len(self.video_files):
-                continue
-            
-            video = self.video_files[row_idx]
-            video.movie_name = self.file_table.item(row_idx, self.COL_MOVIE).text()
-            video.year = self.file_table.item(row_idx, self.COL_YEAR).text()
-            video.source = self.file_table.item(row_idx, self.COL_SOURCE).text()
-            video.heroines = [h.strip() for h in self.file_table.item(row_idx, self.COL_HEROINES).text().split(',') if h.strip()]
-            video.scene_tag = self.file_table.item(row_idx, self.COL_SCENE).text()
-                    
-            heroine_codes = self.match_heroines(video.heroines)
-            new_filename = self.format_filename(
-                video.movie_name, video.year, video.media_info.get('resolution', ''),
-                video.source, heroine_codes, video.scene_tag, video.ext,
-                video.media_info.get('media_format', '')
-            )
-            
-            dst_path = os.path.join(video.directory, new_filename)
-            if os.path.normpath(video.filepath) != os.path.normpath(dst_path):
-                files_to_rename_data.append({
-                    'video': video, 'dst_path': dst_path, 'row': row_idx
-                })
 
-        if not files_to_rename_data:
+        selected_videos = []
+        for row_idx in selected_rows:
+            if 0 <= row_idx < len(self.video_files):
+                video = self.video_files[row_idx]
+                video._table_row = row_idx
+                video.movie_name = self.file_table.item(row_idx, self.COL_MOVIE).text()
+                video.year = self.file_table.item(row_idx, self.COL_YEAR).text()
+                video.source = self.file_table.item(row_idx, self.COL_SOURCE).text()
+                video.heroines = [h.strip() for h in self.file_table.item(row_idx, self.COL_HEROINES).text().split(',') if h.strip()]
+                video.scene_tag = self.file_table.item(row_idx, self.COL_SCENE).text()
+                selected_videos.append(video)
+
+        include_media_format = getattr(self, "media_format_action", None) is None or self.media_format_action.isChecked()
+        options = RenameOptions(
+            collision_strategy=getattr(self, 'collision_strategy', 'ask'),
+            generate_nfo=self.generate_nfo,
+            include_media_format=include_media_format,
+            history_file=self.history_file,
+            max_path_len=MAX_PATH_LEN
+        )
+
+        plan = self.rename_engine.plan_batch(selected_videos, options)
+        items_to_rename = [item for item in plan.items if item.status != "unchanged"]
+
+        if not items_to_rename:
             QMessageBox.information(self, "Info", "No files checked or no changes needed.")
             return
 
-        # Optional: if invoked from plan dialog with prepared list, skip confirmation handled upstream
         if not getattr(self, '_skip_rename_confirmation_once', False):
             reply = QMessageBox.question(self, "Confirm Rename", 
-                                       f"Are you sure you want to rename {len(files_to_rename_data)} files?",
+                                       f"Are you sure you want to rename {len(items_to_rename)} files?",
                                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
             if reply == QMessageBox.StandardButton.No:
                 return
         else:
-            # consume flag
             self._skip_rename_confirmation_once = False
-        successful_renames = 0
-        safety_adjustments = 0
-        path_too_long_skips = 0
-        current_rename_batch_ops = []
+
+        def on_collision_prompt(src_path: str, dst_path: str) -> str:
+            overwrite_reply = QMessageBox.warning(
+                self, "File Exists", f"File '{os.path.basename(dst_path)}' already exists.\nOverwrite?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.No
+            )
+            if overwrite_reply == QMessageBox.StandardButton.Yes:
+                return 'overwrite'
+            elif overwrite_reply == QMessageBox.StandardButton.Cancel:
+                return 'cancel'
+            return 'skip'
+
         self.file_table.blockSignals(True)
+        batch_result = self.rename_engine.execute_batch(
+            plan=plan,
+            options=options,
+            on_collision=on_collision_prompt if options.collision_strategy == 'ask' else None
+        )
 
-        for data in files_to_rename_data:
-            video, dst_path, row = data['video'], data['dst_path'], data['row']
-            src_path = video.filepath
-            try:
-                final_dst_path = dst_path
-                if os.path.exists(dst_path):
-                    strategy = getattr(self, 'collision_strategy', 'ask')
-                    if strategy == 'ask':
-                        overwrite_reply = QMessageBox.warning(
-                            self, "File Exists", f"File '{os.path.basename(dst_path)}' already exists.\nOverwrite?",
-                            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
-                            QMessageBox.StandardButton.No
-                        )
-                        if overwrite_reply == QMessageBox.StandardButton.No:
-                            continue
-                        elif overwrite_reply == QMessageBox.StandardButton.Cancel:
-                            self.file_table.blockSignals(False)
-                            return
-                    elif strategy == 'skip':
-                        continue
-                    elif strategy == 'suffix':
-                        base, ext = os.path.splitext(dst_path)
-                        counter = 1
-                        while os.path.exists(final_dst_path):
-                            final_dst_path = f"{base} ({counter}){ext}"
-                            counter += 1
-                        if final_dst_path != dst_path:
-                            # Count as collision resolved
-                            pass
-                    elif strategy == 'overwrite':
-                        pass  # proceed without prompt
-
-                # Path length guard (Windows typical MAX_PATH 260; allow margin). If exceeded, truncate base safely.
-                if len(final_dst_path) > MAX_PATH_LEN:
-                    base_dir = os.path.dirname(final_dst_path)
-                    base_name = os.path.basename(final_dst_path)
-                    name_no_ext, extn = os.path.splitext(base_name)
-                    allowed_len = MAX_PATH_LEN - len(base_dir) - len(extn) - 1
-                    if allowed_len < 10:
-                        path_too_long_skips += 1
-                        raise OSError("Destination path exceeds length limit and cannot be truncated safely.")
-                    truncated = name_no_ext[:allowed_len]
-                    candidate = os.path.join(base_dir, truncated + extn)
-                    final_dst_path = candidate
-                    safety_adjustments += 1
-                shutil.move(src_path, final_dst_path)
-                self.logger.info(f"Renamed: {os.path.basename(src_path)} -> {os.path.basename(final_dst_path)}")
-
-                current_rename_batch_ops.append({
-                    'src': src_path, 'dst': final_dst_path,
-                    'original_name': os.path.basename(src_path), 'new_name': os.path.basename(final_dst_path)
-                })
-
-                video.filepath = final_dst_path
-                video.filename = os.path.basename(final_dst_path)
-
-                # Generate NFO file if enabled in settings
-                if self.generate_nfo:
-                    try:
-                        video_data_for_nfo = {
-                            "title": f"{video.movie_name} - {video.scene_tag}", "year": video.year,
-                            "plot": f"{video.scene_tag} scene featuring {', '.join(video.heroines)}",
-                            "tags": [tag for tag in [video.scene_tag, video.source, video.media_info.get('resolution', '')] if tag],
-                            "actresses": video.heroines,
-                        }
-                        save_nfo(video_data_for_nfo, video.filepath)
-                    except Exception as nfo_e:
-                        QMessageBox.warning(self, "NFO Error", f"Could not generate .nfo for {video.filename}:\n{nfo_e}")
-
-                video.original_basename_no_ext = os.path.splitext(video.filename)[0]
-
-                self.file_table.item(row, self.COL_ORIGINAL).setText(video.filename)
-                self.file_table.item(row, self.COL_ORIGINAL).setData(Qt.ItemDataRole.UserRole, video.filepath)
-                self.file_table.item(row, self.COL_NEW_NAME).setText("")
-
-                successful_renames += 1
-
-            except Exception as e:
-                QMessageBox.critical(self, "Rename Error", f"Failed to rename {os.path.basename(src_path)}:\n{str(e)}")
-                self.logger.error(f"Rename failed for {src_path}: {e}")
-                current_rename_batch_ops.append({
-                    'src': src_path, 'dst': '', 'original_name': os.path.basename(src_path), 'new_name': '', 'error': str(e)
-                })
+        for op in batch_result.operations:
+            row = op.get('row')
+            if row is not None and 0 <= row < self.file_table.rowCount():
+                if op.get('status') == 'renamed':
+                    new_name = op.get('new_name')
+                    dst = op.get('dst')
+                    self.file_table.item(row, self.COL_ORIGINAL).setText(new_name)
+                    self.file_table.item(row, self.COL_ORIGINAL).setData(Qt.ItemDataRole.UserRole, dst)
+                    self.file_table.item(row, self.COL_NEW_NAME).setText("")
+                elif op.get('status') == 'error':
+                    QMessageBox.critical(self, "Rename Error", f"Failed to rename {op.get('original_name')}:\n{op.get('error')}")
 
         self.file_table.blockSignals(False)
 
-        if successful_renames > 0:
-            self.rename_history.append({
-                'timestamp': datetime.now().isoformat(), 'renames': current_rename_batch_ops,
-                'safety_adjustments': safety_adjustments,
-                'path_too_long_skips': path_too_long_skips
-            })
-            self.save_history()
-            msg = f"Renamed {successful_renames}/{len(files_to_rename_data)}"
-            if safety_adjustments:
-                msg += f" (adjusted {safety_adjustments})"
-            if path_too_long_skips:
-                msg += f" (skipped {path_too_long_skips} too-long)"
+        self.rename_history = self.load_history()
+
+        if batch_result.renamed > 0:
+            msg = f"Renamed {batch_result.renamed}/{batch_result.total_considered}"
+            if batch_result.safety_adjustments:
+                msg += f" (adjusted {batch_result.safety_adjustments})"
+            if batch_result.path_too_long_skips:
+                msg += f" (skipped {batch_result.path_too_long_skips} too-long)"
             self.statusBar().showMessage(msg)
             if self.file_table.selectionModel().hasSelection():
                 self.on_file_select_table()
         else:
             self.statusBar().showMessage("No files were renamed.")
-        self.logger.info(f"Batch rename complete: success={successful_renames}, total={len(files_to_rename_data)}, adjustments={safety_adjustments}, too_long_skips={path_too_long_skips}")
 
-        # Build & show summary dialog (always show if action attempted)
-        summary_ops = []
-        collisions_resolved = 0
-        errors = []
-        original_name_set = {os.path.basename(op['src']) for op in current_rename_batch_ops if op.get('src')}
-        renamed_name_set = {os.path.basename(op['dst']) for op in current_rename_batch_ops if op.get('dst')}
-        for op in current_rename_batch_ops:
-            status_tokens = []
-            if op.get('error'):
-                status_tokens.append('error')
-                errors.append(f"{op.get('original_name')}: {op.get('error')}")
-            else:
-                status_tokens.append('renamed')
-            summary_ops.append({
-                'src': op.get('src'),
-                'dst': op.get('dst'),
-                'original_name': op.get('original_name'),
-                'new_name': op.get('new_name'),
-                'status': ",".join(status_tokens)
-            })
         summary_payload = {
-            'total_considered': len(files_to_rename_data),
-            'renamed': successful_renames,
-            'skipped': len(files_to_rename_data) - successful_renames,
-            'collisions': collisions_resolved,
-            'safety_adjustments': safety_adjustments,
-            'path_too_long_skips': path_too_long_skips,
-            'errors_count': len(errors),
-            'errors': errors,
-            'operations': summary_ops
+            'total_considered': batch_result.total_considered,
+            'renamed': batch_result.renamed,
+            'skipped': batch_result.skipped,
+            'collisions': batch_result.collisions,
+            'safety_adjustments': batch_result.safety_adjustments,
+            'path_too_long_skips': batch_result.path_too_long_skips,
+            'errors_count': batch_result.errors_count,
+            'errors': batch_result.errors,
+            'operations': batch_result.operations
         }
         dlg = RenameSummaryDialog(summary_payload, self)
         dlg.exec()
@@ -2253,42 +2055,41 @@ class ClipRenamerApp(QMainWindow):
             self.logger.error(f"Failed to open log file: {e}")
 
     def build_rename_plan(self, only_selected: bool = True) -> List[Dict[str, Any]]:
-        rows = []
         target_rows: List[int]
         if only_selected and self.file_table.selectionModel().hasSelection():
             target_rows = [idx.row() for idx in self.file_table.selectionModel().selectedRows()]
         else:
             target_rows = list(range(self.file_table.rowCount()))
-        seen_new_names = set()
-        plan: List[Dict[str, Any]] = []
+
+        target_videos = []
         for row in target_rows:
             video = self._get_video_for_row(row)
-            if not video:
-                continue
-            # Recompute heroine codes & proposed name (mirrors rename_files logic)
-            heroine_codes = self.match_heroines(video.heroines)
-            proposed = self.format_filename(
-                video.movie_name, video.year, video.media_info.get('resolution', ''), video.source,
-                heroine_codes, video.scene_tag, video.ext, video.media_info.get('media_format', '')
-            )
-            current_path = video.filepath
-            dst_path = os.path.join(video.directory, proposed)
-            status = "unchanged" if os.path.normpath(current_path) == os.path.normpath(dst_path) else "will-rename"
-            if status == "will-rename" and os.path.exists(dst_path):
-                status = "exists"
-            if proposed in seen_new_names and status != "unchanged":
-                status = status + ", duplicate-name"
-            seen_new_names.add(proposed)
-            plan.append({
-                'row': row,
-                'original_name': os.path.basename(current_path),
-                'proposed_name': proposed,
-                'status': status,
-                'src_path': current_path,
-                'dst_path': dst_path,
-                'video': video
+            if video:
+                video._table_row = row
+                target_videos.append(video)
+
+        include_media_format = getattr(self, "media_format_action", None) is None or self.media_format_action.isChecked()
+        options = RenameOptions(
+            collision_strategy=getattr(self, "collision_strategy", "ask"),
+            generate_nfo=self.generate_nfo,
+            include_media_format=include_media_format,
+            history_file=self.history_file,
+            max_path_len=MAX_PATH_LEN
+        )
+
+        plan = self.rename_engine.plan_batch(target_videos, options)
+        plan_dicts: List[Dict[str, Any]] = []
+        for item in plan.items:
+            plan_dicts.append({
+                'row': item.row,
+                'original_name': item.original_name,
+                'proposed_name': item.proposed_name,
+                'status': item.status,
+                'src_path': item.src_path,
+                'dst_path': item.dst_path,
+                'video': item.video
             })
-        return plan
+        return plan_dicts
 
     @Slot()
     def show_dry_run_dialog(self):
@@ -2524,33 +2325,17 @@ class ClipRenamerApp(QMainWindow):
 
     @Slot(int)
     def undo_history_entry(self, history_index: int):
-        if not (0 <= history_index < len(self.rename_history)): return
+        if not (0 <= history_index < len(self.rename_history)):
+            return
 
-        entry = self.rename_history[history_index]
-        success_count = 0
-        failed_details = []
-        
-        for rename_op in reversed(entry['renames']):
-            src, dst = rename_op['src'], rename_op['dst']
-            try:
-                if os.path.exists(dst):
-                    if not os.path.exists(src):
-                        shutil.move(dst, src)
-                        success_count += 1
-                    else:
-                        failed_details.append(f"Original path '{os.path.basename(src)}' exists.")
-                else:
-                    failed_details.append(f"File '{os.path.basename(dst)}' not found.")
-            except Exception as e:
-                failed_details.append(f"Error undoing '{os.path.basename(dst)}': {e}")
-        
-        if failed_details:
-            QMessageBox.warning(self, "Undo Report", f"Successfully undid {success_count} renames.\nIssues:\n- " + "\n- ".join(failed_details))
+        undo_result = self.rename_engine.undo_batch(history_index, self.history_file)
+        self.rename_history = self.load_history()
 
-        if success_count > 0:
-            self.rename_history.pop(history_index)
-            self.save_history()
-            self.statusBar().showMessage(f"Successfully undid {success_count} files.")
+        if undo_result.issues:
+            QMessageBox.warning(self, "Undo Report", f"Successfully undid {undo_result.success_count} renames.\nIssues:\n- " + "\n- ".join(undo_result.issues))
+
+        if undo_result.success_count > 0:
+            self.statusBar().showMessage(f"Successfully undid {undo_result.success_count} files.")
             self.refresh_file_list()
         else:
             self.statusBar().showMessage("Undo failed for all files in batch.")
