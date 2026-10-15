@@ -26,6 +26,7 @@ from ui.theme import (
     get_qss,
     get_qss_icon_path,
 )
+from ui.inspector_panel import ClipInspectorPanel, highlight_filename_syntax
 from ui.widgets import (
     BadgeItemDelegate,
     CollapsibleSection,
@@ -40,6 +41,8 @@ from ui.widgets import (
 )
 
 __all__ = [
+    "ClipInspectorPanel",
+    "highlight_filename_syntax",
     "ManageActressesDialog",
     "ProcessingDialog",
     "RenameHistoryDialog",
