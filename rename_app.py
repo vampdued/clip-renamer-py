@@ -53,6 +53,8 @@ from ui import (
     TemplateBuilderDialog,
     ThemeManager,
     TmdbHeroineEdit,
+    _MediaProbeJob,
+    _MediaProbeSignals,
     get_icon_manager,
     highlight_filename_syntax,
 )
@@ -2130,46 +2132,6 @@ class ClipRenamerApp(QMainWindow):
         super().closeEvent(event)
 
 
-
-# --- Async Worker Infrastructure ---
-class _MediaProbeSignals(QObject):
-    result = Signal(dict)  # { filepath, media_info, thumbnail_path }
-
-class _MediaProbeJob(QRunnable):
-    def __init__(self, app_ref: ClipRenamerApp, filepath: str, use_standard_res: bool, include_media_format: bool, probe_enabled: bool = True, thumb_enabled: bool = True):
-        super().__init__()
-        self.app_ref = app_ref
-        self.filepath = filepath
-        self.use_standard_res = use_standard_res
-        self.include_media_format = include_media_format
-        self.probe_enabled = probe_enabled
-        self.thumb_enabled = thumb_enabled
-        self.signals = _MediaProbeSignals()
-
-    def run(self):
-        cache_dir = getattr(self.app_ref, 'thumbnail_cache_dir', None)
-        tools = ToolAvailability(
-            ffmpeg=self.app_ref.ffmpeg_available,
-            ffprobe=self.app_ref.ffprobe_available
-        )
-        result = probe_media(
-            filepath=self.filepath,
-            cache_dir=cache_dir,
-            probe_enabled=self.probe_enabled,
-            extract_thumbnail=self.thumb_enabled,
-            use_standard_res=self.use_standard_res,
-            tools=tools
-        )
-        payload = {
-            'filepath': result.filepath,
-            'media_info': result.media_info,
-            'thumbnail_path': result.thumbnail_path,
-            'errors': result.errors,
-            'warnings': result.warnings,
-            'ffmpeg_missing': result.ffmpeg_missing,
-            'ffprobe_missing': result.ffprobe_missing
-        }
-        self.signals.result.emit(payload)
 
 
 

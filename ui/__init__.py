@@ -33,11 +33,15 @@ from ui.widgets import (
     CommandToolBar,
     CommaSeparatedCompleterLineEdit,
     EmptyDropZoneOverlay,
+    MediaProbeJob,
+    MediaProbeSignals,
     MonospaceItemDelegate,
     ResponsiveThumbnailLabel,
     SearchLineEdit,
     TmdbEnrichmentWorker,
     TmdbHeroineEdit,
+    _MediaProbeJob,
+    _MediaProbeSignals,
 )
 
 __all__ = [
@@ -65,6 +69,10 @@ __all__ = [
     "CommandToolBar",
     "CommaSeparatedCompleterLineEdit",
     "EmptyDropZoneOverlay",
+    "MediaProbeJob",
+    "MediaProbeSignals",
+    "_MediaProbeJob",
+    "_MediaProbeSignals",
     "MonospaceItemDelegate",
     "ResponsiveThumbnailLabel",
     "SearchLineEdit",

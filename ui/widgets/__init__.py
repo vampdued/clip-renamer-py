@@ -9,6 +9,12 @@ from ui.widgets.modern_widgets import (
     ResponsiveThumbnailLabel,
     SearchLineEdit,
 )
+from ui.widgets.probe_worker import (
+    MediaProbeJob,
+    MediaProbeSignals,
+    _MediaProbeJob,
+    _MediaProbeSignals,
+)
 from ui.widgets.tmdb_widgets import TmdbHeroineEdit
 from ui.widgets.tmdb_worker import TmdbEnrichmentWorker
 
@@ -18,6 +24,10 @@ __all__ = [
     "CollapsibleSection",
     "CommandToolBar",
     "EmptyDropZoneOverlay",
+    "MediaProbeJob",
+    "MediaProbeSignals",
+    "_MediaProbeJob",
+    "_MediaProbeSignals",
     "MonospaceItemDelegate",
     "ResponsiveThumbnailLabel",
     "SearchLineEdit",
