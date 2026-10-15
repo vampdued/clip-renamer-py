@@ -33,11 +33,26 @@ from PySide6.QtWidgets import (
     QScrollArea, QTabWidget, QTableWidgetSelectionRange, QSizePolicy
 )
 
-# New theming & modern widgets
-from modern_themes import ThemeManager
-from modern_widgets import (
-    CollapsibleSection, CommandToolBar, SearchLineEdit, ResponsiveThumbnailLabel,
-    BadgeItemDelegate, MonospaceItemDelegate, EmptyDropZoneOverlay
+# Presentation layer (modular ui package)
+from ui import (
+    BadgeItemDelegate,
+    CollapsibleSection,
+    CommandToolBar,
+    CommaSeparatedCompleterLineEdit,
+    EmptyDropZoneOverlay,
+    IconManager,
+    ManageActressesDialog,
+    MonospaceItemDelegate,
+    ProcessingDialog,
+    RenameHistoryDialog,
+    RenamePlanDialog,
+    RenameSummaryDialog,
+    ResponsiveThumbnailLabel,
+    SearchLineEdit,
+    TemplateBuilderDialog,
+    ThemeManager,
+    TmdbHeroineEdit,
+    get_icon_manager,
 )
 from design_system import DSTableWidget, DSButton, DSLineEdit, DSSearchInput, DSSegmentedTabs, DSCard, DSBadge, DSMenu
 from version import __version__
@@ -50,7 +65,6 @@ from database import (
     HistoryRepository,
     LegacyDataMigrator,
 )
-from tmdb_widgets import TmdbHeroineEdit
 from rename_engine import (
     VideoFile,
     save_nfo,
@@ -72,7 +86,6 @@ from media_utils import (
 )
 from settings_store import SettingsStore, AppConfig
 from template_engine import FACTORY_PRESETS, TemplateEngine
-from template_dialog import TemplateBuilderDialog
 
 # Supported video extensions
 VIDEO_EXTS = {'.mp4', '.mkv', '.avi', '.mov', '.webm'}
@@ -102,8 +115,7 @@ def configure_logging():
 ## Legacy inline theme system replaced by ThemeManager (modern_themes.py)
 
 
-# --- Centralized SVG Icon Manager ---
-from modern_icons import IconManager, get_icon_manager
+# --- Application Logo & Icon Resolution ---
 
 
 def get_app_logo_path() -> Optional[str]:
@@ -140,154 +152,7 @@ def get_app_logo_pixmap(width: int = 24, height: int = 24) -> Optional[QPixmap]:
     return None
 
 
-# --- Custom AutocompleteLineEdit for Comma-Separated Values ---
-class CommaSeparatedCompleterLineEdit(QLineEdit):
-    completion_selected = Signal(str)
-    def __init__(self, autocomplete_list: List[str], heroine_data: Dict = None, parent: Optional[QWidget] = None):
-        super().__init__(parent)
-        self.autocomplete_list = autocomplete_list
-        self.heroine_data = heroine_data or {}
-        self.completer = QCompleter(self)
-        self.completer.setWidget(self)
-        self.completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
-        self.completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-        self.completer.activated.connect(self.insert_completion)
-        self.model = QStandardItemModel(self)
-        self.completer.setModel(self.model)
-        self.textChanged.connect(self.update_completion_model)
 
-    def _get_text_to_complete(self) -> str:
-        full_text = self.text()
-        cursor_pos = self.cursorPosition()
-        start_segment_idx = full_text.rfind(',', 0, cursor_pos)
-        if start_segment_idx == -1:
-            self.completion_prefix = ""
-            current_segment_start_in_full = 0
-        else:
-            self.completion_prefix = full_text[:start_segment_idx + 1]
-            current_segment_start_in_full = start_segment_idx + 1
-        text_for_comp = full_text[current_segment_start_in_full:cursor_pos].lstrip()
-        self.completion_suffix = full_text[cursor_pos:]
-        self.text_being_completed = text_for_comp
-        return self.text_being_completed
-
-    @Slot(str)
-    def update_completion_model(self, text: str):
-        current_word_for_comp = self._get_text_to_complete()
-        if not current_word_for_comp.strip():
-            self.completer.popup().hide()
-            return
-        matches = self.get_matches(current_word_for_comp)
-        self.model.clear()
-        for match_text in matches:
-            item = QStandardItem(match_text)
-            self.model.appendRow(item)
-        if self.model.rowCount() > 0:
-            self.completer.setCompletionPrefix(current_word_for_comp)
-            popup = self.completer.popup()
-            if not popup.isVisible() and len(current_word_for_comp) > 0:
-                point = self.mapToGlobal(self.rect().bottomLeft())
-                popup.move(point)
-                if self.model.rowCount() > 0 :
-                    popup.setCurrentIndex(self.model.index(0,0))
-            self.completer.complete()
-        else:
-            self.completer.popup().hide()
-
-    def get_matches(self, current_word_to_match: str) -> List[str]:
-        current_text_lower = current_word_to_match.lower().strip()
-        if not current_text_lower:
-            return []
-        matches = set()
-        if self.heroine_data:
-            for full_name, data in self.heroine_data.items():
-                if full_name.lower().startswith(current_text_lower):
-                    matches.add(full_name)
-                else:
-                    for alias in data.get('aliases', []):
-                        if alias.lower().startswith(current_text_lower):
-                            matches.add(full_name)
-                            break
-            # Sort favorites to top, then alphabetical
-            return sorted(
-                list(matches),
-                key=lambda name: (not bool(self.heroine_data.get(name, {}).get("is_favorite", False)), name.casefold())
-            )
-        else:
-            for item in self.autocomplete_list:
-                if item.lower().startswith(current_text_lower):
-                    matches.add(item)
-        return sorted(list(matches))
-
-    @Slot(str)
-    def insert_completion(self, completion: str):
-        text_to_insert = completion + ", "
-        final_text = self.completion_prefix + text_to_insert + self.completion_suffix
-        self.setText(final_text)
-        self.setCursorPosition(len(self.completion_prefix) + len(text_to_insert))
-        self.completer.popup().hide()
-        self.completion_selected.emit(completion)
-
-    def keyPressEvent(self, event):
-        if self.completer.popup().isVisible():
-            if event.key() in [Qt.Key.Key_Enter, Qt.Key.Key_Return, Qt.Key.Key_Tab]:
-                if self.completer.popup().currentIndex().isValid():
-                    self.completer.activated.emit(self.completer.popup().currentIndex().data(Qt.ItemDataRole.DisplayRole))
-                    self.completer.popup().hide()
-                    return
-            elif event.key() == Qt.Key.Key_Escape:
-                self.completer.popup().hide()
-                return
-        super().keyPressEvent(event)
-
-# --- Progress Dialog Class ---
-class ProcessingDialog(QDialog):
-    cancelled = Signal()
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Processing Files")
-        self.setModal(True)
-        self.setMinimumWidth(450)
-        layout = QVBoxLayout(self)
-        layout.setSpacing(10)
-        self.count_label = QLabel("Preparing to process files...")
-        self.filename_label = QLabel("...")
-        # Muted color will be set by the global stylesheet
-        self.progress_bar = QProgressBar()
-        self.progress_bar.setTextVisible(True)
-        # Ensure percentage is always visible; placeholder until first update
-        self.progress_bar.setFormat("%p% (%v/%m)")
-        # Center text & remove selectable highlight issues
-        self.progress_bar.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.progress_bar.setFixedHeight(26)
-        self.progress_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        # Scoped style (will inherit theme colors but refine layout). Using object name to avoid global override.
-        self.progress_bar.setObjectName("FileLoadProgressBar")
-        button_box = QDialogButtonBox()
-        self.cancel_button = button_box.addButton(QDialogButtonBox.StandardButton.Cancel)
-        layout.addWidget(self.count_label)
-        layout.addWidget(self.filename_label)
-        layout.addWidget(self.progress_bar)
-        layout.addWidget(button_box)
-        self.cancel_button.clicked.connect(self.reject)
-        self.rejected.connect(self.cancelled.emit)
-
-    def update_progress(self, value, total, filename):
-        # value is current 1-based file index being processed. We want bar to represent completed files.
-        total = max(total, 1)
-        completed = max(0, min(value - 1, total))  # files fully processed
-        if self.progress_bar.maximum() != total:
-            self.progress_bar.setMaximum(total)
-            self.progress_bar.setMinimum(0)
-        if self.progress_bar.value() != completed:
-            self.progress_bar.setValue(completed)
-        percent = (completed / total) * 100 if total else 0
-        self.progress_bar.setFormat(f"{percent:0.1f}% ({completed}/{total})")
-        self.count_label.setText(f"<b>Processing file {min(value,total)} of {total}:</b>")
-        font_metrics = self.filename_label.fontMetrics()
-        elided_text = font_metrics.elidedText(filename, Qt.TextElideMode.ElideMiddle, self.filename_label.width() - 10)
-        self.filename_label.setText(elided_text)
-        self.filename_label.setToolTip(filename)
 
 # --- Main Application Window ---
 class ClipRenamerApp(QMainWindow):
@@ -2423,208 +2288,7 @@ class ClipRenamerApp(QMainWindow):
         super().closeEvent(event)
 
 
-# --- Manage Actresses Dialog ---
-from actress_manager_dialog import ManageActressesDialog
 
-
-# --- Rename History Dialog ---
-class RenameHistoryDialog(QDialog):
-    def __init__(self, history_data: List[Dict[str, Any]], undo_callback, parent: Optional[QWidget] = None):
-        super().__init__(parent)
-        self.setWindowTitle("Rename History & Undo")
-        self.setMinimumSize(750, 550)
-        self.history_data = history_data
-        self.undo_callback = undo_callback
-
-        main_layout = QVBoxLayout(self)
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        main_layout.addWidget(splitter, 1)
-
-        summary_container = QWidget()
-        summary_layout = QVBoxLayout(summary_container)
-        summary_layout.setContentsMargins(0,0,0,0)
-        summary_layout.addWidget(QLabel("<b>Rename Batches:</b>"))
-        self.summary_table = QTableWidget()
-        self.summary_table.setColumnCount(2)
-        self.summary_table.setHorizontalHeaderLabels(["Date & Time", "# Files"])
-        self.summary_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.summary_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-        self.summary_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.summary_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.summary_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        self.summary_table.verticalHeader().setVisible(False)
-        summary_layout.addWidget(self.summary_table)
-        splitter.addWidget(summary_container)
-
-        details_container = QWidget()
-        details_layout = QVBoxLayout(details_container)
-        details_layout.setContentsMargins(0,0,0,0)
-        details_layout.addWidget(QLabel("<b>Batch Details:</b>"))
-        self.details_text = QTextEdit()
-        self.details_text.setReadOnly(True)
-        self.details_text.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
-        details_layout.addWidget(self.details_text)
-        splitter.addWidget(details_container)
-        splitter.setSizes([250, 500])
-
-        self.button_box = QDialogButtonBox()
-        self.undo_button = self.button_box.addButton("Undo Selected Batch", QDialogButtonBox.ButtonRole.ActionRole)
-        # Icon will be inherited or can be set thematically if needed
-        self.undo_button.setEnabled(False)
-        self.button_box.addButton(QDialogButtonBox.StandardButton.Close)
-        main_layout.addWidget(self.button_box)
-
-        self.button_box.rejected.connect(self.reject)
-        self.undo_button.clicked.connect(self.on_undo_clicked)
-        self.summary_table.itemSelectionChanged.connect(self.on_history_select)
-        
-        self.populate_summary_table()
-        if self.summary_table.rowCount() > 0:
-            self.summary_table.selectRow(0)
-
-    def populate_summary_table(self):
-        self.summary_table.setRowCount(0)
-        for idx, entry in enumerate(reversed(self.history_data)): 
-            original_index = len(self.history_data) - 1 - idx
-            try:
-                ts_obj = datetime.fromisoformat(entry['timestamp'])
-                ts_str = ts_obj.strftime('%Y-%m-%d %H:%M:%S')
-            except (ValueError, TypeError):
-                ts_str = entry.get('timestamp', "Invalid Date")
-            
-            num_files = len(entry.get('renames', []))
-            
-            row_pos = self.summary_table.rowCount()
-            self.summary_table.insertRow(row_pos)
-            
-            ts_item = QTableWidgetItem(ts_str)
-            ts_item.setData(Qt.ItemDataRole.UserRole, original_index)
-            self.summary_table.setItem(row_pos, 0, ts_item)
-            self.summary_table.setItem(row_pos, 1, QTableWidgetItem(str(num_files)))
-
-    @Slot()
-    def on_history_select(self):
-        selected_items = self.summary_table.selectedItems()
-        if not selected_items:
-            self.details_text.clear()
-            self.undo_button.setEnabled(False)
-            return
-
-        history_index_item = self.summary_table.item(self.summary_table.currentRow(), 0)
-        if not history_index_item: return
-
-        history_index = history_index_item.data(Qt.ItemDataRole.UserRole)
-        if not isinstance(history_index, int) or not (0 <= history_index < len(self.history_data)):
-             self.details_text.setHtml("<font color='red'>Error: Invalid index.</font>")
-             self.undo_button.setEnabled(False)
-             return
-        
-        entry = self.history_data[history_index]
-        details_lines = [f"<b>Timestamp:</b> {entry.get('timestamp', 'N/A')}<br>"]
-        for op in entry.get('renames', []):
-            details_lines.append(f"<code>{os.path.basename(op.get('src','?'))}</code> → <code>{os.path.basename(op.get('dst','?'))}</code><br>")
-        
-        self.details_text.setHtml("".join(details_lines))
-        self.undo_button.setEnabled(True)
-
-    @Slot()
-    def on_undo_clicked(self):
-        selected_items = self.summary_table.selectedItems()
-        if not selected_items: return
-        
-        history_index_item = self.summary_table.item(self.summary_table.currentRow(), 0)
-        history_index = history_index_item.data(Qt.ItemDataRole.UserRole)
-        
-        reply = QMessageBox.question(self, "Confirm Undo", "Are you sure you want to undo this batch?",
-                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                     QMessageBox.StandardButton.No)
-        if reply == QMessageBox.StandardButton.Yes:
-            self.undo_callback(history_index)
-            self.accept()
-
-# --- Dry-Run Rename Plan Dialog ---
-class RenamePlanDialog(QDialog):
-    def __init__(self, plan: List[Dict[str, Any]], parent: Optional[QWidget] = None):
-        super().__init__(parent)
-        self.setWindowTitle("Dry-Run Rename Plan")
-        self.setMinimumSize(900, 500)
-        self.plan = plan
-        self.execute_plan = False
-
-        layout = QVBoxLayout(self)
-        summary_label = QLabel(self._build_summary_html())
-        summary_label.setTextFormat(Qt.TextFormat.RichText)
-        layout.addWidget(summary_label)
-
-        self.table = QTableWidget()
-        self.table.setColumnCount(4)
-        self.table.setHorizontalHeaderLabels(["Original", "Proposed", "Status", "Destination Path"])
-        self.table.verticalHeader().setVisible(False)
-        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        layout.addWidget(self.table, 1)
-        self.populate_table()
-
-        button_box = QDialogButtonBox()
-        self.export_btn = button_box.addButton("Export Plan", QDialogButtonBox.ButtonRole.ActionRole)
-        self.rename_now_btn = button_box.addButton("Rename Now", QDialogButtonBox.ButtonRole.AcceptRole)
-        button_box.addButton(QDialogButtonBox.StandardButton.Close)
-        layout.addWidget(button_box)
-
-        self.export_btn.clicked.connect(self.export_plan)
-        self.rename_now_btn.clicked.connect(self._accept_and_execute)
-        button_box.rejected.connect(self.reject)
-
-    def _build_summary_html(self) -> str:
-        total = len(self.plan)
-        will = sum(1 for p in self.plan if p['status'].startswith('will-rename'))
-        unchanged = sum(1 for p in self.plan if p['status'] == 'unchanged')
-        exists = sum(1 for p in self.plan if 'exists' in p['status'])
-        dup = sum(1 for p in self.plan if 'duplicate-name' in p['status'])
-        return (f"<b>Total:</b> {total} &nbsp; | &nbsp; <b>Will Rename:</b> {will} &nbsp; | &nbsp; "
-                f"<b>Unchanged:</b> {unchanged} &nbsp; | &nbsp; <b>Exists:</b> {exists} &nbsp; | &nbsp; "
-                f"<b>Duplicates:</b> {dup}")
-
-    def populate_table(self):
-        self.table.setRowCount(0)
-        for entry in self.plan:
-            row = self.table.rowCount()
-            self.table.insertRow(row)
-            self.table.setItem(row, 0, QTableWidgetItem(entry['original_name']))
-            self.table.setItem(row, 1, QTableWidgetItem(entry['proposed_name']))
-            status_item = QTableWidgetItem(entry['status'])
-            if entry['status'] == 'unchanged':
-                status_item.setForeground(QColor('#888888'))
-            elif 'exists' in entry['status'] or 'duplicate' in entry['status']:
-                status_item.setForeground(QColor('#c0392b'))
-            else:
-                status_item.setForeground(QColor('#27ae60'))
-            self.table.setItem(row, 2, status_item)
-            self.table.setItem(row, 3, QTableWidgetItem(entry['dst_path']))
-
-    def export_plan(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Export Rename Plan", "rename_plan.csv", "CSV Files (*.csv);;All Files (*.*)")
-        if not path:
-            return
-        try:
-            import csv
-            with open(path, 'w', newline='', encoding='utf-8') as f:
-                writer = csv.writer(f)
-                writer.writerow(["row", "original", "proposed", "status", "src_path", "dst_path"])
-                for p in self.plan:
-                    writer.writerow([p['row'], p['original_name'], p['proposed_name'], p['status'], p['src_path'], p['dst_path']])
-            QMessageBox.information(self, "Export", "Plan exported successfully.")
-        except Exception as e:
-            QMessageBox.warning(self, "Export Error", f"Could not export plan: {e}")
-
-    def _accept_and_execute(self):
-        self.execute_plan = True
-        self.accept()
 # --- Async Worker Infrastructure ---
 class _MediaProbeSignals(QObject):
     result = Signal(dict)  # { filepath, media_info, thumbnail_path }
@@ -2665,84 +2329,7 @@ class _MediaProbeJob(QRunnable):
         }
         self.signals.result.emit(payload)
 
-# --- Batch Rename Summary Dialog ---
-class RenameSummaryDialog(QDialog):
-    def __init__(self, summary: Dict[str, Any], parent: Optional[QWidget] = None):
-        super().__init__(parent)
-        self.setWindowTitle("Batch Rename Summary")
-        self.setMinimumSize(650, 450)
-        layout = QVBoxLayout(self)
-        header = QLabel("<b>Batch Results</b>")
-        layout.addWidget(header)
 
-        # Summary metrics
-        metrics_html_parts: List[str] = []
-        def row(label, value):
-            metrics_html_parts.append(f"<tr><td style='padding:2px 8px'><b>{label}</b></td><td style='padding:2px 8px'>{value}</td></tr>")
-        row("Total Considered", summary.get('total_considered', 0))
-        row("Renamed", summary.get('renamed', 0))
-        row("Skipped (unchanged)", summary.get('skipped', 0))
-        row("Collisions Resolved", summary.get('collisions', 0))
-        row("Safety Adjustments", summary.get('safety_adjustments', 0))
-        row("Path Too Long Skips", summary.get('path_too_long_skips', 0))
-        row("Errors", summary.get('errors_count', 0))
-        metrics_table_html = "<table>" + "".join(metrics_html_parts) + "</table>"
-        metrics_label = QLabel(metrics_table_html)
-        metrics_label.setTextFormat(Qt.TextFormat.RichText)
-        layout.addWidget(metrics_label)
-
-        # Detailed list
-        details_label = QLabel("<b>Details</b>")
-        layout.addWidget(details_label)
-        self.details_text = QTextEdit()
-        self.details_text.setReadOnly(True)
-        layout.addWidget(self.details_text, 1)
-
-        lines: List[str] = []
-        for op in summary.get('operations', []):
-            status = op.get('status', '')
-            src = op.get('original_name', '?')
-            dst = op.get('new_name', '')
-            if dst:
-                lines.append(f"{src} -> {dst} [{status}]")
-            else:
-                lines.append(f"{src} [{status}]")
-        if summary.get('errors'):
-            lines.append("\nErrors:")
-            for err in summary['errors']:
-                lines.append(f"  * {err}")
-        self.details_text.setPlainText("\n".join(lines))
-
-        # Buttons
-        button_box = QDialogButtonBox()
-        self.copy_btn = button_box.addButton("Copy Summary", QDialogButtonBox.ButtonRole.ActionRole)
-        self.export_btn = button_box.addButton("Export CSV", QDialogButtonBox.ButtonRole.ActionRole)
-        button_box.addButton(QDialogButtonBox.StandardButton.Close)
-        layout.addWidget(button_box)
-        self.copy_btn.clicked.connect(lambda: self._copy_summary(summary))
-        self.export_btn.clicked.connect(lambda: self._export_csv(summary))
-        button_box.rejected.connect(self.reject)
-
-    def _copy_summary(self, summary: Dict[str, Any]):
-        cb = QApplication.clipboard()
-        cb.setText(self.details_text.toPlainText())
-        self.copy_btn.setText("Copied!")
-        QTimer.singleShot(1500, lambda: self.copy_btn.setText("Copy Summary"))
-
-    def _export_csv(self, summary: Dict[str, Any]):
-        path, _ = QFileDialog.getSaveFileName(self, "Export Rename Results", "rename_results.csv", "CSV Files (*.csv);;All Files (*.*)")
-        if not path:
-            return
-        try:
-            import csv
-            with open(path, 'w', newline='', encoding='utf-8') as f:
-                writer = csv.writer(f)
-                writer.writerow(["original_name", "new_name", "status", "src_path", "dst_path"])
-                for op in summary.get('operations', []):
-                    writer.writerow([op.get('original_name',''), op.get('new_name',''), op.get('status',''), op.get('src',''), op.get('dst','')])
-            QMessageBox.information(self, "Export", "Results exported.")
-        except Exception as e:
-            QMessageBox.warning(self, "Export Error", f"Could not export results: {e}")
 
 
 if __name__ == '__main__':

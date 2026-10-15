@@ -29,6 +29,9 @@ raw_datas = [
     ('settings_store.py', '.'),
     ('tmdb.py', '.'),
     ('tmdb_widgets.py', '.'),
+    ('ui', 'ui'),
+    ('database', 'database'),
+    ('design_system', 'design_system'),
 ]
 
 # Collect PySide6 hidden imports (sometimes needed)

@@ -1,0 +1,371 @@
+"""tmdb_widgets.py — TMDB-powered heroine search field.
+
+``TmdbHeroineEdit`` is a drop-in QLineEdit replacement for the 0.9.0
+``CommaSeparatedCompleterLineEdit``. While typing it shows a popup with
+photo thumbnails, searching in this order:
+
+  1. the local TMDB cache (instant, offline — actresses the user picked before),
+  2. the legacy ``heroine_codes.json`` codebook (names + aliases),
+  3. TMDB live search (debounced ~400ms, background thread, needs token).
+
+Enter/click picks the highlighted person: the text segment is replaced
+with her name and ``person_chosen`` is emitted with her record so the
+app can upsert the codebook and enrich the local cache.
+Comma-separated multi-name input keeps working — search applies to the
+segment under the cursor.
+"""
+from __future__ import annotations
+
+import os
+from typing import Any, Dict, List, Optional
+
+from PySide6.QtCore import Qt, QTimer, Signal, Slot, QRunnable, QThreadPool, QObject, QSize
+from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtWidgets import QLineEdit, QListWidget, QListWidgetItem
+
+import tmdb
+
+THUMB_DIR = os.path.join(tmdb.PHOTO_DIR, ".thumbs")
+THUMB_PX = 64
+_DEBOUNCE_MS = 400
+_MAX_RESULTS = 8
+
+
+class _JobSignals(QObject):
+    done = Signal(int, list, bool)  # (seq, results, request_failed)
+
+
+class _TmdbSearchJob(QRunnable):
+    """Background TMDB person search + thumbnail prefetch."""
+
+    def __init__(self, seq: int, query: str, token: str, signals: _JobSignals):
+        super().__init__()
+        self._seq = seq
+        self._query = query
+        self._token = token
+        self._signals = signals
+
+    def run(self):  # runs on a worker thread
+        results: List[Dict[str, Any]] = []
+        request_failed = False
+        try:
+            raw = tmdb.search_person(self._query, self._token)
+        except Exception:
+            raw = []
+            request_failed = True
+        for person in (raw or [])[:_MAX_RESULTS]:
+            try:
+                tid = int(person.get("id"))
+            except (TypeError, ValueError):
+                continue
+            thumb = tmdb.download_photo(
+                person.get("profile_path"), THUMB_DIR, tmdb_id=tid)
+            results.append({
+                "name": person.get("name") or "",
+                "tmdb_id": tid,
+                "gender": person.get("gender", 0),
+                "profile_path": person.get("profile_path"),
+                "thumb": thumb,
+                "known_for": tmdb.known_for_titles(person),
+                "source": "tmdb",
+            })
+        # The widget owns the signal object.  A dialog can close while this
+        # request is still running, which deletes that QObject before the
+        # thread-pool task gets here.  Treat that as a cancelled request rather
+        # than allowing Qt to print "Signal source has been deleted".
+        try:
+            self._signals.done.emit(self._seq, results, request_failed)
+        except RuntimeError:
+            pass
+
+
+def _thumb_icon(path: Optional[str]) -> Optional[QIcon]:
+    if not path or not os.path.exists(path):
+        return None
+    pix = QPixmap(path)
+    if pix.isNull():
+        return None
+    return QIcon(pix.scaled(THUMB_PX, THUMB_PX,
+                            Qt.AspectRatioMode.KeepAspectRatio,
+                            Qt.TransformationMode.SmoothTransformation))
+
+
+class TmdbHeroineEdit(QLineEdit):
+    """Heroine name field with TMDB/cache/codebook photo search popup."""
+
+    person_chosen = Signal(dict)
+    search_state = Signal(str)  # searching, results, empty, no-token, error
+
+    def __init__(self, heroine_names: List[str], heroine_data: Dict = None,
+                 tmdb_cache=None, parent=None, female_only: bool = True):
+        super().__init__(parent)
+        self.heroine_names = heroine_names or []
+        self.heroine_data = heroine_data or {}
+        self.tmdb_cache = tmdb_cache
+        self.female_only = female_only
+        self._debounce = QTimer(self)
+        self._debounce.setSingleShot(True)
+        self._debounce.setInterval(_DEBOUNCE_MS)
+        self._debounce.timeout.connect(self._run_search)
+
+        self._popup = QListWidget()
+        self._popup.setWindowFlags(Qt.WindowType.Popup)
+        self._popup.setIconSize(QSize(THUMB_PX, THUMB_PX))
+        self._popup.setUniformItemSizes(False)
+        self._popup.itemClicked.connect(self._on_item_clicked)
+        self._popup.hide()
+
+        self._pool = QThreadPool.globalInstance()
+        self._signals = _JobSignals(self)
+        self._signals.done.connect(self._on_live_results)
+        self._seq = 0
+        self._active_query = ""
+        self._alive = True
+        self._prefix = ""
+        self._suffix = ""
+
+        self.setPlaceholderText("Type a name — TMDB search with photos…")
+        self.textChanged.connect(self._on_text_changed)
+
+    # ------------------------------------------------- segment helpers ---
+    def _active_segment(self) -> str:
+        """The comma-separated segment under the cursor (what we search)."""
+        full = self.text()
+        pos = self.cursorPosition()
+        start = full.rfind(",", 0, pos)
+        if start == -1:
+            self._prefix = ""
+            seg_start = 0
+        else:
+            self._prefix = full[:start + 1]
+            seg_start = start + 1
+        self._suffix = full[pos:]
+        return full[seg_start:pos].lstrip()
+
+    # ---------------------------------------------------------- search ---
+    def _on_text_changed(self, _text: str):
+        self._debounce.stop()
+        # Invalidate an already-running worker immediately.  This matters
+        # when the local list is empty and its popup is hidden while TMDB is
+        # still resolving the query.
+        self._seq += 1
+        segment = self._active_segment().strip()
+        self._active_query = segment
+        if len(segment) >= 2:
+            self._debounce.start()
+        else:
+            self._current_items = []
+            self._popup.hide()
+
+    @Slot(bool)
+    def set_female_only(self, enabled: bool):
+        """Configure whether live results must be explicitly female."""
+        self.female_only = bool(enabled)
+        # Do not leave results from the previous filter visible.
+        self._popup.hide()
+        if self._active_segment().strip():
+            self._run_search()
+
+    def _run_search(self):
+        seg = self._active_segment().strip()
+        if len(seg) < 2:
+            self._popup.hide()
+            return
+        self._seq += 1
+        query_seq = self._seq
+        self._active_query = seg
+        items = self._local_items(seg)
+        self._show_items(items)
+        token = tmdb.get_token()
+        if token:
+            self.search_state.emit("searching")
+            job = _TmdbSearchJob(query_seq, seg, token, self._signals)
+            self._pool.start(job)
+        elif not items:
+            self.search_state.emit("no-token")
+        else:
+            self.search_state.emit("results")
+
+    def _local_items(self, seg: str) -> List[Dict[str, Any]]:
+        seg_l = seg.lower()
+        items: List[Dict[str, Any]] = []
+        seen = set()
+        # (1) local TMDB cache — instant, offline
+        if self.tmdb_cache is not None:
+            try:
+                cached = self.tmdb_cache.search_prefix(seg, _MAX_RESULTS)
+            except Exception:
+                cached = []
+            for rec in cached:
+                seen.add(rec["name"].lower())
+                items.append({
+                    "name": rec["name"],
+                    "tmdb_id": rec.get("tmdb_id"),
+                    "thumb": rec.get("local_photo"),
+                    "known_for": rec.get("known_for") or "",
+                    "source": "cache",
+                    "aliases": rec.get("aliases") or [],
+                })
+        # (2) legacy codebook names + aliases
+        for full_name, data in (self.heroine_data or {}).items():
+            if full_name.lower() in seen:
+                continue
+            hit = full_name.lower().startswith(seg_l) or any(
+                a.lower().startswith(seg_l)
+                for a in data.get("aliases", []))
+            if hit:
+                seen.add(full_name.lower())
+                items.append({
+                    "name": full_name,
+                    "tmdb_id": (data.get("tmdb_id")
+                                if isinstance(data.get("tmdb_id"), int)
+                                else None),
+                    "thumb": None,
+                    "known_for": data.get("code") or "",
+                    "source": "legacy",
+                })
+                if len(items) >= _MAX_RESULTS:
+                    break
+
+        # Prioritize favorite heroines at top of results
+        def _sort_key(it):
+            name = it.get("name", "")
+            h_data = (self.heroine_data or {}).get(name, {})
+            is_fav = bool(h_data.get("is_favorite", False))
+            return (not is_fav, name.lower())
+
+        items.sort(key=_sort_key)
+        return items
+
+    @Slot(int, list, bool)
+    def _on_live_results(self, seq: int, results: List[Dict[str, Any]],
+                         request_failed: bool = False):
+        if not self._alive or seq != self._seq:
+            return  # stale query — ignore
+        # A local miss hides the popup, but a current live result should open
+        # it.  Compare the field's current segment instead of popup visibility
+        # so hidden empty popups do not discard valid live results.
+        if not self.isVisible() or self._active_segment().strip() != self._active_query:
+            return
+        merged = list(self._current_items)
+        have = {str(i.get("tmdb_id")) for i in merged if i.get("tmdb_id")}
+        for r in results:
+            # TMDB gender: 1 = female, 2 = male, 0/3 = unknown/non-binary.
+            # In heroine mode, only an explicit female result is accepted.
+            if self.female_only and r.get("gender") != 1:
+                continue
+            if str(r["tmdb_id"]) in have:
+                continue
+            # a live hit for a name already shown from cache → skip dupes
+            if r["name"].lower() in {i["name"].lower() for i in merged}:
+                continue
+            merged.append(r)
+
+        # Sort so favorites remain on top
+        def _sort_key(it):
+            name = it.get("name", "")
+            h_data = (self.heroine_data or {}).get(name, {})
+            is_fav = bool(h_data.get("is_favorite", False))
+            return (not is_fav, name.lower())
+
+        merged.sort(key=_sort_key)
+        self._show_items(merged[:_MAX_RESULTS])
+        if request_failed:
+            self.search_state.emit("error")
+        else:
+            self.search_state.emit("results" if merged else "empty")
+
+    # ----------------------------------------------------------- popup ---
+    def _show_items(self, items: List[Dict[str, Any]]):
+        self._current_items = items
+        self._popup.clear()
+        for it in items:
+            name = it["name"]
+            h_data = (self.heroine_data or {}).get(name, {})
+            is_fav = bool(h_data.get("is_favorite", False))
+            display_name = f"★ {name}" if is_fav else name
+
+            sub = it.get("known_for") or ""
+            tag = {"cache": "local", "legacy": "codebook",
+                   "tmdb": "TMDB"}.get(it.get("source"), "")
+            if sub or tag:
+                label = f"{display_name}\n{sub + ' · ' if sub else ''}{tag}"
+            else:
+                label = display_name
+            entry = QListWidgetItem(label)
+            icon = _thumb_icon(it.get("thumb"))
+            if icon:
+                entry.setIcon(icon)
+            entry.setData(Qt.ItemDataRole.UserRole, it)
+            self._popup.addItem(entry)
+        if not items:
+            self._popup.hide()
+            return
+        self._popup.setCurrentRow(0)
+        point = self.mapToGlobal(self.rect().bottomLeft())
+        self._popup.move(point)
+        self._popup.setMinimumWidth(max(self.width(), 320))
+        self._popup.show()
+
+    def _on_item_clicked(self, entry: QListWidgetItem):
+        self._choose(entry.data(Qt.ItemDataRole.UserRole))
+
+    def _choose(self, item: Optional[Dict[str, Any]]):
+        if not item:
+            return
+        self._seq += 1
+        self._active_query = ""
+        self._popup.hide()
+        self._debounce.stop()
+        name = item.get("name") or ""
+        self.setText(f"{self._prefix}{name}, {self._suffix.lstrip()}")
+        self.setCursorPosition(len(self._prefix) + len(name) + 2)
+        payload = {
+            "name": name,
+            "tmdb_id": item.get("tmdb_id"),
+            "gender": item.get("gender", 0),
+            "profile_path": item.get("profile_path"),
+            "known_for": item.get("known_for") or "",
+            "aliases": item.get("aliases") or [],
+            "source": item.get("source") or "legacy",
+        }
+        self.person_chosen.emit(payload)
+
+    # -------------------------------------------------------- keyboard ---
+    def keyPressEvent(self, event):
+        if self._popup.isVisible():
+            key = event.key()
+            if key in (Qt.Key.Key_Down, Qt.Key.Key_Up):
+                row = self._popup.currentRow()
+                row += 1 if key == Qt.Key.Key_Down else -1
+                self._popup.setCurrentRow(row % max(1, self._popup.count()))
+                return
+            if key in (Qt.Key.Key_Enter, Qt.Key.Key_Return, Qt.Key.Key_Tab):
+                cur = self._popup.currentItem()
+                if cur is not None:
+                    self._choose(cur.data(Qt.ItemDataRole.UserRole))
+                    return
+            if key == Qt.Key.Key_Escape:
+                self._popup.hide()
+                return
+        else:
+            if event.key() == Qt.Key.Key_Down and len(
+                    self._active_segment().strip()) >= 2:
+                self._run_search()
+                return
+        super().keyPressEvent(event)
+
+    def hideEvent(self, event):
+        self._alive = False
+        self._seq += 1
+        self._active_query = ""
+        self._debounce.stop()
+        try:
+            self._popup.hide()
+        except RuntimeError:
+            pass
+        super().hideEvent(event)
+
+    def showEvent(self, event):
+        self._alive = True
+        super().showEvent(event)
