@@ -17,11 +17,15 @@ app_name = 'ClipRenamer'
 raw_datas = [
     ('heroine_codes.json', '.'),
     ('settings.json', '.'),
+    ('app_icon.png', '.'),
+    ('app.ico', '.'),
     ('modern_themes.py', '.'),
     ('modern_widgets.py', '.'),
     ('file_utils.py', '.'),
     ('media_utils.py', '.'),
     ('rename_logic.py', '.'),
+    ('rename_engine.py', '.'),
+    ('settings_store.py', '.'),
     ('tmdb.py', '.'),
     ('tmdb_widgets.py', '.'),
 ]

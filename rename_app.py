@@ -97,6 +97,41 @@ def configure_logging():
 from modern_icons import IconManager, get_icon_manager
 
 
+def get_app_logo_path() -> Optional[str]:
+    """Resolve path to the application icon/logo, checking PyInstaller bundle and local dir."""
+    candidates = [
+        os.path.join(getattr(sys, "_MEIPASS", ""), "app.ico") if getattr(sys, "_MEIPASS", None) else None,
+        os.path.join(getattr(sys, "_MEIPASS", ""), "app_icon.png") if getattr(sys, "_MEIPASS", None) else None,
+        "app.ico",
+        "app_icon.png",
+        "Neon Video Editing Tag Icon.png",
+    ]
+    for c in candidates:
+        if c and os.path.exists(c):
+            return c
+    return None
+
+
+def get_app_icon() -> QIcon:
+    """Return QIcon loaded from the best available application logo asset."""
+    path = get_app_logo_path()
+    if path:
+        icon = QIcon(path)
+        if not icon.isNull():
+            return icon
+    return get_icon_manager().get_icon("film")
+
+
+def get_app_logo_pixmap(width: int = 24, height: int = 24) -> Optional[QPixmap]:
+    """Return scaled QPixmap of the application logo."""
+    path = get_app_logo_path()
+    if path:
+        pm = QPixmap(path)
+        if not pm.isNull():
+            return pm.scaled(width, height, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    return None
+
+
 # --- Custom AutocompleteLineEdit for Comma-Separated Values ---
 class CommaSeparatedCompleterLineEdit(QLineEdit):
     completion_selected = Signal(str)
@@ -250,6 +285,7 @@ class ClipRenamerApp(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Video Clip Renamer Pro")
+        self.setWindowIcon(get_app_icon())
         self.setGeometry(100, 100, 1400, 900)
         self.setMinimumSize(1200, 750)
         self.current_theme = "light"
@@ -416,11 +452,32 @@ class ClipRenamerApp(QMainWindow):
         self.command_bar = CommandToolBar()
         self.command_bar.setObjectName("CommandBar")
 
-        # Left zone: Add Files, Select dropdown, Remove
+        # Left zone: Brand chip, Add Files, Select dropdown, Remove
         left_box = QWidget()
         left_layout = QHBoxLayout(left_box)
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(6)
+
+        # Sleek Brand Chip
+        self.brand_badge = QFrame()
+        self.brand_badge.setObjectName("BrandBadge")
+        brand_layout = QHBoxLayout(self.brand_badge)
+        brand_layout.setContentsMargins(4, 2, 8, 2)
+        brand_layout.setSpacing(6)
+
+        self.brand_logo_label = QLabel()
+        self.brand_logo_label.setObjectName("BrandLogoLabel")
+        logo_pm = get_app_logo_pixmap(22, 22)
+        if logo_pm:
+            self.brand_logo_label.setPixmap(logo_pm)
+        brand_layout.addWidget(self.brand_logo_label)
+
+        self.brand_title_label = QLabel("Clip Renamer")
+        self.brand_title_label.setObjectName("BrandTitleLabel")
+        self.brand_title_label.setStyleSheet("font-weight: 700; font-size: 11px; letter-spacing: 0.3px;")
+        brand_layout.addWidget(self.brand_title_label)
+
+        left_layout.addWidget(self.brand_badge)
 
         self.select_files_btn = DSButton("Add Files…", variant="primary", size="sm", icon_name="plus")
         self.select_files_btn.clicked.connect(self.select_files)
@@ -2557,6 +2614,7 @@ if __name__ == '__main__':
             print(f"Could not create dummy heroine_codes.json: {e}")
 
     app = QApplication(sys.argv)
+    app.setWindowIcon(get_app_icon())
     
     available_styles = QStyleFactory.keys()
     if "Fusion" in available_styles:

@@ -8,6 +8,8 @@ Provided components:
 """
 from __future__ import annotations
 
+import os
+import sys
 from typing import Optional, Callable, Tuple
 from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QSize, Signal, QModelIndex, QRectF, QPointF
 from PySide6.QtGui import QIcon, QAction, QPixmap, QPainter, QFontMetrics, QColor, QDragEnterEvent, QDropEvent, QCursor, QPen, QBrush, QPolygonF
@@ -360,11 +362,10 @@ class EmptyDropZoneOverlay(QWidget):
 		card_layout.setSpacing(12)
 		card_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-		# Film Vector Icon
+		# Hero Logo Icon (Neon Video Editing Tag)
 		self.icon_label = QLabel()
 		self.icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-		film_icon = get_icon("film", size=44)
-		self.icon_label.setPixmap(film_icon.pixmap(44, 44))
+		self._update_icon()
 		card_layout.addWidget(self.icon_label)
 
 		# Title & Subtitle
@@ -416,10 +417,27 @@ class EmptyDropZoneOverlay(QWidget):
 
 		root_layout.addWidget(self.card)
 
-	def update_theme_colors(self, colors: dict):
-		muted = colors.get("TEXT_MUTED", "#888888")
+	def _update_icon(self, colors: Optional[dict] = None):
+		"""Set hero icon: prefers custom app logo, falls back to vector film icon."""
+		candidates = [
+			"app_icon.png",
+			"Neon Video Editing Tag Icon.png",
+			os.path.join(getattr(sys, "_MEIPASS", ""), "app_icon.png") if getattr(sys, "_MEIPASS", None) else None,
+		]
+		logo_path = next((p for p in candidates if p and os.path.exists(p)), None)
+		if logo_path:
+			pixmap = QPixmap(logo_path)
+			if not pixmap.isNull():
+				scaled = pixmap.scaled(64, 64, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+				self.icon_label.setPixmap(scaled)
+				return
+
+		muted = (colors or {}).get("TEXT_MUTED", "#888888")
 		film_icon = get_icon("film", color_override=muted, size=48)
 		self.icon_label.setPixmap(film_icon.pixmap(48, 48))
+
+	def update_theme_colors(self, colors: dict):
+		self._update_icon(colors)
 
 	def dragEnterEvent(self, event: QDragEnterEvent):
 
