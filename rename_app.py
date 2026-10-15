@@ -208,6 +208,11 @@ class CommaSeparatedCompleterLineEdit(QLineEdit):
                         if alias.lower().startswith(current_text_lower):
                             matches.add(full_name)
                             break
+            # Sort favorites to top, then alphabetical
+            return sorted(
+                list(matches),
+                key=lambda name: (not bool(self.heroine_data.get(name, {}).get("is_favorite", False)), name.casefold())
+            )
         else:
             for item in self.autocomplete_list:
                 if item.lower().startswith(current_text_lower):
@@ -1428,7 +1433,8 @@ class ClipRenamerApp(QMainWindow):
             
     def show_manage_actresses_dialog(self):
         dialog = ManageActressesDialog(
-            self.heroine_data, self, tmdb_cache=getattr(self, "tmdb_cache", None))
+            self.heroine_data, self, tmdb_cache=getattr(self, "tmdb_cache", None),
+            actress_repo=getattr(self, "actress_repo", None))
         if dialog.exec() == QDialog.DialogCode.Accepted:
             # The dialog owns persistence.  Assign only after its atomic write
             # succeeded, so Cancel (and a failed Save) cannot touch the parent.

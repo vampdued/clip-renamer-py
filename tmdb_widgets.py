@@ -226,6 +226,15 @@ class TmdbHeroineEdit(QLineEdit):
                 })
                 if len(items) >= _MAX_RESULTS:
                     break
+
+        # Prioritize favorite heroines at top of results
+        def _sort_key(it):
+            name = it.get("name", "")
+            h_data = (self.heroine_data or {}).get(name, {})
+            is_fav = bool(h_data.get("is_favorite", False))
+            return (not is_fav, name.lower())
+
+        items.sort(key=_sort_key)
         return items
 
     @Slot(int, list, bool)
@@ -251,6 +260,15 @@ class TmdbHeroineEdit(QLineEdit):
             if r["name"].lower() in {i["name"].lower() for i in merged}:
                 continue
             merged.append(r)
+
+        # Sort so favorites remain on top
+        def _sort_key(it):
+            name = it.get("name", "")
+            h_data = (self.heroine_data or {}).get(name, {})
+            is_fav = bool(h_data.get("is_favorite", False))
+            return (not is_fav, name.lower())
+
+        merged.sort(key=_sort_key)
         self._show_items(merged[:_MAX_RESULTS])
         if request_failed:
             self.search_state.emit("error")
@@ -262,12 +280,18 @@ class TmdbHeroineEdit(QLineEdit):
         self._current_items = items
         self._popup.clear()
         for it in items:
-            label = it["name"]
+            name = it["name"]
+            h_data = (self.heroine_data or {}).get(name, {})
+            is_fav = bool(h_data.get("is_favorite", False))
+            display_name = f"★ {name}" if is_fav else name
+
             sub = it.get("known_for") or ""
             tag = {"cache": "local", "legacy": "codebook",
                    "tmdb": "TMDB"}.get(it.get("source"), "")
             if sub or tag:
-                label = f"{it['name']}\n{sub + ' · ' if sub else ''}{tag}"
+                label = f"{display_name}\n{sub + ' · ' if sub else ''}{tag}"
+            else:
+                label = display_name
             entry = QListWidgetItem(label)
             icon = _thumb_icon(it.get("thumb"))
             if icon:
