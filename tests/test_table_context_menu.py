@@ -1,7 +1,7 @@
 """Unit tests for modernized DSTableWidget and File Table Context Menu."""
 
 import pytest
-from PySide6.QtCore import Qt, QEvent
+from PySide6.QtCore import Qt, QEvent, QPointF
 from PySide6.QtGui import QMouseEvent, QKeyEvent
 from PySide6.QtWidgets import QApplication, QTableWidgetItem
 
@@ -83,9 +83,10 @@ def test_table_double_click_behavior():
     # Double-click non-editable column 0 -> plays video
     table.setItem(0, 0, QTableWidgetItem("Video.mp4"))
     rect = table.visualItemRect(table.item(0, 0))
-    pos = rect.center()
+    pos = QPointF(rect.center())
     dbl_click = QMouseEvent(
         QEvent.Type.MouseButtonDblClick,
+        pos,
         pos,
         Qt.MouseButton.LeftButton,
         Qt.MouseButton.LeftButton,
