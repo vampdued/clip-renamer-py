@@ -16,6 +16,8 @@ def test_default_config():
     assert cfg.generate_nfo is True
     assert cfg.sidebar_visible is True
     assert cfg.tmdb_proxy_url is None
+    assert cfg.active_template_preset == "Canonical (Default)"
+    assert cfg.custom_naming_presets == {}
     assert cfg.extra == {}
 
 
@@ -30,6 +32,8 @@ def test_save_load_roundtrip(tmp_path):
         sidebar_visible=False,
         tmdb_proxy_url="https://worker.test",
         column_widths=[100, 200, 300],
+        active_template_preset="Plex Movie Library",
+        custom_naming_presets={"My Custom": "{movie} ({year})/{movie}{ext}"},
     )
     assert store.save(cfg) is True
     assert os.path.exists(settings_file)
@@ -42,6 +46,8 @@ def test_save_load_roundtrip(tmp_path):
     assert loaded.sidebar_visible is False
     assert loaded.tmdb_proxy_url == "https://worker.test"
     assert loaded.column_widths == [100, 200, 300]
+    assert loaded.active_template_preset == "Plex Movie Library"
+    assert loaded.custom_naming_presets == {"My Custom": "{movie} ({year})/{movie}{ext}"}
 
 
 def test_unknown_key_preservation(tmp_path):

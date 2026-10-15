@@ -36,6 +36,8 @@ class AppConfig:
     horizontal_splitter_state: Optional[str] = None
     sidebar_visible: bool = True
     column_widths: Optional[List[int]] = None
+    active_template_preset: str = "Canonical (Default)"
+    custom_naming_presets: Dict[str, str] = field(default_factory=dict)
     extra: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -51,6 +53,8 @@ class AppConfig:
             "horizontal_splitter_state": self.horizontal_splitter_state,
             "sidebar_visible": self.sidebar_visible,
             "column_widths": self.column_widths,
+            "active_template_preset": self.active_template_preset,
+            "custom_naming_presets": self.custom_naming_presets,
         }
         # Merge unmodeled keys without overwriting explicit fields
         for k, v in self.extra.items():
@@ -73,6 +77,8 @@ class AppConfig:
             "horizontal_splitter_state",
             "sidebar_visible",
             "column_widths",
+            "active_template_preset",
+            "custom_naming_presets",
         }
         kwargs: Dict[str, Any] = {}
         extra: Dict[str, Any] = {}

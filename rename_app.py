@@ -72,6 +72,8 @@ from media_utils import (
     get_standard_resolution,
 )
 from settings_store import SettingsStore, AppConfig
+from template_engine import FACTORY_PRESETS, TemplateEngine
+from template_dialog import TemplateBuilderDialog
 
 # Supported video extensions
 VIDEO_EXTS = {'.mp4', '.mkv', '.avi', '.mov', '.webm'}
@@ -400,6 +402,14 @@ class ClipRenamerApp(QMainWindow):
         self.last_selected_dir = cfg.last_dir
         self.collision_strategy = cfg.collision_strategy if cfg.collision_strategy in COLLISION_STRATEGIES else "ask"
         self.generate_nfo = cfg.generate_nfo
+        self.active_template_preset = getattr(cfg, "active_template_preset", "Canonical (Default)")
+        self.custom_naming_presets = dict(getattr(cfg, "custom_naming_presets", {}) or {})
+        self.all_naming_presets = {**FACTORY_PRESETS, **self.custom_naming_presets}
+        if self.active_template_preset not in self.all_naming_presets:
+            self.active_template_preset = "Canonical (Default)"
+        self.active_template_pattern = self.all_naming_presets.get(
+            self.active_template_preset, FACTORY_PRESETS["Canonical (Default)"]
+        )
         self._saved_geometry_b64 = cfg.win_geometry
         self._saved_state_b64 = cfg.win_state
         self._saved_splitter_state_b64 = cfg.horizontal_splitter_state
@@ -438,6 +448,8 @@ class ClipRenamerApp(QMainWindow):
             last_dir=self.last_selected_dir,
             collision_strategy=getattr(self, 'collision_strategy', 'ask'),
             generate_nfo=getattr(self, 'generate_nfo', True),
+            active_template_preset=getattr(self, 'active_template_preset', 'Canonical (Default)'),
+            custom_naming_presets=getattr(self, 'custom_naming_presets', {}),
             win_geometry=win_geom,
             win_state=win_st,
             horizontal_splitter_state=splitter_st,
@@ -535,6 +547,33 @@ class ClipRenamerApp(QMainWindow):
         self.search_shortcut.activated.connect(lambda: (self.search_edit.setFocus(), self.search_edit.selectAll()))
         self.command_bar._layout.addWidget(self.search_edit)
 
+        self.command_bar.add_spacer()
+
+        # Center-Right zone: Template Preset Selector
+        template_box = QWidget()
+        template_layout = QHBoxLayout(template_box)
+        template_layout.setContentsMargins(0, 0, 0, 0)
+        template_layout.setSpacing(6)
+
+        template_lbl = QLabel("Template:")
+        template_lbl.setStyleSheet("font-size: 11px; font-weight: 600; color: palette(text);")
+        template_layout.addWidget(template_lbl)
+
+        self.preset_combo = QComboBox()
+        self.preset_combo.setObjectName("ToolbarPresetCombo")
+        self.preset_combo.setMinimumWidth(160)
+        self.preset_combo.setFixedHeight(28)
+        self.preset_combo.setToolTip("Active naming template preset")
+        self._refresh_preset_combo()
+        self.preset_combo.currentTextChanged.connect(self._on_preset_changed)
+        template_layout.addWidget(self.preset_combo)
+
+        self.template_config_btn = DSButton("", variant="ghost", size="sm", icon_name="sliders")
+        self.template_config_btn.setToolTip("Customize Naming Templates & Presets")
+        self.template_config_btn.clicked.connect(self.show_template_dialog)
+        template_layout.addWidget(self.template_config_btn)
+
+        self.command_bar._layout.addWidget(template_box)
         self.command_bar.add_spacer()
 
         # Right zone: Selection count pill + Inspector toggle
@@ -934,12 +973,16 @@ class ClipRenamerApp(QMainWindow):
         settings_menu.addSeparator()
         manage_actresses_action = settings_menu.addAction("Manage Actresses")
         manage_actresses_action.triggered.connect(self.show_manage_actresses_dialog)
+        templates_action = settings_menu.addAction("Custom Naming Templates…")
+        templates_action.triggered.connect(self.show_template_dialog)
         tmdb_token_action = settings_menu.addAction("TMDB API Token\u2026")
         tmdb_token_action.triggered.connect(self.show_tmdb_token_dialog)
 
         tools_menu = menubar.addMenu("&Tools")
         tools_menu.addAction(self.preview_all_action)
         tools_menu.addAction(self.dry_run_action)
+        tools_action_templates = tools_menu.addAction("Naming Templates…")
+        tools_action_templates.triggered.connect(self.show_template_dialog)
         tools_menu.addSeparator()
         tools_menu.addAction(self.open_log_action)
         help_menu = menubar.addMenu("&Help")
@@ -1546,6 +1589,45 @@ class ClipRenamerApp(QMainWindow):
                 print(f"TMDB cache enrich failed for {name}: {e}")
         threading.Thread(target=work, daemon=True).start()
 
+    def _refresh_preset_combo(self):
+        if not hasattr(self, "preset_combo"):
+            return
+        self.preset_combo.blockSignals(True)
+        self.preset_combo.clear()
+        self.preset_combo.addItems(list(self.all_naming_presets.keys()))
+        idx = self.preset_combo.findText(self.active_template_preset)
+        if idx >= 0:
+            self.preset_combo.setCurrentIndex(idx)
+        self.preset_combo.blockSignals(False)
+
+    @Slot(str)
+    def _on_preset_changed(self, preset_name: str):
+        if not preset_name or preset_name not in self.all_naming_presets:
+            return
+        self.active_template_preset = preset_name
+        self.active_template_pattern = self.all_naming_presets[preset_name]
+        self.save_settings()
+        self.preview_all()
+        self.statusBar().showMessage(f"Template preset switched to '{preset_name}'.", 3000)
+
+    @Slot()
+    def show_template_dialog(self):
+        dlg = TemplateBuilderDialog(
+            current_preset=self.active_template_preset,
+            current_pattern=self.active_template_pattern,
+            custom_presets=self.custom_naming_presets,
+            parent=self,
+        )
+        if dlg.exec():
+            self.custom_naming_presets = dlg.get_custom_presets()
+            self.all_naming_presets = {**FACTORY_PRESETS, **self.custom_naming_presets}
+            self.active_template_preset = dlg.get_preset_name()
+            self.active_template_pattern = dlg.get_pattern()
+            self._refresh_preset_combo()
+            self.save_settings()
+            self.preview_all()
+            self.statusBar().showMessage(f"Applied template pattern: {self.active_template_preset}", 4000)
+
     @Slot()
     def select_files(self):
         # Re-entrancy guard: prevents double-opening if triggered twice rapidly
@@ -1909,10 +1991,12 @@ class ClipRenamerApp(QMainWindow):
     def format_filename(self, movie: str, year: Any, resolution: str, source: str, 
                         heroine_codes: List[str], scene_tag: str, ext: str, media_format: str = "") -> str:
         include_media_format = getattr(self, "media_format_action", None) is None or self.media_format_action.isChecked()
+        pattern = getattr(self, "active_template_pattern", None)
         return self.rename_engine.format_filename(
             movie=movie, year=year, resolution=resolution, source=source,
             heroine_codes=heroine_codes, scene_tag=scene_tag, ext=ext,
-            media_format=media_format, include_media_format=include_media_format
+            media_format=media_format, include_media_format=include_media_format,
+            template_pattern=pattern
         )
 
     @Slot()
@@ -1942,7 +2026,8 @@ class ClipRenamerApp(QMainWindow):
             generate_nfo=self.generate_nfo,
             include_media_format=include_media_format,
             history_file=self.history_file,
-            max_path_len=MAX_PATH_LEN
+            max_path_len=MAX_PATH_LEN,
+            template_pattern=getattr(self, 'active_template_pattern', None),
         )
 
         plan = self.rename_engine.plan_batch(selected_videos, options)
@@ -2059,7 +2144,8 @@ class ClipRenamerApp(QMainWindow):
             generate_nfo=self.generate_nfo,
             include_media_format=include_media_format,
             history_file=self.history_file,
-            max_path_len=MAX_PATH_LEN
+            max_path_len=MAX_PATH_LEN,
+            template_pattern=getattr(self, 'active_template_pattern', None),
         )
 
         plan = self.rename_engine.plan_batch(target_videos, options)

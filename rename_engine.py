@@ -78,6 +78,7 @@ class RenameOptions:
     include_media_format: bool = True
     history_file: str = "rename_history.json"
     max_path_len: int = MAX_PATH_LEN
+    template_pattern: Optional[str] = None
 
 
 @dataclass
@@ -359,8 +360,22 @@ class RenameEngine:
 
     def format_filename(self, movie: str, year: Any, resolution: str, source: str,
                         heroine_codes: List[str], scene_tag: str, ext: str,
-                        media_format: str = "", include_media_format: bool = True) -> str:
-        """Exposes canonical filename formatting."""
+                        media_format: str = "", include_media_format: bool = True,
+                        template_pattern: Optional[str] = None) -> str:
+        """Exposes canonical filename formatting, delegating to TemplateEngine if template specified."""
+        if template_pattern:
+            from template_engine import TemplateEngine
+            return TemplateEngine.render(
+                pattern=template_pattern,
+                movie=movie,
+                year=year,
+                resolution=resolution,
+                source=source,
+                heroine_codes=heroine_codes,
+                scene_tag=scene_tag,
+                ext=ext,
+                media_format=media_format if include_media_format else "",
+            )
         return format_filename(
             movie=movie, year=year, resolution=resolution, source=source,
             heroine_codes=heroine_codes, scene_tag=scene_tag, ext=ext,
@@ -389,7 +404,8 @@ class RenameEngine:
                 scene_tag=video.scene_tag,
                 ext=video.ext,
                 media_format=video.media_info.get('media_format', ''),
-                include_media_format=opts.include_media_format
+                include_media_format=opts.include_media_format,
+                template_pattern=opts.template_pattern,
             )
 
             current_path = video.filepath
@@ -482,6 +498,11 @@ class RenameEngine:
                     truncated = name_no_ext[:allowed_len]
                     final_dst_path = os.path.join(base_dir, truncated + extn)
                     result.safety_adjustments += 1
+
+                # Ensure destination directory exists (for subfolder naming templates)
+                dst_dir = os.path.dirname(final_dst_path)
+                if dst_dir and not os.path.exists(dst_dir):
+                    os.makedirs(dst_dir, exist_ok=True)
 
                 # Perform filesystem move
                 shutil.move(src_path, final_dst_path)
@@ -605,6 +626,16 @@ class RenameEngine:
                         src_nfo = os.path.splitext(src)[0] + ".nfo"
                         if os.path.exists(dst_nfo) and not os.path.exists(src_nfo):
                             shutil.move(dst_nfo, src_nfo)
+
+                        # Clean up created subfolder if it is now empty
+                        dst_dir = os.path.dirname(dst)
+                        src_dir = os.path.dirname(src)
+                        if dst_dir != src_dir and os.path.exists(dst_dir):
+                            try:
+                                if not os.listdir(dst_dir):
+                                    os.rmdir(dst_dir)
+                            except Exception:
+                                pass
                     else:
                         issues.append(f"Original exists: {os.path.basename(src)}")
                 else:
