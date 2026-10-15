@@ -11,11 +11,15 @@ from typing import List, Dict, Any, Optional
 from PySide6.QtCore import (
     Qt,
     Slot,
+    Signal,
     QTimer,
     QByteArray,
     QThreadPool,
     qVersion,
     QEvent,
+    QObject,
+    QRunnable,
+    QUrl,
 )
 from PySide6.QtGui import (
     QAction,
@@ -559,6 +563,9 @@ class ClipRenamerApp(QMainWindow):
         self.thumbnail_label.clicked.connect(self.play_selected_video)
         self.heroines_edit.person_chosen.connect(self._on_person_chosen)
         self.copy_preview_btn.clicked.connect(self.copy_preview_to_clipboard)
+        self.inspector_panel.movieSearchRequested.connect(self._on_tmdb_movie_search)
+        self.inspector_panel.movieTmdbLinkRequested.connect(self._on_tmdb_movie_link)
+        self.inspector_panel.movie_popup.movie_chosen.connect(self._apply_matched_movie)
 
         # Global action buttons
         self.rename_btn = QPushButton(" Rename Selected Files")
@@ -778,7 +785,7 @@ class ClipRenamerApp(QMainWindow):
         # additional connections here caused each slot to execute twice per click,
         # which manifested most visibly as the file dialog reopening immediately.
         # Duplicate connections removed.
-        self.action_btn.clicked.connect(self.apply_unified_edits)
+        self.inspector_panel.applyRequested.connect(self.apply_unified_edits)
         self.bulk_use_original_for_scene_checkbox.stateChanged.connect(self.on_bulk_use_original_scene_checkbox_changed)
         self.file_table.itemSelectionChanged.connect(self.on_file_select_table)
         self.file_table.cellChanged.connect(self.on_table_cell_changed)
@@ -1354,6 +1361,134 @@ class ClipRenamerApp(QMainWindow):
 
         threading.Thread(target=work, daemon=True).start()
 
+    @Slot(str)
+    def _on_tmdb_movie_search(self, query: str):
+        """Searches TMDB for a movie or TV title, showing candidates or auto-applying."""
+        query = query.strip()
+        if not query:
+            return
+
+        # 1. Check local cache first
+        cached = self.tmdb_cache.find_movie_by_title(query)
+        if cached and cached.get("cast"):
+            self._apply_matched_movie(cached)
+            self.statusBar().showMessage(f"Loaded '{cached['title']}' from local cache.", 3000)
+            return
+
+        # 2. Check token / proxy
+        if not self.tmdb_client.has_token():
+            cached_hits = self.tmdb_cache.search_cached_movies(query)
+            if cached_hits:
+                self.inspector_panel.show_movie_candidates(cached_hits)
+            else:
+                self.statusBar().showMessage(
+                    "TMDB token not configured — add it in Settings → TMDB API Token.",
+                    4000,
+                )
+            return
+
+        self.statusBar().showMessage(f"Searching TMDB for '{query}'…", 2000)
+
+        class _MovieSearchSignals(QObject):
+            done = Signal(list)
+            failed = Signal(str)
+
+        signals = _MovieSearchSignals(self)
+
+        def on_done(results):
+            if not results:
+                self.statusBar().showMessage(f"No TMDB matches found for '{query}'.", 3500)
+            elif len(results) == 1:
+                self._apply_matched_movie(results[0])
+            else:
+                self.inspector_panel.show_movie_candidates(results)
+
+        def on_failed(err):
+            self.statusBar().showMessage(f"TMDB search failed: {err}", 4000)
+
+        signals.done.connect(on_done)
+        signals.failed.connect(on_failed)
+
+        class _SearchJob(QRunnable):
+            def run(self_job):
+                try:
+                    res = self.tmdb_client.search_media(query)
+                    signals.done.emit(res)
+                except Exception as exc:
+                    signals.failed.emit(str(exc))
+
+        QThreadPool.globalInstance().start(_SearchJob())
+
+    @Slot(dict)
+    def _apply_matched_movie(self, movie_data: Dict[str, Any]):
+        title = movie_data.get("title", "")
+        year = str(movie_data.get("year", ""))
+        tmdb_id = movie_data.get("id")
+        media_type = movie_data.get("media_type", "movie")
+        url = movie_data.get("url") or (f"https://www.themoviedb.org/{media_type}/{tmdb_id}" if tmdb_id else "")
+
+        # Update inspector fields
+        self.movie_edit.blockSignals(True)
+        self.year_edit.blockSignals(True)
+        if title:
+            self.movie_edit.setText(title)
+        if year:
+            self.year_edit.setText(year)
+        self.movie_edit.blockSignals(False)
+        self.year_edit.blockSignals(False)
+        self.inspector_panel.set_movie_link(url)
+
+        # Bulk or single table update
+        selected_videos = self.table_controller.get_selected_videos()
+        if selected_videos:
+            self.file_table.blockSignals(True)
+            for v in selected_videos:
+                if title:
+                    v.movie_name = title
+                if year:
+                    v.year = year
+                self.table_controller.update_preview_for_video(v)
+            self.table_controller._sync_table_rows()
+            self.file_table.blockSignals(False)
+            self.table_controller.clips_mutated.emit(self.table_controller.video_files)
+
+        self.update_preview_from_form()
+
+        # Fetch credits if not already present
+        cast = movie_data.get("cast")
+        if cast:
+            self.inspector_panel.set_movie_cast(cast)
+        elif tmdb_id and self.tmdb_client.has_token():
+
+            class _CreditSignals(QObject):
+                done = Signal(list)
+
+            c_signals = _CreditSignals(self)
+
+            def on_credits_done(credits_list):
+                movie_data["cast"] = credits_list
+                self.tmdb_cache.save_movie(movie_data)
+                self.inspector_panel.set_movie_cast(credits_list)
+
+            c_signals.done.connect(on_credits_done)
+
+            class _CreditsJob(QRunnable):
+                def run(self_job):
+                    try:
+                        c_list = self.tmdb_client.get_media_credits(tmdb_id, media_type=media_type)
+                        c_signals.done.emit(c_list)
+                    except Exception:
+                        c_signals.done.emit([])
+
+            QThreadPool.globalInstance().start(_CreditsJob())
+
+    @Slot(str)
+    def _on_tmdb_movie_link(self, url: str):
+        if url:
+            from PySide6.QtGui import QDesktopServices
+
+            QDesktopServices.openUrl(QUrl(url))
+
     def _refresh_preset_combo(self):
         if not hasattr(self, "preset_combo"):
             return
@@ -1463,6 +1598,8 @@ class ClipRenamerApp(QMainWindow):
             self.use_original_filename_as_scene_btn.setVisible(True)
             self.bulk_use_original_for_scene_checkbox.setVisible(False)
             self.thumbnail_label.set_empty_message("Select a video to preview")
+            if hasattr(self, "inspector_panel"):
+                self.inspector_panel.clear_movie_cast()
             return
 
         for editor in [
@@ -1518,6 +1655,23 @@ class ClipRenamerApp(QMainWindow):
                 self.source_edit.blockSignals(False)
                 self.heroines_edit.blockSignals(False)
                 self.scene_tag_edit.blockSignals(False)
+
+                if hasattr(self, "inspector_panel") and hasattr(self, "tmdb_cache"):
+                    if video.movie_name:
+                        cached = self.tmdb_cache.find_movie_by_title(video.movie_name)
+                        if cached:
+                            self.inspector_panel.set_movie_cast(cached.get("cast", []))
+                            tmdb_id = cached.get("id")
+                            media_type = cached.get("media_type", "movie")
+                            url = cached.get("url") or (
+                                f"https://www.themoviedb.org/{media_type}/{tmdb_id}" if tmdb_id else ""
+                            )
+                            self.inspector_panel.set_movie_link(url)
+                        else:
+                            self.inspector_panel.clear_movie_cast()
+                    else:
+                        self.inspector_panel.clear_movie_cast()
+
                 self.update_preview_from_form()
         else:
             # Multi-clip bulk mode (2+ clips)
@@ -1544,11 +1698,26 @@ class ClipRenamerApp(QMainWindow):
             self.scene_tag_edit.blockSignals(True)
 
             if len(movies) == 1 and len(selected_videos) == len([v for v in selected_videos if v.movie_name]):
-                self.movie_edit.setText(list(movies)[0])
+                movie_name = list(movies)[0]
+                self.movie_edit.setText(movie_name)
                 self.movie_edit.setPlaceholderText("Movie or series title…")
+                if hasattr(self, "inspector_panel") and hasattr(self, "tmdb_cache"):
+                    cached = self.tmdb_cache.find_movie_by_title(movie_name)
+                    if cached:
+                        self.inspector_panel.set_movie_cast(cached.get("cast", []))
+                        tmdb_id = cached.get("id")
+                        media_type = cached.get("media_type", "movie")
+                        url = cached.get("url") or (
+                            f"https://www.themoviedb.org/{media_type}/{tmdb_id}" if tmdb_id else ""
+                        )
+                        self.inspector_panel.set_movie_link(url)
+                    else:
+                        self.inspector_panel.clear_movie_cast()
             else:
                 self.movie_edit.clear()
                 self.movie_edit.setPlaceholderText("(Mixed — leave blank to keep)")
+                if hasattr(self, "inspector_panel"):
+                    self.inspector_panel.clear_movie_cast()
 
             if len(years) == 1 and len(selected_videos) == len([v for v in selected_videos if v.year]):
                 self.year_edit.setText(list(years)[0])
@@ -1679,7 +1848,6 @@ class ClipRenamerApp(QMainWindow):
     def apply_unified_edits(self):
         selected_rows = self.file_table.selectionModel().selectedRows() if self.file_table.selectionModel() else []
         if not selected_rows:
-            QMessageBox.information(self, "Info", "No file selected to update.")
             return
         if len(selected_rows) == 1:
             self.update_selected_from_form()

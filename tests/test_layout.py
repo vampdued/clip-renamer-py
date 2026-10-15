@@ -298,3 +298,89 @@ def test_horizontal_scrollbar_eliminated_and_word_wrap(renamer_app):
     html = renamer_app._highlight_filename_syntax(long_name)
     assert "word-break: break-all" in html
     assert "overflow-wrap: anywhere" in html
+
+
+def test_movie_enrichment_and_cast_chips_ui(renamer_app):
+    panel = renamer_app.inspector_panel
+    assert hasattr(panel, "tmdb_movie_search_btn")
+    assert hasattr(panel, "tmdb_movie_link_btn")
+    assert hasattr(panel, "cast_chips_bar")
+
+    # Link button initially hidden
+    assert panel.tmdb_movie_link_btn.isHidden()
+
+    # Setting movie link makes button visible
+    panel.set_movie_link("https://www.themoviedb.org/movie/12345")
+    assert not panel.tmdb_movie_link_btn.isHidden()
+    assert panel._movie_tmdb_url == "https://www.themoviedb.org/movie/12345"
+
+    # Set cast
+    cast_sample = [
+        {"id": 101, "name": "Samantha Ruth Prabhu", "character": "Anasuya"},
+        {"id": 102, "name": "Anupama Parameswaran", "character": "Nagavalli"},
+    ]
+    panel.set_movie_cast(cast_sample)
+    assert not panel.cast_chips_bar.isHidden()
+    assert len(panel.cast_chips_bar._chips) == 2
+
+    # Click first chip to toggle actress into heroines_edit
+    chip1 = panel.cast_chips_bar._chips["samantha ruth prabhu"]
+    chip1.click()
+    assert "Samantha Ruth Prabhu" in panel.heroines_edit.text()
+    assert chip1.property("active") == "true"
+
+    # Click second chip to add
+    chip2 = panel.cast_chips_bar._chips["anupama parameswaran"]
+    chip2.click()
+    assert "Anupama Parameswaran" in panel.heroines_edit.text()
+    assert chip2.property("active") == "true"
+
+    # Click first chip again to toggle off
+    chip1.click()
+    assert "Samantha Ruth Prabhu" not in panel.heroines_edit.text()
+    assert "Anupama Parameswaran" in panel.heroines_edit.text()
+    assert chip1.property("active") == "false"
+
+    # Clear movie cast
+    panel.clear_movie_cast()
+    assert panel.cast_chips_bar.isHidden()
+    assert panel.tmdb_movie_link_btn.isHidden()
+
+
+def test_on_file_select_table_restores_cached_movie_cast(renamer_app):
+    from rename_app import VideoFile
+
+    # Seed local cache with a movie & cast
+    renamer_app.tmdb_cache.save_movie(
+        {
+            "id": 55555,
+            "media_type": "movie",
+            "title": "Theri",
+            "year": "2016",
+            "cast": [
+                {"id": 201, "name": "Samantha Ruth Prabhu", "character": "Mithra"},
+                {"id": 202, "name": "Amy Jackson", "character": "Annie"},
+            ],
+        }
+    )
+
+    v = VideoFile("C:/fake/path/Theri_Song_Clip.mp4")
+    v.movie_name = "Theri"
+    v.year = "2016"
+    renamer_app.video_files.append(v)
+    renamer_app._add_video_to_table(v)
+
+    # Select row -> should restore cast and link
+    renamer_app.file_table.selectRow(0)
+    renamer_app.on_file_select_table()
+
+    assert not renamer_app.inspector_panel.tmdb_movie_link_btn.isHidden()
+    assert not renamer_app.inspector_panel.cast_chips_bar.isHidden()
+    assert len(renamer_app.inspector_panel.cast_chips_bar._chips) == 2
+
+    # Deselect -> should clear cast chips and hide link
+    renamer_app.file_table.clearSelection()
+    renamer_app.on_file_select_table()
+
+    assert renamer_app.inspector_panel.tmdb_movie_link_btn.isHidden()
+    assert renamer_app.inspector_panel.cast_chips_bar.isHidden()

@@ -20,9 +20,20 @@ from __future__ import annotations
 import os
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import Qt, QTimer, Signal, Slot, QRunnable, QThreadPool, QObject, QSize
+from PySide6.QtCore import Qt, QTimer, Signal, Slot, QRunnable, QThreadPool, QObject, QSize, QPoint
 from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import QLineEdit, QListWidget, QListWidgetItem
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
 
 import tmdb
 
@@ -376,3 +387,156 @@ class TmdbHeroineEdit(QLineEdit):
     def showEvent(self, event):
         self._alive = True
         super().showEvent(event)
+
+
+class TmdbMoviePopup(QListWidget):
+    """Floating popup selector when a TMDB search returns multiple candidate films."""
+
+    movie_chosen = Signal(dict)
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowFlags(Qt.WindowType.Popup)
+        self.setIconSize(QSize(36, 50))
+        self.setUniformItemSizes(False)
+        self.setMinimumWidth(300)
+        self.setMaximumHeight(260)
+        self.itemClicked.connect(self._on_item_clicked)
+        self.hide()
+
+    def show_candidates(self, candidates: List[Dict[str, Any]], target_widget: QWidget) -> None:
+        self.clear()
+        if not candidates:
+            self.hide()
+            return
+
+        for item in candidates:
+            title = item.get("title", "")
+            year = item.get("year", "")
+            m_type = item.get("media_type", "movie").upper()
+            display_title = f"{title} ({year})" if year else title
+            list_item = QListWidgetItem(f"{display_title} • {m_type}")
+            list_item.setData(Qt.ItemDataRole.UserRole, item)
+            self.addItem(list_item)
+
+        pos = target_widget.mapToGlobal(QPoint(0, target_widget.height()))
+        self.move(pos)
+        self.setFixedWidth(max(target_widget.width(), 300))
+        self.setCurrentRow(0)
+        self.show()
+        self.setFocus()
+
+    def _on_item_clicked(self, item: QListWidgetItem) -> None:
+        data = item.data(Qt.ItemDataRole.UserRole)
+        self.hide()
+        if data:
+            self.movie_chosen.emit(data)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key.Key_Enter, Qt.Key.Key_Return):
+            cur = self.currentItem()
+            if cur:
+                self._on_item_clicked(cur)
+                return
+        elif event.key() == Qt.Key.Key_Escape:
+            self.hide()
+            return
+        super().keyPressEvent(event)
+
+
+class CastChipsBar(QWidget):
+    """Pill-based quick-select bar for top-billed movie cast members."""
+
+    actress_toggled = Signal(str)
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._cast: List[Dict[str, Any]] = []
+        self._chip_buttons: Dict[str, tuple[QPushButton, str]] = {}
+
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(0, 2, 0, 4)
+        main_layout.setSpacing(3)
+
+        self._title_label = QLabel("Movie Cast (click to assign to scene):")
+        self._title_label.setStyleSheet("color: palette(mid); font-size: 7.5pt; font-weight: bold;")
+        main_layout.addWidget(self._title_label)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFixedHeight(28)
+
+        self._chips_container = QWidget()
+        self._chips_layout = QHBoxLayout(self._chips_container)
+        self._chips_layout.setContentsMargins(0, 0, 0, 0)
+        self._chips_layout.setSpacing(4)
+        self._chips_layout.addStretch(1)
+
+        scroll.setWidget(self._chips_container)
+        main_layout.addWidget(scroll)
+
+        self.setVisible(False)
+
+    def set_cast(self, cast: List[Dict[str, Any]], active_text: str = "") -> None:
+        self._cast = cast or []
+        self._chip_buttons.clear()
+
+        while self._chips_layout.count() > 1:
+            item = self._chips_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+        if not self._cast:
+            self.setVisible(False)
+            return
+
+        active_set = {h.strip().lower() for h in active_text.split(",") if h.strip()}
+
+        for person in self._cast:
+            name = person.get("name", "").strip()
+            if not name:
+                continue
+            is_active = name.lower() in active_set
+            btn = QPushButton()
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setFixedHeight(22)
+            self._update_button_state(btn, name, is_active)
+            btn.clicked.connect(lambda checked=False, n=name: self.actress_toggled.emit(n))
+            self._chips_layout.insertWidget(self._chips_layout.count() - 1, btn)
+            self._chip_buttons[name.lower()] = (btn, name)
+
+        self.setVisible(True)
+
+    def update_active_heroines(self, active_text: str) -> None:
+        active_set = {h.strip().lower() for h in (active_text or "").split(",") if h.strip()}
+        for lower_name, (btn, original_name) in self._chip_buttons.items():
+            is_active = lower_name in active_set
+            self._update_button_state(btn, original_name, is_active)
+
+    @property
+    def _chips(self) -> Dict[str, QPushButton]:
+        return {k: v[0] for k, v in self._chip_buttons.items()}
+
+    def _update_button_state(self, btn: QPushButton, name: str, is_active: bool) -> None:
+        btn.setProperty("active", "true" if is_active else "false")
+        if is_active:
+            btn.setText(f"✓ {name}")
+            btn.setStyleSheet(
+                "QPushButton { background-color: #0d6efd; color: white; border: 1px solid #0d6efd; "
+                "border-radius: 11px; padding: 1px 7px; font-size: 8pt; font-weight: bold; } "
+                "QPushButton:hover { background-color: #0b5ed7; }"
+            )
+        else:
+            btn.setText(f"+ {name}")
+            btn.setStyleSheet(
+                "QPushButton { background-color: palette(button); color: palette(text); "
+                "border: 1px solid palette(midlight); border-radius: 11px; padding: 1px 7px; "
+                "font-size: 8pt; } "
+                "QPushButton:hover { background-color: palette(midlight); border-color: palette(mid); }"
+            )
+
+    def clear_cast(self) -> None:
+        self.set_cast([])

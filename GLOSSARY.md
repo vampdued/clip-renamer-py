@@ -57,4 +57,15 @@ Asynchronous technical inspection of video streams via `ffprobe`/`ffmpeg`.
 - **`Column Visibility Profile`:** User preference set controlling which optional table columns are displayed or hidden in the main table.
   _Avoid_: Column config.
 
+### 8. TMDB Enrichment & Cast Bridging (`tmdb.py`, `ui/widgets/tmdb_widgets.py`)
+- **`Movie Enrichment`:** On-demand API lookup resolving a raw or parsed movie title into its canonical TMDB title, release year, poster art, and TMDB Movie ID.
+  _Avoid_: Movie scraping, auto-movie rename.
+- **`Cast Bridge`:** The automatic surfacing of a movie's verified female cast members from TMDB movie credits directly into the clip inspector's Heroine input as priority suggestions.
+  _Avoid_: Actress importer, cast scraper.
+- **`TMDB External Link`:** A direct web link component in the inspector allowing one-click browser navigation to the verified movie's TMDB page (`themoviedb.org/movie/<id>`).
+  _Avoid_: Movie link, TMDB URL button.
+- **`Quick-Add Cast Chips`:** Interactive UI pill buttons displaying the top-billed female performers for a synced film, allowing one-click toggling of an actress into a specific trimmed clip's `heroines` field.
+  _Avoid_: Actress tags, cast pills.
+
+
 

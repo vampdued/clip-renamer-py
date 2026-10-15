@@ -320,6 +320,113 @@ def get_person_details(tmdb_id: int, token: Optional[str] = None) -> Dict[str, A
     return _request_json(details_url(tmdb_id), token or "", {})
 
 
+def search_media(
+    query: str,
+    token: Optional[str] = None,
+    media_type: str = "all",  # "all", "movie", "tv"
+    page: int = 1,
+) -> List[Dict[str, Any]]:
+    """Search TMDB movies and/or TV series. Returns normalized list of candidate media dicts."""
+    token = token or get_token()
+    proxy = get_proxy_url()
+    if not token and not proxy:
+        raise TmdbError("TMDB token or Worker URL not set — add it in Settings → TMDB API Token.")
+
+    # Determine endpoint
+    if media_type == "movie":
+        url = f"{proxy}/api/search/movie" if proxy else f"{API_BASE}/search/movie"
+    elif media_type == "tv":
+        url = f"{proxy}/api/search/tv" if proxy else f"{API_BASE}/search/tv"
+    else:
+        url = f"{proxy}/api/search/multi" if proxy else f"{API_BASE}/search/multi"
+
+    data = _request_json(
+        url,
+        token or "",
+        {"query": query, "q": query, "page": page, "include_adult": "false"},
+    )
+    raw_results = data.get("results", []) or []
+    results: List[Dict[str, Any]] = []
+
+    for item in raw_results:
+        m_type = item.get("media_type") or ("tv" if "first_air_date" in item else "movie")
+        if m_type not in ("movie", "tv"):
+            continue
+        title = item.get("title") or item.get("name") or ""
+        date_str = item.get("release_date") or item.get("first_air_date") or ""
+        year = str(date_str)[:4] if len(str(date_str)) >= 4 else ""
+        tmdb_id = item.get("id")
+        web_url = f"https://www.themoviedb.org/{m_type}/{tmdb_id}" if tmdb_id else ""
+        results.append(
+            {
+                "id": tmdb_id,
+                "title": title,
+                "year": year,
+                "media_type": m_type,
+                "poster_path": item.get("poster_path"),
+                "overview": item.get("overview", "") or "",
+                "popularity": float(item.get("popularity") or 0.0),
+                "url": web_url,
+            }
+        )
+    return results
+
+
+def get_media_credits(
+    tmdb_id: int,
+    media_type: str = "movie",
+    token: Optional[str] = None,
+    female_only: bool = True,
+    limit: int = 8,
+) -> List[Dict[str, Any]]:
+    """Fetches cast members for a movie or TV show.
+    Returns female performers ordered by billing order, with fallback to all cast if no gender tagged.
+    """
+    token = token or get_token()
+    proxy = get_proxy_url()
+    if not token and not proxy:
+        raise TmdbError("TMDB token or Worker URL not set — add it in Settings → TMDB API Token.")
+
+    endpoint = "tv" if media_type == "tv" else "movie"
+    url = f"{proxy}/api/{endpoint}/{int(tmdb_id)}/credits" if proxy else f"{API_BASE}/{endpoint}/{int(tmdb_id)}/credits"
+    data = _request_json(url, token or "", {})
+    cast = data.get("cast", []) or []
+
+    # Sort by billing order
+    cast.sort(key=lambda c: c.get("order", 999))
+
+    results: List[Dict[str, Any]] = []
+    # Primary pass: female performers (gender == 1)
+    for person in cast:
+        if person.get("gender") == 1:
+            results.append(
+                {
+                    "id": person.get("id"),
+                    "name": person.get("name", ""),
+                    "character": person.get("character", ""),
+                    "profile_path": person.get("profile_path"),
+                    "order": person.get("order", 999),
+                }
+            )
+            if len(results) >= limit:
+                break
+
+    # Defensive fallback: if no female performers were tagged with gender==1, take top billed cast
+    if not results and not female_only:
+        for person in cast[:limit]:
+            results.append(
+                {
+                    "id": person.get("id"),
+                    "name": person.get("name", ""),
+                    "character": person.get("character", ""),
+                    "profile_path": person.get("profile_path"),
+                    "order": person.get("order", 999),
+                }
+            )
+
+    return results
+
+
 # ----------------------------------------------------------- query helpers ---
 
 RE_TMDB_PERSON_URL = re.compile(r"(?:https?://)?(?:www\.)?themoviedb\.org/person/(\d+)(?:-[^/\s?]*)?", re.IGNORECASE)
@@ -646,6 +753,18 @@ CREATE TABLE IF NOT EXISTS tmdb_person (
     fetched_at     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_tmdb_person_name ON tmdb_person(name);
+
+CREATE TABLE IF NOT EXISTS tmdb_movie (
+    tmdb_id        INTEGER PRIMARY KEY,
+    media_type     TEXT NOT NULL DEFAULT 'movie',
+    title          TEXT NOT NULL,
+    year           TEXT NOT NULL DEFAULT '',
+    poster_path    TEXT,
+    overview       TEXT,
+    cast_json      TEXT NOT NULL DEFAULT '[]',
+    fetched_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tmdb_movie_title ON tmdb_movie(title);
 """
 
 
@@ -812,6 +931,92 @@ class TmdbCache:
             except Exception:
                 pass
 
+    # -- movie writes & reads ----------------------------------------
+    def save_movie(self, movie: Dict[str, Any]) -> None:
+        """Insert or replace a movie/tv record and its cast list."""
+        with self._lock:
+            self._conn.execute(
+                """INSERT INTO tmdb_movie
+                   (tmdb_id, media_type, title, year, poster_path, overview, cast_json, fetched_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(tmdb_id) DO UPDATE SET
+                     media_type=excluded.media_type, title=excluded.title,
+                     year=excluded.year, poster_path=excluded.poster_path,
+                     overview=excluded.overview, cast_json=excluded.cast_json,
+                     fetched_at=excluded.fetched_at""",
+                (
+                    int(movie["id"]),
+                    movie.get("media_type", "movie"),
+                    movie.get("title", ""),
+                    str(movie.get("year", "")),
+                    movie.get("poster_path"),
+                    movie.get("overview", ""),
+                    json.dumps(movie.get("cast", [])),
+                    movie.get("fetched_at") or time.strftime("%Y-%m-%dT%H:%M:%S"),
+                ),
+            )
+            self._conn.commit()
+
+    def find_movie_by_id(self, tmdb_id: int) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            cur = self._conn.execute("SELECT * FROM tmdb_movie WHERE tmdb_id = ?", (int(tmdb_id),))
+            row = cur.fetchone()
+            if not row:
+                return None
+            rec = dict(row)
+            rec["id"] = rec["tmdb_id"]
+            try:
+                rec["cast"] = json.loads(rec.get("cast_json") or "[]")
+            except ValueError:
+                rec["cast"] = []
+            return rec
+
+    def find_movie_by_title(self, title: str, year: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        want = (title or "").strip().lower()
+        if not want:
+            return None
+        with self._lock:
+            if year:
+                cur = self._conn.execute(
+                    "SELECT * FROM tmdb_movie WHERE LOWER(title) = ? AND year = ?",
+                    (want, str(year)),
+                )
+            else:
+                cur = self._conn.execute(
+                    "SELECT * FROM tmdb_movie WHERE LOWER(title) = ? ORDER BY year DESC",
+                    (want,),
+                )
+            row = cur.fetchone()
+            if not row:
+                return None
+            rec = dict(row)
+            rec["id"] = rec["tmdb_id"]
+            try:
+                rec["cast"] = json.loads(rec.get("cast_json") or "[]")
+            except ValueError:
+                rec["cast"] = []
+            return rec
+
+    def search_cached_movies(self, prefix: str, limit: int = 8) -> List[Dict[str, Any]]:
+        p = (prefix or "").strip().lower()
+        if not p:
+            return []
+        with self._lock:
+            cur = self._conn.execute(
+                "SELECT * FROM tmdb_movie WHERE LOWER(title) LIKE ? ORDER BY year DESC LIMIT ?",
+                (f"%{p}%", limit),
+            )
+            results = []
+            for row in cur.fetchall():
+                rec = dict(row)
+                rec["id"] = rec["tmdb_id"]
+                try:
+                    rec["cast"] = json.loads(rec.get("cast_json") or "[]")
+                except ValueError:
+                    rec["cast"] = []
+                results.append(rec)
+            return results
+
 
 # ------------------------------------------------------------- deep client ---
 
@@ -955,6 +1160,54 @@ class TmdbClient:
     def all_records(self) -> List[Dict[str, Any]]:
         if self.cache is not None:
             return self.cache.all_records()
+        return []
+
+    # -- media (movie/tv) methods --
+    def search_media(
+        self,
+        query: str,
+        media_type: str = "all",
+        page: int = 1,
+    ) -> List[Dict[str, Any]]:
+        return search_media(
+            query=query,
+            token=self.get_token(),
+            media_type=media_type,
+            page=page,
+        )
+
+    def get_media_credits(
+        self,
+        tmdb_id: int,
+        media_type: str = "movie",
+        female_only: bool = True,
+        limit: int = 8,
+    ) -> List[Dict[str, Any]]:
+        return get_media_credits(
+            tmdb_id=tmdb_id,
+            media_type=media_type,
+            token=self.get_token(),
+            female_only=female_only,
+            limit=limit,
+        )
+
+    def save_movie(self, movie: Dict[str, Any]) -> None:
+        if self.cache is not None:
+            self.cache.save_movie(movie)
+
+    def find_movie_by_id(self, tmdb_id: int) -> Optional[Dict[str, Any]]:
+        if self.cache is not None:
+            return self.cache.find_movie_by_id(tmdb_id)
+        return None
+
+    def find_movie_by_title(self, title: str, year: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        if self.cache is not None:
+            return self.cache.find_movie_by_title(title, year=year)
+        return None
+
+    def search_cached_movies(self, prefix: str, limit: int = 8) -> List[Dict[str, Any]]:
+        if self.cache is not None:
+            return self.cache.search_cached_movies(prefix, limit=limit)
         return []
 
     # -- deep enrichment logic --

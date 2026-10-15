@@ -388,3 +388,83 @@ def test_cache_multithreaded_concurrent_writes(tmp_path):
     assert len(errors) == 0, f"Thread errors encountered: {errors}"
     assert len(cache.all_records()) == 10
     cache.close()
+
+
+def test_cache_movie_operations(tmp_path):
+    cache = tmdb.TmdbCache(str(tmp_path / "movies.db"))
+    movie_data = {
+        "id": 693134,
+        "title": "Pushpa: The Rise",
+        "year": "2021",
+        "media_type": "movie",
+        "poster_path": "/pushpa.jpg",
+        "overview": "A laborer rises through the red sandalwood syndicate.",
+        "cast": [
+            {"id": 100, "name": "Rashmika Mandanna", "character": "Srivalli", "order": 1},
+            {"id": 101, "name": "Samantha Ruth Prabhu", "character": "Special Appearance", "order": 5},
+        ],
+    }
+    cache.save_movie(movie_data)
+
+    # Find by ID
+    by_id = cache.find_movie_by_id(693134)
+    assert by_id is not None
+    assert by_id["title"] == "Pushpa: The Rise"
+    assert by_id["year"] == "2021"
+    assert len(by_id["cast"]) == 2
+    assert by_id["cast"][0]["name"] == "Rashmika Mandanna"
+
+    # Find by Title
+    by_title = cache.find_movie_by_title("pushpa: the rise")
+    assert by_title is not None
+    assert by_title["id"] == 693134
+
+    # Search cached movies
+    search_hits = cache.search_cached_movies("push")
+    assert len(search_hits) == 1
+    assert search_hits[0]["id"] == 693134
+    cache.close()
+
+
+def test_search_media_and_credits_mocked(monkeypatch):
+    def fake_request_json(url, token, params, timeout=None):
+        if "credits" in url:
+            return {
+                "cast": [
+                    {"id": 201, "name": "Lead Actor", "gender": 2, "order": 0},
+                    {"id": 202, "name": "Rashmika Mandanna", "gender": 1, "order": 1},
+                    {"id": 203, "name": "Samantha Ruth Prabhu", "gender": 1, "order": 3},
+                ]
+            }
+        elif "search" in url:
+            return {
+                "results": [
+                    {
+                        "id": 693134,
+                        "title": "Pushpa: The Rise",
+                        "release_date": "2021-12-17",
+                        "media_type": "movie",
+                        "poster_path": "/poster.jpg",
+                        "overview": "Story of Pushpa Raj",
+                        "popularity": 95.5,
+                    }
+                ]
+            }
+        return {}
+
+    monkeypatch.setattr(tmdb, "_request_json", fake_request_json)
+    monkeypatch.setattr(tmdb, "get_token", lambda: "fake_token")
+
+    # Search media
+    results = tmdb.search_media("pushpa")
+    assert len(results) == 1
+    assert results[0]["id"] == 693134
+    assert results[0]["title"] == "Pushpa: The Rise"
+    assert results[0]["year"] == "2021"
+    assert results[0]["media_type"] == "movie"
+
+    # Get media credits (filtered for females)
+    cast = tmdb.get_media_credits(693134, media_type="movie", female_only=True)
+    assert len(cast) == 2
+    assert cast[0]["name"] == "Rashmika Mandanna"
+    assert cast[1]["name"] == "Samantha Ruth Prabhu"

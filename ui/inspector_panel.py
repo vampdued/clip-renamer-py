@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 
 from design_system import DSButton, DSLineEdit
 from ui.widgets.modern_widgets import ResponsiveThumbnailLabel
-from ui.widgets.tmdb_widgets import TmdbHeroineEdit
+from ui.widgets.tmdb_widgets import CastChipsBar, TmdbHeroineEdit, TmdbMoviePopup
 
 
 def highlight_filename_syntax(filename: str, is_dark: bool = False) -> str:
@@ -97,6 +97,9 @@ class ClipInspectorPanel(QWidget):
     sceneFromOriginalRequested = Signal()
     playThumbnailRequested = Signal()
     personChosen = Signal(dict)
+    movieSearchRequested = Signal(str)
+    movieTmdbLinkRequested = Signal(str)
+    castChipClicked = Signal(str)
 
     def __init__(
         self,
@@ -112,8 +115,12 @@ class ClipInspectorPanel(QWidget):
         self.icon_manager = icon_manager
         self.current_theme = "light"
         self._raw_preview_text = ""
+        self._movie_tmdb_url = ""
 
         self._build_ui(heroine_names or [], heroine_data or {}, tmdb_cache)
+
+        self.movie_popup = TmdbMoviePopup(self)
+        self.movie_popup.movie_chosen.connect(self._on_movie_chosen)
 
     def _build_ui(
         self,
@@ -200,8 +207,32 @@ class ClipInspectorPanel(QWidget):
         unified_form_layout.setContentsMargins(6, 8, 6, 8)
         unified_form_layout.setSpacing(8)
 
+        movie_layout = QHBoxLayout()
+        movie_layout.setSpacing(4)
         self.movie_edit = DSLineEdit(placeholder="Movie or series title…", clearable=True)
-        unified_form_layout.addRow("Movie/Series:", self.movie_edit)
+        self.movie_edit.returnPressed.connect(self._on_movie_search_clicked)
+        movie_layout.addWidget(self.movie_edit, 1)
+
+        self.tmdb_movie_search_btn = QPushButton()
+        self.tmdb_movie_search_btn.setObjectName("TmdbMovieSearchBtn")
+        self.tmdb_movie_search_btn.setToolTip("Search TMDB for canonical title, year & cast (Enter)")
+        self.tmdb_movie_search_btn.setFixedSize(26, 26)
+        if self.icon_manager:
+            self.tmdb_movie_search_btn.setIcon(self.icon_manager.get_icon("search"))
+        self.tmdb_movie_search_btn.clicked.connect(self._on_movie_search_clicked)
+        movie_layout.addWidget(self.tmdb_movie_search_btn)
+
+        self.tmdb_movie_link_btn = QPushButton()
+        self.tmdb_movie_link_btn.setObjectName("TmdbMovieLinkBtn")
+        self.tmdb_movie_link_btn.setToolTip("Open official movie page on TMDB")
+        self.tmdb_movie_link_btn.setFixedSize(26, 26)
+        if self.icon_manager:
+            self.tmdb_movie_link_btn.setIcon(self.icon_manager.get_icon("external_link"))
+        self.tmdb_movie_link_btn.setVisible(False)
+        self.tmdb_movie_link_btn.clicked.connect(self._on_movie_link_clicked)
+        movie_layout.addWidget(self.tmdb_movie_link_btn)
+
+        unified_form_layout.addRow("Movie/Series:", movie_layout)
 
         yr_src_layout = QHBoxLayout()
         yr_src_layout.setSpacing(6)
@@ -218,7 +249,12 @@ class ClipInspectorPanel(QWidget):
 
         self.heroines_edit = TmdbHeroineEdit(heroine_names, heroine_data, tmdb_cache, self)
         self.heroines_edit.person_chosen.connect(self.personChosen.emit)
+        self.heroines_edit.textChanged.connect(self._on_heroines_text_changed)
         unified_form_layout.addRow("Heroines:", self.heroines_edit)
+
+        self.cast_chips_bar = CastChipsBar(self)
+        self.cast_chips_bar.actress_toggled.connect(self.toggle_heroine)
+        unified_form_layout.addRow("", self.cast_chips_bar)
 
         scene_tag_layout = QHBoxLayout()
         scene_tag_layout.setSpacing(6)
@@ -342,3 +378,62 @@ class ClipInspectorPanel(QWidget):
         self.use_original_filename_as_scene_btn.hide()
         self.bulk_use_original_for_scene_checkbox.show()
         self.sidebar_tabs.setCurrentIndex(1)
+
+    # ------------------------------------------------ TMDB Movie & Cast Bridge ---
+    @Slot()
+    def _on_movie_search_clicked(self) -> None:
+        query = self.movie_edit.text().strip()
+        if query:
+            self.movieSearchRequested.emit(query)
+
+    @Slot()
+    def _on_movie_link_clicked(self) -> None:
+        if self._movie_tmdb_url:
+            self.movieTmdbLinkRequested.emit(self._movie_tmdb_url)
+
+    @Slot(str)
+    def _on_heroines_text_changed(self, text: str) -> None:
+        if hasattr(self, "cast_chips_bar"):
+            self.cast_chips_bar.update_active_heroines(text)
+
+    @Slot(str)
+    def toggle_heroine(self, actress_name: str) -> None:
+        current = [h.strip() for h in self.heroines_edit.text().split(",") if h.strip()]
+        match_idx = -1
+        for idx, h in enumerate(current):
+            if h.lower() == actress_name.lower():
+                match_idx = idx
+                break
+        if match_idx >= 0:
+            current.pop(match_idx)
+        else:
+            current.append(actress_name)
+        self.heroines_edit.setText(", ".join(current))
+        self.applyRequested.emit()
+        self.castChipClicked.emit(actress_name)
+
+    def set_movie_link(self, url: Optional[str]) -> None:
+        self._movie_tmdb_url = url or ""
+        self.tmdb_movie_link_btn.setVisible(bool(self._movie_tmdb_url))
+
+    def set_movie_cast(self, cast: List[Dict[str, Any]]) -> None:
+        self.cast_chips_bar.set_cast(cast, active_text=self.heroines_edit.text())
+
+    def clear_movie_cast(self) -> None:
+        self.cast_chips_bar.clear_cast()
+        self.set_movie_link(None)
+
+    def show_movie_candidates(self, candidates: List[Dict[str, Any]]) -> None:
+        self.movie_popup.show_candidates(candidates, self.movie_edit)
+
+    @Slot(dict)
+    def _on_movie_chosen(self, movie_data: Dict[str, Any]) -> None:
+        title = movie_data.get("title", "")
+        year = movie_data.get("year", "")
+        url = movie_data.get("url", "")
+        if title:
+            self.movie_edit.setText(title)
+        if year:
+            self.year_edit.setText(year)
+        self.set_movie_link(url)
+        self.applyRequested.emit()
