@@ -1,0 +1,117 @@
+"""Tests for deep SettingsStore module: typing, persistence, unknown-key preservation, and corrupt file recovery."""
+import json
+import os
+import sys
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from settings_store import AppConfig, SettingsStore, get_settings_store
+
+
+def test_default_config():
+    cfg = AppConfig()
+    assert cfg.theme == "light"
+    assert cfg.collision_strategy == "ask"
+    assert cfg.generate_nfo is True
+    assert cfg.sidebar_visible is True
+    assert cfg.tmdb_proxy_url is None
+    assert cfg.extra == {}
+
+
+def test_save_load_roundtrip(tmp_path):
+    settings_file = str(tmp_path / "settings.json")
+    store = SettingsStore(settings_file)
+
+    cfg = AppConfig(
+        theme="dark",
+        collision_strategy="suffix",
+        generate_nfo=False,
+        sidebar_visible=False,
+        tmdb_proxy_url="https://worker.test",
+        column_widths=[100, 200, 300],
+    )
+    assert store.save(cfg) is True
+    assert os.path.exists(settings_file)
+
+    store2 = SettingsStore(settings_file)
+    loaded = store2.load()
+    assert loaded.theme == "dark"
+    assert loaded.collision_strategy == "suffix"
+    assert loaded.generate_nfo is False
+    assert loaded.sidebar_visible is False
+    assert loaded.tmdb_proxy_url == "https://worker.test"
+    assert loaded.column_widths == [100, 200, 300]
+
+
+def test_unknown_key_preservation(tmp_path):
+    settings_file = str(tmp_path / "settings.json")
+    # Simulate an external tool / TMDB / plugin adding extra keys
+    initial_data = {
+        "theme": "light",
+        "tmdb_proxy_url": "https://edge.worker.dev",
+        "custom_plugin_mode": True,
+        "external_api_key": "abc-123",
+    }
+    with open(settings_file, "w", encoding="utf-8") as f:
+        json.dump(initial_data, f)
+
+    store = SettingsStore(settings_file)
+    loaded = store.load()
+    assert loaded.tmdb_proxy_url == "https://edge.worker.dev"
+    assert loaded.extra.get("custom_plugin_mode") is True
+    assert loaded.extra.get("external_api_key") == "abc-123"
+
+    # Now modify only UI fields and save
+    loaded.theme = "dracula"
+    loaded.win_geometry = "b64data"
+    store.save(loaded)
+
+    # Reload from disk and verify extra keys are intact
+    with open(settings_file, "r", encoding="utf-8") as f:
+        reloaded = json.load(f)
+
+    assert reloaded["theme"] == "dracula"
+    assert reloaded["tmdb_proxy_url"] == "https://edge.worker.dev"
+    assert reloaded["custom_plugin_mode"] is True
+    assert reloaded["external_api_key"] == "abc-123"
+
+
+def test_corrupt_recovery_creates_backup(tmp_path):
+    settings_file = str(tmp_path / "corrupt.json")
+    with open(settings_file, "w", encoding="utf-8") as f:
+        f.write("{this is not valid json; broken truncated content")
+
+    store = SettingsStore(settings_file)
+    loaded = store.load()
+
+    # Must return clean defaults without raising
+    assert loaded.theme == "light"
+    assert loaded.collision_strategy == "ask"
+
+    # Must have created .bak backup file
+    bak_file = f"{settings_file}.bak"
+    assert os.path.exists(bak_file)
+    with open(bak_file, "r", encoding="utf-8") as bf:
+        assert "this is not valid json" in bf.read()
+
+
+def test_get_set_update(tmp_path):
+    settings_file = str(tmp_path / "live.json")
+    store = SettingsStore(settings_file)
+
+    assert store.get("theme") == "light"
+    assert store.get("nonexistent", "fallback") == "fallback"
+
+    store.set("theme", "nord")
+    assert store.get("theme") == "nord"
+
+    store.update(collision_strategy="overwrite", custom_flag=42)
+    assert store.get("collision_strategy") == "overwrite"
+    assert store.get("custom_flag") == 42
+
+    # Verify persisted to disk
+    store_check = SettingsStore(settings_file)
+    assert store_check.get("theme") == "nord"
+    assert store_check.get("collision_strategy") == "overwrite"
+    assert store_check.get("custom_flag") == 42

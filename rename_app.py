@@ -63,6 +63,7 @@ from media_utils import (
     generate_thumbnail,
     get_standard_resolution,
 )
+from settings_store import SettingsStore, AppConfig
 
 # Supported video extensions
 VIDEO_EXTS = {'.mp4', '.mkv', '.avi', '.mov', '.webm'}
@@ -331,56 +332,60 @@ class ClipRenamerApp(QMainWindow):
         self.logger.info('Backend tool detection completed.')
 
     def load_settings(self):
-        try:
-            if os.path.exists(SETTINGS_FILE):
-                with open(SETTINGS_FILE, 'r') as f:
-                    settings = json.load(f)
-                    self.current_theme = settings.get("theme", "light")
-                    self.last_selected_dir = settings.get("last_dir", os.path.expanduser("~"))
-                    self.collision_strategy = settings.get("collision_strategy", "ask") if settings.get("collision_strategy", "ask") in COLLISION_STRATEGIES else "ask"
-                    self.generate_nfo = settings.get("generate_nfo", True)
-                    self._saved_geometry_b64 = settings.get("win_geometry")
-                    self._saved_state_b64 = settings.get("win_state")
-                    self._saved_splitter_state_b64 = settings.get("horizontal_splitter_state")
-                    self._saved_col_widths = settings.get("column_widths")
-                    self._saved_sidebar_visible = settings.get("sidebar_visible", True)
-        except (json.JSONDecodeError, IOError):
-            self.current_theme = "light"
-            self.last_selected_dir = os.path.expanduser("~")
-            self.collision_strategy = "ask"
-            self.generate_nfo = True
-            self._saved_geometry_b64 = None
-            self._saved_state_b64 = None
-            self._saved_splitter_state_b64 = None
-            self._saved_col_widths = None
-            self._saved_sidebar_visible = True
+        store = getattr(self, 'settings_store', None)
+        if store is None or store.filepath != SETTINGS_FILE:
+            self.settings_store = SettingsStore(SETTINGS_FILE)
+            store = self.settings_store
+        cfg = store.load()
+        self.current_theme = cfg.theme
+        self.last_selected_dir = cfg.last_dir
+        self.collision_strategy = cfg.collision_strategy if cfg.collision_strategy in COLLISION_STRATEGIES else "ask"
+        self.generate_nfo = cfg.generate_nfo
+        self._saved_geometry_b64 = cfg.win_geometry
+        self._saved_state_b64 = cfg.win_state
+        self._saved_splitter_state_b64 = cfg.horizontal_splitter_state
+        self._saved_col_widths = cfg.column_widths
+        self._saved_sidebar_visible = cfg.sidebar_visible
 
     def save_settings(self):
-        settings = {
-            "theme": self.current_theme,
-            "last_dir": self.last_selected_dir,
-            "collision_strategy": getattr(self, 'collision_strategy', 'ask'),
-            "generate_nfo": getattr(self, 'generate_nfo', True)
-        }
+        store = getattr(self, 'settings_store', None)
+        if store is None or store.filepath != SETTINGS_FILE:
+            self.settings_store = SettingsStore(SETTINGS_FILE)
+            store = self.settings_store
+
         # Capture geometry/state safely (only if widgets created)
+        win_geom = None
+        win_st = None
+        splitter_st = None
+        sidebar_vis = getattr(self, '_saved_sidebar_visible', True)
+        col_widths = getattr(self, '_saved_col_widths', None)
+
         try:
             from base64 import b64encode
             if self.isVisible():
-                settings["win_geometry"] = b64encode(self.saveGeometry().data()).decode('ascii')
-                settings["win_state"] = b64encode(self.saveState().data()).decode('ascii')
+                win_geom = b64encode(self.saveGeometry().data()).decode('ascii')
+                win_st = b64encode(self.saveState().data()).decode('ascii')
             if hasattr(self, 'main_splitter'):
-                settings["horizontal_splitter_state"] = b64encode(self.main_splitter.saveState().data()).decode('ascii')
+                splitter_st = b64encode(self.main_splitter.saveState().data()).decode('ascii')
             if hasattr(self, 'sidebar_widget'):
-                settings["sidebar_visible"] = not self.sidebar_widget.isHidden()
+                sidebar_vis = not self.sidebar_widget.isHidden()
             if hasattr(self, 'file_table') and self.file_table.columnCount() > 0:
-                settings["column_widths"] = [self.file_table.columnWidth(c) for c in range(self.file_table.columnCount())]
+                col_widths = [self.file_table.columnWidth(c) for c in range(self.file_table.columnCount())]
         except Exception as e:
             print(f"Warning: could not persist UI layout: {e}")
-        try:
-            with open(SETTINGS_FILE, 'w') as f:
-                json.dump(settings, f, indent=2)
-        except IOError:
-            QMessageBox.warning(self, "Warning", "Could not save settings to 'settings.json'.")
+
+        store.update(
+            theme=self.current_theme,
+            last_dir=self.last_selected_dir,
+            collision_strategy=getattr(self, 'collision_strategy', 'ask'),
+            generate_nfo=getattr(self, 'generate_nfo', True),
+            win_geometry=win_geom,
+            win_state=win_st,
+            horizontal_splitter_state=splitter_st,
+            sidebar_visible=sidebar_vis,
+            column_widths=col_widths,
+            auto_save=True,
+        )
 
 
     def toggle_sidebar(self):

@@ -142,38 +142,19 @@ def clear_token() -> None:
         raise TmdbError("Could not verify clearing the TMDB token.") from None
 
 
+from settings_store import get_settings_store
+
+
 def get_proxy_url(settings_path: str = "settings.json") -> Optional[str]:
     """Read configured Cloudflare Worker proxy URL from settings file."""
-    if not os.path.exists(settings_path):
-        return None
-    try:
-        with open(settings_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            url = (data.get("tmdb_proxy_url") or "").strip().rstrip("/")
-            return url or None
-    except Exception:
-        return None
+    val = get_settings_store(settings_path).get("tmdb_proxy_url")
+    return (val or "").strip().rstrip("/") or None
 
 
 def set_proxy_url(url: Optional[str], settings_path: str = "settings.json") -> None:
     """Save Cloudflare Worker proxy URL to settings file."""
-    data = {}
-    if os.path.exists(settings_path):
-        try:
-            with open(settings_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except Exception:
-            data = {}
-    cleaned = (url or "").strip().rstrip("/")
-    if cleaned:
-        data["tmdb_proxy_url"] = cleaned
-    else:
-        data.pop("tmdb_proxy_url", None)
-    try:
-        with open(settings_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-    except Exception as exc:
-        print(f"Warning: could not save tmdb_proxy_url: {exc}")
+    cleaned = (url or "").strip().rstrip("/") or None
+    get_settings_store(settings_path).set("tmdb_proxy_url", cleaned)
 
 
 def verify_worker(url: str, timeout: Optional[float] = None) -> Dict[str, Any]:
