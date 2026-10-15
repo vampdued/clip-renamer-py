@@ -15,6 +15,8 @@ class DSTableWidget(QTableWidget):
     itemPlayRequested = Signal(int)  # row index
     itemInspectRequested = Signal(int)  # row index
     itemOpenFolderRequested = Signal(int)  # row index
+    selectSameFolderRequested = Signal(int)  # row index
+    selectSameMovieRequested = Signal(int)  # row index
     itemsRemoveRequested = Signal(list)  # list of row indices
     itemsCopyRequested = Signal(list, str)  # (list of row indices, mode: 'name' | 'path')
     addFilesRequested = Signal()  # empty area context menu action
@@ -98,6 +100,17 @@ class DSTableWidget(QTableWidget):
                 )
                 menu.addSeparator()
                 menu.add_vector_action(
+                    "Select All in Same Folder",
+                    icon_name="folder",
+                    callback=lambda: self.selectSameFolderRequested.emit(target_row),
+                )
+                menu.add_vector_action(
+                    "Select All with Same Movie",
+                    icon_name="film",
+                    callback=lambda: self.selectSameMovieRequested.emit(target_row),
+                )
+                menu.addSeparator()
+                menu.add_vector_action(
                     "Copy New Filename",
                     icon_name="copy",
                     shortcut="Ctrl+C",
@@ -127,6 +140,17 @@ class DSTableWidget(QTableWidget):
                     "Open Containing Folder",
                     icon_name="folder",
                     callback=lambda: self.itemOpenFolderRequested.emit(target_row),
+                )
+                menu.addSeparator()
+                menu.add_vector_action(
+                    "Select All in Same Folder",
+                    icon_name="folder",
+                    callback=lambda: self.selectSameFolderRequested.emit(target_row),
+                )
+                menu.add_vector_action(
+                    "Select All with Same Movie",
+                    icon_name="film",
+                    callback=lambda: self.selectSameMovieRequested.emit(target_row),
                 )
                 menu.addSeparator()
                 menu.add_vector_action(

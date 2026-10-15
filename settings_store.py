@@ -38,6 +38,7 @@ class AppConfig:
     horizontal_splitter_state: Optional[str] = None
     sidebar_visible: bool = True
     column_widths: Optional[List[int]] = None
+    visible_columns: Optional[List[str]] = None
     active_template_preset: str = "Canonical (Default)"
     custom_naming_presets: Dict[str, str] = field(default_factory=dict)
     extra: Dict[str, Any] = field(default_factory=dict)
@@ -55,6 +56,7 @@ class AppConfig:
             "horizontal_splitter_state": self.horizontal_splitter_state,
             "sidebar_visible": self.sidebar_visible,
             "column_widths": self.column_widths,
+            "visible_columns": self.visible_columns,
             "active_template_preset": self.active_template_preset,
             "custom_naming_presets": self.custom_naming_presets,
         }
@@ -79,6 +81,7 @@ class AppConfig:
             "horizontal_splitter_state",
             "sidebar_visible",
             "column_widths",
+            "visible_columns",
             "active_template_preset",
             "custom_naming_presets",
         }

@@ -302,6 +302,7 @@ class ClipRenamerApp(QMainWindow):
         self._saved_state_b64 = cfg.win_state
         self._saved_splitter_state_b64 = cfg.horizontal_splitter_state
         self._saved_col_widths = cfg.column_widths
+        self._saved_visible_cols = cfg.visible_columns
         self._saved_sidebar_visible = cfg.sidebar_visible
 
     def save_settings(self):
@@ -316,6 +317,7 @@ class ClipRenamerApp(QMainWindow):
         splitter_st = None
         sidebar_vis = getattr(self, '_saved_sidebar_visible', True)
         col_widths = getattr(self, '_saved_col_widths', None)
+        visible_cols = getattr(self, '_saved_visible_cols', None)
 
         try:
             from base64 import b64encode
@@ -329,6 +331,8 @@ class ClipRenamerApp(QMainWindow):
                 sidebar_vis = not self.sidebar_widget.isHidden()
             if hasattr(self, 'file_table') and self.file_table.columnCount() > 0:
                 col_widths = [self.file_table.columnWidth(c) for c in range(self.file_table.columnCount())]
+            if hasattr(self, 'table_controller'):
+                visible_cols = self.table_controller.get_visible_columns()
         except Exception as e:
             print(f"Warning: could not persist UI layout: {e}")
 
@@ -344,6 +348,7 @@ class ClipRenamerApp(QMainWindow):
             horizontal_splitter_state=splitter_st,
             sidebar_visible=sidebar_vis,
             column_widths=col_widths,
+            visible_columns=visible_cols,
             auto_save=True,
         )
 
@@ -503,6 +508,10 @@ class ClipRenamerApp(QMainWindow):
         self.table_controller.item_open_folder_requested.connect(self._open_folder_by_row)
         self.table_controller.clips_removed.connect(self.probe_queue.cancel_filepaths)
         self.table_controller.clips_mutated.connect(lambda _: self._update_empty_state())
+
+        if getattr(self, '_saved_visible_cols', None):
+            self.table_controller.set_visible_columns(self._saved_visible_cols)
+        self.table_controller.column_visibility_changed.connect(lambda _: self.save_settings())
 
         self.file_table.addFilesRequested.connect(self.select_files)
 

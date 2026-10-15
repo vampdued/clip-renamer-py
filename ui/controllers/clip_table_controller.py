@@ -6,7 +6,7 @@ import os
 import re
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import QObject, Qt, Signal, Slot
+from PySide6.QtCore import QObject, QPoint, Qt, Signal, Slot
 from PySide6.QtWidgets import (
     QApplication,
     QHeaderView,
@@ -36,6 +36,21 @@ class ClipTableController(QObject):
     COL_NEW_NAME = 9
     TOTAL_COLUMNS = 10
 
+    # (column_index, config_key, display_label, is_locked)
+    # Only Original is locked as an immutable anchor; New Name can be toggled per workflow layout need.
+    COLUMNS_SPEC = [
+        (COL_ORIGINAL, "original", "Original", True),
+        (COL_MOVIE, "movie", "Movie/Series", False),
+        (COL_YEAR, "year", "Year", False),
+        (COL_RESOLUTION, "resolution", "Resolution", False),
+        (COL_SOURCE, "source", "Source", False),
+        (COL_MEDIA_FORMAT, "format", "Format", False),
+        (COL_HEROINES, "heroines", "Heroines", False),
+        (COL_SCENE, "scene", "Scene", False),
+        (COL_DURATION, "duration", "Duration", False),
+        (COL_NEW_NAME, "new_name", "New Name", False),
+    ]
+
     # Signals for parent window and inspector coordination
     selection_changed = Signal(list)  # List[VideoFile]
     clip_updated = Signal(int, object)  # (row: int, video: VideoFile)
@@ -44,6 +59,7 @@ class ClipTableController(QObject):
     item_play_requested = Signal(str)  # filepath
     item_inspect_requested = Signal(str)  # filepath
     item_open_folder_requested = Signal(str)  # filepath
+    column_visibility_changed = Signal(list)  # List[str] (visible column keys)
 
     def __init__(
         self,
@@ -57,6 +73,9 @@ class ClipTableController(QObject):
         self.rename_engine = rename_engine
         self.theme_manager = theme_manager
         self.video_files: List[VideoFile] = []
+        self._import_order: List[VideoFile] = []
+        self._sort_column: Optional[int] = None
+        self._sort_order: int = 0  # 0: Default Import Order, 1: Ascending, 2: Descending
         self._template_pattern: Optional[str] = None
         self._include_media_format: bool = True
         self._use_standard_res: bool = True
@@ -93,12 +112,16 @@ class ClipTableController(QObject):
             self.COL_SCENE,
         }
 
-        # Header interactive sizing
+        # Header interactive sizing and sorting
         header = self.table.horizontalHeader()
         header.setMinimumSectionSize(55)
         for col in range(self.TOTAL_COLUMNS):
             header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(True)
+        header.setSectionsClickable(True)
+        header.sectionClicked.connect(self._on_header_clicked)
+        header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        header.customContextMenuRequested.connect(self._show_header_context_menu)
 
         # Default clean column widths
         default_widths = {
@@ -138,6 +161,8 @@ class ClipTableController(QObject):
         self.table.itemOpenFolderRequested.connect(self._on_open_folder_requested)
         self.table.itemsRemoveRequested.connect(lambda rows: self.remove_selected_clips())
         self.table.itemsCopyRequested.connect(self.copy_selection_to_clipboard)
+        self.table.selectSameFolderRequested.connect(self.select_clips_by_directory)
+        self.table.selectSameMovieRequested.connect(self.select_clips_by_movie)
 
     def set_options(
         self,
@@ -183,78 +208,70 @@ class ClipTableController(QObject):
     def get_all_videos(self) -> List[VideoFile]:
         return list(self.video_files)
 
-    def add_video(self, video: VideoFile) -> int:
-        """Appends a VideoFile to the internal list and creates a table row."""
-        row = self.table.rowCount()
-        video._table_row = row
-        self.video_files.append(video)
+    def _populate_row(self, row: int, video: VideoFile) -> None:
+        """Sets or updates cell widgets and flags for a given row and video."""
 
-        self.table.blockSignals(True)
-        self.table.insertRow(row)
-
-        def create_item(
+        def set_or_update(
+            col: int,
             text: str,
             editable: bool = False,
             align_center: bool = False,
             data_role_val: Optional[Any] = None,
-        ) -> QTableWidgetItem:
-            item = QTableWidgetItem(str(text) if text is not None else "")
+        ) -> None:
+            item = self.table.item(row, col)
+            if item is None:
+                item = QTableWidgetItem()
+                self.table.setItem(row, col, item)
+            item.setText(str(text) if text is not None else "")
             if align_center:
                 item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             flags = Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled
             if editable:
                 flags |= Qt.ItemFlag.ItemIsEditable
             item.setFlags(flags)
-            if data_role_val:
+            if data_role_val is not None:
                 item.setData(Qt.ItemDataRole.UserRole, data_role_val)
-            return item
 
-        self.table.setItem(
-            row,
-            self.COL_ORIGINAL,
-            create_item(video.filename, data_role_val=video.filepath),
-        )
-        self.table.setItem(row, self.COL_MOVIE, create_item(video.movie_name, editable=True))
-        self.table.setItem(
-            row,
-            self.COL_YEAR,
-            create_item(video.year, editable=True, align_center=True),
-        )
-        self.table.setItem(
-            row,
+        set_or_update(self.COL_ORIGINAL, video.filename, data_role_val=video.filepath)
+        set_or_update(self.COL_MOVIE, video.movie_name, editable=True)
+        set_or_update(self.COL_YEAR, video.year, editable=True, align_center=True)
+        set_or_update(
             self.COL_RESOLUTION,
-            create_item(
-                video.media_info.get("resolution", "…"),
-                editable=False,
-                align_center=True,
-            ),
+            video.media_info.get("resolution", "…"),
+            editable=False,
+            align_center=True,
         )
-        self.table.setItem(row, self.COL_SOURCE, create_item(video.source, editable=True))
-        self.table.setItem(
-            row,
+        set_or_update(self.COL_SOURCE, video.source, editable=True)
+        set_or_update(
             self.COL_MEDIA_FORMAT,
-            create_item(
-                video.media_info.get("media_format", "…"),
-                editable=False,
-                align_center=True,
-            ),
+            video.media_info.get("media_format", "…"),
+            editable=False,
+            align_center=True,
         )
-        self.table.setItem(
-            row,
+        set_or_update(
             self.COL_HEROINES,
-            create_item(", ".join(video.heroines), editable=True),
+            ", ".join(video.heroines),
+            editable=True,
         )
-        self.table.setItem(row, self.COL_SCENE, create_item(video.scene_tag, editable=True))
-        self.table.setItem(
-            row,
+        set_or_update(self.COL_SCENE, video.scene_tag, editable=True)
+        set_or_update(
             self.COL_DURATION,
-            create_item(
-                video.media_info.get("duration", "…"),
-                editable=False,
-                align_center=True,
-            ),
+            video.media_info.get("duration", "…"),
+            editable=False,
+            align_center=True,
         )
-        self.table.setItem(row, self.COL_NEW_NAME, create_item(video.new_filename))
+        set_or_update(self.COL_NEW_NAME, video.new_filename)
+
+    def add_video(self, video: VideoFile) -> int:
+        """Appends a VideoFile to the internal list and creates a table row."""
+        row = self.table.rowCount()
+        video._table_row = row
+        self.video_files.append(video)
+        self._import_order.append(video)
+
+        self.table.blockSignals(True)
+        self.table.insertRow(row)
+        self._populate_row(row, video)
         self.table.blockSignals(False)
 
         if not video.new_filename:
@@ -302,7 +319,10 @@ class ClipTableController(QObject):
         self.table.blockSignals(True)
         for row in selected_rows:
             if 0 <= row < len(self.video_files):
-                removed_paths.append(self.video_files[row].filepath)
+                v = self.video_files[row]
+                removed_paths.append(v.filepath)
+                if v in self._import_order:
+                    self._import_order.remove(v)
                 del self.video_files[row]
             self.table.removeRow(row)
 
@@ -320,6 +340,11 @@ class ClipTableController(QObject):
         """Clears all rows from the table and returns all removed filepaths."""
         all_paths = [v.filepath for v in self.video_files]
         self.video_files.clear()
+        self._import_order.clear()
+        self._sort_column = None
+        self._sort_order = 0
+        header = self.table.horizontalHeader()
+        header.setSortIndicatorShown(False)
         self.table.setRowCount(0)
         self.clips_removed.emit(all_paths)
         self.clips_mutated.emit(self.video_files)
@@ -565,3 +590,235 @@ class ClipTableController(QObject):
         video = self.get_video_for_row(row)
         if video:
             self.item_open_folder_requested.emit(video.filepath)
+
+    # -------------------------------------------------------------------------
+    # Contextual Cluster Selection
+    # -------------------------------------------------------------------------
+
+    @Slot(int)
+    def select_clips_by_directory(self, target_row: int) -> None:
+        """Selects all clips located in the same directory as the target row."""
+        anchor_video = self.get_video_for_row(target_row)
+        if not anchor_video or not anchor_video.filepath:
+            return
+
+        target_dir = os.path.dirname(os.path.normpath(anchor_video.filepath)).lower()
+        self.table.clearSelection()
+
+        cols = self.table.columnCount()
+        for row, video in enumerate(self.video_files):
+            if not video.filepath:
+                continue
+            video_dir = os.path.dirname(os.path.normpath(video.filepath)).lower()
+            if video_dir == target_dir:
+                self.table.setRangeSelected(
+                    QTableWidgetSelectionRange(row, 0, row, cols - 1),
+                    True,
+                )
+        self._on_table_selection_changed()
+
+    @Slot(int)
+    def select_clips_by_movie(self, target_row: int) -> None:
+        """Selects all clips with the same movie name as the target row."""
+        anchor_video = self.get_video_for_row(target_row)
+        if not anchor_video or not anchor_video.movie_name:
+            return
+
+        target_movie = anchor_video.movie_name.strip().lower()
+        self.table.clearSelection()
+
+        cols = self.table.columnCount()
+        for row, video in enumerate(self.video_files):
+            if (video.movie_name or "").strip().lower() == target_movie:
+                self.table.setRangeSelected(
+                    QTableWidgetSelectionRange(row, 0, row, cols - 1),
+                    True,
+                )
+        self._on_table_selection_changed()
+
+    # -------------------------------------------------------------------------
+    # Semantic Typed Sorting
+    # -------------------------------------------------------------------------
+
+    @Slot(int)
+    def _on_header_clicked(self, logical_index: int) -> None:
+        """Cycles sorting through: Ascending (1) -> Descending (2) -> Default Import Order (0)."""
+        if self._sort_column == logical_index:
+            self._sort_order = (self._sort_order + 1) % 3
+        else:
+            self._sort_column = logical_index
+            self._sort_order = 1
+        self.apply_sorting()
+
+    def apply_sorting(self) -> None:
+        """Applies current sort order and column to video_files and updates table rows."""
+        header = self.table.horizontalHeader()
+        selected_paths = {v.filepath for v in self.get_selected_videos()}
+
+        if self._sort_order == 0 or self._sort_column is None:
+            # Revert to original import order
+            self.video_files = list(self._import_order)
+            header.setSortIndicatorShown(False)
+        else:
+            ascending = self._sort_order == 1
+            col = self._sort_column
+            key_func = self._get_sort_key_for_column(col)
+            self.video_files.sort(key=key_func, reverse=not ascending)
+            header.setSortIndicatorShown(True)
+            header.setSortIndicator(
+                col,
+                Qt.SortOrder.AscendingOrder if ascending else Qt.SortOrder.DescendingOrder,
+            )
+
+        self._sync_table_rows(preserve_selection_paths=selected_paths)
+        self.clips_mutated.emit(self.video_files)
+
+    def _sync_table_rows(self, preserve_selection_paths: Optional[set] = None) -> None:
+        """Synchronizes QTableWidget row contents with the order of self.video_files."""
+        self.table.blockSignals(True)
+        cols = self.table.columnCount()
+        for row, video in enumerate(self.video_files):
+            video._table_row = row
+            self._populate_row(row, video)
+
+        if preserve_selection_paths is not None:
+            self.table.clearSelection()
+            for row, video in enumerate(self.video_files):
+                if video.filepath in preserve_selection_paths:
+                    self.table.setRangeSelected(
+                        QTableWidgetSelectionRange(row, 0, row, cols - 1),
+                        True,
+                    )
+        self.table.blockSignals(False)
+        self._on_table_selection_changed()
+
+    @staticmethod
+    def _natural_key(text: str) -> list:
+        if not text:
+            return []
+        return [int(c) if c.isdigit() else c.lower() for c in re.split(r"(\d+)", str(text))]
+
+    @staticmethod
+    def _resolution_key(res: str) -> int:
+        if not res or res == "…":
+            return 0
+        clean = str(res).lower().strip()
+        if "4k" in clean or "uhd" in clean:
+            return 2160
+        m = re.search(r"(\d+)", clean)
+        return int(m.group(1)) if m else 0
+
+    @staticmethod
+    def _duration_key(video: VideoFile) -> float:
+        dur_sec = video.media_info.get("duration_seconds")
+        if isinstance(dur_sec, (int, float)) and dur_sec > 0:
+            return float(dur_sec)
+        dur_str = str(video.media_info.get("duration", "")).strip()
+        if not dur_str or dur_str == "…":
+            return 0.0
+        parts = dur_str.split(":")
+        try:
+            if len(parts) == 3:
+                return int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
+            elif len(parts) == 2:
+                return int(parts[0]) * 60 + float(parts[1])
+            elif len(parts) == 1:
+                return float(parts[0])
+        except ValueError:
+            pass
+        return 0.0
+
+    @staticmethod
+    def _year_key(video: VideoFile) -> int:
+        if not video.year:
+            return 0
+        try:
+            return int(video.year)
+        except ValueError:
+            return 0
+
+    def _get_sort_key_for_column(self, col: int):
+        if col == self.COL_ORIGINAL:
+            return lambda v: self._natural_key(v.filename)
+        elif col == self.COL_MOVIE:
+            return lambda v: self._natural_key(v.movie_name)
+        elif col == self.COL_YEAR:
+            return lambda v: self._year_key(v)
+        elif col == self.COL_RESOLUTION:
+            return lambda v: self._resolution_key(v.media_info.get("resolution", ""))
+        elif col == self.COL_SOURCE:
+            return lambda v: (v.source or "").lower()
+        elif col == self.COL_MEDIA_FORMAT:
+            return lambda v: (v.media_info.get("media_format", "")).lower()
+        elif col == self.COL_HEROINES:
+            return lambda v: self._natural_key(", ".join(v.heroines))
+        elif col == self.COL_SCENE:
+            return lambda v: self._natural_key(v.scene_tag)
+        elif col == self.COL_DURATION:
+            return lambda v: self._duration_key(v)
+        elif col == self.COL_NEW_NAME:
+            return lambda v: self._natural_key(v.new_filename or "")
+        return lambda v: 0
+
+    # -------------------------------------------------------------------------
+    # Column Visibility & Customization
+    # -------------------------------------------------------------------------
+
+    @Slot(QPoint)
+    def _show_header_context_menu(self, pos: QPoint) -> None:
+        """Renders custom context menu for toggling column visibility."""
+        from design_system import DSMenu
+
+        menu = DSMenu(self.table)
+        for col_id, _key, label, locked in self.COLUMNS_SPEC:
+            if locked:
+                action = menu.addAction(f"{label} (Locked)")
+                action.setCheckable(True)
+                action.setChecked(True)
+                action.setEnabled(False)
+            else:
+                action = menu.addAction(label)
+                action.setCheckable(True)
+                is_visible = not self.table.isColumnHidden(col_id)
+                action.setChecked(is_visible)
+                action.triggered.connect(lambda checked=False, c=col_id: self.set_column_visible(c, checked))
+
+        menu.addSeparator()
+        reset_action = menu.addAction("Reset Column Visibility")
+        reset_action.triggered.connect(self.reset_column_visibility)
+
+        menu.exec(self.table.horizontalHeader().mapToGlobal(pos))
+
+    def set_column_visible(self, col: int, visible: bool) -> None:
+        """Shows or hides a column (unless locked)."""
+        for col_id, _key, _label, locked in self.COLUMNS_SPEC:
+            if col_id == col and locked:
+                self.table.setColumnHidden(col, False)
+                return
+
+        self.table.setColumnHidden(col, not visible)
+        self.column_visibility_changed.emit(self.get_visible_columns())
+
+    def get_visible_columns(self) -> List[str]:
+        """Returns list of column keys currently visible."""
+        visible = []
+        for col_id, key, _label, _locked in self.COLUMNS_SPEC:
+            if not self.table.isColumnHidden(col_id):
+                visible.append(key)
+        return visible
+
+    def set_visible_columns(self, visible_keys: List[str]) -> None:
+        """Sets visible columns by their string keys."""
+        key_set = set(visible_keys)
+        for col_id, key, _label, locked in self.COLUMNS_SPEC:
+            if locked:
+                self.table.setColumnHidden(col_id, False)
+            else:
+                self.table.setColumnHidden(col_id, key not in key_set)
+        self.column_visibility_changed.emit(self.get_visible_columns())
+
+    def reset_column_visibility(self) -> None:
+        """Makes all columns visible."""
+        for col_id, _key, _label, _locked in self.COLUMNS_SPEC:
+            self.table.setColumnHidden(col_id, False)
+        self.column_visibility_changed.emit(self.get_visible_columns())

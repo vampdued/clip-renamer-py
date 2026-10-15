@@ -179,3 +179,150 @@ def test_probe_queue_cancel_all():
     queue.cancel_all()
     assert not queue.is_busy()
     assert queue.pending_count() == 0
+
+
+def test_table_controller_cluster_selection(table_controller):
+    v1 = VideoFile("C:/FolderA/Clip1.mp4")
+    v1.movie_name = "Kalki"
+    v2 = VideoFile("C:/FolderA/Clip2.mp4")
+    v2.movie_name = "RRR"
+    v3 = VideoFile("C:/FolderB/Clip3.mp4")
+    v3.movie_name = "Kalki"
+    table_controller.add_videos([v1, v2, v3])
+
+    # Cluster select by directory
+    table_controller.select_clips_by_directory(0)
+    assert table_controller.selected_count() == 2
+    assert table_controller.get_selected_videos() == [v1, v2]
+
+    table_controller.select_clips_by_directory(2)
+    assert table_controller.selected_count() == 1
+    assert table_controller.get_selected_videos() == [v3]
+
+    # Cluster select by movie
+    table_controller.select_clips_by_movie(0)
+    assert table_controller.selected_count() == 2
+    assert table_controller.get_selected_videos() == [v1, v3]
+
+    table_controller.select_clips_by_movie(1)
+    assert table_controller.selected_count() == 1
+    assert table_controller.get_selected_videos() == [v2]
+
+
+def test_table_controller_natural_sorting_and_3state_cycle(table_controller):
+    v1 = VideoFile("C:/fake/Clip_10.mp4")
+    v2 = VideoFile("C:/fake/Clip_2.mp4")
+    v3 = VideoFile("C:/fake/Clip_1.mp4")
+    table_controller.add_videos([v1, v2, v3])
+
+    # Initial order: Clip_10, Clip_2, Clip_1
+    assert [v.filename for v in table_controller.video_files] == ["Clip_10.mp4", "Clip_2.mp4", "Clip_1.mp4"]
+
+    # 1st Click on COL_ORIGINAL -> Ascending (Natural: Clip_1, Clip_2, Clip_10)
+    table_controller._on_header_clicked(table_controller.COL_ORIGINAL)
+    assert table_controller._sort_order == 1
+    assert [v.filename for v in table_controller.video_files] == ["Clip_1.mp4", "Clip_2.mp4", "Clip_10.mp4"]
+    assert table_controller.table.item(0, table_controller.COL_ORIGINAL).text() == "Clip_1.mp4"
+    assert table_controller.table.item(2, table_controller.COL_ORIGINAL).text() == "Clip_10.mp4"
+
+    # 2nd Click on COL_ORIGINAL -> Descending (Natural: Clip_10, Clip_2, Clip_1)
+    table_controller._on_header_clicked(table_controller.COL_ORIGINAL)
+    assert table_controller._sort_order == 2
+    assert [v.filename for v in table_controller.video_files] == ["Clip_10.mp4", "Clip_2.mp4", "Clip_1.mp4"]
+
+    # 3rd Click on COL_ORIGINAL -> Reset to Default Import Order (Clip_10, Clip_2, Clip_1)
+    table_controller._on_header_clicked(table_controller.COL_ORIGINAL)
+    assert table_controller._sort_order == 0
+    assert [v.filename for v in table_controller.video_files] == ["Clip_10.mp4", "Clip_2.mp4", "Clip_1.mp4"]
+    assert not table_controller.table.horizontalHeader().isSortIndicatorShown()
+
+
+def test_table_controller_resolution_numeric_sorting(table_controller):
+    v1 = VideoFile("C:/fake/A.mp4")
+    v1.media_info = {"resolution": "720p"}
+    v2 = VideoFile("C:/fake/B.mp4")
+    v2.media_info = {"resolution": "2160p"}
+    v3 = VideoFile("C:/fake/C.mp4")
+    v3.media_info = {"resolution": "480p"}
+    v4 = VideoFile("C:/fake/D.mp4")
+    v4.media_info = {"resolution": "1080p"}
+    table_controller.add_videos([v1, v2, v3, v4])
+
+    # Sort Resolution Ascending (480p -> 720p -> 1080p -> 2160p)
+    table_controller._on_header_clicked(table_controller.COL_RESOLUTION)
+    res_asc = [v.media_info.get("resolution") for v in table_controller.video_files]
+    assert res_asc == ["480p", "720p", "1080p", "2160p"]
+
+    # Sort Resolution Descending (2160p -> 1080p -> 720p -> 480p)
+    table_controller._on_header_clicked(table_controller.COL_RESOLUTION)
+    res_desc = [v.media_info.get("resolution") for v in table_controller.video_files]
+    assert res_desc == ["2160p", "1080p", "720p", "480p"]
+
+
+def test_table_controller_duration_numeric_sorting(table_controller):
+    v1 = VideoFile("C:/fake/A.mp4")
+    v1.media_info = {"duration": "00:01:30"}  # 90s
+    v2 = VideoFile("C:/fake/B.mp4")
+    v2.media_info = {"duration": "01:00:00"}  # 3600s
+    v3 = VideoFile("C:/fake/C.mp4")
+    v3.media_info = {"duration": "00:15:00"}  # 900s
+    table_controller.add_videos([v1, v2, v3])
+
+    # Sort Duration Ascending
+    table_controller._on_header_clicked(table_controller.COL_DURATION)
+    dur_asc = [v.media_info.get("duration") for v in table_controller.video_files]
+    assert dur_asc == ["00:01:30", "00:15:00", "01:00:00"]
+
+    # Sort Duration Descending
+    table_controller._on_header_clicked(table_controller.COL_DURATION)
+    dur_desc = [v.media_info.get("duration") for v in table_controller.video_files]
+    assert dur_desc == ["01:00:00", "00:15:00", "00:01:30"]
+
+
+def test_table_controller_column_visibility_and_locking(table_controller):
+    # Verify initial visibility
+    initial_cols = table_controller.get_visible_columns()
+    assert len(initial_cols) == 10
+    assert "original" in initial_cols
+    assert "new_name" in initial_cols
+
+    # Test toggling optional column off
+    table_controller.set_column_visible(table_controller.COL_YEAR, False)
+    assert table_controller.table.isColumnHidden(table_controller.COL_YEAR)
+    assert "year" not in table_controller.get_visible_columns()
+
+    # Test toggling New Name column off (user requirement)
+    table_controller.set_column_visible(table_controller.COL_NEW_NAME, False)
+    assert table_controller.table.isColumnHidden(table_controller.COL_NEW_NAME)
+    assert "new_name" not in table_controller.get_visible_columns()
+
+    # Test locked anchor: Original CANNOT be hidden
+    table_controller.set_column_visible(table_controller.COL_ORIGINAL, False)
+    assert not table_controller.table.isColumnHidden(table_controller.COL_ORIGINAL)
+    assert "original" in table_controller.get_visible_columns()
+
+    # Test set_visible_columns with subset (omitting original and new_name)
+    table_controller.set_visible_columns(["movie", "resolution"])
+    visible = table_controller.get_visible_columns()
+    assert "original" in visible  # Locked, must remain visible
+    assert "movie" in visible
+    assert "resolution" in visible
+    assert "new_name" not in visible
+    assert "year" not in visible
+
+    # Test reset_column_visibility
+    table_controller.reset_column_visibility()
+    assert len(table_controller.get_visible_columns()) == 10
+
+
+def test_settings_store_visible_columns_persistence(tmp_path):
+    from settings_store import SettingsStore
+
+    store_file = str(tmp_path / "settings.json")
+    store = SettingsStore(store_file)
+    store.update(visible_columns=["original", "movie", "resolution"], auto_save=True)
+
+    # Reload from disk
+    store2 = SettingsStore(store_file)
+    cfg = store2.load()
+    assert cfg.visible_columns == ["original", "movie", "resolution"]

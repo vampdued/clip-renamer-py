@@ -50,4 +50,11 @@ Asynchronous technical inspection of video streams via `ffprobe`/`ffmpeg`.
   _Avoid_: Table helper, table manager.
 - **`MediaProbeQueue`:** A bounded, cancellable background queue that schedules and throttles asynchronous media inspection jobs to prevent process exhaustion.
   _Avoid_: Probe thread, probe pool.
+- **`Semantic Sorting`:** Ordering table rows by domain-typed values (numeric resolution, seconds of duration, integer year, natural filename ordering) rather than raw string comparisons.
+  _Avoid_: Table sort, alphabetical sort.
+- **`Contextual Cluster Selection`:** Selecting all clips in the table sharing a common parent folder or movie title via right-click context menu.
+  _Avoid_: Grouping tree, nested rows.
+- **`Column Visibility Profile`:** User preference set controlling which optional table columns are displayed or hidden in the main table.
+  _Avoid_: Column config.
+
 
