@@ -41,7 +41,6 @@ from modern_widgets import (
 )
 from design_system import DSTableWidget, DSButton, DSLineEdit, DSSearchInput, DSSegmentedTabs, DSCard, DSBadge, DSMenu
 from version import __version__
-import rename_logic
 import tmdb
 from database import (
     AppDatabase,
@@ -114,7 +113,6 @@ def get_app_logo_path() -> Optional[str]:
         os.path.join(getattr(sys, "_MEIPASS", ""), "app_icon.png") if getattr(sys, "_MEIPASS", None) else None,
         "app.ico",
         "app_icon.png",
-        "Neon Video Editing Tag Icon.png",
     ]
     for c in candidates:
         if c and os.path.exists(c):

@@ -1,0 +1,46 @@
+# Domain Glossary — Clip Renamer Pro
+
+This document defines the authoritative vocabulary for the Clip Renamer domain. Use these terms consistently in code, tests, documentation, and design discussions.
+
+---
+
+## Core Domain Concepts
+
+### 1. Clip (`VideoFile`)
+An individual video asset on disk undergoing identification and renaming.
+- **Attributes:** `filepath`, `filename`, `movie_name`, `year`, `resolution`, `source`, `heroines`, `scene_tag`, `media_info`, `ext`.
+- **Lifecycle:** Loaded ➔ Probed (`MediaProbe`) ➔ Staged in Table ➔ Planned (`RenamePlanItem`) ➔ Executed ➔ Recorded in History.
+
+### 2. Actress / Heroine (`ActressModel`)
+A performer or talent associated with a clip.
+- **Code:** A unique identifier used in canonical filenames. Either a legacy codebook shorthand (e.g. `HN7`, `HN26`) or a verified TMDB identifier (e.g. `TMDB53975`).
+- **Identity Record:** Canonical name, aliases, TMDB person ID, birthday/age, biography, photo path, tags, and favorite status.
+
+### 3. Naming Template (`TemplateEngine`)
+A structured pattern string defining the destination filename and folder hierarchy.
+- **Tokens:** `{movie}`, `{year}`, `{resolution}` (`{res}`), `{source}`, `{heroines}` (`{heroine}`), `{scene}` (`{scene_tag}`), `{media_format}` (`{format}`), `{duration}`, `{ext}`.
+- **Modifiers:** Syntax `:modifier` controlling token formatting:
+  - `:dot` — converts spaces/underscores to dots (`"War 2"` ➔ `"War.2"`).
+  - `:space` — converts dots/underscores to spaces (`"War.2"` ➔ `"War 2"`).
+  - `:clean` — removes illegal filesystem characters (`<>:"/\\|?*`).
+  - `:upper` / `:lower` / `:title` — casing control.
+- **Preset Profile:** A named, persistent configuration storing a template pattern (e.g., *Canonical (Default)*, *Plex Movie Library*, *Jellyfin Scene Collection*).
+
+### 4. Rename Plan (`RenamePlan`)
+A dry-run simulation of all pending filesystem modifications across candidate clips before any disk operations occur.
+- **Item Status:** `unchanged`, `will-rename`, `exists` (collision), `duplicate-name`.
+- **Collision Strategies:**
+  - `ask`: Prompts user interactively on collision.
+  - `skip`: Omits colliding destination files from the batch.
+  - `suffix`: Appends incrementing numerical suffixes `(1)`, `(2)`.
+  - `overwrite`: Replaces existing target files directly.
+
+### 5. Media Probe (`MediaInspector`)
+Asynchronous technical inspection of video streams via `ffprobe`/`ffmpeg`.
+- **Extracted Metadata:** Native dimensions (`width`, `height`), duration in seconds, container format, and HDR classification (`DOVI`, `HDR10+`, `HDR10`, `HLG`, `SDR`).
+
+### 6. Persistence & Repositories (`database/`, `settings_store.py`)
+- **`AppDatabase`:** Thread-safe SQLite connection managing schema migrations (`MigrationEngine`) in WAL mode.
+- **`ActressRepository`:** CRUD and prefix/alias search for actresses.
+- **`HistoryRepository`:** Transactional batch recording and item-level undo state tracking.
+- **`SettingsStore`:** Typed `AppConfig` persistence with atomic file writes (`.tmp` ➔ `os.replace`), automatic backup recovery, and preservation of unknown keys across distinct subsystems.

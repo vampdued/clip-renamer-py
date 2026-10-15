@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from rename_logic import match_heroines, format_filename
+from rename_engine import match_heroines, format_filename
 
 HEROINES = {
     "Deepika Padukone": {"aliases": ["dp", "deepika", "padukone"], "code": "HN1"},

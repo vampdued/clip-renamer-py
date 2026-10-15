@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import tmdb
 from tmdb import TmdbCache, TmdbError, TmdbAuthError
-from rename_logic import match_heroines, format_filename
+from rename_engine import match_heroines, format_filename
 
 
 # ------------------------------------------------------------------ cache ---

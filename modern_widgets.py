@@ -421,7 +421,6 @@ class EmptyDropZoneOverlay(QWidget):
 		"""Set hero icon: prefers custom app logo, falls back to vector film icon."""
 		candidates = [
 			"app_icon.png",
-			"Neon Video Editing Tag Icon.png",
 			os.path.join(getattr(sys, "_MEIPASS", ""), "app_icon.png") if getattr(sys, "_MEIPASS", None) else None,
 		]
 		logo_path = next((p for p in candidates if p and os.path.exists(p)), None)
