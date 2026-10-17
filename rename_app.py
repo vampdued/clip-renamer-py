@@ -863,9 +863,7 @@ class ClipRenamerApp(QMainWindow):
             return
         self.table_controller.set_options(
             template_pattern=getattr(self, 'active_template_pattern', None),
-            include_media_format=self.media_format_action.isChecked()
-            if hasattr(self, 'media_format_action')
-            else True,
+            include_media_format=self.media_format_action.isChecked() if hasattr(self, 'media_format_action') else True,
             use_standard_res=self.res_action.isChecked() if hasattr(self, 'res_action') else True,
         )
 

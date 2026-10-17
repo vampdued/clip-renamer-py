@@ -58,52 +58,124 @@ FIXED_COLUMNS = {2: 58, 5: 80, 6: 74}
 
 CLIP_ROWS = [
     (
-        "Sita_Ramam_Scene01.mp4", "Sita Ramam", "2022", "Mrunal Thakur", "Kalyanam",
-        "1080p", "SDR", "Sita Ramam (2022) - Mrunal Thakur - Kalyanam [1080p].mp4",
+        "Sita_Ramam_Scene01.mp4",
+        "Sita Ramam",
+        "2022",
+        "Mrunal Thakur",
+        "Kalyanam",
+        "1080p",
+        "SDR",
+        "Sita Ramam (2022) - Mrunal Thakur - Kalyanam [1080p].mp4",
     ),
     (
-        "animal_trailer_4k.mkv", "Animal", "2023", "Rashmika Mandanna", "Trailer",
-        "4K", "HDR10", "Animal (2023) - Rashmika Mandanna - Trailer [4K HDR10].mkv",
+        "animal_trailer_4k.mkv",
+        "Animal",
+        "2023",
+        "Rashmika Mandanna",
+        "Trailer",
+        "4K",
+        "HDR10",
+        "Animal (2023) - Rashmika Mandanna - Trailer [4K HDR10].mkv",
     ),
     (
-        "Guntur_Kaaram_Song.mp4", "Guntur Kaaram", "2024", "Sreeleela", "Song",
-        "1080p", "DoVi", "Guntur Kaaram (2024) - Sreeleela - Song [1080p DoVi].mp4",
+        "Guntur_Kaaram_Song.mp4",
+        "Guntur Kaaram",
+        "2024",
+        "Sreeleela",
+        "Song",
+        "1080p",
+        "DoVi",
+        "Guntur Kaaram (2024) - Sreeleela - Song [1080p DoVi].mp4",
     ),
     (
-        "leo_interval_scene.mkv", "Leo", "2023", "Trisha Krishnan", "Interval",
-        "1080p", "SDR", "Leo (2023) - Trisha Krishnan - Interval [1080p].mkv",
+        "leo_interval_scene.mkv",
+        "Leo",
+        "2023",
+        "Trisha Krishnan",
+        "Interval",
+        "1080p",
+        "SDR",
+        "Leo (2023) - Trisha Krishnan - Interval [1080p].mkv",
     ),
     (
-        "RRR_NaatuNaatu_HDR.mp4", "RRR", "2022", "Alia Bhatt", "Naatu Naatu",
-        "4K", "HDR10", "RRR (2022) - Alia Bhatt - Naatu Naatu [4K HDR10].mp4",
+        "RRR_NaatuNaatu_HDR.mp4",
+        "RRR",
+        "2022",
+        "Alia Bhatt",
+        "Naatu Naatu",
+        "4K",
+        "HDR10",
+        "RRR (2022) - Alia Bhatt - Naatu Naatu [4K HDR10].mp4",
     ),
     (
-        "jawan_bekaboo.mp4", "Jawan", "2023", "Deepika Padukone", "Bekaboo",
-        "720p", "SDR", "Jawan (2023) - Deepika Padukone - Bekaboo [720p].mp4",
+        "jawan_bekaboo.mp4",
+        "Jawan",
+        "2023",
+        "Deepika Padukone",
+        "Bekaboo",
+        "720p",
+        "SDR",
+        "Jawan (2023) - Deepika Padukone - Bekaboo [720p].mp4",
     ),
     (
-        "kabir_singh_teri_ban_jaunga.mkv", "Kabir Singh", "2019", "Kiara Advani", "Teri Ban Jaunga",
-        "1080p", "SDR", "Kabir Singh (2019) - Kiara Advani - Teri Ban Jaunga [1080p].mkv",
+        "kabir_singh_teri_ban_jaunga.mkv",
+        "Kabir Singh",
+        "2019",
+        "Kiara Advani",
+        "Teri Ban Jaunga",
+        "1080p",
+        "SDR",
+        "Kabir Singh (2019) - Kiara Advani - Teri Ban Jaunga [1080p].mkv",
     ),
     (
-        "pushpa_mass_edit.mp4", "Pushpa", "2021", "Rashmika Mandanna", "Mass",
-        "4K", "SDR", "Pushpa (2021) - Rashmika Mandanna - Mass [4K].mp4",
+        "pushpa_mass_edit.mp4",
+        "Pushpa",
+        "2021",
+        "Rashmika Mandanna",
+        "Mass",
+        "4K",
+        "SDR",
+        "Pushpa (2021) - Rashmika Mandanna - Mass [4K].mp4",
     ),
     (
-        "kalki_bhairava_intro.mkv", "Kalki 2898 AD", "2024", "Deepika Padukone", "Bhairava",
-        "4K", "HDR10", "Kalki 2898 AD (2024) - Deepika Padukone - Bhairava [4K HDR10].mkv",
+        "kalki_bhairava_intro.mkv",
+        "Kalki 2898 AD",
+        "2024",
+        "Deepika Padukone",
+        "Bhairava",
+        "4K",
+        "HDR10",
+        "Kalki 2898 AD (2024) - Deepika Padukone - Bhairava [4K HDR10].mkv",
     ),
     (
-        "devara_daavudi_song.mp4", "Devara", "2024", "Janhvi Kapoor", "Daavudi",
-        "1080p", "SDR", "Devara (2024) - Janhvi Kapoor - Daavudi [1080p].mp4",
+        "devara_daavudi_song.mp4",
+        "Devara",
+        "2024",
+        "Janhvi Kapoor",
+        "Daavudi",
+        "1080p",
+        "SDR",
+        "Devara (2024) - Janhvi Kapoor - Daavudi [1080p].mp4",
     ),
     (
-        "salaar_climax_scene.mkv", "Salaar", "2023", "Shruti Haasan", "Climax",
-        "4K", "DoVi", "Salaar (2023) - Shruti Haasan - Climax [4K DoVi].mkv",
+        "salaar_climax_scene.mkv",
+        "Salaar",
+        "2023",
+        "Shruti Haasan",
+        "Climax",
+        "4K",
+        "DoVi",
+        "Salaar (2023) - Shruti Haasan - Climax [4K DoVi].mkv",
     ),
     (
-        "hanuman_interval_block.mp4", "HanuMan", "2024", "Surabhi", "Interval",
-        "1080p", "HDR10", "HanuMan (2024) - Surabhi - Interval [1080p HDR10].mp4",
+        "hanuman_interval_block.mp4",
+        "HanuMan",
+        "2024",
+        "Surabhi",
+        "Interval",
+        "1080p",
+        "HDR10",
+        "HanuMan (2024) - Surabhi - Interval [1080p HDR10].mp4",
     ),
 ]
 
@@ -111,20 +183,64 @@ RESOLUTION_VARIANT = {"4K": "4k", "1080p": "1080p", "720p": "720p"}
 FORMAT_VARIANT = {"HDR10": "hdr", "DoVi": "dovi", "SDR": "neutral"}
 
 SWATCH_SECTIONS = [
-    ("Surfaces", [("Canvas", "BG_CANVAS"), ("Surface", "BG_SURFACE"), ("Elevated", "BG_ELEVATED"),
-                  ("Subtle", "BG_SUBTLE"), ("Hover", "BG_HOVER"), ("Inset", "BG_INSET")]),
-    ("Borders", [("Subtle", "BORDER_SUBTLE"), ("Default", "BORDER_DEFAULT"),
-                 ("Strong", "BORDER_STRONG"), ("Focus", "BORDER_FOCUS")]),
-    ("Text", [("Primary", "TEXT_PRIMARY"), ("Secondary", "TEXT_SECONDARY"), ("Muted", "TEXT_MUTED"),
-              ("Disabled", "TEXT_DISABLED"), ("On accent", "TEXT_ON_ACCENT"), ("On commit", "TEXT_ON_COMMIT")]),
-    ("Accents", [("Primary", "ACCENT_PRIMARY"), ("Primary hover", "ACCENT_PRIMARY_HOVER"),
-                 ("Commit", "ACCENT_COMMIT"), ("Commit hover", "ACCENT_COMMIT_HOVER"),
-                 ("Danger", "ACCENT_DANGER"), ("Warning", "ACCENT_WARNING")]),
+    (
+        "Surfaces",
+        [
+            ("Canvas", "BG_CANVAS"),
+            ("Surface", "BG_SURFACE"),
+            ("Elevated", "BG_ELEVATED"),
+            ("Subtle", "BG_SUBTLE"),
+            ("Hover", "BG_HOVER"),
+            ("Inset", "BG_INSET"),
+        ],
+    ),
+    (
+        "Borders",
+        [
+            ("Subtle", "BORDER_SUBTLE"),
+            ("Default", "BORDER_DEFAULT"),
+            ("Strong", "BORDER_STRONG"),
+            ("Focus", "BORDER_FOCUS"),
+        ],
+    ),
+    (
+        "Text",
+        [
+            ("Primary", "TEXT_PRIMARY"),
+            ("Secondary", "TEXT_SECONDARY"),
+            ("Muted", "TEXT_MUTED"),
+            ("Disabled", "TEXT_DISABLED"),
+            ("On accent", "TEXT_ON_ACCENT"),
+            ("On commit", "TEXT_ON_COMMIT"),
+        ],
+    ),
+    (
+        "Accents",
+        [
+            ("Primary", "ACCENT_PRIMARY"),
+            ("Primary hover", "ACCENT_PRIMARY_HOVER"),
+            ("Commit", "ACCENT_COMMIT"),
+            ("Commit hover", "ACCENT_COMMIT_HOVER"),
+            ("Danger", "ACCENT_DANGER"),
+            ("Warning", "ACCENT_WARNING"),
+        ],
+    ),
     ("Selection", [("Selection bg", "SELECTION_BG"), ("Selection fg", "SELECTION_FG")]),
-    ("Media badges", [("4K", "BADGE_4K_BG"), ("4K fg", "BADGE_4K_FG"), ("1080p", "BADGE_1080_BG"),
-                      ("1080p fg", "BADGE_1080_FG"), ("HDR", "BADGE_HDR_BG"), ("HDR fg", "BADGE_HDR_FG"),
-                      ("DoVi", "BADGE_DOVI_BG"), ("DoVi fg", "BADGE_DOVI_FG"), ("SDR", "BADGE_SDR_BG"),
-                      ("SDR fg", "BADGE_SDR_FG")]),
+    (
+        "Media badges",
+        [
+            ("4K", "BADGE_4K_BG"),
+            ("4K fg", "BADGE_4K_FG"),
+            ("1080p", "BADGE_1080_BG"),
+            ("1080p fg", "BADGE_1080_FG"),
+            ("HDR", "BADGE_HDR_BG"),
+            ("HDR fg", "BADGE_HDR_FG"),
+            ("DoVi", "BADGE_DOVI_BG"),
+            ("DoVi fg", "BADGE_DOVI_FG"),
+            ("SDR", "BADGE_SDR_BG"),
+            ("SDR fg", "BADGE_SDR_FG"),
+        ],
+    ),
 ]
 
 
@@ -144,9 +260,9 @@ class StyleGallery(QMainWindow):
 
         self.theme_manager = ThemeManager()
         self.current_theme = "light"
-        self._icon_buttons: list = []   # (DSButton, icon_name)
-        self._badges: list = []         # (DSBadge, variant)
-        self._searches: list = []       # DSSearchInput
+        self._icon_buttons: list = []  # (DSButton, icon_name)
+        self._badges: list = []  # (DSBadge, variant)
+        self._searches: list = []  # DSSearchInput
         self._tinted_labels: list = []  # (QLabel, icon_name, size)
 
         scroll = QScrollArea()
@@ -437,7 +553,9 @@ class StyleGallery(QMainWindow):
         row.setSpacing(16)
 
         # Buttons card
-        buttons_card = DSCard(title="BUTTONS", subtitle="Five variants, three sizes — icons tint from the active theme.")
+        buttons_card = DSCard(
+            title="BUTTONS", subtitle="Five variants, three sizes — icons tint from the active theme."
+        )
         grid = QGridLayout()
         grid.setSpacing(8)
         variants = [
@@ -519,9 +637,18 @@ class StyleGallery(QMainWindow):
 
         badge_row = QHBoxLayout()
         badge_row.setSpacing(6)
-        for variant, text in (("4k", "4K"), ("1080p", "1080p"), ("720p", "720p"), ("hdr", "HDR10"),
-                              ("dovi", "DoVi"), ("neutral", "SDR"), ("accent", "NEW"),
-                              ("success", "RENAMED"), ("warning", "COLLISION"), ("danger", "ERROR")):
+        for variant, text in (
+            ("4k", "4K"),
+            ("1080p", "1080p"),
+            ("720p", "720p"),
+            ("hdr", "HDR10"),
+            ("dovi", "DoVi"),
+            ("neutral", "SDR"),
+            ("accent", "NEW"),
+            ("success", "RENAMED"),
+            ("warning", "COLLISION"),
+            ("danger", "ERROR"),
+        ):
             badge = DSBadge(text, variant=variant, theme=self.current_theme)
             self._badges.append((badge, variant))
             badge_row.addWidget(badge)
@@ -660,7 +787,7 @@ class StyleGallery(QMainWindow):
             for start in range(0, len(entries), 5):
                 row = QHBoxLayout()
                 row.setSpacing(18)
-                for label, attr in entries[start:start + 5]:
+                for label, attr in entries[start : start + 5]:
                     row.addWidget(self._swatch_widget(label, getattr(tokens, attr)))
                 row.addStretch(1)
                 self.swatch_layout.addLayout(row)

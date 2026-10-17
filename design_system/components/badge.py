@@ -51,7 +51,9 @@ class DSBadge(QLabel):
             "dovi": (tokens.BADGE_DOVI_BG, tokens.BADGE_DOVI_FG, tokens.BADGE_DOVI_BORDER),
         }
 
-        bg, fg, border = color_map.get(variant, (tokens.BADGE_MUTED_BG, tokens.BADGE_MUTED_FG, tokens.BADGE_MUTED_BORDER))
+        bg, fg, border = color_map.get(
+            variant, (tokens.BADGE_MUTED_BG, tokens.BADGE_MUTED_FG, tokens.BADGE_MUTED_BORDER)
+        )
 
         self.setStyleSheet(f"""
             QLabel {{

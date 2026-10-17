@@ -238,7 +238,9 @@ class ManualAddActressDialog(QDialog):
         footer.setSpacing(8)
         footer.addStretch(1)
         footer.addWidget(DSButton("Cancel", callback=self.reject))
-        footer.addWidget(DSButton("Add Actress", variant="primary", icon_name="plus", callback=self._validate_and_accept))
+        footer.addWidget(
+            DSButton("Add Actress", variant="primary", icon_name="plus", callback=self._validate_and_accept)
+        )
         layout.addLayout(footer)
 
     def _validate_and_accept(self) -> None:
@@ -513,9 +515,7 @@ class ManageActressesDialog(QDialog):
         self.cancel_btn = DSButton("Cancel", callback=self.reject)
         footer.addWidget(self.cancel_btn)
 
-        self.save_btn = DSButton(
-            "Save Changes", variant="commit", icon_name="check", callback=self.accept
-        )
+        self.save_btn = DSButton("Save Changes", variant="commit", icon_name="check", callback=self.accept)
         footer.addWidget(self.save_btn)
 
         main_layout.addLayout(footer)

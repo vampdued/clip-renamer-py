@@ -196,9 +196,7 @@ DARK_TOKENS = ColorTokens(
 
 @dataclass(frozen=True)
 class TypographyTokens:
-    FONT_FAMILY_SANS: str = (
-        '"Segoe UI Variable", "Segoe UI", "Inter", -apple-system, "SF Pro Text", Roboto, sans-serif'
-    )
+    FONT_FAMILY_SANS: str = '"Segoe UI Variable", "Segoe UI", "Inter", -apple-system, "SF Pro Text", Roboto, sans-serif'
     FONT_FAMILY_MONO: str = '"Consolas", "Cascadia Code", "JetBrains Mono", "Courier New", monospace'
 
     SIZE_DISPLAY: float = 13

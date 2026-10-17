@@ -61,9 +61,7 @@ class RenamePlanDialog(DSDialog):
         unchanged = sum(1 for p in plan if p["status"] == "unchanged")
         exists = sum(1 for p in plan if "exists" in p["status"])
         dup = sum(1 for p in plan if "duplicate-name" in p["status"])
-        return (
-            f"Total: {total} · Will rename: {will} · Unchanged: {unchanged} · Exists: {exists} · Duplicates: {dup}"
-        )
+        return f"Total: {total} · Will rename: {will} · Unchanged: {unchanged} · Exists: {exists} · Duplicates: {dup}"
 
     def populate_table(self) -> None:
         self.table.setRowCount(0)

@@ -5,7 +5,14 @@ from typing import Literal
 from PySide6.QtGui import QPalette, QColor
 from PySide6.QtWidgets import QApplication
 
-from design_system.tokens import ColorTokens, TypographyTokens, SpatialTokens, get_tokens, set_active_theme, active_tokens
+from design_system.tokens import (
+    ColorTokens,
+    TypographyTokens,
+    SpatialTokens,
+    get_tokens,
+    set_active_theme,
+    active_tokens,
+)
 from design_system.styles import build_stylesheet
 from design_system.icons import get_icon, set_global_icon_color, get_qss_icon_path, refresh_registered_icons
 from design_system.components import (
