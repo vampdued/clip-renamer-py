@@ -104,6 +104,65 @@ def test_picking_an_actress_writes_the_codebook_into_the_data_directory(tmp_path
         window.close()
 
 
+def test_picking_an_alias_spelling_keeps_one_person_and_her_data(tmp_path, monkeypatch):
+    """The alternate spelling of a merged pair updates the same actress.
+
+    Picking 'Triptii Dimri' when the Codebook already holds 'Tripti Dimri'
+    (both spellings on one entry) must not add a second key or row, must
+    not trip the unique-TMDB-id constraint, and must keep her biography,
+    photo, and favourite flag.
+    """
+    import json
+
+    from data_directory import DataDirectory
+    from rename_app import ClipRenamerApp
+
+    working = tmp_path / "working"
+    working.mkdir()
+    monkeypatch.chdir(working)  # nothing for the legacy migrator to import
+
+    window = ClipRenamerApp(data_dir=DataDirectory(tmp_path / "data"))
+    try:
+        window.heroine_data["Tripti Dimri"] = {
+            "code": "HN16",
+            "aliases": ["td", "Triptii Dimri"],
+            "tmdb_id": 2100209,
+        }
+        window.actress_repo.apply_codebook_entry("Tripti Dimri", window.heroine_data["Tripti Dimri"])
+        enriched = window.actress_repo.find_by_name("Tripti Dimri")
+        enriched.biography = "Bio text"
+        enriched.local_photo = str(tmp_path / "photo.jpg")
+        enriched.is_favorite = True
+        window.actress_repo.upsert(enriched)
+
+        window._on_person_chosen(
+            {
+                "name": "Triptii Dimri",
+                "tmdb_id": 2100209,
+                "profile_path": "/x.jpg",
+                "aliases": ["Triptii Dimri", "Tripti Dimri"],
+            }
+        )
+
+        assert window.actress_repo.count() == 1  # no duplicate row
+        row = window.actress_repo.find_by_name("Tripti Dimri")
+        assert row.canonical_name == "Tripti Dimri"
+        assert row.code == "TMDB2100209"  # the usual lazy upgrade
+        assert row.profile_path == "/x.jpg"
+        assert row.biography == "Bio text"  # restore data survived
+        assert row.local_photo == str(tmp_path / "photo.jpg")
+        assert row.is_favorite is True
+        assert "Triptii Dimri" in row.aliases
+
+        assert list(window.heroine_data) == ["Tripti Dimri"]  # one entry, canonical key
+        with open(window.codebook_path, encoding="utf-8") as fh:
+            saved = json.load(fh)
+        assert list(saved) == ["Tripti Dimri"]
+        assert saved["Tripti Dimri"]["code"] == "TMDB2100209"
+    finally:
+        window.close()
+
+
 def test_the_actress_manager_is_pointed_at_the_window_codebook(renamer_app, monkeypatch):
     import rename_app as rename_app_module
 

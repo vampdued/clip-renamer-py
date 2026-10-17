@@ -290,6 +290,69 @@ class ActressRepository:
 
         return model
 
+    _CODEBOOK_FIELDS = (
+        "code",
+        "tmdb_id",
+        "imdb_id",
+        "known_for",
+        "biography",
+        "birthday",
+        "place_of_birth",
+        "profile_path",
+        "local_photo",
+        "popularity",
+    )
+
+    def apply_codebook_entry(self, name: str, data: Dict[str, Any]) -> ActressModel:
+        """Upsert one Codebook entry, changing only the fields it carries.
+
+        The Codebook holds a subset of the database columns, so a plain
+        :meth:`upsert` of an entry would clear everything it omits —
+        biography, birthday, place of birth, popularity, the favourite
+        flag, tags, downloaded photo.  This keeps those and fills in only
+        what the entry actually provides.
+        """
+        model = None
+        row = self.db.fetchone(
+            "SELECT * FROM actresses WHERE canonical_name = ? COLLATE NOCASE",
+            (name.strip(),),
+        )
+        if row:
+            model = self._row_to_model(row)
+
+        tmdb_id = data.get("tmdb_id")
+        if model is None and tmdb_id:
+            # The same person may already be recorded under another spelling.
+            model = self.get_by_tmdb_id(int(tmdb_id))
+        if model is None:
+            model = self.find_by_name(name)
+        if model is None:
+            model = ActressModel(canonical_name=name.strip(), code=str(data.get("code") or ""))
+
+        if tmdb_id and model.id and model.tmdb_id != int(tmdb_id):
+            holder = self.get_by_tmdb_id(int(tmdb_id))
+            if holder is not None and holder.id != model.id:
+                model = holder  # never create a second row for one TMDB person
+
+        for key in self._CODEBOOK_FIELDS:
+            value = data.get(key)
+            if value is not None:
+                setattr(model, key, value)
+
+        if "aliases" in data:
+            aliases: List[str] = []
+            for alias in data.get("aliases") or []:
+                text = str(alias).strip()
+                if text and text.casefold() not in {a.casefold() for a in aliases}:
+                    aliases.append(text)
+            model.aliases = aliases
+        if "is_favorite" in data:
+            model.is_favorite = bool(data["is_favorite"])
+        if "tags" in data:
+            model.tags = [str(tag) for tag in data.get("tags") or []]
+
+        return self.upsert(model)
+
     def delete(self, identifier: Union[int, str]) -> bool:
         """Deletes an actress by primary key ID or canonical name."""
         with self.db.transaction() as conn:

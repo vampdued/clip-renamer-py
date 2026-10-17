@@ -199,6 +199,60 @@ def test_manage_actresses_dialog_atomic_save(sample_heroines, tmp_path, monkeypa
     assert saved["New Actress"]["code"] == "HN99"
 
 
+def test_manage_actresses_save_keeps_database_only_fields(tmp_path, monkeypatch):
+    """Saving the manager edits the Codebook; it must not clear the database.
+
+    The Codebook carries a subset of the columns (no biography, birthday,
+    popularity, favourite flag, tags), so a replace-style sync would wipe
+    everything the restored TMDB import filled in.
+    """
+    from PySide6.QtWidgets import QMessageBox
+
+    from database.actress_repo import ActressModel, ActressRepository
+    from database.connection import AppDatabase
+
+    db = AppDatabase(str(tmp_path / "actresses.db"))
+    try:
+        repo = ActressRepository(db)
+        repo.upsert(
+            ActressModel(
+                canonical_name="Samantha Ruth Prabhu",
+                code="HN19",
+                tmdb_id=225312,
+                aliases=["samantha"],
+                biography="Bio text",
+                birthday="1987-04-28",
+                popularity=30.0,
+                local_photo=str(tmp_path / "photo.jpg"),
+                is_favorite=True,
+                tags=["tollywood"],
+            )
+        )
+
+        heroine_data = {"Samantha Ruth Prabhu": {"code": "HN19", "aliases": ["samantha"], "tmdb_id": 225312}}
+        target_json = str(tmp_path / "heroines.json")
+        with open(target_json, "w") as f:
+            json.dump(heroine_data, f)
+
+        dlg = ManageActressesDialog(heroine_data, filename=target_json, actress_repo=repo)
+        # Mark the data dirty so accept() takes the save path.
+        dlg.heroine_data["Samantha Ruth Prabhu"]["aliases"] = ["samantha", "srp"]
+        monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes)
+
+        dlg.accept()
+
+        row = repo.find_by_name("Samantha Ruth Prabhu")
+        assert row.aliases == ["samantha", "srp"]  # the edit landed
+        assert row.biography == "Bio text"  # the rest survived
+        assert row.birthday == "1987-04-28"
+        assert row.popularity == 30.0
+        assert row.local_photo == str(tmp_path / "photo.jpg")
+        assert row.is_favorite is True
+        assert row.tags == ["tollywood"]
+    finally:
+        db.close()
+
+
 # ----------------------------------------------- Indian Preference Tests ---
 
 

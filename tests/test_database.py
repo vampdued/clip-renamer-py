@@ -134,6 +134,74 @@ def test_actress_repository_crud_and_aliases(temp_db):
     assert repo.find_by_name("Pooja Hegde") is None
 
 
+def test_apply_codebook_entry_keeps_database_only_fields(temp_db):
+    """A Codebook entry carries a subset; applying it must not clear the rest."""
+    repo = ActressRepository(temp_db)
+    repo.upsert(
+        ActressModel(
+            canonical_name="Samantha Ruth Prabhu",
+            code="HN19",
+            tmdb_id=225312,
+            aliases=["samantha", "srp"],
+            known_for="Theri, Mersal",
+            biography="A biography from TMDB.",
+            birthday="1987-04-28",
+            place_of_birth="Chennai, India",
+            popularity=42.5,
+            local_photo=r"C:\photos\tmdb_225312.jpg",
+            is_favorite=True,
+            tags=["tollywood"],
+        )
+    )
+
+    repo.apply_codebook_entry(
+        "Samantha Ruth Prabhu",
+        {"code": "TMDB225312", "aliases": ["samantha"], "tmdb_id": 225312, "profile_path": "/x.jpg"},
+    )
+
+    row = repo.find_by_name("Samantha Ruth Prabhu")
+    assert row.code == "TMDB225312"
+    assert row.profile_path == "/x.jpg"
+    assert row.aliases == ["samantha"]
+    # Everything the entry did not mention stays as it was.
+    assert row.biography == "A biography from TMDB."
+    assert row.birthday == "1987-04-28"
+    assert row.place_of_birth == "Chennai, India"
+    assert row.popularity == 42.5
+    assert row.local_photo == r"C:\photos\tmdb_225312.jpg"
+    assert row.is_favorite is True
+    assert row.tags == ["tollywood"]
+
+
+def test_apply_codebook_entry_resolves_aliases_and_tmdb_ids(temp_db):
+    """Applying an entry under another spelling must not duplicate the person."""
+    repo = ActressRepository(temp_db)
+    repo.upsert(ActressModel(canonical_name="Tripti Dimri", code="HN16", tmdb_id=2100209, aliases=["td"]))
+
+    merged = repo.apply_codebook_entry(
+        "Triptii Dimri",
+        {"code": "TMDB2100209", "tmdb_id": 2100209, "aliases": ["td", "Triptii Dimri"]},
+    )
+
+    assert merged.canonical_name == "Tripti Dimri"
+    assert repo.count() == 1
+    assert "Triptii Dimri" in merged.aliases
+    assert merged.code == "TMDB2100209"
+
+    # When a name matches one row but the TMDB id matches another, the
+    # TMDB-linked row wins (one person, one row, one TMDB id).
+    repo.upsert(ActressModel(canonical_name="Stray Entry", code="HN98", aliases=["famous alias"]))
+    repo.upsert(ActressModel(canonical_name="Real Person", code="TMDB999", tmdb_id=999))
+
+    landed = repo.apply_codebook_entry(
+        "Famous Alias", {"code": "TMDB999", "tmdb_id": 999, "profile_path": "/p.jpg"}
+    )
+
+    assert landed.canonical_name == "Real Person"
+    assert landed.profile_path == "/p.jpg"
+    assert repo.find_by_name("Stray Entry").tmdb_id is None
+
+
 def test_history_repository_operations(temp_db):
     """Test batch recording, item linking, retrieval, and undo marking."""
     repo = HistoryRepository(temp_db)

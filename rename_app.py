@@ -70,7 +70,6 @@ from version import __version__
 import tmdb
 from database import (
     get_database,
-    ActressModel,
     ActressRepository,
     ClipRecorder,
     ClipRepository,
@@ -1273,23 +1272,24 @@ class ClipRenamerApp(QMainWindow):
                 for old_name in set(existing_models.keys()) - set(self.heroine_data.keys()):
                     self.actress_repo.delete(old_name)
                 for name, d in self.heroine_data.items():
-                    model = ActressModel(
-                        canonical_name=name,
-                        code=d.get("code", ""),
-                        tmdb_id=d.get("tmdb_id"),
-                        aliases=d.get("aliases", []),
-                        profile_path=d.get("profile_path"),
-                        local_photo=d.get("local_photo"),
-                        known_for=d.get("known_for"),
-                        is_favorite=bool(d.get("is_favorite", False)),
-                        tags=d.get("tags", []),
-                    )
-                    self.actress_repo.upsert(model)
+                    # The Codebook omits database-only fields (biography, birthday,
+                    # popularity, favourite, tags): merge so saving cannot clear them.
+                    self.actress_repo.apply_codebook_entry(name, d)
 
     def show_tmdb_token_dialog(self):
         from ui.dialogs.tmdb_token_dialog import TmdbTokenDialog
 
         TmdbTokenDialog(self).exec()
+
+    def _resolve_codebook_key(self, name: str) -> Optional[str]:
+        """Canonical Codebook key for a name that may be an alias spelling."""
+        wanted = name.strip().casefold()
+        for key, entry in self.heroine_data.items():
+            if key.casefold() == wanted:
+                return key
+            if any(str(alias).casefold() == wanted for alias in entry.get("aliases") or []):
+                return key
+        return None
 
     @Slot(dict)
     def _on_person_chosen(self, person: Dict[str, Any]):
@@ -1300,23 +1300,30 @@ class ClipRenamerApp(QMainWindow):
             return  # legacy codebook pick or free text — nothing to store
         tid = int(tid)
         code = "TMDB%d" % tid
-        entry = self.heroine_data.get(name)
-        new_aliases = [a for a in (person.get("aliases") or []) if a and a != name]
+        key = self._resolve_codebook_key(name)
+        entry = self.heroine_data.get(key) if key else None
+        new_aliases = [a for a in (person.get("aliases") or []) if a and a.casefold() != name.casefold()]
         if entry is None:
-            self.heroine_data[name] = {
+            entry = self.heroine_data[name] = {
                 "aliases": new_aliases,
                 "code": code,
                 "tmdb_id": tid,
                 "profile_path": person.get("profile_path"),
             }
+            key = name
         else:
             # Lazy upgrade: a legacy HN actress identified via TMDB flips to TMDB<id>.
             entry["code"] = code
             entry["tmdb_id"] = tid
             if person.get("profile_path"):
                 entry["profile_path"] = person.get("profile_path")
+            if key.casefold() != name.casefold():
+                # Picked under another spelling: both spellings stay on one entry.
+                new_aliases.append(name)
             for a in new_aliases:
-                if a not in entry.setdefault("aliases", []):
+                if a.casefold() == key.casefold():
+                    continue  # a canonical name is not an alias of itself
+                if all(str(x).casefold() != a.casefold() for x in entry.setdefault("aliases", [])):
                     entry["aliases"].append(a)
         try:
             # The Data Directory owns the Codebook: a bare filename here would
@@ -1330,14 +1337,16 @@ class ClipRenamerApp(QMainWindow):
             self.logger.warning("Could not save the Codebook to %s: %s", self.codebook_path, e)
 
         if hasattr(self, "actress_repo") and self.actress_repo:
-            model = ActressModel(
-                canonical_name=name,
-                code=code,
-                tmdb_id=tid,
-                aliases=new_aliases,
-                profile_path=person.get("profile_path"),
+            # Merge-safe: keeps biography/photo/favourites the entry does not carry.
+            self.actress_repo.apply_codebook_entry(
+                name,
+                {
+                    "code": code,
+                    "tmdb_id": tid,
+                    "profile_path": person.get("profile_path"),
+                    "aliases": list(entry.get("aliases") or []),
+                },
             )
-            self.actress_repo.upsert(model)
 
         self.heroine_names = sorted(self.heroine_data.keys())
         self.inspector_panel.set_heroine_data(self.heroine_data, self.heroine_names)

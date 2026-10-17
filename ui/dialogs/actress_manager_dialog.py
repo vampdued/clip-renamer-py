@@ -1271,30 +1271,14 @@ class ManageActressesDialog(QDialog):
         # Sync to SQLite database if repository is available
         if self.actress_repo is not None:
             try:
-                from database.actress_repo import ActressModel
-
                 existing_models = {m.canonical_name: m for m in self.actress_repo.get_all()}
                 # Remove deleted
                 for old_name in set(existing_models.keys()) - set(self.heroine_data.keys()):
                     self.actress_repo.delete(old_name)
-                # Upsert all current
+                # Upsert all current; the Codebook omits database-only fields
+                # (biography, birthday, popularity), so merge instead of replace.
                 for name, d in self.heroine_data.items():
-                    model = ActressModel(
-                        canonical_name=name,
-                        code=d.get("code", ""),
-                        tmdb_id=d.get("tmdb_id"),
-                        aliases=d.get("aliases", []),
-                        profile_path=d.get("profile_path"),
-                        local_photo=d.get("local_photo"),
-                        known_for=d.get("known_for"),
-                        biography=d.get("biography"),
-                        birthday=d.get("birthday"),
-                        place_of_birth=d.get("place_of_birth"),
-                        popularity=d.get("popularity"),
-                        is_favorite=bool(d.get("is_favorite", False)),
-                        tags=d.get("tags", []),
-                    )
-                    self.actress_repo.upsert(model)
+                    self.actress_repo.apply_codebook_entry(name, d)
             except Exception as e:
                 logger.warning("Could not sync actresses to database repository: %s", e)
 
