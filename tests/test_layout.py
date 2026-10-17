@@ -283,6 +283,57 @@ def test_unified_adaptive_inspector(renamer_app):
     assert renamer_app.use_original_filename_as_scene_btn.isHidden()
 
 
+def test_bulk_preview_falls_back_to_first_clip(renamer_app):
+    """Blank bulk fields must not leak engine fallbacks (".2016.HN0...") into the preview."""
+    from rename_app import VideoFile
+    from PySide6.QtWidgets import QTableWidgetSelectionRange
+
+    v1 = VideoFile("C:/fake/path/Clip1.mp4")
+    v1.movie_name = "Nannaku Prematho"
+    v1.year = "2016"
+    v1.source = "WEB-DL"
+    v1.scene_tag = "fight"
+    v1.media_info.update({"resolution": "1080p", "media_format": "SDR"})
+
+    v2 = VideoFile("C:/fake/path/Clip2.mp4")
+    v2.movie_name = "Theri"
+    v2.year = "2016"
+    v2.source = "HDTV"
+    v2.scene_tag = "dance"
+    v2.media_info.update({"resolution": "720p", "media_format": "SDR"})
+
+    renamer_app.video_files.extend([v1, v2])
+    renamer_app._add_video_to_table(v1)
+    renamer_app._add_video_to_table(v2)
+
+    renamer_app.file_table.setRangeSelected(
+        QTableWidgetSelectionRange(0, 0, 1, renamer_app.file_table.columnCount() - 1), True
+    )
+    renamer_app.on_file_select_table()
+
+    # Mixed movie/scene values clear the fields; the preview must still render
+    # the first selected clip's full name, not blank-field fallbacks.
+    assert renamer_app.movie_edit.text() == ""
+    preview = renamer_app._raw_preview_text
+    assert preview.startswith(("Nannaku.Prematho", "Nannaku Prematho"))
+    assert "2016" in preview
+
+    # Bulk-mode clarification hint is shown; hidden again in single mode.
+    assert not renamer_app.inspector_panel.preview_scope_hint.isHidden()
+    renamer_app.file_table.selectRow(0)
+    renamer_app.on_file_select_table()
+    assert renamer_app.inspector_panel.preview_scope_hint.isHidden()
+
+    # Bulk "From Filename for all" previews the original basename as the scene.
+    renamer_app.file_table.setRangeSelected(
+        QTableWidgetSelectionRange(0, 0, 1, renamer_app.file_table.columnCount() - 1), True
+    )
+    renamer_app.on_file_select_table()
+    renamer_app.bulk_use_original_for_scene_checkbox.setChecked(True)
+    assert "Clip1" in renamer_app._raw_preview_text
+    renamer_app.bulk_use_original_for_scene_checkbox.setChecked(False)
+
+
 def test_horizontal_scrollbar_eliminated_and_word_wrap(renamer_app):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QSizePolicy
@@ -327,6 +378,7 @@ def test_movie_enrichment_and_cast_chips_ui(renamer_app):
 
     # Click first chip to toggle actress into heroines_edit
     chip1 = panel.cast_chips_bar._chips["samantha ruth prabhu"]
+    assert chip1.property("class") == "cast-chip"
     chip1.click()
     assert "Samantha Ruth Prabhu" in panel.heroines_edit.text()
     assert chip1.property("active") == "true"

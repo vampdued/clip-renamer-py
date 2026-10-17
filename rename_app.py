@@ -889,6 +889,9 @@ class ClipRenamerApp(QMainWindow):
             + f"\nQProgressBar#FileLoadProgressBar {{ padding: 2px; text-align: center; border: 1px solid {tokens.BORDER_DEFAULT}; border-radius: 4px; }} QProgressBar#FileLoadProgressBar::chunk {{ margin: 0px; border-radius: 3px; }}"
         )
         self.update_all_icons()
+        # The syntax-highlighted preview embeds token colors — re-render it
+        if getattr(self, '_raw_preview_text', ''):
+            self.inspector_panel.set_raw_preview(self._raw_preview_text)
 
     def update_all_icons(self):
         """Re-tints legacy icon bearers: menu actions and plain QPushButtons.
@@ -909,8 +912,6 @@ class ClipRenamerApp(QMainWindow):
         self.preview_all_btn.setIcon(get_icon("preview"))
         self.history_btn.setIcon(get_icon("history"))
         self.rename_btn.setIcon(get_icon("rename", color_override=tokens.TEXT_ON_COMMIT))
-        if hasattr(self, 'copy_preview_btn'):
-            self.copy_preview_btn.setIcon(get_icon("copy"))
         if hasattr(self, 'sidebar_close_btn'):
             self.sidebar_close_btn.setIcon(get_icon("close"))
         if hasattr(self, 'empty_drop_zone'):
@@ -930,7 +931,7 @@ class ClipRenamerApp(QMainWindow):
             self.statusBar().showMessage("Copied new filename to clipboard.", 2500)
             if hasattr(self, 'copy_preview_btn'):
                 self.copy_preview_btn.setText("Copied!")
-                self.copy_preview_btn.setIcon(get_icon("check"))
+                self.copy_preview_btn.set_vector_icon("check")
                 QTimer.singleShot(1500, self._reset_copy_btn)
             return text
         return ""
@@ -938,7 +939,7 @@ class ClipRenamerApp(QMainWindow):
     def _reset_copy_btn(self):
         if hasattr(self, 'copy_preview_btn'):
             self.copy_preview_btn.setText("Copy")
-            self.copy_preview_btn.setIcon(get_icon("copy"))
+            self.copy_preview_btn.set_vector_icon("copy")
 
     def play_selected_video(self):
         selected_rows = (
@@ -1026,6 +1027,7 @@ class ClipRenamerApp(QMainWindow):
         else:
             self.bulk_scene_edit.setEnabled(True)
             self.bulk_scene_edit.setPlaceholderText("")
+        self.update_preview_from_form()
 
     def eventFilter(self, watched, event):
         if hasattr(self, 'empty_drop_zone') and hasattr(self, 'file_table'):
@@ -1644,6 +1646,7 @@ class ClipRenamerApp(QMainWindow):
             self.thumbnail_label.set_empty_message("Select a video to preview")
             if hasattr(self, "inspector_panel"):
                 self.inspector_panel.clear_movie_cast()
+                self.inspector_panel.set_preview_scope_hint(False)
             return
 
         for editor in [
@@ -1664,6 +1667,8 @@ class ClipRenamerApp(QMainWindow):
             self.action_btn.setText("Update Selected Clip")
             self.action_btn.set_variant("commit")
             self.action_btn.set_vector_icon("check")
+            if hasattr(self, "inspector_panel"):
+                self.inspector_panel.set_preview_scope_hint(False)
 
             selected_row = selected_rows[0].row()
             video = self._get_video_for_row(selected_row)
@@ -1724,6 +1729,8 @@ class ClipRenamerApp(QMainWindow):
             self.action_btn.setText(f"Apply to All {selected_count} Selected Clips")
             self.action_btn.set_variant("primary")
             self.action_btn.set_vector_icon("pencil")
+            if hasattr(self, "inspector_panel"):
+                self.inspector_panel.set_preview_scope_hint(True)
 
             selected_videos = [self._get_video_for_row(r.row()) for r in selected_rows]
             selected_videos = [v for v in selected_videos if v]
@@ -1868,16 +1875,34 @@ class ClipRenamerApp(QMainWindow):
             self.preview_label.clear()
             return
 
+        movie = self.movie_edit.text().strip()
+        year = self.year_edit.text().strip()
+        source = self.source_edit.text().strip()
+        scene = self.scene_tag_edit.text().strip()
         heroine_list = [h.strip() for h in self.heroines_edit.text().split(',') if h.strip()]
+
+        if len(selected_row_indices) > 1:
+            # Bulk mode: blank fields keep each clip's own value, so preview the
+            # first selected clip with the pending overrides applied — never the
+            # engine fallbacks for blank form fields.
+            movie = movie or video.movie_name
+            year = year or video.year
+            source = source or video.source
+            if self.bulk_use_original_for_scene_checkbox.isChecked():
+                scene = video.original_basename_no_ext
+            else:
+                scene = scene or video.scene_tag
+            heroine_list = heroine_list or list(video.heroines)
+
         heroine_codes = self.match_heroines(heroine_list)
 
         new_filename = self.format_filename(
-            self.movie_edit.text(),
-            self.year_edit.text(),
+            movie,
+            year,
             video.media_info.get('resolution', ''),
-            self.source_edit.text(),
+            source,
             heroine_codes,
-            self.scene_tag_edit.text(),
+            scene,
             video.ext,
             video.media_info.get('media_format', ''),
         )
@@ -1885,8 +1910,7 @@ class ClipRenamerApp(QMainWindow):
         self.preview_label.setText(self._highlight_filename_syntax(new_filename))
 
     def _highlight_filename_syntax(self, filename: str) -> str:
-        is_dark = getattr(self, 'current_theme', 'light') == "dark"
-        return highlight_filename_syntax(filename, is_dark=is_dark)
+        return highlight_filename_syntax(filename)
 
     @Slot()
     def apply_unified_edits(self):
