@@ -39,7 +39,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QPushButton,
     QLabel,
-    QCheckBox,
     QFileDialog,
     QMessageBox,
     QDialog,
@@ -47,7 +46,6 @@ from PySide6.QtWidgets import (
     QSplitter,
     QComboBox,
     QFrame,
-    QTableWidgetSelectionRange,
 )
 
 # Presentation layer (modular ui package)
@@ -63,7 +61,7 @@ from ui import (
     RenamePlanDialog,
     RenameSummaryDialog,
     TemplateBuilderDialog,
-    highlight_filename_syntax,
+    display_value,
 )
 from design_system import DSTableWidget, DSButton, DSSearchInput, DSMenu, ThemeManager
 from design_system.icons import get_icon
@@ -74,6 +72,8 @@ from database import (
     get_database,
     ActressModel,
     ActressRepository,
+    ClipRecorder,
+    ClipRepository,
     HistoryRepository,
     LegacyDataMigrator,
 )
@@ -81,34 +81,53 @@ from rename_engine import (
     VideoFile,
     RenameEngine,
     RenameOptions,
+    RenamePlan,
     MAX_PATH_LEN,
 )
 from media_utils import (
     ToolAvailability,
-    _determine_media_format,
     check_tools,
-    get_media_info,
-    generate_thumbnail,
     get_standard_resolution,
 )
 from settings_store import SettingsStore
 from template_engine import FACTORY_PRESETS
+from data_directory import (
+    ARG_FLAG,
+    DATABASE_NAME,
+    HEROINE_CODES_NAME,
+    HISTORY_JSON_NAME,
+    LOG_NAME,
+    SETTINGS_NAME,
+    THUMBNAILS_DIRNAME,
+    TMDB_CACHE_NAME,
+    TMDB_PHOTOS_DIRNAME,
+    DataDirectory,
+    get_data_directory,
+    is_ephemeral,
+    legacy_search_dirs,
+    locate,
+    migrate_legacy_data,
+    resolve_data_dir,
+    set_data_directory,
+)
 
 # Supported video extensions
 VIDEO_EXTS = {'.mp4', '.mkv', '.avi', '.mov', '.webm'}
+logger = logging.getLogger(__name__)
 FFMPEG_PATH = 'ffmpeg'  # Assume in PATH or set absolute path
 FFPROBE_PATH = 'ffprobe'  # Assume in PATH or set absolute path
-SETTINGS_FILE = 'settings.json'
+# Legacy relative names, kept only as fallbacks for callers that pass no path.
+SETTINGS_FILE = SETTINGS_NAME
 COLLISION_STRATEGIES = ["ask", "skip", "suffix", "overwrite"]
-LOG_FILE = 'app.log'
+LOG_FILE = LOG_NAME
 
 
-def configure_logging():
+def configure_logging(log_path: Optional[str] = None):
     logger = logging.getLogger('clip_renamer')
     if logger.handlers:
         return logger
     logger.setLevel(logging.INFO)
-    handler = RotatingFileHandler(LOG_FILE, maxBytes=512_000, backupCount=3, encoding='utf-8')
+    handler = RotatingFileHandler(log_path or LOG_FILE, maxBytes=512_000, backupCount=3, encoding='utf-8')
     fmt = logging.Formatter('%(asctime)s | %(levelname)s | %(message)s')
     handler.setFormatter(fmt)
     logger.addHandler(handler)
@@ -181,35 +200,72 @@ class ClipRenamerApp(QMainWindow):
     COL_NEW_NAME = 9
     TOTAL_COLUMNS = 10
 
-    def __init__(self):
+    # Which table column mirrors each inspector edit field (c4 seam).
+    EDIT_FIELD_COLUMNS = {
+        "movie": COL_MOVIE,
+        "year": COL_YEAR,
+        "source": COL_SOURCE,
+        "heroines": COL_HEROINES,
+        "scene_tag": COL_SCENE,
+    }
+
+    def __init__(self, data_dir: Optional[DataDirectory] = None):
         super().__init__()
         self.setWindowTitle("Video Clip Renamer Pro")
         self.setWindowIcon(get_app_icon())
         self._apply_initial_geometry()
         self.current_theme = "light"
         self.theme_manager = ThemeManager()
-        self.history_file = 'rename_history.json'
+
+        # The single Data Directory owns every durable artefact (ADR-0006).
+        # Injected for tests; otherwise resolved from flag/env/Portable Mode/default.
+        self.data_dir = (data_dir or get_data_directory()).ensure()
+        self.settings_path = str(self.data_dir.file(SETTINGS_NAME))
+        self.log_path = str(self.data_dir.file(LOG_NAME))
+        self.database_path = str(self.data_dir.file(DATABASE_NAME))
+        self.tmdb_cache_path = str(self.data_dir.file(TMDB_CACHE_NAME))
+        self.tmdb_photo_dir = str(self.data_dir.file(TMDB_PHOTOS_DIRNAME))
+        self.history_file = str(self.data_dir.file(HISTORY_JSON_NAME))
+        # The Codebook is imported into SQLite rather than moved, so it may still
+        # live beside the application on a legacy install.
+        self._legacy_dirs = legacy_search_dirs()
+        self.codebook_path = str(
+            locate(HEROINE_CODES_NAME, self.data_dir, self._legacy_dirs)
+            or self.data_dir.file(HEROINE_CODES_NAME)
+        )
 
         # Database & Data Access Layer
-        self.db = get_database("clip_renamer.db")
+        self.db = get_database(self.database_path)
         self.actress_repo = ActressRepository(self.db)
         self.history_repo = HistoryRepository(self.db)
+        self.clip_repo = ClipRepository(self.db)
         # Transparent auto-migration of legacy flat files into SQLite if DB is unpopulated
-        LegacyDataMigrator(self.db).run_auto_migration_if_needed()
+        LegacyDataMigrator(
+            self.db,
+            heroine_json_path=self.codebook_path,
+            history_json_path=self.history_file,
+            tmdb_cache_path=self.tmdb_cache_path,
+        ).run_auto_migration_if_needed()
 
         self.rename_history: List[Dict[str, Any]] = self.load_history()
         self.heroine_data: Dict[str, Dict[str, Any]] = self.load_heroine_codes()
         self.heroine_names: List[str] = sorted(list(self.heroine_data.keys()))
         # TMDB deep client: encapsulates credentials, proxy, SQLite cache, and photo storage.
-        self.tmdb_client = tmdb.TmdbClient()
+        self.tmdb_client = tmdb.TmdbClient(
+            db_path=self.tmdb_cache_path,
+            photo_dir=self.tmdb_photo_dir,
+            settings_path=self.settings_path,
+        )
         self.tmdb_cache = self.tmdb_client.cache
         self.video_files: List[VideoFile] = []
         self.rename_engine = RenameEngine(
             self.heroine_data, self.tmdb_cache, actress_repo=self.actress_repo, history_repo=self.history_repo
         )
+        # Projects each clip's resolved identity into a durable Clip Record.
+        self.clip_recorder = ClipRecorder(self.clip_repo, self.actress_repo)
         self.last_selected_dir = os.path.expanduser("~")
         self.processing_cancelled = False
-        self.thumbnail_cache_dir = ".thumbnails"
+        self.thumbnail_cache_dir = str(self.data_dir.file(THUMBNAILS_DIRNAME))
         os.makedirs(self.thumbnail_cache_dir, exist_ok=True)
         self.setAcceptDrops(True)
         # NFO generation setting (default: enabled)
@@ -236,9 +292,11 @@ class ClipRenamerApp(QMainWindow):
         self._ffprobe_missing_alerted = False
         self.ffmpeg_available = False
         self.ffprobe_available = False
+        self._tools_detected = False
         # Initialize logging (after basic attributes exist)
-        self.logger = configure_logging()
+        self.logger = configure_logging(self.log_path)
         self.logger.info('Application startup sequence initiated.')
+        self.logger.info('Data Directory: %s', self.data_dir.root)
 
         self.load_settings()  # Load theme first (may set theme & density)
         self.create_widgets()
@@ -300,9 +358,12 @@ class ClipRenamerApp(QMainWindow):
 
     def detect_backend_tools_once(self):
         """Detect availability of ffmpeg/ffprobe once at startup and inform user if missing."""
+        if self._tools_detected:
+            return
         tools = check_tools()
         self.ffmpeg_available = tools.ffmpeg
         self.ffprobe_available = tools.ffprobe
+        self._tools_detected = True
         self.logger.info(
             f"Tool detect: ffmpeg_available={self.ffmpeg_available} ffprobe_available={self.ffprobe_available}"
         )
@@ -326,10 +387,21 @@ class ClipRenamerApp(QMainWindow):
             self.statusBar().showMessage("All backend tools detected.")
         self.logger.info('Backend tool detection completed.')
 
+    def _ensure_backend_tools_detected(self):
+        """Make sure the tool state is known before a probe batch reads it.
+
+        Detection is deferred so startup stays snappy, but a user can drop files in
+        before that timer fires. Reading a not-yet-detected flag would look like
+        "ffmpeg is missing", so probing would be skipped and the "Missing Tools"
+        alert raised for tools that are actually installed.
+        """
+        if not self._tools_detected:
+            self.detect_backend_tools_once()
+
     def load_settings(self):
         store = getattr(self, 'settings_store', None)
-        if store is None or store.filepath != SETTINGS_FILE:
-            self.settings_store = SettingsStore(SETTINGS_FILE)
+        if store is None or store.filepath != self.settings_path:
+            self.settings_store = SettingsStore(self.settings_path)
             store = self.settings_store
         cfg = store.load()
         self.current_theme = cfg.theme
@@ -353,8 +425,8 @@ class ClipRenamerApp(QMainWindow):
 
     def save_settings(self):
         store = getattr(self, 'settings_store', None)
-        if store is None or store.filepath != SETTINGS_FILE:
-            self.settings_store = SettingsStore(SETTINGS_FILE)
+        if store is None or store.filepath != self.settings_path:
+            self.settings_store = SettingsStore(self.settings_path)
             store = self.settings_store
 
         # Capture geometry/state safely (only if widgets created)
@@ -535,10 +607,6 @@ class ClipRenamerApp(QMainWindow):
 
         self.command_bar._layout.addWidget(right_box)
 
-        # Bulk edit controls (bound to unified inspector controls)
-        self.bulk_use_original_for_scene_checkbox = QCheckBox("From Filename for all")
-        self.bulk_use_original_for_scene_checkbox.setVisible(False)
-
         # Main Table & Controller
         self.file_table = DSTableWidget()
         self.file_table.setObjectName("ClipTable")
@@ -575,36 +643,14 @@ class ClipRenamerApp(QMainWindow):
             parent=self,
         )
         self.sidebar_widget = self.inspector_panel
-        self.movie_edit = self.inspector_panel.movie_edit
-        self.year_edit = self.inspector_panel.year_edit
-        self.source_edit = self.inspector_panel.source_edit
-        self.heroines_edit = self.inspector_panel.heroines_edit
-        self.scene_tag_edit = self.inspector_panel.scene_tag_edit
-        self.use_original_filename_as_scene_btn = self.inspector_panel.use_original_filename_as_scene_btn
-        self.bulk_use_original_for_scene_checkbox = self.inspector_panel.bulk_use_original_for_scene_checkbox
-        self.resolution_label = self.inspector_panel.resolution_label
-        self.media_format_label = self.inspector_panel.media_format_label
-        self.duration_label = self.inspector_panel.duration_label
-        self.preview_label = self.inspector_panel.preview_label
-        self.copy_preview_btn = self.inspector_panel.copy_preview_btn
-        self.action_btn = self.inspector_panel.action_btn
-        self.update_btn = self.action_btn
-        self.bulk_apply_btn = self.action_btn
-        self.bulk_movie_edit = self.movie_edit
-        self.bulk_year_edit = self.year_edit
-        self.bulk_source_edit = self.source_edit
-        self.bulk_heroines_edit = self.heroines_edit
-        self.bulk_scene_edit = self.scene_tag_edit
-        self.sidebar_tabs = self.inspector_panel.sidebar_tabs
-        self.thumbnail_label = self.inspector_panel.thumbnail_label
-        self.sidebar_close_btn = self.inspector_panel.sidebar_close_btn
-        self.inspector_scroll = self.inspector_panel.inspector_scroll
 
-        # Connect inspector panel internal action signals
-        self.sidebar_close_btn.clicked.connect(self.toggle_sidebar)
-        self.thumbnail_label.clicked.connect(self.play_selected_video)
-        self.heroines_edit.person_chosen.connect(self._on_person_chosen)
-        self.copy_preview_btn.clicked.connect(self.copy_preview_to_clipboard)
+        # The panel is a module: the window hands clips in and receives edits out.
+        self.inspector_panel.closeRequested.connect(self.toggle_sidebar)
+        self.inspector_panel.playThumbnailRequested.connect(self.play_selected_video)
+        self.inspector_panel.personChosen.connect(self._on_person_chosen)
+        self.inspector_panel.copyPreviewRequested.connect(self._on_preview_copied)
+        self.inspector_panel.editsApplied.connect(self.apply_unified_edits)
+        self.inspector_panel.formChanged.connect(self.update_preview_from_form)
         self.inspector_panel.movieSearchRequested.connect(self._on_tmdb_movie_search)
         self.inspector_panel.movieTmdbLinkRequested.connect(self._on_tmdb_movie_link)
         self.inspector_panel.movie_popup.movie_chosen.connect(self._apply_matched_movie)
@@ -797,7 +843,7 @@ class ClipRenamerApp(QMainWindow):
     def show_about_dialog(self):
         ffmpeg_status = 'Available' if self.ffmpeg_available else 'Missing'
         ffprobe_status = 'Available' if self.ffprobe_available else 'Missing'
-        log_path = os.path.abspath(LOG_FILE)
+        log_path = os.path.abspath(self.log_path)
         try:
             qt_version = qVersion()
         except Exception:
@@ -808,7 +854,7 @@ class ClipRenamerApp(QMainWindow):
             f"Threads (max): {self.thread_pool.maxThreadCount()}<br>"
             f"ffmpeg: {ffmpeg_status}<br>ffprobe: {ffprobe_status}<br>"
             f"Log File: {log_path}<br><br>"
-            f"Settings File: {os.path.abspath(SETTINGS_FILE)}<br>"
+            f"Settings File: {os.path.abspath(self.settings_path)}<br>"
             f"History File: {os.path.abspath(self.history_file)}"
         )
         QMessageBox.information(self, "About Clip Renamer", text)
@@ -836,16 +882,8 @@ class ClipRenamerApp(QMainWindow):
         # additional connections here caused each slot to execute twice per click,
         # which manifested most visibly as the file dialog reopening immediately.
         # Duplicate connections removed.
-        self.inspector_panel.applyRequested.connect(self.apply_unified_edits)
-        self.bulk_use_original_for_scene_checkbox.stateChanged.connect(self.on_bulk_use_original_scene_checkbox_changed)
         self.file_table.itemSelectionChanged.connect(self.on_file_select_table)
         self.file_table.cellChanged.connect(self.on_table_cell_changed)
-        self.movie_edit.textChanged.connect(self.update_preview_from_form)
-        self.year_edit.textChanged.connect(self.update_preview_from_form)
-        self.source_edit.textChanged.connect(self.update_preview_from_form)
-        self.heroines_edit.textChanged.connect(self.update_preview_from_form)
-        self.scene_tag_edit.textChanged.connect(self.update_preview_from_form)
-        self.use_original_filename_as_scene_btn.clicked.connect(self.set_scene_from_original_filename)
         self.rename_btn.clicked.connect(self.rename_files)
         self.preview_all_btn.clicked.connect(self.preview_all)
         self.history_btn.clicked.connect(self.show_history_window)
@@ -861,9 +899,10 @@ class ClipRenamerApp(QMainWindow):
         """
         if not hasattr(self, 'table_controller'):
             return
+        options = self._rename_options()
         self.table_controller.set_options(
-            template_pattern=getattr(self, 'active_template_pattern', None),
-            include_media_format=self.media_format_action.isChecked() if hasattr(self, 'media_format_action') else True,
+            template_pattern=options.template_pattern,
+            include_media_format=options.include_media_format,
             use_standard_res=self.res_action.isChecked() if hasattr(self, 'res_action') else True,
         )
 
@@ -885,15 +924,10 @@ class ClipRenamerApp(QMainWindow):
         # Sets the active token set, palette, and compiled QSS; every registered
         # vector icon (DSButton, DSSearchInput, DSMenu) re-tints itself.
         self.theme_manager.apply(app, theme_name)
-        self.preview_label.setStyleSheet("")
-        self.thumbnail_label.setStyleSheet("")  # style via QSS object name
         if hasattr(self, 'inspector_panel'):
-            self.inspector_panel.current_theme = theme_name
+            self.inspector_panel.refresh_theme(theme_name)
         # Progress-bar specifics live in the design-system QSS (FileLoadProgressBar)
         self.update_all_icons()
-        # The syntax-highlighted preview embeds token colors — re-render it
-        if getattr(self, '_raw_preview_text', ''):
-            self.inspector_panel.set_raw_preview(self._raw_preview_text)
 
     def update_all_icons(self):
         """Re-tints legacy icon bearers: menu actions and plain QPushButtons.
@@ -914,34 +948,14 @@ class ClipRenamerApp(QMainWindow):
         self.preview_all_btn.setIcon(get_icon("preview"))
         self.history_btn.setIcon(get_icon("history"))
         self.rename_btn.setIcon(get_icon("rename", color_override=tokens.TEXT_ON_COMMIT))
-        if hasattr(self, 'sidebar_close_btn'):
-            self.sidebar_close_btn.setIcon(get_icon("close"))
         if hasattr(self, 'empty_drop_zone'):
             self.empty_drop_zone.refresh_icons()
 
-    def copy_preview_to_clipboard(self) -> str:
-        text = getattr(self, '_raw_preview_text', None)
-        if not text:
-            import re
-
-            text = self.preview_label.text().strip()
-            text = re.sub(r'<[^>]+>', '', text).strip()
-        if text and text != "N/A" and "No preview" not in text:
-            text = text.replace('\u200b', '').replace('&#8203;', '')
-            QApplication.clipboard().setText(text)
-            self._last_copied_preview = text
-            self.statusBar().showMessage("Copied new filename to clipboard.", 2500)
-            if hasattr(self, 'copy_preview_btn'):
-                self.copy_preview_btn.setText("Copied!")
-                self.copy_preview_btn.set_vector_icon("check")
-                QTimer.singleShot(1500, self._reset_copy_btn)
-            return text
-        return ""
-
-    def _reset_copy_btn(self):
-        if hasattr(self, 'copy_preview_btn'):
-            self.copy_preview_btn.setText("Copy")
-            self.copy_preview_btn.set_vector_icon("copy")
+    @Slot(str)
+    def _on_preview_copied(self, text: str) -> None:
+        """Acknowledge a preview copy that the panel already put on the clipboard."""
+        self._last_copied_preview = text
+        self.statusBar().showMessage("Copied new filename to clipboard.", 2500)
 
     def play_selected_video(self):
         selected_rows = (
@@ -953,17 +967,7 @@ class ClipRenamerApp(QMainWindow):
             self._play_clip_by_row(selected_rows[0])
 
     def invert_selection(self):
-        if hasattr(self, 'table_controller'):
-            self.table_controller.invert_selection()
-        else:
-            selection_model = self.file_table.selectionModel()
-            if not selection_model:
-                return
-            total = self.file_table.rowCount()
-            cols = self.file_table.columnCount()
-            for row in range(total):
-                is_sel = selection_model.isRowSelected(row, self.file_table.rootIndex())
-                self.file_table.setRangeSelected(QTableWidgetSelectionRange(row, 0, row, cols - 1), not is_sel)
+        self.table_controller.invert_selection()
         self.update_selection_counter()
 
     def set_collision_strategy(self, strategy: str):
@@ -999,37 +1003,7 @@ class ClipRenamerApp(QMainWindow):
             print("Undo issues:\n- " + "\n- ".join(undo_result.issues))
 
     def filter_table(self, text: str):
-        if hasattr(self, 'table_controller'):
-            self.table_controller.filter_by_text(text)
-        else:
-            text_lower = text.lower().strip()
-            for row in range(self.file_table.rowCount()):
-                match_any = False
-                if not text_lower:
-                    match_any = True
-                else:
-                    for col in [
-                        self.COL_ORIGINAL,
-                        self.COL_MOVIE,
-                        self.COL_HEROINES,
-                        self.COL_SCENE,
-                        self.COL_NEW_NAME,
-                    ]:
-                        item = self.file_table.item(row, col)
-                        if item and text_lower in item.text().lower():
-                            match_any = True
-                            break
-                self.file_table.setRowHidden(row, not match_any)
-
-    @Slot(int)
-    def on_bulk_use_original_scene_checkbox_changed(self, state: int):
-        if state == Qt.CheckState.Checked.value:
-            self.bulk_scene_edit.setEnabled(False)
-            self.bulk_scene_edit.setPlaceholderText("Using original filename for scene")
-        else:
-            self.bulk_scene_edit.setEnabled(True)
-            self.bulk_scene_edit.setPlaceholderText("")
-        self.update_preview_from_form()
+        self.table_controller.filter_by_text(text)
 
     def eventFilter(self, watched, event):
         if hasattr(self, 'empty_drop_zone') and hasattr(self, 'file_table'):
@@ -1125,6 +1099,7 @@ class ClipRenamerApp(QMainWindow):
                 valid_fps_to_probe.append(video.filepath)
 
         if valid_fps_to_probe:
+            self._ensure_backend_tools_detected()
             self.probe_queue.enqueue_batch(
                 valid_fps_to_probe,
                 use_standard_res=self.res_action.isChecked(),
@@ -1206,63 +1181,40 @@ class ClipRenamerApp(QMainWindow):
         if ffprobe_missing and not self._ffprobe_missing_alerted:
             msgs.append(f"{FFPROBE_PATH} not found. Media info probing disabled.")
             self._ffprobe_missing_alerted = True
-            # Disable operations that rely on probing
-            self.select_files_btn.setEnabled(False)
-            self.select_files_action.setEnabled(False)
-            self.setAcceptDrops(False)
         if msgs:
-            QMessageBox.critical(self, "Missing Tools", "\n".join(msgs))
+            # The user keeps the file list and the rename workflow: tools only drive
+            # probing and thumbnails, and locking selection out would make the app
+            # unusable even though details can be typed by hand.
+            QMessageBox.warning(self, "Missing Tools", "\n".join(msgs))
             self.logger.warning("; ".join(msgs))
 
     def select_all_files(self):
-        if hasattr(self, 'table_controller'):
-            self.table_controller.select_all()
-        else:
-            self.file_table.selectAll()
+        self.table_controller.select_all()
 
     def select_no_files(self):
-        if hasattr(self, 'table_controller'):
-            self.table_controller.select_none()
-        else:
-            self.file_table.clearSelection()
+        self.table_controller.select_none()
 
     def remove_selected_files(self):
-        if hasattr(self, 'table_controller'):
-            if not self.table_controller.get_selected_row_indices():
-                QMessageBox.information(self, "Info", "No files selected for removal.")
-                return
-            removed = self.table_controller.remove_selected_clips()
-            self.update_selection_counter()
-            self._update_empty_state()
-            self.statusBar().showMessage(
-                f"Removed {len(removed)} files. {self.table_controller.row_count()} files remaining."
-            )
-        else:
-            selected_rows = sorted(
-                list(set(index.row() for index in self.file_table.selectionModel().selectedRows())), reverse=True
-            )
-            if not selected_rows:
-                QMessageBox.information(self, "Info", "No files selected for removal.")
-                return
-            for row in selected_rows:
-                del self.video_files[row]
-                self.file_table.removeRow(row)
-            self.update_selection_counter()
-            self._update_empty_state()
-            self.statusBar().showMessage(
-                f"Removed {len(selected_rows)} files. {self.file_table.rowCount()} files remaining."
-            )
+        if not self.table_controller.get_selected_row_indices():
+            QMessageBox.information(self, "Info", "No files selected for removal.")
+            return
+        removed = self.table_controller.remove_selected_clips()
+        self.update_selection_counter()
+        self._update_empty_state()
+        self.statusBar().showMessage(
+            f"Removed {len(removed)} files. {self.table_controller.row_count()} files remaining."
+        )
 
     def _add_video_to_table(self, video: VideoFile):
-        if hasattr(self, 'table_controller'):
-            self.table_controller.add_video(video)
+        self.table_controller.add_video(video)
         self._update_empty_state()
 
-    def load_heroine_codes(self, filename='heroine_codes.json') -> Dict[str, Dict[str, Any]]:
+    def load_heroine_codes(self, filename: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
         if hasattr(self, "actress_repo") and self.actress_repo and self.actress_repo.count() > 0:
             return self.actress_repo.as_codebook_dict()
+        path = filename or getattr(self, "codebook_path", None) or HEROINE_CODES_NAME
         try:
-            with open(filename, 'r', encoding='utf-8') as f:
+            with open(path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
             return {k: v for k, v in data.items() if isinstance(v, dict) and 'code' in v}
         except (FileNotFoundError, json.JSONDecodeError):
@@ -1293,6 +1245,7 @@ class ClipRenamerApp(QMainWindow):
             self.heroine_data,
             self,
             tmdb_cache=getattr(self, "tmdb_cache", None),
+            filename=self.codebook_path,
             actress_repo=getattr(self, "actress_repo", None),
         )
         if dialog.exec() == QDialog.DialogCode.Accepted:
@@ -1306,10 +1259,7 @@ class ClipRenamerApp(QMainWindow):
                 if isinstance(heroine_cell, CommaSeparatedCompleterLineEdit):
                     heroine_cell.autocomplete_list = self.heroine_names
                     heroine_cell.heroine_data = self.heroine_data
-            for _w in (getattr(self, "heroines_edit", None), getattr(self, "bulk_heroines_edit", None)):
-                if _w is not None:
-                    _w.heroine_data = self.heroine_data
-                    _w.heroine_names = self.heroine_names
+            self.inspector_panel.set_heroine_data(self.heroine_data, self.heroine_names)
             # A selected TMDB person is deliberately not enriched until Save:
             # cancelling management must not mutate the offline cache either.
             for name, data in self.heroine_data.items():
@@ -1369,10 +1319,15 @@ class ClipRenamerApp(QMainWindow):
                 if a not in entry.setdefault("aliases", []):
                     entry["aliases"].append(a)
         try:
-            with open("heroine_codes.json", "w", encoding="utf-8") as f:
+            # The Data Directory owns the Codebook: a bare filename here would
+            # write beside whatever directory the app happened to start in.
+            target = self.codebook_path
+            temp_path = f"{target}.tmp"
+            with open(temp_path, "w", encoding="utf-8") as f:
                 json.dump(self.heroine_data, f, indent=2, ensure_ascii=False)
-        except IOError as e:
-            print(f"Warning: could not save heroine_codes.json: {e}")
+            os.replace(temp_path, target)
+        except OSError as e:
+            self.logger.warning("Could not save the Codebook to %s: %s", self.codebook_path, e)
 
         if hasattr(self, "actress_repo") and self.actress_repo:
             model = ActressModel(
@@ -1385,10 +1340,7 @@ class ClipRenamerApp(QMainWindow):
             self.actress_repo.upsert(model)
 
         self.heroine_names = sorted(self.heroine_data.keys())
-        for _w in (getattr(self, "heroines_edit", None), getattr(self, "bulk_heroines_edit", None)):
-            if _w is not None:
-                _w.heroine_data = self.heroine_data
-                _w.heroine_names = self.heroine_names
+        self.inspector_panel.set_heroine_data(self.heroine_data, self.heroine_names)
         # Fetch the full record + photo into the local cache (background).
         if person.get("source") != "cache":
             self._enrich_tmdb_cache(name, tid, person.get("known_for") or "")
@@ -1474,14 +1426,7 @@ class ClipRenamerApp(QMainWindow):
         url = movie_data.get("url") or (f"https://www.themoviedb.org/{media_type}/{tmdb_id}" if tmdb_id else "")
 
         # Update inspector fields
-        self.movie_edit.blockSignals(True)
-        self.year_edit.blockSignals(True)
-        if title:
-            self.movie_edit.setText(title)
-        if year:
-            self.year_edit.setText(year)
-        self.movie_edit.blockSignals(False)
-        self.year_edit.blockSignals(False)
+        self.inspector_panel.set_movie_identity(title, year)
         self.inspector_panel.set_movie_link(url)
 
         # Bulk or single table update
@@ -1603,224 +1548,14 @@ class ClipRenamerApp(QMainWindow):
             if hasattr(self, 'select_files_action'):
                 self.select_files_action.setEnabled(True)
 
-    def generate_thumbnail_for_video(self, video: VideoFile) -> Optional[str]:
-        return generate_thumbnail(video.filepath, self.thumbnail_cache_dir)
-
-    def get_media_info(self, filepath: str) -> Dict[str, Any]:
-        return get_media_info(filepath)
-
-    def determine_media_format(
-        self, color_space: str, color_transfer: str, color_primaries: str, side_data_list: List[Dict], filepath: str
-    ) -> str:
-        return _determine_media_format(color_space, color_transfer, color_primaries, side_data_list, filepath)
-
-    def get_standard_resolution(self, width: int, height: int) -> str:
-        return get_standard_resolution(width, height)
-
     @Slot()
     def on_file_select_table(self):
+        # The panel owns the mode, the mixed-value detection and the form fill;
+        # the window only hands it the selected clips.
         self.update_selection_counter()
         selected_rows = self.file_table.selectionModel().selectedRows() if self.file_table.selectionModel() else []
-        selected_count = len(selected_rows)
-
-        # Context-sensitive tab switching based on selection count for compatibility
-        if hasattr(self, 'sidebar_tabs'):
-            if selected_count > 1:
-                self.sidebar_tabs.setCurrentIndex(1)  # Bulk Edit
-            elif selected_count == 1:
-                self.sidebar_tabs.setCurrentIndex(0)  # Single Edit
-
-        if selected_count == 0:
-            for editor in [self.movie_edit, self.year_edit, self.source_edit, self.heroines_edit, self.scene_tag_edit]:
-                editor.clear()
-                editor.setEnabled(False)
-            self.resolution_label.setText("N/A")
-            self.media_format_label.setText("N/A")
-            self.duration_label.setText("N/A")
-            self._raw_preview_text = ""
-            self.preview_label.clear()
-            self.action_btn.setEnabled(False)
-            self.action_btn.setText("Update Details")
-            self.action_btn.set_variant("commit")
-            self.use_original_filename_as_scene_btn.setEnabled(False)
-            self.use_original_filename_as_scene_btn.setVisible(True)
-            self.bulk_use_original_for_scene_checkbox.setVisible(False)
-            self.thumbnail_label.set_empty_message("Select a video to preview")
-            if hasattr(self, "inspector_panel"):
-                self.inspector_panel.clear_movie_cast()
-                self.inspector_panel.set_preview_scope_hint(False)
-            return
-
-        for editor in [
-            self.movie_edit,
-            self.year_edit,
-            self.source_edit,
-            self.heroines_edit,
-            self.scene_tag_edit,
-            self.action_btn,
-        ]:
-            editor.setEnabled(True)
-
-        if selected_count == 1:
-            # Single clip mode
-            self.use_original_filename_as_scene_btn.setVisible(True)
-            self.use_original_filename_as_scene_btn.setEnabled(True)
-            self.bulk_use_original_for_scene_checkbox.setVisible(False)
-            self.action_btn.setText("Update Selected Clip")
-            self.action_btn.set_variant("commit")
-            self.action_btn.set_vector_icon("check")
-            if hasattr(self, "inspector_panel"):
-                self.inspector_panel.set_preview_scope_hint(False)
-
-            selected_row = selected_rows[0].row()
-            video = self._get_video_for_row(selected_row)
-            if video:
-                self.movie_edit.blockSignals(True)
-                self.year_edit.blockSignals(True)
-                self.source_edit.blockSignals(True)
-                self.heroines_edit.blockSignals(True)
-                self.scene_tag_edit.blockSignals(True)
-
-                self.movie_edit.setPlaceholderText("Movie or series title…")
-                self.year_edit.setPlaceholderText("YYYY")
-                self.source_edit.setPlaceholderText("e.g. WEB-DL")
-                self.heroines_edit.setPlaceholderText("Type a name — TMDB search with photos...")
-                self.scene_tag_edit.setPlaceholderText("e.g. Song, Climax…")
-
-                self.movie_edit.setText(video.movie_name)
-                self.year_edit.setText(video.year)
-                self.source_edit.setText(video.source)
-                self.heroines_edit.setText(", ".join(video.heroines))
-                self.scene_tag_edit.setText(video.scene_tag)
-                self.resolution_label.setText(video.media_info.get('resolution', 'Unknown'))
-                self.media_format_label.setText(video.media_info.get('media_format', 'UNK'))
-                self.duration_label.setText(str(video.media_info.get('duration', 'Unknown')))
-
-                if video.thumbnail_path and os.path.exists(video.thumbnail_path):
-                    self.thumbnail_label.set_pixmap(QPixmap(video.thumbnail_path))
-                else:
-                    self.thumbnail_label.set_empty_message("No preview available")
-
-                self.movie_edit.blockSignals(False)
-                self.year_edit.blockSignals(False)
-                self.source_edit.blockSignals(False)
-                self.heroines_edit.blockSignals(False)
-                self.scene_tag_edit.blockSignals(False)
-
-                if hasattr(self, "inspector_panel") and hasattr(self, "tmdb_cache"):
-                    if video.movie_name:
-                        cached = self.tmdb_cache.find_movie_by_title(video.movie_name)
-                        if cached:
-                            self.inspector_panel.set_movie_cast(cached.get("cast", []))
-                            tmdb_id = cached.get("id")
-                            media_type = cached.get("media_type", "movie")
-                            url = cached.get("url") or (
-                                f"https://www.themoviedb.org/{media_type}/{tmdb_id}" if tmdb_id else ""
-                            )
-                            self.inspector_panel.set_movie_link(url)
-                        else:
-                            self.inspector_panel.clear_movie_cast()
-                    else:
-                        self.inspector_panel.clear_movie_cast()
-
-                self.update_preview_from_form()
-        else:
-            # Multi-clip bulk mode (2+ clips)
-            self.use_original_filename_as_scene_btn.setVisible(False)
-            self.bulk_use_original_for_scene_checkbox.setVisible(True)
-            self.action_btn.setText(f"Apply to All {selected_count} Selected Clips")
-            self.action_btn.set_variant("primary")
-            self.action_btn.set_vector_icon("pencil")
-            if hasattr(self, "inspector_panel"):
-                self.inspector_panel.set_preview_scope_hint(True)
-
-            selected_videos = [self._get_video_for_row(r.row()) for r in selected_rows]
-            selected_videos = [v for v in selected_videos if v]
-
-            # Smart detection: check if values are shared or mixed
-            movies = set(v.movie_name for v in selected_videos if v.movie_name)
-            years = set(v.year for v in selected_videos if v.year)
-            sources = set(v.source for v in selected_videos if v.source)
-            heroines_sets = set(", ".join(v.heroines) for v in selected_videos if v.heroines)
-            scenes = set(v.scene_tag for v in selected_videos if v.scene_tag)
-
-            self.movie_edit.blockSignals(True)
-            self.year_edit.blockSignals(True)
-            self.source_edit.blockSignals(True)
-            self.heroines_edit.blockSignals(True)
-            self.scene_tag_edit.blockSignals(True)
-
-            if len(movies) == 1 and len(selected_videos) == len([v for v in selected_videos if v.movie_name]):
-                movie_name = list(movies)[0]
-                self.movie_edit.setText(movie_name)
-                self.movie_edit.setPlaceholderText("Movie or series title…")
-                if hasattr(self, "inspector_panel") and hasattr(self, "tmdb_cache"):
-                    cached = self.tmdb_cache.find_movie_by_title(movie_name)
-                    if cached:
-                        self.inspector_panel.set_movie_cast(cached.get("cast", []))
-                        tmdb_id = cached.get("id")
-                        media_type = cached.get("media_type", "movie")
-                        url = cached.get("url") or (
-                            f"https://www.themoviedb.org/{media_type}/{tmdb_id}" if tmdb_id else ""
-                        )
-                        self.inspector_panel.set_movie_link(url)
-                    else:
-                        self.inspector_panel.clear_movie_cast()
-            else:
-                self.movie_edit.clear()
-                self.movie_edit.setPlaceholderText("(Mixed — leave blank to keep)")
-                if hasattr(self, "inspector_panel"):
-                    self.inspector_panel.clear_movie_cast()
-
-            if len(years) == 1 and len(selected_videos) == len([v for v in selected_videos if v.year]):
-                self.year_edit.setText(list(years)[0])
-                self.year_edit.setPlaceholderText("YYYY")
-            else:
-                self.year_edit.clear()
-                self.year_edit.setPlaceholderText("Mixed")
-
-            if len(sources) == 1 and len(selected_videos) == len([v for v in selected_videos if v.source]):
-                self.source_edit.setText(list(sources)[0])
-                self.source_edit.setPlaceholderText("e.g. WEB-DL")
-            else:
-                self.source_edit.clear()
-                self.source_edit.setPlaceholderText("Mixed")
-
-            if len(heroines_sets) == 1 and len(selected_videos) == len([v for v in selected_videos if v.heroines]):
-                self.heroines_edit.setText(list(heroines_sets)[0])
-                self.heroines_edit.setPlaceholderText("Type a name…")
-            else:
-                self.heroines_edit.clear()
-                self.heroines_edit.setPlaceholderText("(Mixed — leave blank to keep)")
-
-            if len(scenes) == 1 and len(selected_videos) == len([v for v in selected_videos if v.scene_tag]):
-                self.scene_tag_edit.setText(list(scenes)[0])
-            else:
-                self.scene_tag_edit.clear()
-            self.scene_tag_edit.setPlaceholderText("(Leave blank to keep existing)")
-
-            first_v = selected_videos[0] if selected_videos else None
-            if first_v:
-                self.resolution_label.setText(first_v.media_info.get('resolution', 'Unknown'))
-                self.media_format_label.setText(first_v.media_info.get('media_format', 'UNK'))
-                self.duration_label.setText(str(first_v.media_info.get('duration', 'Unknown')))
-                if first_v.thumbnail_path and os.path.exists(first_v.thumbnail_path):
-                    self.thumbnail_label.set_pixmap(QPixmap(first_v.thumbnail_path))
-                else:
-                    self.thumbnail_label.set_empty_message("No preview available")
-            else:
-                self.resolution_label.setText("N/A")
-                self.media_format_label.setText("N/A")
-                self.duration_label.setText("N/A")
-
-            self.movie_edit.blockSignals(False)
-            self.year_edit.blockSignals(False)
-            self.source_edit.blockSignals(False)
-            self.heroines_edit.blockSignals(False)
-            self.scene_tag_edit.blockSignals(False)
-
-            self.update_preview_from_form()
-
+        selected_clips = [self._get_video_for_row(row.row()) for row in selected_rows]
+        self.inspector_panel.bind([clip for clip in selected_clips if clip])
     @Slot(int, int)
     def on_table_cell_changed(self, row, column):
         video = self._get_video_for_row(row)
@@ -1864,55 +1599,24 @@ class ClipRenamerApp(QMainWindow):
 
     @Slot()
     def update_preview_from_form(self):
-        selected_row_indices = self.file_table.selectionModel().selectedRows()
-        if not selected_row_indices:
-            self._raw_preview_text = ""
-            self.preview_label.clear()
+        video = self.inspector_panel.focus_clip
+        if video is None:
+            self.inspector_panel.clear_preview()
             return
 
-        selected_row = selected_row_indices[0].row()
-        video = self._get_video_for_row(selected_row)
-        if not video:
-            self._raw_preview_text = ""
-            self.preview_label.clear()
-            return
-
-        movie = self.movie_edit.text().strip()
-        year = self.year_edit.text().strip()
-        source = self.source_edit.text().strip()
-        scene = self.scene_tag_edit.text().strip()
-        heroine_list = [h.strip() for h in self.heroines_edit.text().split(',') if h.strip()]
-
-        if len(selected_row_indices) > 1:
-            # Bulk mode: blank fields keep each clip's own value, so preview the
-            # first selected clip with the pending overrides applied — never the
-            # engine fallbacks for blank form fields.
-            movie = movie or video.movie_name
-            year = year or video.year
-            source = source or video.source
-            if self.bulk_use_original_for_scene_checkbox.isChecked():
-                scene = video.original_basename_no_ext
-            else:
-                scene = scene or video.scene_tag
-            heroine_list = heroine_list or list(video.heroines)
-
-        heroine_codes = self.match_heroines(heroine_list)
-
+        edit = self.inspector_panel.effective_edit()
+        heroine_codes = self.rename_engine.match_heroines(edit.heroines)
         new_filename = self.format_filename(
-            movie,
-            year,
+            edit.movie,
+            edit.year,
             video.media_info.get('resolution', ''),
-            source,
+            edit.source,
             heroine_codes,
-            scene,
+            edit.scene_tag,
             video.ext,
             video.media_info.get('media_format', ''),
         )
-        self._raw_preview_text = new_filename
-        self.preview_label.setText(self._highlight_filename_syntax(new_filename))
-
-    def _highlight_filename_syntax(self, filename: str) -> str:
-        return highlight_filename_syntax(filename)
+        self.inspector_panel.set_raw_preview(new_filename)
 
     @Slot()
     def apply_unified_edits(self):
@@ -1936,13 +1640,9 @@ class ClipRenamerApp(QMainWindow):
         if not video:
             return
 
-        video.movie_name = self.movie_edit.text()
-        video.year = self.year_edit.text()
-        video.source = self.source_edit.text()
-        video.heroines = [h.strip() for h in self.heroines_edit.text().split(',') if h.strip()]
-        video.scene_tag = self.scene_tag_edit.text()
+        self.inspector_panel.collect().apply_to(video)
 
-        heroine_codes = self.match_heroines(video.heroines)
+        heroine_codes = self.rename_engine.match_heroines(video.heroines)
         video.new_filename = self.format_filename(
             video.movie_name,
             video.year,
@@ -1955,32 +1655,38 @@ class ClipRenamerApp(QMainWindow):
         )
 
         self.file_table.blockSignals(True)
-        self.file_table.item(selected_row, self.COL_MOVIE).setText(video.movie_name)
-        self.file_table.item(selected_row, self.COL_YEAR).setText(video.year)
-        self.file_table.item(selected_row, self.COL_SOURCE).setText(video.source)
-        self.file_table.item(selected_row, self.COL_HEROINES).setText(", ".join(video.heroines))
-        self.file_table.item(selected_row, self.COL_SCENE).setText(video.scene_tag)
+        self._set_field_cells(selected_row, video, set(self.EDIT_FIELD_COLUMNS))
         self.file_table.item(selected_row, self.COL_NEW_NAME).setText(video.new_filename)
         self.file_table.blockSignals(False)
 
+        self._record_clip(video, current_path=video.filepath)
         self.statusBar().showMessage(f"Details updated for '{video.filename}'. Preview generated.")
 
-    @Slot()
-    def set_scene_from_original_filename(self):
-        selected_row_indices = self.file_table.selectionModel().selectedRows()
-        if not selected_row_indices:
-            QMessageBox.information(self, "Info", "Please select a file first.")
-            return
+    def _set_field_cells(self, row: int, video: VideoFile, fields: set):
+        """Mirror the given edit fields from the clip onto the table row.
 
-        selected_row = selected_row_indices[0].row()
-        video = self._get_video_for_row(selected_row)
-        if not video:
-            return
+        Callers own signal blocking — this only writes cell text.
+        """
+        for name in fields:
+            column = self.EDIT_FIELD_COLUMNS[name]
+            self.file_table.item(row, column).setText(display_value(name, video))
 
-        self.scene_tag_edit.setText(video.original_basename_no_ext)
+    def _rename_options(self) -> RenameOptions:
+        """The one place app settings become rename policy.
 
-    def match_heroines(self, input_names: List[str]) -> List[str]:
-        return self.rename_engine.match_heroines(input_names)
+        Planning, execution, and filename previews all read the policy from here,
+        so a preview can never disagree with what a rename would actually do.
+        """
+        return RenameOptions(
+            collision_strategy=getattr(self, 'collision_strategy', 'ask'),
+            generate_nfo=self.generate_nfo,
+            include_media_format=(
+                getattr(self, "media_format_action", None) is None or self.media_format_action.isChecked()
+            ),
+            history_file=self.history_file,
+            max_path_len=MAX_PATH_LEN,
+            template_pattern=getattr(self, 'active_template_pattern', None),
+        )
 
     def format_filename(
         self,
@@ -1993,10 +1699,8 @@ class ClipRenamerApp(QMainWindow):
         ext: str,
         media_format: str = "",
     ) -> str:
-        include_media_format = (
-            getattr(self, "media_format_action", None) is None or self.media_format_action.isChecked()
-        )
-        pattern = getattr(self, "active_template_pattern", None)
+        """Preview the filename these fields would produce under the current policy."""
+        options = self._rename_options()
         return self.rename_engine.format_filename(
             movie=movie,
             year=year,
@@ -2006,63 +1710,68 @@ class ClipRenamerApp(QMainWindow):
             scene_tag=scene_tag,
             ext=ext,
             media_format=media_format,
-            include_media_format=include_media_format,
-            template_pattern=pattern,
+            include_media_format=options.include_media_format,
+            template_pattern=options.template_pattern,
         )
+
+    def _selected_rows(self) -> List[int]:
+        model = self.file_table.selectionModel()
+        return [index.row() for index in model.selectedRows()] if model is not None else []
+
+    def _sync_video_from_row(self, row: int) -> Optional[VideoFile]:
+        """Read a row's editable cells back onto its clip and keep the row it came from.
+
+        The table is the staging area for edits, so planning must read it — otherwise
+        a hand-edited cell would be previewed but not renamed.
+        """
+        video = self._get_video_for_row(row)
+        if video is None:
+            return None
+        video._table_row = row
+        video.movie_name = self.file_table.item(row, self.COL_MOVIE).text()
+        video.year = self.file_table.item(row, self.COL_YEAR).text()
+        video.source = self.file_table.item(row, self.COL_SOURCE).text()
+        video.heroines = [
+            h.strip() for h in self.file_table.item(row, self.COL_HEROINES).text().split(',') if h.strip()
+        ]
+        video.scene_tag = self.file_table.item(row, self.COL_SCENE).text()
+        return video
+
+    def _plan_rows(self, rows: List[int]) -> RenamePlan:
+        """Build the rename plan for the given table rows under the current policy."""
+        videos = [video for video in map(self._sync_video_from_row, rows) if video is not None]
+        return self.rename_engine.plan_batch(videos, self._rename_options())
 
     @Slot()
     def rename_files(self):
-        selected_indices = self.file_table.selectionModel().selectedRows()
-        selected_rows = [index.row() for index in selected_indices]
-
-        if not selected_rows:
+        """Renames the selected clips: plan once, then execute that plan."""
+        rows = self._selected_rows()
+        if not rows:
             QMessageBox.information(self, "Info", "No files selected for renaming.")
             return
+        self._execute_plan(self._plan_rows(rows), confirm=True)
 
-        selected_videos = []
-        for row_idx in selected_rows:
-            if 0 <= row_idx < len(self.video_files):
-                video = self.video_files[row_idx]
-                video._table_row = row_idx
-                video.movie_name = self.file_table.item(row_idx, self.COL_MOVIE).text()
-                video.year = self.file_table.item(row_idx, self.COL_YEAR).text()
-                video.source = self.file_table.item(row_idx, self.COL_SOURCE).text()
-                video.heroines = [
-                    h.strip() for h in self.file_table.item(row_idx, self.COL_HEROINES).text().split(',') if h.strip()
-                ]
-                video.scene_tag = self.file_table.item(row_idx, self.COL_SCENE).text()
-                selected_videos.append(video)
+    def _execute_plan(self, plan: RenamePlan, confirm: bool = True) -> None:
+        """Run a plan, mirror the outcome into the table, and report it.
 
-        include_media_format = (
-            getattr(self, "media_format_action", None) is None or self.media_format_action.isChecked()
-        )
-        options = RenameOptions(
-            collision_strategy=getattr(self, 'collision_strategy', 'ask'),
-            generate_nfo=self.generate_nfo,
-            include_media_format=include_media_format,
-            history_file=self.history_file,
-            max_path_len=MAX_PATH_LEN,
-            template_pattern=getattr(self, 'active_template_pattern', None),
-        )
-
-        plan = self.rename_engine.plan_batch(selected_videos, options)
-        items_to_rename = [item for item in plan.items if item.status != "unchanged"]
-
-        if not items_to_rename:
+        The single execution path — the Rename button and the dry run's "Rename Now"
+        both land here, so neither can behave differently from the other.
+        """
+        if not plan.pending_items:
             QMessageBox.information(self, "Info", "No files checked or no changes needed.")
             return
 
-        if not getattr(self, '_skip_rename_confirmation_once', False):
+        if confirm:
             reply = QMessageBox.question(
                 self,
                 "Confirm Rename",
-                f"Are you sure you want to rename {len(items_to_rename)} files?",
+                f"Are you sure you want to rename {len(plan.pending_items)} files?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if reply == QMessageBox.StandardButton.No:
                 return
-        else:
-            self._skip_rename_confirmation_once = False
+
+        options = self._rename_options()
 
         def on_collision_prompt(src_path: str, dst_path: str) -> str:
             overwrite_reply = QMessageBox.warning(
@@ -2079,7 +1788,7 @@ class ClipRenamerApp(QMainWindow):
             return 'skip'
 
         self.file_table.blockSignals(True)
-        batch_result = self.rename_engine.execute_batch(
+        batch_result = self.rename_engine.execute_plan(
             plan=plan,
             options=options,
             on_collision=on_collision_prompt if options.collision_strategy == 'ask' else None,
@@ -2100,6 +1809,21 @@ class ClipRenamerApp(QMainWindow):
                     )
 
         self.file_table.blockSignals(False)
+
+        # A rename is also the moment a clip's resolved identity becomes durable.
+        for op in batch_result.operations:
+            if op.get('status') != 'renamed':
+                continue
+            row = op.get('row')
+            video = self._get_video_for_row(row) if row is not None else None
+            if video is None:
+                continue
+            self._record_clip(
+                video,
+                current_path=op.get('dst'),
+                original_path=op.get('src'),
+                renamed=True,
+            )
 
         self.rename_history = self.load_history()
 
@@ -2131,102 +1855,45 @@ class ClipRenamerApp(QMainWindow):
         self.logger.info('Displayed batch summary dialog.')
 
     def open_log_file(self):
-        if not os.path.exists(LOG_FILE):
+        if not os.path.exists(self.log_path):
             QMessageBox.information(self, "Log", "No log file yet.")
             return
         try:
             # Open log in default editor
             if sys.platform.startswith('win'):
-                os.startfile(LOG_FILE)  # type: ignore[attr-defined]
+                os.startfile(self.log_path)  # type: ignore[attr-defined]
             elif sys.platform == 'darwin':
-                subprocess.Popen(['open', LOG_FILE])
+                subprocess.Popen(['open', self.log_path])
             else:
-                subprocess.Popen(['xdg-open', LOG_FILE])
+                subprocess.Popen(['xdg-open', self.log_path])
         except Exception as e:
             QMessageBox.warning(self, "Log", f"Could not open log: {e}")
             self.logger.error(f"Failed to open log file: {e}")
 
-    def build_rename_plan(self, only_selected: bool = True) -> List[Dict[str, Any]]:
-        target_rows: List[int]
-        if only_selected and self.file_table.selectionModel().hasSelection():
-            target_rows = [idx.row() for idx in self.file_table.selectionModel().selectedRows()]
-        else:
-            target_rows = list(range(self.file_table.rowCount()))
+    def build_rename_plan(self, only_selected: bool = True) -> RenamePlan:
+        """Plan the renames this window would run — nothing is touched on disk.
 
-        target_videos = []
-        for row in target_rows:
-            video = self._get_video_for_row(row)
-            if video:
-                video._table_row = row
-                target_videos.append(video)
-
-        include_media_format = (
-            getattr(self, "media_format_action", None) is None or self.media_format_action.isChecked()
-        )
-        options = RenameOptions(
-            collision_strategy=getattr(self, "collision_strategy", "ask"),
-            generate_nfo=self.generate_nfo,
-            include_media_format=include_media_format,
-            history_file=self.history_file,
-            max_path_len=MAX_PATH_LEN,
-            template_pattern=getattr(self, 'active_template_pattern', None),
-        )
-
-        plan = self.rename_engine.plan_batch(target_videos, options)
-        plan_dicts: List[Dict[str, Any]] = []
-        for item in plan.items:
-            plan_dicts.append(
-                {
-                    'row': item.row,
-                    'original_name': item.original_name,
-                    'proposed_name': item.proposed_name,
-                    'status': item.status,
-                    'src_path': item.src_path,
-                    'dst_path': item.dst_path,
-                    'video': item.video,
-                }
-            )
-        return plan_dicts
+        Selected rows are planned when any are selected; otherwise every row, which
+        is what the dry run has always previewed with an empty selection.
+        """
+        rows = self._selected_rows()
+        if not only_selected or not rows:
+            rows = list(range(self.file_table.rowCount()))
+        return self._plan_rows(rows)
 
     @Slot()
     def show_dry_run_dialog(self):
+        """Preview the plan, then execute the very plan that was shown."""
         plan = self.build_rename_plan(True)
-        if not plan:
+        if not plan.items:
             QMessageBox.information(self, "Dry Run", "No files available to plan.")
             return
+
         dialog = RenamePlanDialog(plan, self)
-        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.execute_plan:
-            # Prepare a filtered list of plan entries that should rename
-            selected_plan = [
-                p
-                for p in plan
-                if p['status'].startswith('will-rename') or 'exists' in p['status'] or 'duplicate-name' in p['status']
-            ]
-            if not selected_plan:
-                QMessageBox.information(self, "Rename", "No pending renames in the plan.")
-                return
-            # Build simplified structure consumed by rename_files internals
-            # We'll temporarily monkey-patch the selection model to emulate selection of rows in selected_plan
-            # Simpler approach: directly replicate pre-rename preparation code.
-            files_to_rename_data = []
-            for entry in selected_plan:
-                video = entry['video']
-                dst_path = entry['dst_path']
-                if os.path.normpath(video.filepath) != os.path.normpath(dst_path):
-                    files_to_rename_data.append({'video': video, 'dst_path': dst_path, 'row': entry['row']})
-            if not files_to_rename_data:
-                QMessageBox.information(self, "Rename", "No applicable rename tasks.")
-                return
-            # Flag to skip second confirmation
-            self._skip_rename_confirmation_once = True
-            # Re-use core rename logic by temporarily injecting our list (small refactor would be cleaner, but minimal invasive change here)
-            # Easiest: copy block from rename_files – but to avoid duplication, we'll trigger rename_files after selecting rows
-            # Select target rows first
-            self.file_table.clearSelection()
-            for entry in selected_plan:
-                self.file_table.selectRow(entry['row'])
-            # Proceed
-            self.rename_files()
+        if dialog.exec() != QDialog.DialogCode.Accepted or not dialog.execute_plan:
+            return
+        # "Rename Now" is the confirmation, and the plan shown is the plan executed.
+        self._execute_plan(plan, confirm=False)
 
     @Slot()
     def refresh_resolutions_and_previews(self):
@@ -2244,7 +1911,7 @@ class ClipRenamerApp(QMainWindow):
                 and video.media_info['height'] > 0
             ):
                 w, h = video.media_info['width'], video.media_info['height']
-                new_res_str = self.get_standard_resolution(w, h) if self.res_action.isChecked() else f"{h}p"
+                new_res_str = get_standard_resolution(w, h) if self.res_action.isChecked() else f"{h}p"
 
                 video.media_info['resolution'] = new_res_str
                 self.file_table.item(row, self.COL_RESOLUTION).setText(new_res_str)
@@ -2264,14 +1931,9 @@ class ClipRenamerApp(QMainWindow):
             QMessageBox.information(self, "Info", "No files selected for bulk edit.")
             return
 
-        movie = self.bulk_movie_edit.text().strip()
-        year = self.bulk_year_edit.text().strip()
-        source = self.bulk_source_edit.text().strip()
-        heroines_str = self.bulk_heroines_edit.text().strip()
-        scene_from_field = self.bulk_scene_edit.text().strip()
-        use_original_scene_checked = self.bulk_use_original_for_scene_checkbox.isChecked()
-
-        if not any([movie, year, source, heroines_str, scene_from_field]) and not use_original_scene_checked:
+        edit = self.inspector_panel.collect()
+        use_original_scene = self.inspector_panel.use_original_scene
+        if not edit.has_values() and not use_original_scene:
             QMessageBox.information(self, "Info", "Please enter values to apply in bulk.")
             return
 
@@ -2282,38 +1944,13 @@ class ClipRenamerApp(QMainWindow):
             if not video:
                 continue
 
-            item_changed_in_row = False
-            if movie and video.movie_name != movie:
-                video.movie_name = movie
-                self.file_table.item(row, self.COL_MOVIE).setText(movie)
-                item_changed_in_row = True
-            if year and video.year != year:
-                video.year = year
-                self.file_table.item(row, self.COL_YEAR).setText(year)
-                item_changed_in_row = True
-            if source and video.source != source:
-                video.source = source
-                self.file_table.item(row, self.COL_SOURCE).setText(source)
-                item_changed_in_row = True
-
-            new_heroines_list = [h.strip() for h in heroines_str.split(',') if h.strip()]
-            if heroines_str and video.heroines != new_heroines_list:
-                video.heroines = new_heroines_list
-                self.file_table.item(row, self.COL_HEROINES).setText(", ".join(video.heroines))
-                item_changed_in_row = True
-
-            if use_original_scene_checked:
-                if video.scene_tag != video.original_basename_no_ext:
-                    video.scene_tag = video.original_basename_no_ext
-                    self.file_table.item(row, self.COL_SCENE).setText(video.scene_tag)
-                    item_changed_in_row = True
-            elif scene_from_field and video.scene_tag != scene_from_field:
-                video.scene_tag = scene_from_field
-                self.file_table.item(row, self.COL_SCENE).setText(scene_from_field)
-                item_changed_in_row = True
-
-            if item_changed_in_row:
+            changed = edit.apply_to(
+                video, only_non_empty=True, use_original_scene=use_original_scene
+            )
+            if changed:
+                self._set_field_cells(row, video, changed)
                 self.update_preview_for_item(row, video)
+                self._record_clip(video, current_path=video.filepath)
                 changed_count += 1
         self.file_table.blockSignals(False)
 
@@ -2343,7 +1980,7 @@ class ClipRenamerApp(QMainWindow):
         self.preview_all()
 
     def update_preview_for_item(self, row: int, video: VideoFile):
-        heroine_codes = self.match_heroines(video.heroines)
+        heroine_codes = self.rename_engine.match_heroines(video.heroines)
         new_filename = self.format_filename(
             video.movie_name,
             video.year,
@@ -2356,6 +1993,54 @@ class ClipRenamerApp(QMainWindow):
         )
         video.new_filename = new_filename
         self.file_table.item(row, self.COL_NEW_NAME).setText(new_filename)
+
+    def _cached_movie_for(self, title: str) -> Optional[Dict[str, Any]]:
+        """The already-resolved TMDB movie identity for a title, if the cache holds one.
+
+        Reads the local cache only — recording a clip must never touch the network.
+        """
+        if not title or self.tmdb_cache is None:
+            return None
+        try:
+            cached = self.tmdb_cache.find_movie_by_title(title)
+        except Exception as exc:
+            self.logger.warning("TMDB movie lookup failed for %r: %s", title, exc)
+            return None
+        if not cached:
+            return None
+        return {
+            "id": cached.get("id"),
+            "title": cached.get("title"),
+            "year": cached.get("year"),
+            "media_type": cached.get("media_type"),
+        }
+
+    def _record_clip(
+        self,
+        video: VideoFile,
+        *,
+        current_path: Optional[str] = None,
+        original_path: Optional[str] = None,
+        renamed: bool = False,
+    ) -> None:
+        """Project a clip's resolved identity into its Clip Record.
+
+        Called when the clip is renamed and when its details are applied, so the
+        durable record always reflects what the user last confirmed. Never raises:
+        a projection problem must not fail a rename.
+        """
+        try:
+            self.clip_recorder.record(
+                video,
+                current_path=current_path,
+                original_path=original_path,
+                movie=self._cached_movie_for(getattr(video, "movie_name", "")),
+                renamed=renamed,
+            )
+        except Exception as exc:
+            self.logger.warning(
+                "Could not record clip %s: %s", getattr(video, "filepath", "?"), exc
+            )
 
     def _get_video_for_row(self, row: int) -> Optional[VideoFile]:
         path_item = self.file_table.item(row, self.COL_ORIGINAL)
@@ -2412,10 +2097,7 @@ class ClipRenamerApp(QMainWindow):
         if hasattr(self, 'sidebar_widget') and self.sidebar_widget.isHidden():
             self.toggle_sidebar()
         self.file_table.selectRow(row)
-        selected_rows = self.file_table.selectionModel().selectedRows() if self.file_table.selectionModel() else []
-        if hasattr(self, 'sidebar_tabs'):
-            self.sidebar_tabs.setCurrentIndex(0 if len(selected_rows) <= 1 else 1)
-        self.movie_edit.setFocus()
+        self.inspector_panel.focus_movie_field()
 
     def _copy_table_items(self, rows: List[int], mode: str) -> str:
         lines: List[str] = []
@@ -2481,25 +2163,87 @@ class ClipRenamerApp(QMainWindow):
         super().closeEvent(event)
 
 
-if __name__ == '__main__':
-    if not os.path.exists('heroine_codes.json'):
-        dummy_heroine_data = {
-            "Sample Heroine A": {"code": "SHA", "aliases": ["SHA Alias 1", "HeroineA"]},
-            "Another Heroine B": {"code": "AHB", "aliases": ["B Alias", "HeroineB"]},
-        }
-        try:
-            with open('heroine_codes.json', 'w', encoding='utf-8') as f:
-                json.dump(dummy_heroine_data, f, indent=2, ensure_ascii=False)
-        except Exception as e:
-            print(f"Could not create dummy heroine_codes.json: {e}")
+def _ensure_sample_codebook(data_dir: DataDirectory) -> None:
+    """Write the two-entry sample Codebook when no Codebook exists anywhere yet."""
+    if locate(HEROINE_CODES_NAME, data_dir, legacy_search_dirs()) is not None:
+        return
+    dummy_heroine_data = {
+        "Sample Heroine A": {"code": "SHA", "aliases": ["SHA Alias 1", "HeroineA"]},
+        "Another Heroine B": {"code": "AHB", "aliases": ["B Alias", "HeroineB"]},
+    }
+    try:
+        with open(data_dir.file(HEROINE_CODES_NAME), 'w', encoding='utf-8') as f:
+            json.dump(dummy_heroine_data, f, indent=2, ensure_ascii=False)
+    except Exception as e:
+        print(f"Could not create dummy heroine_codes.json: {e}")
 
-    app = QApplication(sys.argv)
+
+def _qt_argv(argv: List[str]) -> List[str]:
+    """Strip application-level options that Qt would not understand."""
+    cleaned = [argv[0]] if argv else ["clip-renamer"]
+    index = 1
+    while index < len(argv):
+        token = argv[index]
+        if token == ARG_FLAG:
+            index += 2
+            continue
+        if token.startswith(f"{ARG_FLAG}="):
+            index += 1
+            continue
+        cleaned.append(token)
+        index += 1
+    return cleaned
+
+
+def _application_args(argv: Optional[List[str]]) -> List[str]:
+    """The application's own arguments, without the program name.
+
+    ``argv`` follows the usual ``main(argv)`` convention — arguments *after* the
+    program name — while ``argv=None`` means "read the real command line", whose
+    first entry is the program name.
+    """
+    return list(sys.argv[1:] if argv is None else argv)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """Entry point: resolve the Data Directory, migrate legacy artefacts once, then start the GUI."""
+    args = _application_args(argv)
+
+    data_dir = resolve_data_dir(argv=args).ensure()
+    set_data_directory(data_dir)
+
+    # The migration MOVES files, so it must never target an ephemeral directory:
+    # a Data Directory under %TEMP% would take the user's data with it when the
+    # OS cleans up.
+    if is_ephemeral(data_dir.root):
+        logger.warning(
+            "Data Directory %s is a temporary location; skipping the legacy migration "
+            "so existing data is not moved into a directory that may be wiped.",
+            data_dir.root,
+        )
+    else:
+        moved = migrate_legacy_data(data_dir, legacy_search_dirs())
+        if moved:
+            logger.warning(
+                "Moved %d legacy artefact(s) into the Data Directory %s: %s",
+                len(moved),
+                data_dir.root,
+                ", ".join(sorted(path.name for path in moved)),
+            )
+    _ensure_sample_codebook(data_dir)
+
+    program = sys.argv[0] if sys.argv else "clip-renamer"
+    app = QApplication(_qt_argv([program] + args))
     app.setWindowIcon(get_app_icon())
 
     available_styles = QStyleFactory.keys()
     if "Fusion" in available_styles:
         app.setStyle(QStyleFactory.create("Fusion"))
 
-    main_window = ClipRenamerApp()
+    main_window = ClipRenamerApp(data_dir=data_dir)
     main_window.show()
-    sys.exit(app.exec())
+    return app.exec()
+
+
+if __name__ == '__main__':
+    sys.exit(main())

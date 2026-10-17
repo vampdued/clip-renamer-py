@@ -12,7 +12,7 @@ Run all Python scripts, tools, and test suites with `uv run`:
 
 ## Architecture Map (Deep Headless Modules & UI Packages)
 Keep business logic headless and decoupled from Qt GUI:
-- `rename_engine.py`: Canonical `VideoFile`, filename formatting, Windows reserved names protection, collision handling (`ask`, `skip`, `suffix`, `overwrite`), Kodi `.nfo` generation, and batch undo.
+- `rename_engine.py`: Canonical `VideoFile`, filename formatting, Windows reserved names protection, collision handling (`ask`, `skip`, `suffix`, `overwrite`), `RenamePlan` construction plus the single plan executor (`execute_plan`), Kodi `.nfo` generation, and batch undo.
 - `template_engine.py`: `TemplateEngine` pattern tokenizer, tag modifiers (`:upper`, `:lower`, `:dots`, `:dash`), smart separator cleaner, and subfolder routing.
 - `media_utils.py`: `MediaInspector` encapsulating `ffprobe`/`ffmpeg` detection, HDR classification (`HDR10+`, `DoVi`), resolution categorization, and `probe_media()`.
 - `tmdb.py`: `TmdbClient` managing OS keyring tokens, Cloudflare Worker proxy, SQLite `tmdb_cache.db`, photo downloads, and `enrich_person()`.
@@ -21,8 +21,8 @@ Keep business logic headless and decoupled from Qt GUI:
 - `ui/`: Presentation layer package:
   - `ui/controllers/`: Application controllers decoupling table operations (`clip_table_controller.py`: semantic natural sorting, cluster selection, column visibility menus) and background probing (`probe_queue.py`).
   - `ui/dialogs/`: Modal workflows (`actress_manager_dialog`, `template_dialog`, `history_dialog`, `dry_run_dialog`, `progress_dialog`, `summary_dialog`, `tmdb_import_dialog`, `tmdb_token_dialog`).
-  - `ui/widgets/`: Specialized input controls, background workers, and view delegates (`completer_edit`, `probe_worker`, `tmdb_widgets`, `tmdb_worker`, `modern_widgets`).
-  - `ui/inspector_panel.py`: `ClipInspectorPanel` encapsulating sidebar forms, thumbnail play triggers, metadata pills, and syntax-highlighted live filename preview.
+  - `ui/widgets/`: Specialized input controls, background workers, and view delegates (`completer_edit`, `tmdb_widgets`, `tmdb_worker`, `modern_widgets`).
+  - `ui/inspector_panel.py`: `ClipInspectorPanel` — the clip-edit seam: `bind(clips)` picks single/bulk/empty mode and flags mixed values, `collect()`/`ClipEdit` is the single field→clip mapping, and `editsApplied`/`formChanged` carry edits out to the window. Also owns the metadata pills, cast chips, and syntax-highlighted live preview.
 - `design_system/`: Modular PySide6 design tokens and LCD-calibrated components (`DSTableWidget`, `DSButton`, `DSLineEdit`, `DSSearchInput`, `DSCard`, `DSBadge`, `DSMenu`).
 - `rename_app.py`: PySide6 GUI window delegating planning, probing, caching, persistence, and presentation to the above packages.
 

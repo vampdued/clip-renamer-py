@@ -33,6 +33,7 @@ def test_database_initialization_and_pragmas(temp_db):
     assert "actresses" in tables
     assert "rename_batches" in tables
     assert "rename_items" in tables
+    assert "clip_records" in tables
 
     # Check foreign keys pragma
     fk_row = temp_db.fetchone("PRAGMA foreign_keys")
@@ -43,10 +44,10 @@ def test_database_initialization_and_pragmas(temp_db):
     assert jm_row[0].lower() in ["wal", "memory"]
 
     # Check migration ledger
-    mig_rows = temp_db.fetchall("SELECT version, name FROM schema_migrations")
-    assert len(mig_rows) == 1
-    assert mig_rows[0]["version"] == 1
+    mig_rows = temp_db.fetchall("SELECT version, name FROM schema_migrations ORDER BY version")
+    assert [row["version"] for row in mig_rows] == [1, 2]
     assert mig_rows[0]["name"] == "initial_schema"
+    assert mig_rows[1]["name"] == "clip_records"
 
 
 def test_database_transaction_rollback(temp_db):

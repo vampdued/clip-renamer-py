@@ -206,7 +206,7 @@ def test_rename_engine_subfolder_creation_and_undo(tmp_path):
     assert os.path.normpath(plan.items[0].dst_path) == expected_subpath
 
     # Execute batch
-    res = engine.execute_batch(plan, opts)
+    res = engine.execute_plan(plan, opts)
     assert res.renamed == 1
     assert os.path.exists(expected_subpath)
     assert not os.path.exists(str(clip_file))

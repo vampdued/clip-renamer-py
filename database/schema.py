@@ -81,8 +81,41 @@ def _migration_v1(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_V1)
 
 
+# Schema v2 — Clip Records: the durable, current-state projection of each clip,
+# as opposed to the batch/item tables, which record the rename *events*.
+SCHEMA_V2 = """
+CREATE TABLE IF NOT EXISTS clip_records (
+    path_key       TEXT PRIMARY KEY,
+    path           TEXT NOT NULL,
+    original_path  TEXT NOT NULL DEFAULT '',
+    filename       TEXT NOT NULL DEFAULT '',
+    movie_title    TEXT NOT NULL DEFAULT '',
+    year           TEXT NOT NULL DEFAULT '',
+    tmdb_movie_id  INTEGER,
+    media_type     TEXT NOT NULL DEFAULT '',
+    resolution     TEXT NOT NULL DEFAULT '',
+    media_format   TEXT NOT NULL DEFAULT '',
+    duration       TEXT NOT NULL DEFAULT '',
+    source         TEXT NOT NULL DEFAULT '',
+    scene_tag      TEXT NOT NULL DEFAULT '',
+    cast_json      TEXT NOT NULL DEFAULT '[]',
+    renamed_at     TEXT,
+    last_seen_at   TEXT NOT NULL,
+    updated_at     TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_clip_records_movie ON clip_records(tmdb_movie_id);
+CREATE INDEX IF NOT EXISTS idx_clip_records_updated ON clip_records(updated_at);
+"""
+
+
+def _migration_v2(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA_V2)
+
+
 MIGRATIONS: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "initial_schema", _migration_v1),
+    (2, "clip_records", _migration_v2),
 ]
 
 

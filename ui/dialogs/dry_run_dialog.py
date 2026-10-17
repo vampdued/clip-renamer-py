@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import csv
-from typing import Any, Dict, List, Optional
+from typing import Optional
 
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
@@ -17,12 +17,13 @@ from PySide6.QtWidgets import (
 
 from design_system import DSButton, DSDialog
 from design_system.tokens import active_tokens
+from rename_engine import RenamePlan
 
 
 class RenamePlanDialog(DSDialog):
     """Dry-run preview table displaying candidate renames, collision indicators, and CSV export."""
 
-    def __init__(self, plan: List[Dict[str, Any]], parent: Optional[QWidget] = None) -> None:
+    def __init__(self, plan: RenamePlan, parent: Optional[QWidget] = None) -> None:
         super().__init__(
             title="Dry-Run Rename Plan",
             subtitle=self._build_summary_text(plan),
@@ -55,13 +56,11 @@ class RenamePlanDialog(DSDialog):
         self.rename_now_btn.set_vector_icon("rename")
 
     @staticmethod
-    def _build_summary_text(plan: List[Dict[str, Any]]) -> str:
-        total = len(plan)
-        will = sum(1 for p in plan if p["status"].startswith("will-rename"))
-        unchanged = sum(1 for p in plan if p["status"] == "unchanged")
-        exists = sum(1 for p in plan if "exists" in p["status"])
-        dup = sum(1 for p in plan if "duplicate-name" in p["status"])
-        return f"Total: {total} · Will rename: {will} · Unchanged: {unchanged} · Exists: {exists} · Duplicates: {dup}"
+    def _build_summary_text(plan: RenamePlan) -> str:
+        return (
+            f"Total: {plan.total_count} · Will rename: {len(plan.will_rename_items)} "
+            f"· Unchanged: {plan.unchanged_count} · Exists: {plan.exists_count} · Duplicates: {plan.duplicate_count}"
+        )
 
     def populate_table(self) -> None:
         self.table.setRowCount(0)
@@ -69,20 +68,20 @@ class RenamePlanDialog(DSDialog):
         muted = QColor(tokens.TEXT_MUTED)
         danger = QColor(tokens.ACCENT_DANGER)
         commit = QColor(tokens.ACCENT_COMMIT)
-        for entry in self.plan:
+        for entry in self.plan.items:
             row = self.table.rowCount()
             self.table.insertRow(row)
-            self.table.setItem(row, 0, QTableWidgetItem(entry["original_name"]))
-            self.table.setItem(row, 1, QTableWidgetItem(entry["proposed_name"]))
-            status_item = QTableWidgetItem(entry["status"])
-            if entry["status"] == "unchanged":
+            self.table.setItem(row, 0, QTableWidgetItem(entry.original_name))
+            self.table.setItem(row, 1, QTableWidgetItem(entry.proposed_name))
+            status_item = QTableWidgetItem(entry.status)
+            if entry.status == "unchanged":
                 status_item.setForeground(muted)
-            elif "exists" in entry["status"] or "duplicate" in entry["status"]:
+            elif "exists" in entry.status or "duplicate" in entry.status:
                 status_item.setForeground(danger)
             else:
                 status_item.setForeground(commit)
             self.table.setItem(row, 2, status_item)
-            self.table.setItem(row, 3, QTableWidgetItem(entry["dst_path"]))
+            self.table.setItem(row, 3, QTableWidgetItem(entry.dst_path))
 
     def export_plan(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
@@ -94,9 +93,9 @@ class RenamePlanDialog(DSDialog):
             with open(path, "w", newline="", encoding="utf-8") as f:
                 writer = csv.writer(f)
                 writer.writerow(["row", "original", "proposed", "status", "src_path", "dst_path"])
-                for p in self.plan:
+                for item in self.plan.items:
                     writer.writerow(
-                        [p["row"], p["original_name"], p["proposed_name"], p["status"], p["src_path"], p["dst_path"]]
+                        [item.row, item.original_name, item.proposed_name, item.status, item.src_path, item.dst_path]
                     )
             QMessageBox.information(self, "Export", "Plan exported successfully.")
         except Exception as e:

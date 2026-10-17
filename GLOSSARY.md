@@ -9,7 +9,7 @@ This document defines the authoritative vocabulary for the Clip Renamer domain. 
 ### 1. Clip (`VideoFile`)
 An individual video asset on disk undergoing identification and renaming.
 - **Attributes:** `filepath`, `filename`, `movie_name`, `year`, `resolution`, `source`, `heroines`, `scene_tag`, `media_info`, `ext`.
-- **Lifecycle:** Loaded ➔ Probed (`MediaProbe`) ➔ Staged in Table ➔ Planned (`RenamePlanItem`) ➔ Executed ➔ Recorded in History.
+- **Lifecycle:** Loaded ➔ Probed (`MediaProbe`) ➔ Staged in Table ➔ Planned (`RenamePlanItem`) ➔ Executed ➔ Projected into a **Clip Record**.
 
 ### 2. Actress / Heroine (`ActressModel`)
 A performer or talent associated with a clip.
@@ -29,6 +29,9 @@ A structured pattern string defining the destination filename and folder hierarc
 ### 4. Rename Plan (`RenamePlan`)
 A dry-run simulation of all pending filesystem modifications across candidate clips before any disk operations occur.
 - **Item Status:** `unchanged`, `will-rename`, `exists` (collision), `duplicate-name`.
+- **Pending Items:** Every item whose status is not `unchanged` — exactly the set execution acts on, so a preview and its run can never disagree about what counts as "to rename".
+- **Execution Interface:** A plan is the only way into execution. The dry-run dialog displays the same `RenamePlan` object it then commits, and the plan is never re-derived from the table.
+  _Avoid_: plan rows, plan dict, rename payload.
 - **Collision Strategies:**
   - `ask`: Prompts user interactively on collision.
   - `skip`: Omits colliding destination files from the batch.
@@ -44,6 +47,16 @@ Asynchronous technical inspection of video streams via `ffprobe`/`ffmpeg`.
 - **`ActressRepository`:** CRUD and prefix/alias search for actresses.
 - **`HistoryRepository`:** Transactional batch recording and item-level undo state tracking.
 - **`SettingsStore`:** Typed `AppConfig` persistence with atomic file writes (`.tmp` ➔ `os.replace`), automatic backup recovery, and preservation of unknown keys across distinct subsystems.
+- **Clip Record:** The durable, current-state projection of a Clip — its resolved identity (movie, year, TMDB movie id and media type, resolution, media format, duration, source, scene tag, **Clip Cast Assignment**) together with the filename it resolved to. One record per clip, replaced in place as the clip is re-resolved. Distinct from a rename event, which records that a file moved.
+  _Avoid_: history entry, metadata row, media item.
+- **Clip Cast Assignment:** The performers belonging to one specific trimmed clip, held as Actress Codes. A clip's assignment is a subset of the cast of the Movie it was taken from; it is never inferred wholesale from that cast.
+  _Avoid_: cast list, actress tags, cast array.
+- **Data Directory:** The single directory owning every durable artefact — Clip Records, the Codebook, the Movie Enrichment cache, settings, thumbnails, and logs — so no component depends on the working directory. It is either the per-user default location or, in **Portable Mode**, a directory the user chooses to keep beside the application.
+  _Avoid_: data folder, app data path, config dir.
+- **Portable Mode:** A Data Directory chosen by the user to travel with the application, so the whole installation can be moved or carried as one unit. Credentials are not part of it.
+  _Avoid_: portable install, green build.
+- **Stale Clip Record:** A Clip Record whose file has not been seen since an earlier scan, typically because it was moved or renamed outside the application. It is kept, not deleted, so a consumer can age it out on its own terms.
+  _Avoid_: missing file, orphaned entry.
 
 ### 7. Presentation & Worker Controllers (`ui/controllers/`)
 - **`ClipTableController`:** A UI presentation controller that encapsulates clip table row lifecycle, selection states, cell mutation validation, and search filtering.
@@ -56,6 +69,10 @@ Asynchronous technical inspection of video streams via `ffprobe`/`ffmpeg`.
   _Avoid_: Grouping tree, nested rows.
 - **`Column Visibility Profile`:** User preference set controlling which optional table columns are displayed or hidden in the main table.
   _Avoid_: Column config.
+- **`Clip Edit`:** The set of editable clip field values (movie, year, source, heroines, scene tag) held detached from both the form and the clip. The **Clip Inspector Panel** produces one from the form and applies it to clips, so the field-to-clip mapping lives in exactly one place; a bulk apply treats a blank field as "keep each clip's own value".
+  _Avoid_: form data, field dict, edit payload.
+- **`Clip Inspector Bind`:** Handing a selection to the **Clip Inspector Panel**, which then decides single/bulk/empty mode, shows shared values, flags mixed ones, and renders the focused clip's metadata and cast.
+  _Avoid_: refresh, populate, sync form.
 
 ### 8. TMDB Enrichment & Cast Bridging (`tmdb.py`, `ui/widgets/tmdb_widgets.py`)
 - **`Movie Enrichment`:** On-demand API lookup resolving a raw or parsed movie title into its canonical TMDB title, release year, poster art, and TMDB Movie ID.

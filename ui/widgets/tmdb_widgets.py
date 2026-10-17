@@ -38,7 +38,6 @@ from PySide6.QtWidgets import (
 
 import tmdb
 
-THUMB_DIR = os.path.join(tmdb.PHOTO_DIR, ".thumbs")
 THUMB_PX = 64
 _DEBOUNCE_MS = 400
 _MAX_RESULTS = 8
@@ -71,7 +70,7 @@ class _TmdbSearchJob(QRunnable):
                 tid = int(person.get("id"))
             except (TypeError, ValueError):
                 continue
-            thumb = tmdb.download_photo(person.get("profile_path"), THUMB_DIR, tmdb_id=tid)
+            thumb = tmdb.download_photo(person.get("profile_path"), tmdb.thumbnail_dir(), tmdb_id=tid)
             results.append(
                 {
                     "name": person.get("name") or "",

@@ -82,8 +82,8 @@ def _load_portrait_icon(data: Dict[str, Any], tmdb_cache=None, width: int = 36, 
     if tid:
         # Prefer pre-scaled thumbnails for the table: they decode faster and keep
         # the open/filter path cheap even with cold file caches.
-        candidates.append(os.path.join(tmdb.PHOTO_DIR, ".thumbs", f"tmdb_{tid}.jpg"))
-        candidates.append(os.path.join(tmdb.PHOTO_DIR, f"tmdb_{tid}.jpg"))
+        candidates.append(os.path.join(tmdb.thumbnail_dir(), f"tmdb_{tid}.jpg"))
+        candidates.append(os.path.join(tmdb.default_photo_dir(), f"tmdb_{tid}.jpg"))
 
     if not candidates and tmdb_cache and tid:
         try:
@@ -343,7 +343,7 @@ class ManageActressesDialog(QDialog):
         heroine_data: Dict[str, Dict[str, Any]],
         parent: Optional[QWidget] = None,
         tmdb_cache: Any = None,
-        filename: str = "heroine_codes.json",
+        filename: Optional[str] = None,
         actress_repo: Any = None,
     ):
         super().__init__(parent)
@@ -351,7 +351,9 @@ class ManageActressesDialog(QDialog):
         self.setMinimumSize(920, 600)
         self.resize(1060, 680)
 
-        self.filename = filename
+        # Saving targets the Data Directory unless the caller names a path
+        # explicitly; a bare filename would silently land in the working directory.
+        self.filename = filename or tmdb.default_codebook_path()
         self.tmdb_cache = tmdb_cache
         self.actress_repo = actress_repo or (getattr(parent, "actress_repo", None) if parent else None)
         self.tmdb_client = getattr(parent, "tmdb_client", None) or tmdb.get_default_client()

@@ -1,0 +1,348 @@
+"""database/clip_repo.py — Clip Records: the durable current-state projection of each clip.
+
+A **Clip Record** answers "what is this clip?" — one record per clip, replaced in
+place as the clip is re-resolved. It is deliberately *not* a rename event: the
+``rename_batches``/``rename_items`` tables answer "what did I do at 14:02?" and
+back undo, while a Clip Record survives independently of how the file got here.
+
+The record is a projection, not a copy of the clip. Three consequences follow,
+and all three are intentional (see ADR-0006):
+
+- Identity is the normalised current path, so a clip moved outside the
+  application becomes a **Stale Clip Record** rather than disappearing.
+- The cast is inlined per member as ``{code, name, tmdb_person_id}`` so a
+  consumer can display it without a join; the heavy identity fields stay once in
+  the ``actresses`` table.
+- A movie's poster and full cast are *not* copied in. They belong to the Movie
+  Enrichment cache and are referenced by ``tmdb_movie_id``; a clip's cast
+  assignment is never inferred wholesale from its movie's cast.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import time
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
+
+from .connection import AppDatabase
+
+logger = logging.getLogger(__name__)
+
+
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def path_key(path: str) -> str:
+    """The identity of a clip's file path: normalised, and case-folded on Windows."""
+    return os.path.normcase(os.path.normpath(str(path)))
+
+
+@dataclass
+class CastMember:
+    """One performer in a clip's Clip Cast Assignment."""
+
+    code: str = ""
+    name: str = ""
+    tmdb_person_id: Optional[int] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"code": self.code, "name": self.name, "tmdb_person_id": self.tmdb_person_id}
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "CastMember":
+        return cls(
+            code=str(data.get("code") or ""),
+            name=str(data.get("name") or ""),
+            tmdb_person_id=data.get("tmdb_person_id"),
+        )
+
+
+@dataclass
+class ClipRecordModel:
+    """The resolved identity of one clip, as it stands now."""
+
+    path: str
+    original_path: str = ""
+    filename: str = ""
+    movie_title: str = ""
+    year: str = ""
+    tmdb_movie_id: Optional[int] = None
+    media_type: str = ""
+    resolution: str = ""
+    media_format: str = ""
+    duration: str = ""
+    source: str = ""
+    scene_tag: str = ""
+    cast: List[CastMember] = field(default_factory=list)
+    renamed_at: Optional[str] = None
+    last_seen_at: str = ""
+    updated_at: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "path": self.path,
+            "original_path": self.original_path,
+            "filename": self.filename,
+            "movie_title": self.movie_title,
+            "year": self.year,
+            "tmdb_movie_id": self.tmdb_movie_id,
+            "media_type": self.media_type,
+            "resolution": self.resolution,
+            "media_format": self.media_format,
+            "duration": self.duration,
+            "source": self.source,
+            "scene_tag": self.scene_tag,
+            "cast": [member.to_dict() for member in self.cast],
+            "renamed_at": self.renamed_at,
+            "last_seen_at": self.last_seen_at,
+            "updated_at": self.updated_at,
+        }
+
+    @property
+    def is_stale(self) -> bool:
+        """True when the clip has not been seen since it was last recorded."""
+        return bool(self.path) and not os.path.exists(self.path)
+
+
+class ClipRepository:
+    """Data Access Layer for Clip Records."""
+
+    def __init__(self, db: AppDatabase) -> None:
+        self.db = db
+
+    def _row_to_model(self, row: Any) -> ClipRecordModel:
+        try:
+            cast_data = json.loads(row["cast_json"] or "[]")
+        except (TypeError, ValueError):
+            cast_data = []
+        return ClipRecordModel(
+            path=row["path"],
+            original_path=row["original_path"],
+            filename=row["filename"],
+            movie_title=row["movie_title"],
+            year=row["year"],
+            tmdb_movie_id=row["tmdb_movie_id"],
+            media_type=row["media_type"],
+            resolution=row["resolution"],
+            media_format=row["media_format"],
+            duration=row["duration"],
+            source=row["source"],
+            scene_tag=row["scene_tag"],
+            cast=[CastMember.from_dict(entry) for entry in cast_data if isinstance(entry, dict)],
+            renamed_at=row["renamed_at"],
+            last_seen_at=row["last_seen_at"],
+            updated_at=row["updated_at"],
+        )
+
+    def count(self) -> int:
+        """Returns the number of Clip Records held."""
+        row = self.db.fetchone("SELECT COUNT(*) FROM clip_records")
+        return int(row[0]) if row else 0
+
+    def get(self, path: str) -> Optional[ClipRecordModel]:
+        """Retrieve the Clip Record for a file path, or None."""
+        row = self.db.fetchone("SELECT * FROM clip_records WHERE path_key = ?", (path_key(path),))
+        return self._row_to_model(row) if row else None
+
+    def get_all(self, limit: Optional[int] = None) -> List[ClipRecordModel]:
+        """Retrieve every Clip Record, most recently updated first."""
+        sql = "SELECT * FROM clip_records ORDER BY updated_at DESC, movie_title ASC"
+        if limit is not None:
+            rows = self.db.fetchall(f"{sql} LIMIT ?", (limit,))
+        else:
+            rows = self.db.fetchall(sql)
+        return [self._row_to_model(row) for row in rows]
+
+    def upsert(self, record: ClipRecordModel) -> ClipRecordModel:
+        """Insert or replace a Clip Record in place, keyed by its normalised path."""
+        key = path_key(record.path)
+        cast_json = json.dumps([member.to_dict() for member in record.cast], ensure_ascii=False)
+        now = _now()
+        if not record.last_seen_at:
+            record.last_seen_at = now
+        if not record.updated_at:
+            record.updated_at = now
+
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO clip_records (
+                    path_key, path, original_path, filename, movie_title, year,
+                    tmdb_movie_id, media_type, resolution, media_format, duration,
+                    source, scene_tag, cast_json, renamed_at, last_seen_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(path_key) DO UPDATE SET
+                    path = excluded.path,
+                    original_path = excluded.original_path,
+                    filename = excluded.filename,
+                    movie_title = excluded.movie_title,
+                    year = excluded.year,
+                    tmdb_movie_id = excluded.tmdb_movie_id,
+                    media_type = excluded.media_type,
+                    resolution = excluded.resolution,
+                    media_format = excluded.media_format,
+                    duration = excluded.duration,
+                    source = excluded.source,
+                    scene_tag = excluded.scene_tag,
+                    cast_json = excluded.cast_json,
+                    renamed_at = excluded.renamed_at,
+                    last_seen_at = excluded.last_seen_at,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    key,
+                    record.path,
+                    record.original_path,
+                    record.filename,
+                    record.movie_title,
+                    record.year,
+                    record.tmdb_movie_id,
+                    record.media_type,
+                    record.resolution,
+                    record.media_format,
+                    record.duration,
+                    record.source,
+                    record.scene_tag,
+                    cast_json,
+                    record.renamed_at,
+                    record.last_seen_at,
+                    record.updated_at,
+                ),
+            )
+        return record
+
+    def stale_since(self, cutoff: str) -> List[ClipRecordModel]:
+        """Clip Records last seen at or before ``cutoff`` (an ISO timestamp)."""
+        rows = self.db.fetchall(
+            "SELECT * FROM clip_records WHERE last_seen_at <= ? ORDER BY last_seen_at ASC", (cutoff,)
+        )
+        return [self._row_to_model(row) for row in rows]
+
+    def delete(self, path: str) -> bool:
+        """Permanently removes the Clip Record for a file path."""
+        with self.db.transaction() as conn:
+            cur = conn.execute("DELETE FROM clip_records WHERE path_key = ?", (path_key(path),))
+            return cur.rowcount > 0
+
+    def clear_all(self) -> None:
+        """Removes every Clip Record."""
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM clip_records")
+
+
+class ClipRecorder:
+    """Projects a clip's resolved identity into a Clip Record.
+
+    Takes its dependencies so it can be exercised against a temporary database,
+    and knows nothing about Qt, the window, or the network. The clip is read
+    duck-typed, so any object carrying the documented attributes will do.
+    """
+
+    def __init__(self, clip_repo: ClipRepository, actress_repo: Any = None, clock=None) -> None:
+        self.clip_repo = clip_repo
+        self.actress_repo = actress_repo
+        self._clock = clock or _now
+        self._name_table: Optional[Dict[str, Dict[str, Any]]] = None
+        self._name_table_size = -1
+
+    def record(
+        self,
+        clip: Any,
+        *,
+        current_path: Optional[str] = None,
+        original_path: Optional[str] = None,
+        movie: Optional[Dict[str, Any]] = None,
+        renamed: bool = False,
+    ) -> ClipRecordModel:
+        """Project ``clip`` into a Clip Record and persist it.
+
+        ``movie`` is an already-resolved TMDB movie dict (``id``/``title``/
+        ``year``/``media_type``); when absent the clip's own fields are used and
+        no TMDB identity is claimed. ``renamed`` marks the moment the clip's file
+        moved, which is preserved across later re-resolutions.
+        """
+        path = str(current_path or getattr(clip, "filepath", "") or "")
+        existing = self.clip_repo.get(path) if path else None
+        media = getattr(clip, "media_info", None) or {}
+        movie = movie or {}
+        now = self._clock()
+
+        tmdb_movie_id = movie.get("id")
+        if tmdb_movie_id is not None:
+            try:
+                tmdb_movie_id = int(tmdb_movie_id)
+            except (TypeError, ValueError):
+                tmdb_movie_id = None
+
+        record = ClipRecordModel(
+            path=path,
+            original_path=str(
+                original_path
+                or (existing.original_path if existing and existing.original_path else path)
+            ),
+            filename=str(getattr(clip, "filename", "") or os.path.basename(path)),
+            movie_title=str(movie.get("title") or getattr(clip, "movie_name", "") or "").strip(),
+            year=str(movie.get("year") or getattr(clip, "year", "") or "").strip(),
+            tmdb_movie_id=tmdb_movie_id,
+            media_type=str(movie.get("media_type") or ""),
+            resolution=str(media.get("resolution") or ""),
+            media_format=str(media.get("media_format") or ""),
+            duration=str(media.get("duration") or ""),
+            source=str(getattr(clip, "source", "") or ""),
+            scene_tag=str(getattr(clip, "scene_tag", "") or ""),
+            cast=self._resolve_cast(getattr(clip, "heroines", None) or []),
+            renamed_at=now if renamed else (existing.renamed_at if existing else None),
+            last_seen_at=now,
+            updated_at=now,
+        )
+        return self.clip_repo.upsert(record)
+
+    def invalidate(self) -> None:
+        """Forget the cached name lookup, e.g. after the Codebook changes."""
+        self._name_table = None
+        self._name_table_size = -1
+
+    def _resolve_cast(self, names: List[str]) -> List[CastMember]:
+        """Map performer names onto Actress Codes and TMDB person ids."""
+        table = self._name_lookup()
+        members: List[CastMember] = []
+        for raw in names:
+            clean = str(raw or "").strip()
+            if not clean:
+                continue
+            hit = table.get(clean.lower())
+            if hit:
+                members.append(
+                    CastMember(code=hit["code"], name=hit["canonical_name"], tmdb_person_id=hit["tmdb_id"])
+                )
+            else:
+                # Keep the performer, leave the code empty: a gap should be visible
+                # rather than silently dropped from the clip's cast assignment.
+                members.append(CastMember(code="", name=clean, tmdb_person_id=None))
+        return members
+
+    def _name_lookup(self) -> Dict[str, Dict[str, Any]]:
+        if self.actress_repo is None:
+            return {}
+        size = self.actress_repo.count()
+        if self._name_table is not None and size == self._name_table_size:
+            return self._name_table
+
+        table: Dict[str, Dict[str, Any]] = {}
+        for actress in self.actress_repo.get_all():
+            entry = {
+                "code": actress.code,
+                "canonical_name": actress.canonical_name,
+                "tmdb_id": actress.tmdb_id,
+            }
+            table[actress.canonical_name.lower()] = entry
+            for alias in actress.aliases or []:
+                table.setdefault(str(alias).strip().lower(), entry)
+
+        self._name_table = table
+        self._name_table_size = size
+        return table

@@ -14,11 +14,10 @@ from rename_app import get_app_icon, get_app_logo_pixmap, ClipRenamerApp
 
 
 @pytest.fixture
-def renamer_app(tmp_path, monkeypatch):
-    test_settings = tmp_path / "test_settings.json"
-    monkeypatch.setattr("rename_app.SETTINGS_FILE", str(test_settings))
-    window = ClipRenamerApp()
-    window.history_file = str(tmp_path / "test_history.json")
+def renamer_app(tmp_path):
+    from data_directory import DataDirectory
+
+    window = ClipRenamerApp(data_dir=DataDirectory(tmp_path / "data"))
     yield window
     window.close()
 

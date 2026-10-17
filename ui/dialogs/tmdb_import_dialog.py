@@ -40,7 +40,6 @@ from ui.dialogs.tmdb_token_dialog import TmdbTokenDialog
 from design_system import DSButton, DSDialog
 from design_system.tokens import active_tokens, SpatialTokens
 
-THUMB_DIR = os.path.join(tmdb.PHOTO_DIR, ".thumbs")
 PORTRAIT_W = 50
 PORTRAIT_H = 68
 
@@ -289,7 +288,7 @@ class _SearchWorker(QRunnable):
                 thumb = None
                 profile = hit.get("profile_path")
                 if profile:
-                    thumb = tmdb.download_photo(profile, THUMB_DIR, tmdb_id=tid)
+                    thumb = tmdb.download_photo(profile, tmdb.thumbnail_dir(), tmdb_id=tid)
                 hit["thumb"] = thumb
 
                 all_results.append(hit)

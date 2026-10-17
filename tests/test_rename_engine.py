@@ -65,7 +65,58 @@ def test_plan_batch_detects_statuses(tmp_path):
     assert plan.items[1].status == "unchanged"
 
 
-def test_execute_batch_collision_suffix(tmp_path):
+def test_plan_pending_items_exclude_unchanged(tmp_path):
+    clip = tmp_path / "Already.Right.2023.1080p.SRC.HN0.mkv"
+    clip.write_text("dummy")
+    other = tmp_path / "Other.mkv"
+    other.write_text("dummy")
+
+    unchanged = VideoFile(str(clip))
+    unchanged.movie_name = "Already Right"
+    unchanged.year = "2023"
+    unchanged.source = "SRC"
+    unchanged.media_info = {"resolution": "1080p"}
+
+    pending = VideoFile(str(other))
+    pending.movie_name = "Pending Movie"
+
+    plan = RenameEngine().plan_batch([unchanged, pending], RenameOptions())
+
+    assert plan.total_count == 2
+    assert [item.video for item in plan.pending_items] == [pending]
+
+
+def test_execute_plan_touches_only_pending_items(tmp_path):
+    clip = tmp_path / "Already.Right.2023.1080p.SRC.HN0.mkv"
+    clip.write_text("dummy")
+    other = tmp_path / "Other.mkv"
+    other.write_text("dummy")
+
+    unchanged = VideoFile(str(clip))
+    unchanged.movie_name = "Already Right"
+    unchanged.year = "2023"
+    unchanged.source = "SRC"
+    unchanged.media_info = {"resolution": "1080p"}
+
+    pending = VideoFile(str(other))
+    pending.movie_name = "Pending Movie"
+    pending.media_info = {"resolution": "1080p"}
+
+    engine = RenameEngine()
+    options = RenameOptions(history_file="")
+    plan = engine.plan_batch([unchanged, pending], options)
+
+    result = engine.execute_plan(plan, options)
+
+    assert result.total_considered == 1
+    assert result.renamed == 1
+    # The already-correct clip was never considered, let alone moved.
+    assert unchanged.filepath == str(clip)
+    assert clip.exists()
+    assert pending.filepath != str(other)
+
+
+def test_execute_plan_collision_suffix(tmp_path):
     clip_src = tmp_path / "Clip.mkv"
     clip_src.write_text("source content")
 
@@ -83,7 +134,7 @@ def test_execute_batch_collision_suffix(tmp_path):
     options = RenameOptions(collision_strategy="suffix", history_file=history_file)
     plan = engine.plan_batch([video], options)
 
-    result = engine.execute_batch(plan, options)
+    result = engine.execute_plan(plan, options)
     assert result.renamed == 1
     assert result.collisions == 1
 
@@ -93,7 +144,7 @@ def test_execute_batch_collision_suffix(tmp_path):
     assert video.filepath == str(expected_path)
 
 
-def test_execute_batch_collision_skip(tmp_path):
+def test_execute_plan_collision_skip(tmp_path):
     clip_src = tmp_path / "Clip.mkv"
     clip_src.write_text("source content")
 
@@ -110,13 +161,13 @@ def test_execute_batch_collision_skip(tmp_path):
     options = RenameOptions(collision_strategy="skip", history_file="")
     plan = engine.plan_batch([video], options)
 
-    result = engine.execute_batch(plan, options)
+    result = engine.execute_plan(plan, options)
     assert result.renamed == 0
     assert result.skipped == 1
     assert clip_src.exists()
 
 
-def test_execute_batch_nfo_generation(tmp_path):
+def test_execute_plan_nfo_generation(tmp_path):
     clip_src = tmp_path / "Scene.Clip.mkv"
     clip_src.write_text("video stream")
 
@@ -132,7 +183,7 @@ def test_execute_batch_nfo_generation(tmp_path):
     options = RenameOptions(generate_nfo=True, history_file="")
     plan = engine.plan_batch([video], options)
 
-    result = engine.execute_batch(plan, options)
+    result = engine.execute_plan(plan, options)
     assert result.renamed == 1
 
     renamed_path = video.filepath
@@ -166,7 +217,7 @@ def test_undo_batch(tmp_path):
     options = RenameOptions(generate_nfo=True, history_file=history_file)
     plan = engine.plan_batch([video], options)
 
-    result = engine.execute_batch(plan, options)
+    result = engine.execute_plan(plan, options)
     assert result.renamed == 1
     renamed_path = video.filepath
     assert os.path.exists(renamed_path)

@@ -25,6 +25,7 @@ raw_datas = [
     ('rename_engine.py', '.'),
     ('template_engine.py', '.'),
     ('settings_store.py', '.'),
+    ('data_directory.py', '.'),
     ('tmdb.py', '.'),
     ('ui', 'ui'),
     ('database', 'database'),

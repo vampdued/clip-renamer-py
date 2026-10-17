@@ -13,16 +13,15 @@ app = QApplication.instance() or QApplication([])
 
 from rename_app import ClipRenamerApp
 from design_system import DSButton, DSSearchInput
+from ui import highlight_filename_syntax
 
 
 @pytest.fixture
-def renamer_app(tmp_path, monkeypatch):
-    # Route settings to tmp_path to avoid modifying user settings
-    test_settings = tmp_path / "test_settings.json"
-    monkeypatch.setattr("rename_app.SETTINGS_FILE", str(test_settings))
+def renamer_app(tmp_path):
+    # Every artefact lands in a throwaway Data Directory, never the real one.
+    from data_directory import DataDirectory
 
-    window = ClipRenamerApp()
-    window.history_file = str(tmp_path / "test_history.json")
+    window = ClipRenamerApp(data_dir=DataDirectory(tmp_path / "data"))
     yield window
     window.close()
 
@@ -36,13 +35,12 @@ def test_main_splitter_horizontal_layout(renamer_app):
 
 
 def test_sidebar_inspector_structure(renamer_app):
+    panel = renamer_app.inspector_panel
     assert hasattr(renamer_app, "sidebar_widget")
-    assert hasattr(renamer_app, "sidebar_tabs")
-    assert renamer_app.sidebar_tabs.count() == 2
-    assert renamer_app.sidebar_tabs.tabText(0) == "Single Edit"
-    assert renamer_app.sidebar_tabs.tabText(1) == "Bulk Edit"
-    assert hasattr(renamer_app, "thumbnail_label")
-    assert hasattr(renamer_app, "duration_label")
+    # The panel's own mode replaces the retired compatibility tab container.
+    assert panel.mode == "empty"
+    assert hasattr(panel, "thumbnail_label")
+    assert hasattr(panel, "duration_label")
 
 
 def test_sidebar_toggle(renamer_app):
@@ -65,30 +63,34 @@ def test_sidebar_toggle(renamer_app):
 
 
 def test_selection_counter_and_adaptive_tabs(renamer_app):
+    from rename_app import VideoFile
+
     table = renamer_app.file_table
+    panel = renamer_app.inspector_panel
     assert renamer_app.selection_count_label.text() == "0 files"
 
-    # Add 3 dummy rows
+    # Add 3 real clips so the inspector can resolve a selection mode
     for r in range(3):
-        table.insertRow(r)
-        for c in range(table.columnCount()):
-            table.setItem(r, c, QTableWidgetItem(f"Row {r} Col {c}"))
+        video = VideoFile(f"C:/fake/path/Clip{r}.mp4")
+        renamer_app.video_files.append(video)
+        renamer_app._add_video_to_table(video)
 
     renamer_app.update_selection_counter()
     assert renamer_app.selection_count_label.text() == "3 files"
 
-    # Select 1 row
+    # Select 1 row -> single mode
     table.selectRow(0)
-    assert renamer_app.sidebar_tabs.currentIndex() == 0  # Single Edit
+    assert panel.mode == "single"
     assert "1 of 3 selected" in renamer_app.selection_count_label.text()
 
-    # Select all rows
+    # Select all rows -> bulk mode
     table.selectAll()
-    assert renamer_app.sidebar_tabs.currentIndex() == 1  # Bulk Edit
+    assert panel.mode == "bulk"
     assert "3 of 3 selected" in renamer_app.selection_count_label.text()
 
-    # Clear selection
+    # Clear selection -> empty mode
     table.clearSelection()
+    assert panel.mode == "empty"
     assert renamer_app.selection_count_label.text() == "3 files"
 
 
@@ -181,23 +183,22 @@ def test_table_delegates_installed(renamer_app):
 
 
 def test_inspector_header_and_clipboard_copy(renamer_app):
-    assert hasattr(renamer_app, "sidebar_close_btn")
-    assert hasattr(renamer_app, "copy_preview_btn")
+    panel = renamer_app.inspector_panel
+    assert hasattr(panel, "sidebar_close_btn")
+    assert hasattr(panel, "copy_preview_btn")
 
     # Clicking close button toggles sidebar
     assert not renamer_app.sidebar_widget.isHidden()
-    renamer_app.sidebar_close_btn.click()
+    panel.sidebar_close_btn.click()
     assert renamer_app.sidebar_widget.isHidden()
     renamer_app.toggle_sidebar()
     assert not renamer_app.sidebar_widget.isHidden()
 
     # Test copy preview to clipboard
-    renamer_app.preview_label.setText("TestMovie.2024.1080p.WEBDL.HN0.mkv")
-    copied = renamer_app.copy_preview_to_clipboard()
-    assert copied == "TestMovie.2024.1080p.WEBDL.HN0.mkv"
+    panel.set_raw_preview("TestMovie.2024.1080p.WEBDL.HN0.mkv")
+    panel.copy_preview_to_clipboard()
     cb_text = QApplication.clipboard().text()
-    if cb_text:
-        assert cb_text == "TestMovie.2024.1080p.WEBDL.HN0.mkv"
+    assert cb_text == "TestMovie.2024.1080p.WEBDL.HN0.mkv"
 
 
 def test_no_compact_density_and_clean_theme_menu(renamer_app):
@@ -208,9 +209,8 @@ def test_no_compact_density_and_clean_theme_menu(renamer_app):
     # Verify settings dict contains no density key
     renamer_app.save_settings()
     import json
-    import rename_app
 
-    with open(rename_app.SETTINGS_FILE, "r") as f:
+    with open(renamer_app.settings_path, "r") as f:
         settings = json.load(f)
     assert "density" not in settings
     assert settings.get("theme") in ("light", "dark")
@@ -246,6 +246,8 @@ def test_unified_adaptive_inspector(renamer_app):
     from rename_app import VideoFile
     from PySide6.QtWidgets import QTableWidgetSelectionRange
 
+    panel = renamer_app.inspector_panel
+
     v1 = VideoFile("C:/fake/path/Clip1.mp4")
     v1.movie_name = "Nannaku Prematho"
     v1.year = "2016"
@@ -262,31 +264,35 @@ def test_unified_adaptive_inspector(renamer_app):
     # 1. Single selection mode
     renamer_app.file_table.selectRow(0)
     renamer_app.on_file_select_table()
-    assert renamer_app.action_btn.text() == "Update Selected Clip"
-    assert renamer_app.action_btn.property("variant") == "commit"
-    assert renamer_app.bulk_use_original_for_scene_checkbox.isHidden()
-    assert not renamer_app.use_original_filename_as_scene_btn.isHidden()
+    assert panel.mode == "single"
+    assert panel.action_btn.text() == "Update Selected Clip"
+    assert panel.action_btn.property("variant") == "commit"
+    assert panel.bulk_use_original_for_scene_checkbox.isHidden()
+    assert not panel.use_original_filename_as_scene_btn.isHidden()
 
     # 2. Multi-selection bulk mode (2 clips)
     renamer_app.file_table.setRangeSelected(
         QTableWidgetSelectionRange(0, 0, 1, renamer_app.file_table.columnCount() - 1), True
     )
     renamer_app.on_file_select_table()
-    assert "Apply to All 2 Selected Clips" in renamer_app.action_btn.text()
-    assert renamer_app.action_btn.property("variant") == "primary"
+    assert panel.mode == "bulk"
+    assert "Apply to All 2 Selected Clips" in panel.action_btn.text()
+    assert panel.action_btn.property("variant") == "primary"
     # Shared movie value is shown
-    assert renamer_app.movie_edit.text() == "Nannaku Prematho"
+    assert panel.movie_edit.text() == "Nannaku Prematho"
     # Differing source value is cleared with placeholder
-    assert renamer_app.source_edit.text() == ""
-    assert renamer_app.source_edit.placeholderText() == "Mixed"
-    assert not renamer_app.bulk_use_original_for_scene_checkbox.isHidden()
-    assert renamer_app.use_original_filename_as_scene_btn.isHidden()
+    assert panel.source_edit.text() == ""
+    assert panel.source_edit.placeholderText() == "Mixed"
+    assert not panel.bulk_use_original_for_scene_checkbox.isHidden()
+    assert panel.use_original_filename_as_scene_btn.isHidden()
 
 
 def test_bulk_preview_falls_back_to_first_clip(renamer_app):
     """Blank bulk fields must not leak engine fallbacks (".2016.HN0...") into the preview."""
     from rename_app import VideoFile
     from PySide6.QtWidgets import QTableWidgetSelectionRange
+
+    panel = renamer_app.inspector_panel
 
     v1 = VideoFile("C:/fake/path/Clip1.mp4")
     v1.movie_name = "Nannaku Prematho"
@@ -313,25 +319,25 @@ def test_bulk_preview_falls_back_to_first_clip(renamer_app):
 
     # Mixed movie/scene values clear the fields; the preview must still render
     # the first selected clip's full name, not blank-field fallbacks.
-    assert renamer_app.movie_edit.text() == ""
-    preview = renamer_app._raw_preview_text
+    assert panel.movie_edit.text() == ""
+    preview = panel.raw_preview_text
     assert preview.startswith(("Nannaku.Prematho", "Nannaku Prematho"))
     assert "2016" in preview
 
     # Bulk-mode clarification hint is shown; hidden again in single mode.
-    assert not renamer_app.inspector_panel.preview_scope_hint.isHidden()
+    assert not panel.preview_scope_hint.isHidden()
     renamer_app.file_table.selectRow(0)
     renamer_app.on_file_select_table()
-    assert renamer_app.inspector_panel.preview_scope_hint.isHidden()
+    assert panel.preview_scope_hint.isHidden()
 
     # Bulk "From Filename for all" previews the original basename as the scene.
     renamer_app.file_table.setRangeSelected(
         QTableWidgetSelectionRange(0, 0, 1, renamer_app.file_table.columnCount() - 1), True
     )
     renamer_app.on_file_select_table()
-    renamer_app.bulk_use_original_for_scene_checkbox.setChecked(True)
-    assert "Clip1" in renamer_app._raw_preview_text
-    renamer_app.bulk_use_original_for_scene_checkbox.setChecked(False)
+    panel.bulk_use_original_for_scene_checkbox.setChecked(True)
+    assert "Clip1" in panel.raw_preview_text
+    panel.bulk_use_original_for_scene_checkbox.setChecked(False)
 
 
 def test_horizontal_scrollbar_eliminated_and_word_wrap(renamer_app):
@@ -339,16 +345,21 @@ def test_horizontal_scrollbar_eliminated_and_word_wrap(renamer_app):
     from PySide6.QtWidgets import QSizePolicy
 
     # Horizontal scrollbar policy on inspector scroll area must be ScrollBarAlwaysOff
-    assert hasattr(renamer_app, "inspector_scroll")
-    assert renamer_app.inspector_scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    assert hasattr(renamer_app.inspector_panel, "inspector_scroll")
+    assert (
+        renamer_app.inspector_panel.inspector_scroll.horizontalScrollBarPolicy()
+        == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    )
 
     # Preview label must have word wrap enabled and horizontal size policy Ignored
-    assert renamer_app.preview_label.wordWrap() is True
-    assert renamer_app.preview_label.sizePolicy().horizontalPolicy() == QSizePolicy.Policy.Ignored
+    assert renamer_app.inspector_panel.preview_label.wordWrap() is True
+    assert (
+        renamer_app.inspector_panel.preview_label.sizePolicy().horizontalPolicy() == QSizePolicy.Policy.Ignored
+    )
 
     # Test syntax highlighter generates wrapping CSS
     long_name = "[scloudx.lol].Nannaku.Prematho.Telugu.SUNNXT.WEB.DL.1080p.AVC.DD5.1.192KbpsAAC2.0.Halwa.5.5GB.2016.1080p.SRC.HN0.mp4"
-    html = renamer_app._highlight_filename_syntax(long_name)
+    html = highlight_filename_syntax(long_name)
     assert "word-break: break-all" in html
     assert "overflow-wrap: anywhere" in html
 

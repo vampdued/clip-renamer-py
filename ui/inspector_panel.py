@@ -12,10 +12,13 @@ Encapsulates:
 from __future__ import annotations
 
 import html
+import os
 import re
-from typing import Any, Dict, List, Optional
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Sequence, Set
 
 from PySide6.QtCore import Qt, QSize, Signal, Slot, QTimer
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -26,7 +29,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -90,18 +92,88 @@ def highlight_filename_syntax(filename: str) -> str:
     )
 
 
+# The single source of truth for the form <-> clip mapping. Both directions
+# (bind reads a clip, apply writes one) walk this table, so adding a field means
+# touching exactly one place instead of the three that used to drift apart.
+FIELD_ATTRS: Dict[str, str] = {
+    "movie": "movie_name",
+    "year": "year",
+    "source": "source",
+    "heroines": "heroines",
+    "scene_tag": "scene_tag",
+}
+
+
+@dataclass
+class ClipEdit:
+    """A set of clip field values, detached from both the form and the clip."""
+
+    movie: str = ""
+    year: str = ""
+    source: str = ""
+    scene_tag: str = ""
+    heroines: List[str] = field(default_factory=list)
+
+    @classmethod
+    def from_clip(cls, clip: Any) -> "ClipEdit":
+        """Read a clip's own values into an edit."""
+        return cls(
+            movie=str(getattr(clip, "movie_name", "") or ""),
+            year=str(getattr(clip, "year", "") or ""),
+            source=str(getattr(clip, "source", "") or ""),
+            scene_tag=str(getattr(clip, "scene_tag", "") or ""),
+            heroines=list(getattr(clip, "heroines", []) or []),
+        )
+
+    def has_values(self) -> bool:
+        return bool(self.movie or self.year or self.source or self.scene_tag or self.heroines)
+
+    def apply_to(
+        self,
+        clip: Any,
+        *,
+        only_non_empty: bool = False,
+        use_original_scene: bool = False,
+    ) -> Set[str]:
+        """Write this edit onto a clip and return the set of fields that changed.
+
+        ``only_non_empty`` is the bulk rule: blank fields keep each clip's own
+        value. ``use_original_scene`` overrides ``scene_tag`` with the clip's own
+        original basename, mirroring the bulk "From Filename for all" toggle.
+        """
+        changed: Set[str] = set()
+        for name, attr in FIELD_ATTRS.items():
+            if name == "scene_tag" and use_original_scene:
+                new_value: Any = str(getattr(clip, "original_basename_no_ext", "") or "")
+            else:
+                new_value = getattr(self, name)
+                if only_non_empty and not new_value:
+                    continue
+            if getattr(clip, attr, None) != new_value:
+                setattr(clip, attr, new_value)
+                changed.add(name)
+        return changed
+
+
+def display_value(name: str, clip: Any) -> str:
+    """The value of one mapped field as it appears in a table cell."""
+    value = getattr(clip, FIELD_ATTRS[name], "")
+    if isinstance(value, (list, tuple)):
+        return ", ".join(str(v) for v in value)
+    return "" if value is None else str(value)
+
+
 class ClipInspectorPanel(QWidget):
     """Deep presenter widget for the right sidebar clip metadata inspector and live preview."""
 
     closeRequested = Signal()
-    applyRequested = Signal()
+    editsApplied = Signal()
+    formChanged = Signal()
     copyPreviewRequested = Signal(str)
-    sceneFromOriginalRequested = Signal()
     playThumbnailRequested = Signal()
     personChosen = Signal(dict)
     movieSearchRequested = Signal(str)
     movieTmdbLinkRequested = Signal(str)
-    castChipClicked = Signal(str)
 
     def __init__(
         self,
@@ -116,6 +188,10 @@ class ClipInspectorPanel(QWidget):
         self.current_theme = "light"
         self._raw_preview_text = ""
         self._movie_tmdb_url = ""
+        self._tmdb_cache = tmdb_cache
+        self._clips: List[Any] = []
+        self._focus_clip: Optional[Any] = None
+        self.mode = "empty"
 
         self._build_ui(heroine_names or [], heroine_data or {}, tmdb_cache)
 
@@ -258,11 +334,12 @@ class ClipInspectorPanel(QWidget):
 
         self.use_original_filename_as_scene_btn = DSButton("From Filename", variant="default", size="sm")
         self.use_original_filename_as_scene_btn.setToolTip("Set scene tag from original video filename")
-        self.use_original_filename_as_scene_btn.clicked.connect(self.sceneFromOriginalRequested.emit)
+        self.use_original_filename_as_scene_btn.clicked.connect(self._on_scene_from_original)
         scene_tag_layout.addWidget(self.use_original_filename_as_scene_btn)
 
         self.bulk_use_original_for_scene_checkbox = QCheckBox("From Filename for all")
         self.bulk_use_original_for_scene_checkbox.setVisible(False)
+        self.bulk_use_original_for_scene_checkbox.stateChanged.connect(self._on_bulk_scene_toggled)
         scene_tag_layout.addWidget(self.bulk_use_original_for_scene_checkbox)
 
         unified_form_layout.addRow("Scene Tag:", scene_tag_layout)
@@ -307,7 +384,7 @@ class ClipInspectorPanel(QWidget):
 
         # 5. Action Commit Button
         self.action_btn = DSButton("Update Selected Clip", variant="commit", size="md", icon_name="check")
-        self.action_btn.clicked.connect(self.applyRequested.emit)
+        self.action_btn.clicked.connect(self.editsApplied.emit)
         unified_form_layout.addRow(self.action_btn)
 
         # Leftover height collects at the bottom so content rows keep natural sizes
@@ -324,21 +401,249 @@ class ClipInspectorPanel(QWidget):
         self.inspector_scroll.setWidget(unified_form_widget)
         sidebar_layout.addWidget(self.inspector_scroll, 1)
 
-        # Compatibility container for tests expecting sidebar_tabs
-        self.sidebar_tabs = QTabWidget()
-        self.sidebar_tabs.setObjectName("SidebarTabs")
-        self.sidebar_tabs.addTab(QWidget(), "Single Edit")
-        self.sidebar_tabs.addTab(QWidget(), "Bulk Edit")
-        self.sidebar_tabs.hide()
+        # Every field edit flows out as one "the form changed" signal. The window
+        # owns the naming policy that turns a form state into a preview filename,
+        # so the panel never needs to know how filenames are assembled.
+        for name, editor in self._editors().items():
+            if name != "heroines":
+                editor.textChanged.connect(self._emit_form_changed)
 
-        # Backward compatibility aliases
-        self.update_btn = self.action_btn
-        self.bulk_apply_btn = self.action_btn
-        self.bulk_movie_edit = self.movie_edit
-        self.bulk_year_edit = self.year_edit
-        self.bulk_source_edit = self.source_edit
-        self.bulk_heroines_edit = self.heroines_edit
-        self.bulk_scene_edit = self.scene_tag_edit
+    # ----------------------------------------------------------- Clip Binding ---
+    def _editors(self) -> Dict[str, Any]:
+        return {
+            "movie": self.movie_edit,
+            "year": self.year_edit,
+            "source": self.source_edit,
+            "heroines": self.heroines_edit,
+            "scene_tag": self.scene_tag_edit,
+        }
+
+    @property
+    def is_bulk(self) -> bool:
+        return self.mode == "bulk"
+
+    @property
+    def focus_clip(self) -> Optional[Any]:
+        """The clip the form is currently showing (the first of the selection)."""
+        return self._focus_clip
+
+    @property
+    def use_original_scene(self) -> bool:
+        return self.bulk_use_original_for_scene_checkbox.isChecked()
+
+    @property
+    def raw_preview_text(self) -> str:
+        return self._raw_preview_text
+
+    def bind(self, clips: Sequence[Any]) -> None:
+        """Show a selection: one clip → single form, many → bulk form, none → empty.
+
+        The panel decides the mode, populates the shared/mixed fields, renders the
+        focused clip's metadata and cast, and finally announces the change so the
+        window can rebuild the live preview.
+        """
+        self._clips = [clip for clip in clips if clip is not None]
+        self._focus_clip = self._clips[0] if self._clips else None
+        if not self._clips:
+            self.mode = "empty"
+        elif len(self._clips) == 1:
+            self.mode = "single"
+        else:
+            self.mode = "bulk"
+
+        self._apply_mode_chrome()
+        self._populate_form()
+        self._render_clip_metadata()
+        self._sync_movie_bridge()
+        self._emit_form_changed()
+
+    def collect(self) -> ClipEdit:
+        """The values currently typed into the form, with no fallbacks applied."""
+        return ClipEdit(
+            movie=self.movie_edit.text().strip(),
+            year=self.year_edit.text().strip(),
+            source=self.source_edit.text().strip(),
+            scene_tag=self.scene_tag_edit.text().strip(),
+            heroines=[h.strip() for h in self.heroines_edit.text().split(",") if h.strip()],
+        )
+
+    def effective_edit(self) -> ClipEdit:
+        """The edit that will actually land on the focused clip.
+
+        In bulk mode blank fields keep each clip's own value, so the preview must
+        show the focused clip with the pending overrides applied — never the
+        engine fallbacks that a blank field would otherwise trigger.
+        """
+        edit = self.collect()
+        clip = self._focus_clip
+        if clip is None or not self.is_bulk:
+            return edit
+        own = ClipEdit.from_clip(clip)
+        if self.use_original_scene:
+            scene = str(getattr(clip, "original_basename_no_ext", "") or "")
+        else:
+            scene = edit.scene_tag or own.scene_tag
+        return ClipEdit(
+            movie=edit.movie or own.movie,
+            year=edit.year or own.year,
+            source=edit.source or own.source,
+            scene_tag=scene,
+            heroines=edit.heroines or own.heroines,
+        )
+
+    def _apply_mode_chrome(self) -> None:
+        empty = self.mode == "empty"
+        for editor in self._editors().values():
+            editor.setEnabled(not empty)
+
+        if empty:
+            self.action_btn.setEnabled(False)
+            self.action_btn.setText("Update Details")
+            self.action_btn.set_variant("commit")
+            self.use_original_filename_as_scene_btn.setEnabled(False)
+            self.use_original_filename_as_scene_btn.setVisible(True)
+            self.bulk_use_original_for_scene_checkbox.setVisible(False)
+            self.set_preview_scope_hint(False)
+            self.clear_movie_cast()
+            return
+
+        self.action_btn.setEnabled(True)
+        if self.mode == "single":
+            self.use_original_filename_as_scene_btn.setVisible(True)
+            self.use_original_filename_as_scene_btn.setEnabled(True)
+            self.bulk_use_original_for_scene_checkbox.setVisible(False)
+            self.action_btn.setText("Update Selected Clip")
+            self.action_btn.set_variant("commit")
+            self.action_btn.set_vector_icon("check")
+            self.set_preview_scope_hint(False)
+        else:
+            self.use_original_filename_as_scene_btn.setVisible(False)
+            self.bulk_use_original_for_scene_checkbox.setVisible(True)
+            self.action_btn.setText(f"Apply to All {len(self._clips)} Selected Clips")
+            self.action_btn.set_variant("primary")
+            self.action_btn.set_vector_icon("pencil")
+            self.set_preview_scope_hint(True)
+            self.scene_tag_edit.setEnabled(not self.use_original_scene)
+
+    def _populate_form(self) -> None:
+        editors = self._editors()
+        for editor in editors.values():
+            editor.blockSignals(True)
+        try:
+            if self.mode == "empty":
+                for editor in editors.values():
+                    editor.clear()
+            elif self.mode == "single":
+                self._fill_single(self._clips[0])
+            else:
+                self._fill_bulk(self._clips)
+        finally:
+            for editor in editors.values():
+                editor.blockSignals(False)
+
+    def _fill_single(self, clip: Any) -> None:
+        own = ClipEdit.from_clip(clip)
+        self._set_field("movie", own.movie, "Movie or series title…")
+        self._set_field("year", own.year, "YYYY")
+        self._set_field("source", own.source, "e.g. WEB-DL")
+        self._set_field("heroines", ", ".join(own.heroines), "Type a name — TMDB search with photos...")
+        self._set_field("scene_tag", own.scene_tag, "e.g. Song, Climax…")
+
+    def _fill_bulk(self, clips: Sequence[Any]) -> None:
+        shared = {
+            name: self._shared_value([self._field_text(name, clip) for clip in clips])
+            for name in FIELD_ATTRS
+        }
+        self._set_field(
+            "movie",
+            shared["movie"],
+            "Movie or series title…" if shared["movie"] else "(Mixed — leave blank to keep)",
+        )
+        self._set_field("year", shared["year"], "YYYY" if shared["year"] else "Mixed")
+        self._set_field("source", shared["source"], "e.g. WEB-DL" if shared["source"] else "Mixed")
+        self._set_field(
+            "heroines",
+            shared["heroines"],
+            "Type a name…" if shared["heroines"] else "(Mixed — leave blank to keep)",
+        )
+        self.scene_tag_edit.clear()
+        if shared["scene_tag"]:
+            self.scene_tag_edit.setText(shared["scene_tag"])
+        self.scene_tag_edit.setPlaceholderText("(Leave blank to keep existing)")
+
+    @staticmethod
+    def _field_text(name: str, clip: Any) -> str:
+        value = getattr(clip, FIELD_ATTRS[name], "")
+        if isinstance(value, (list, tuple)):
+            return ", ".join(str(v) for v in value)
+        return "" if value is None else str(value)
+
+    @staticmethod
+    def _shared_value(values: Sequence[str]) -> Optional[str]:
+        """The common value, but only when every clip actually has one."""
+        present = [value for value in values if value]
+        if present and len(present) == len(values) and len(set(present)) == 1:
+            return present[0]
+        return None
+
+    def _set_field(self, name: str, value: Optional[str], placeholder: str) -> None:
+        editor = self._editors()[name]
+        if value:
+            editor.setText(value)
+        else:
+            editor.clear()
+        editor.setPlaceholderText(placeholder)
+
+    def _render_clip_metadata(self) -> None:
+        clip = self._focus_clip
+        if clip is None:
+            self.resolution_label.setText("N/A")
+            self.media_format_label.setText("N/A")
+            self.duration_label.setText("N/A")
+            self.thumbnail_label.set_empty_message("Select a video to preview")
+            return
+        info = getattr(clip, "media_info", {}) or {}
+        self.resolution_label.setText(str(info.get("resolution", "Unknown")))
+        self.media_format_label.setText(str(info.get("media_format", "UNK")))
+        self.duration_label.setText(str(info.get("duration", "Unknown")))
+        thumbnail = getattr(clip, "thumbnail_path", None)
+        if thumbnail and os.path.exists(thumbnail):
+            self.thumbnail_label.set_pixmap(QPixmap(thumbnail))
+        else:
+            self.thumbnail_label.set_empty_message("No preview available")
+
+    def _sync_movie_bridge(self) -> None:
+        """Mirror the form's movie title onto the cache-backed cast chips and link."""
+        movie = self.movie_edit.text().strip()
+        cached = None
+        if movie and self._tmdb_cache is not None:
+            try:
+                cached = self._tmdb_cache.find_movie_by_title(movie)
+            except Exception:
+                cached = None
+        if cached:
+            self.set_movie_cast(cached.get("cast", []))
+            tmdb_id = cached.get("id")
+            media_type = cached.get("media_type", "movie")
+            url = cached.get("url") or (
+                f"https://www.themoviedb.org/{media_type}/{tmdb_id}" if tmdb_id else ""
+            )
+            self.set_movie_link(url)
+        else:
+            self.clear_movie_cast()
+
+    def refresh_theme(self, theme_name: str) -> None:
+        """Adopt a new theme and re-render the token-coloured preview HTML."""
+        self.current_theme = theme_name
+        self.preview_label.setStyleSheet("")
+        self.thumbnail_label.setStyleSheet("")  # style via QSS object name
+        self.sidebar_close_btn.setIcon(get_icon("close"))
+        if self._raw_preview_text:
+            self.set_raw_preview(self._raw_preview_text)
+
+    @Slot()
+    def _emit_form_changed(self) -> None:
+        self.formChanged.emit()
 
     # ------------------------------------------------------------- Preview ---
     def set_raw_preview(self, filename: str) -> None:
@@ -390,6 +695,24 @@ class ClipInspectorPanel(QWidget):
     def _on_heroines_text_changed(self, text: str) -> None:
         if hasattr(self, "cast_chips_bar"):
             self.cast_chips_bar.update_active_heroines(text)
+        self._emit_form_changed()
+
+    @Slot()
+    def _on_scene_from_original(self) -> None:
+        """Set the scene tag from the focused clip's own filename."""
+        clip = self._focus_clip
+        if clip is None:
+            return
+        self.scene_tag_edit.setText(str(getattr(clip, "original_basename_no_ext", "") or ""))
+
+    @Slot(int)
+    def _on_bulk_scene_toggled(self, state: int) -> None:
+        checked = state == Qt.CheckState.Checked.value
+        self.scene_tag_edit.setEnabled(not checked)
+        self.scene_tag_edit.setPlaceholderText(
+            "Using original filename for scene" if checked else "(Leave blank to keep existing)"
+        )
+        self._emit_form_changed()
 
     @Slot(str)
     def toggle_heroine(self, actress_name: str) -> None:
@@ -404,12 +727,34 @@ class ClipInspectorPanel(QWidget):
         else:
             current.append(actress_name)
         self.heroines_edit.setText(", ".join(current))
-        self.applyRequested.emit()
-        self.castChipClicked.emit(actress_name)
+        self.editsApplied.emit()
 
     def set_movie_link(self, url: Optional[str]) -> None:
         self._movie_tmdb_url = url or ""
         self.tmdb_movie_link_btn.setVisible(bool(self._movie_tmdb_url))
+
+    def set_movie_identity(self, title: str, year: str) -> None:
+        """Fill the movie/year fields without announcing a form change.
+
+        Used when a matched TMDB movie is pushed in, where the caller applies the
+        values to every selected clip itself.
+        """
+        for editor, value in ((self.movie_edit, title), (self.year_edit, year)):
+            if not value:
+                continue
+            editor.blockSignals(True)
+            try:
+                editor.setText(value)
+            finally:
+                editor.blockSignals(False)
+
+    def set_heroine_data(self, heroine_data: Dict[str, Any], heroine_names: List[str]) -> None:
+        """Point the heroine autocomplete at a refreshed codebook."""
+        self.heroines_edit.heroine_data = heroine_data
+        self.heroines_edit.heroine_names = heroine_names
+
+    def focus_movie_field(self) -> None:
+        self.movie_edit.setFocus()
 
     def set_movie_cast(self, cast: List[Dict[str, Any]]) -> None:
         self.cast_chips_bar.set_cast(cast, active_text=self.heroines_edit.text())
@@ -431,4 +776,4 @@ class ClipInspectorPanel(QWidget):
         if year:
             self.year_edit.setText(year)
         self.set_movie_link(url)
-        self.applyRequested.emit()
+        self.editsApplied.emit()

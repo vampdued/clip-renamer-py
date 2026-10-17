@@ -17,6 +17,7 @@ offline.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -41,13 +42,31 @@ except Exception:  # keyring missing/broken — token ops degrade gracefully
 SERVICE_NAME = "clip-renamer"
 ACCOUNT_NAME = "tmdb"
 
+logger = logging.getLogger(__name__)
+
 API_BASE = "https://api.themoviedb.org/3"
 IMAGE_BASE = "https://image.tmdb.org/t/p/w185"
 
 CACHE_DB = "tmdb_cache.db"
 PHOTO_DIR = "tmdb_photos"
+THUMB_DIRNAME = ".thumbs"
 
 _REQUEST_TIMEOUT = 12
+
+
+def default_cache_path() -> str:
+    """The TMDB cache inside the Data Directory (never relative to the cwd)."""
+    return str(get_data_directory().file(CACHE_DB))
+
+
+def default_photo_dir() -> str:
+    """The photo store inside the Data Directory."""
+    return str(get_data_directory().file(PHOTO_DIR))
+
+
+def thumbnail_dir() -> str:
+    """The photo-thumbnail store inside the Data Directory."""
+    return os.path.join(default_photo_dir(), THUMB_DIRNAME)
 
 
 class TmdbError(Exception):
@@ -143,11 +162,22 @@ def clear_token() -> None:
 
 
 from settings_store import get_settings_store
+from data_directory import HEROINE_CODES_NAME, SETTINGS_NAME, get_data_directory
 
 
-def get_proxy_url(settings_path: str = "settings.json") -> Optional[str]:
+def default_settings_path() -> str:
+    """The settings file inside the Data Directory."""
+    return str(get_data_directory().file(SETTINGS_NAME))
+
+
+def default_codebook_path() -> str:
+    """The Actress Codebook inside the Data Directory (never relative to the cwd)."""
+    return str(get_data_directory().file(HEROINE_CODES_NAME))
+
+
+def get_proxy_url(settings_path: Optional[str] = None) -> Optional[str]:
     """Read configured Cloudflare Worker proxy URL from settings file."""
-    val = get_settings_store(settings_path).get("tmdb_proxy_url")
+    val = get_settings_store(settings_path or default_settings_path()).get("tmdb_proxy_url")
     return (val or "").strip().rstrip("/") or None
 
 
@@ -532,7 +562,7 @@ def find_alias_expansions(
 
     db = existing_heroines
     if db is None:
-        code_file = "heroine_codes.json"
+        code_file = default_codebook_path()
         if os.path.exists(code_file):
             try:
                 with open(code_file, "r", encoding="utf-8") as f:
@@ -708,12 +738,13 @@ def search_or_lookup_person(
 
 
 def download_photo(
-    profile_path: Optional[str], photo_dir: str = PHOTO_DIR, tmdb_id: Optional[int] = None
+    profile_path: Optional[str], photo_dir: Optional[str] = None, tmdb_id: Optional[int] = None
 ) -> Optional[str]:
     """Download a profile photo; returns the local path, or None on failure.
 
     Never raises — a missing photo must not break identification.
     """
+    photo_dir = photo_dir or default_photo_dir()
     url = photo_url(profile_path)
     if not url or requests is None:
         return None
@@ -832,10 +863,10 @@ class TmdbCache:
     case-insensitive so the filename resolver finds cached actresses
     without touching the network."""
 
-    def __init__(self, db_path: str = CACHE_DB):
-        self.db_path = db_path
+    def __init__(self, db_path: Optional[str] = None):
+        self.db_path = db_path or default_cache_path()
         self._lock = threading.RLock()
-        self._conn = sqlite3.connect(db_path, check_same_thread=False, timeout=30.0)
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=30.0)
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             try:
@@ -1028,22 +1059,25 @@ class TmdbClient:
 
     def __init__(
         self,
-        db_path: str = CACHE_DB,
-        photo_dir: str = PHOTO_DIR,
-        settings_path: str = "settings.json",
+        db_path: Optional[str] = None,
+        photo_dir: Optional[str] = None,
+        settings_path: Optional[str] = None,
         proxy_url: Optional[str] = None,
         cache: Optional[TmdbCache] = None,
     ):
-        self.db_path = db_path
-        self.photo_dir = photo_dir
-        self.settings_path = settings_path
+        self.db_path = db_path or default_cache_path()
+        self.photo_dir = photo_dir or default_photo_dir()
+        self.settings_path = settings_path or default_settings_path()
         self._explicit_proxy_url = proxy_url
         if cache is not None:
             self.cache: Optional[TmdbCache] = cache
         else:
             try:
-                self.cache = TmdbCache(db_path)
-            except Exception:
+                self.cache = TmdbCache(self.db_path)
+            except Exception as exc:
+                # Losing the cache degrades to "always ask the network"; say so loudly
+                # rather than silently disabling it.
+                logger.warning("TMDB cache unavailable at %s: %s", self.db_path, exc)
                 self.cache = None
 
     # -- credentials & proxy --

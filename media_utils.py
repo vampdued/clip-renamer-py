@@ -370,4 +370,3 @@ get_media_info = _default_inspector.get_media_info
 generate_thumbnail = _default_inspector.generate_thumbnail
 get_standard_resolution = _default_inspector.get_standard_resolution
 determine_media_format = _default_inspector.determine_media_format
-_determine_media_format = _default_inspector.determine_media_format

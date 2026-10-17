@@ -126,6 +126,15 @@ class RenamePlan:
         return len(self.items)
 
     @property
+    def pending_items(self) -> List[RenamePlanItem]:
+        """Items asking for a filesystem change — everything that is not already correct.
+
+        This is the set :meth:`RenameEngine.execute_plan` will act on, so the dry
+        run and the execution always agree on what counts as "to rename".
+        """
+        return [item for item in self.items if item.status != "unchanged"]
+
+    @property
     def will_rename_items(self) -> List[RenamePlanItem]:
         return [item for item in self.items if "will-rename" in item.status]
 
@@ -494,7 +503,7 @@ class RenameEngine:
 
         return RenamePlan(items=plan_items)
 
-    def execute_batch(
+    def execute_plan(
         self,
         plan: RenamePlan,
         options: Optional[RenameOptions] = None,
@@ -503,11 +512,14 @@ class RenameEngine:
     ) -> RenameBatchResult:
         """Executes the operations specified in plan with collision handling and undo recording.
 
+        This is the single execution entry point: a plan is the only way in, so callers
+        (direct rename, confirmed dry run) cannot drift from what was previewed.
+
         on_collision: optional callback taking (src_path, dst_path) -> 'overwrite'|'skip'|'suffix'|'cancel'.
         on_progress: optional callback taking (current_idx, total_count, filename).
         """
         opts = options or RenameOptions()
-        items_to_rename = [item for item in plan.items if item.status != "unchanged"]
+        items_to_rename = plan.pending_items
 
         result = RenameBatchResult(total_considered=len(items_to_rename))
         if not items_to_rename:
