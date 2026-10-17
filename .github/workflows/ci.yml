@@ -12,6 +12,9 @@ jobs:
     name: Lint, Format & Test
     runs-on: windows-latest
 
+    # A hung test must fail the job quickly instead of burning runner minutes.
+    timeout-minutes: 15
+
     env:
       QT_QPA_PLATFORM: offscreen
 
@@ -38,4 +41,4 @@ jobs:
         run: uv run ruff format --check .
 
       - name: Run unit tests (pytest)
-        run: uv run pytest
+        run: uv run python -u _ci_diag.py
