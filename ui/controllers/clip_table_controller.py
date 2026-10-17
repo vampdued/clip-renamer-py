@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
 
 from design_system import DSTableWidget
 from rename_engine import RenameEngine, VideoFile
-from ui.theme.modern_themes import ThemeManager
 from ui.widgets.modern_widgets import BadgeItemDelegate, MonospaceItemDelegate
 
 
@@ -65,13 +64,11 @@ class ClipTableController(QObject):
         self,
         table: DSTableWidget,
         rename_engine: RenameEngine,
-        theme_manager: ThemeManager,
         parent: Optional[QObject] = None,
     ) -> None:
         super().__init__(parent)
         self.table = table
         self.rename_engine = rename_engine
-        self.theme_manager = theme_manager
         self.video_files: List[VideoFile] = []
         self._import_order: List[VideoFile] = []
         self._sort_column: Optional[int] = None
@@ -139,14 +136,14 @@ class ClipTableController(QObject):
         for col, width in default_widths.items():
             self.table.setColumnWidth(col, width)
 
-        # Install rich media delegates
+        # Install rich media delegates (they read live design_system tokens)
         self.table.setItemDelegateForColumn(
             self.COL_RESOLUTION,
-            BadgeItemDelegate(self.table, self.theme_manager, "resolution"),
+            BadgeItemDelegate(self.table, "resolution"),
         )
         self.table.setItemDelegateForColumn(
             self.COL_MEDIA_FORMAT,
-            BadgeItemDelegate(self.table, self.theme_manager, "format"),
+            BadgeItemDelegate(self.table, "format"),
         )
         self.table.setItemDelegateForColumn(
             self.COL_DURATION,

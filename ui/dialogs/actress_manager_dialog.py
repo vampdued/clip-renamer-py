@@ -45,7 +45,7 @@ from PySide6.QtWidgets import (
 import tmdb
 from ui.dialogs.tmdb_import_dialog import TmdbImportDialog
 from ui.widgets.tmdb_worker import TmdbEnrichmentWorker
-from ui.theme.modern_icons import get_icon
+from design_system.icons import get_icon
 from ui.widgets.modern_widgets import SearchLineEdit
 
 logger = logging.getLogger(__name__)

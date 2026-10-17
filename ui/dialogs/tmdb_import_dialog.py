@@ -39,7 +39,7 @@ from PySide6.QtWidgets import (
 
 import tmdb
 from ui.dialogs.tmdb_token_dialog import TmdbTokenDialog
-from ui.theme.modern_icons import get_icon
+from design_system.icons import get_icon
 
 THUMB_DIR = os.path.join(tmdb.PHOTO_DIR, ".thumbs")
 PORTRAIT_W = 50

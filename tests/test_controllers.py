@@ -13,15 +13,13 @@ app = QApplication.instance() or QApplication([])
 from design_system import DSTableWidget
 from rename_engine import RenameEngine, VideoFile
 from ui.controllers import ClipTableController, MediaProbeQueue
-from ui.theme import ThemeManager
 
 
 @pytest.fixture
 def table_controller():
     table = DSTableWidget()
     engine = RenameEngine(heroine_data={"Samantha": {"code": "HN1"}, "Rashmika": {"code": "HN2"}})
-    theme_manager = ThemeManager()
-    controller = ClipTableController(table=table, rename_engine=engine, theme_manager=theme_manager)
+    controller = ClipTableController(table=table, rename_engine=engine)
     return controller
 
 

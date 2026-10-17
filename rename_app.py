@@ -57,18 +57,17 @@ from ui import (
     CommandToolBar,
     CommaSeparatedCompleterLineEdit,
     EmptyDropZoneOverlay,
-    IconManager,
     ManageActressesDialog,
     MediaProbeQueue,
     RenameHistoryDialog,
     RenamePlanDialog,
     RenameSummaryDialog,
     TemplateBuilderDialog,
-    ThemeManager,
-    get_icon_manager,
     highlight_filename_syntax,
 )
-from design_system import DSTableWidget, DSButton, DSSearchInput, DSMenu
+from design_system import DSTableWidget, DSButton, DSSearchInput, DSMenu, ThemeManager
+from design_system.icons import get_icon
+from design_system.tokens import active_tokens
 from version import __version__
 import tmdb
 from database import (
@@ -122,7 +121,7 @@ def configure_logging():
     return logger
 
 
-## Legacy inline theme system replaced by ThemeManager (modern_themes.py)
+## Theming is owned by design_system.ThemeManager (Studio 2.0 tokens + QSS)
 
 
 # --- Application Logo & Icon Resolution ---
@@ -149,7 +148,7 @@ def get_app_icon() -> QIcon:
         icon = QIcon(path)
         if not icon.isNull():
             return icon
-    return get_icon_manager().get_icon("film")
+    return get_icon("film")
 
 
 def get_app_logo_pixmap(width: int = 24, height: int = 24) -> Optional[QPixmap]:
@@ -186,11 +185,9 @@ class ClipRenamerApp(QMainWindow):
         super().__init__()
         self.setWindowTitle("Video Clip Renamer Pro")
         self.setWindowIcon(get_app_icon())
-        self.setGeometry(100, 100, 1400, 900)
-        self.setMinimumSize(1200, 750)
+        self._apply_initial_geometry()
         self.current_theme = "light"
         self.theme_manager = ThemeManager()
-        self.icon_manager = IconManager()
         self.history_file = 'rename_history.json'
 
         # Database & Data Access Layer
@@ -255,6 +252,51 @@ class ClipRenamerApp(QMainWindow):
         QTimer.singleShot(0, self.restore_ui_state)
         # Perform backend tool detection once startup UI is ready
         QTimer.singleShot(0, self.detect_backend_tools_once)
+
+    def _apply_initial_geometry(self):
+        """Sizes the main window to fit comfortably on the current display."""
+        screen = QApplication.primaryScreen()
+        if screen is None:
+            self.setGeometry(100, 100, 1400, 900)
+            self.setMinimumSize(1200, 750)
+            return
+        avail = screen.availableGeometry()
+        width = min(1400, max(960, avail.width() - 80))
+        height = min(900, max(600, avail.height() - 80))
+        self.setGeometry(
+            avail.x() + max(0, (avail.width() - width) // 2),
+            avail.y() + max(0, (avail.height() - height) // 2),
+            width,
+            height,
+        )
+        self.setMinimumSize(min(1200, width), min(750, height))
+
+    def _clamp_window_to_screen(self):
+        """Shrinks an oversized (restored) window and nudges it fully on-screen."""
+        if self.isMaximized() or self.isFullScreen():
+            return  # respect an explicitly maximized/fullscreen session
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            return
+        avail = screen.availableGeometry()
+        width = min(self.width(), avail.width() - 20)
+        height = min(self.height(), avail.height() - 60)
+        if width != self.width() or height != self.height():
+            self.resize(width, height)
+        # Keep the whole frame (title bar included) inside the available area
+        frame = self.frameGeometry()
+        x = min(max(frame.x(), avail.x()), avail.right() - frame.width() + 1)
+        y = min(max(frame.y(), avail.y()), avail.bottom() - frame.height() + 1)
+        if (x, y) != (frame.x(), frame.y()):
+            self.move(x, y)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not getattr(self, "_startup_clamp_scheduled", False):
+            self._startup_clamp_scheduled = True
+            # Deferred past window mapping: an immediate resize right after
+            # restoreGeometry can be swallowed by the platform window manager.
+            QTimer.singleShot(150, self._clamp_window_to_screen)
 
     def detect_backend_tools_once(self):
         """Detect availability of ffmpeg/ffprobe once at startup and inform user if missing."""
@@ -465,7 +507,7 @@ class ClipRenamerApp(QMainWindow):
         self.preset_combo.currentTextChanged.connect(self._on_preset_changed)
         template_layout.addWidget(self.preset_combo)
 
-        self.template_config_btn = DSButton("", variant="ghost", size="sm", icon_name="sliders")
+        self.template_config_btn = DSButton("", variant="ghost", size="sm", icon_name="template")
         self.template_config_btn.setToolTip("Customize Naming Templates & Presets")
         self.template_config_btn.clicked.connect(self.show_template_dialog)
         template_layout.addWidget(self.template_config_btn)
@@ -502,7 +544,6 @@ class ClipRenamerApp(QMainWindow):
         self.table_controller = ClipTableController(
             table=self.file_table,
             rename_engine=self.rename_engine,
-            theme_manager=self.theme_manager,
             parent=self,
         )
         self.video_files = self.table_controller.video_files
@@ -526,7 +567,6 @@ class ClipRenamerApp(QMainWindow):
 
         # Unified Inspector Controls (encapsulated in ClipInspectorPanel)
         self.inspector_panel = ClipInspectorPanel(
-            icon_manager=self.icon_manager,
             heroine_names=self.heroine_names,
             heroine_data=self.heroine_data,
             tmdb_cache=self.tmdb_cache,
@@ -580,6 +620,7 @@ class ClipRenamerApp(QMainWindow):
         try:
             if getattr(self, '_saved_geometry_b64', None):
                 self.restoreGeometry(QByteArray(b64decode(self._saved_geometry_b64)))
+                self._clamp_window_to_screen()
             if getattr(self, '_saved_state_b64', None):
                 self.restoreState(QByteArray(b64decode(self._saved_state_b64)))
             if getattr(self, '_saved_splitter_state_b64', None) and hasattr(self, 'main_splitter'):
@@ -779,7 +820,8 @@ class ClipRenamerApp(QMainWindow):
 
     def connect_signals(self):
         self.res_action.triggered.connect(self.refresh_resolutions_and_previews)
-        self.media_format_action.triggered.connect(self.refresh_all_previews)
+        self.res_action.triggered.connect(self._sync_controller_format_options)
+        self.media_format_action.triggered.connect(self._on_format_options_changed)
         # NOTE: Button signals for select/add/remove were already connected when creating
         # the buttons via CommandToolBar.add_button(..., clicked=callback). Keeping
         # additional connections here caused each slot to execute twice per click,
@@ -798,6 +840,29 @@ class ClipRenamerApp(QMainWindow):
         self.rename_btn.clicked.connect(self.rename_files)
         self.preview_all_btn.clicked.connect(self.preview_all)
         self.history_btn.clicked.connect(self.show_history_window)
+        # Align the table controller's live-preview formatter with the active template
+        self._sync_controller_format_options()
+
+    def _sync_controller_format_options(self):
+        """Keeps the table controller's live-preview formatter aligned with the active template.
+
+        Without this, controller-generated previews (initial load, async probe
+        completions) fall back to the legacy dotted formatter while the inspector
+        preview uses the active template pattern — the "style flip" inconsistency.
+        """
+        if not hasattr(self, 'table_controller'):
+            return
+        self.table_controller.set_options(
+            template_pattern=getattr(self, 'active_template_pattern', None),
+            include_media_format=self.media_format_action.isChecked()
+            if hasattr(self, 'media_format_action')
+            else True,
+            use_standard_res=self.res_action.isChecked() if hasattr(self, 'res_action') else True,
+        )
+
+    def _on_format_options_changed(self):
+        self._sync_controller_format_options()
+        self.refresh_all_previews()
 
     def set_theme(self, theme_name: str):
         """Sets and applies the chosen theme, then saves it."""
@@ -809,12 +874,11 @@ class ClipRenamerApp(QMainWindow):
         self.save_settings()
 
     def apply_theme(self, theme_name: str):
-        colors = self.theme_manager.colors(theme_name)
         app = QApplication.instance()
-        self.theme_manager.apply(app, theme_name)  # sets palette + stylesheet
-        # update icon color
-        self.icon_manager.set_theme_color(colors["ICON_COLOR"])
-        self.update_all_icons(colors)
+        # Sets the active token set, palette, and compiled QSS; every registered
+        # vector icon (DSButton, DSSearchInput, DSMenu) re-tints itself.
+        self.theme_manager.apply(app, theme_name)
+        tokens = active_tokens()
         self.preview_label.setStyleSheet("")
         self.thumbnail_label.setStyleSheet("")  # style via QSS object name
         if hasattr(self, 'inspector_panel'):
@@ -822,57 +886,35 @@ class ClipRenamerApp(QMainWindow):
         # Add specific styling for progress dialog bar without polluting global QSS
         app.setStyleSheet(
             app.styleSheet()
-            + f"\nQProgressBar#FileLoadProgressBar {{ padding: 2px; text-align: center; border: 1px solid {colors['BORDER_COLOR']}; border-radius: 4px; }} QProgressBar#FileLoadProgressBar::chunk {{ margin: 0px; border-radius: 3px; }}"
+            + f"\nQProgressBar#FileLoadProgressBar {{ padding: 2px; text-align: center; border: 1px solid {tokens.BORDER_DEFAULT}; border-radius: 4px; }} QProgressBar#FileLoadProgressBar::chunk {{ margin: 0px; border-radius: 3px; }}"
         )
+        self.update_all_icons()
 
-    def update_all_icons(self, theme_colors):
-        """Regenerates all icons in the UI to match the new theme."""
-        self.select_files_action.setIcon(self.icon_manager.get_icon("folder"))
-        self.preview_all_action.setIcon(self.icon_manager.get_icon("preview"))
-        self.history_action.setIcon(self.icon_manager.get_icon("history"))
+    def update_all_icons(self):
+        """Re-tints legacy icon bearers: menu actions and plain QPushButtons.
 
-        if hasattr(self, 'select_files_btn'):
-            if isinstance(self.select_files_btn, DSButton):
-                self.select_files_btn.set_vector_icon("plus", color_override="#ffffff")
-            else:
-                self.select_files_btn.setIcon(self.icon_manager.get_icon("plus", color_override="#ffffff"))
-        if hasattr(self, 'select_btn'):
-            if isinstance(self.select_btn, DSButton):
-                self.select_btn.set_vector_icon("select_all", color_override=theme_colors["ICON_COLOR"])
-            else:
-                self.select_btn.setIcon(self.icon_manager.get_icon("select_all"))
+        DSButton / DSSearchInput instances re-tint themselves through the
+        design_system icon refresh registry when the theme changes.
+        """
+        tokens = active_tokens()
+        self.select_files_action.setIcon(get_icon("folder"))
+        self.preview_all_action.setIcon(get_icon("preview"))
+        self.history_action.setIcon(get_icon("history"))
         if hasattr(self, 'select_all_btn'):
-            self.select_all_btn.setIcon(self.icon_manager.get_icon("select_all"))
+            self.select_all_btn.setIcon(get_icon("check_square"))
         if hasattr(self, 'select_none_btn'):
-            self.select_none_btn.setIcon(self.icon_manager.get_icon("clear"))
-        if hasattr(self, 'remove_files_btn'):
-            if isinstance(self.remove_files_btn, DSButton):
-                self.remove_files_btn.set_vector_icon("trash", color_override=theme_colors.get("DANGER_BG", "#ef4444"))
-            else:
-                self.remove_files_btn.setIcon(self.icon_manager.get_icon("remove"))
-        if hasattr(self, 'sidebar_toggle_btn'):
-            if isinstance(self.sidebar_toggle_btn, DSButton):
-                self.sidebar_toggle_btn.set_vector_icon("sidebar", color_override=theme_colors["ICON_COLOR"])
-            else:
-                self.sidebar_toggle_btn.setIcon(self.icon_manager.get_icon("sidebar"))
-        if hasattr(self, 'copy_preview_btn'):
-            self.copy_preview_btn.setIcon(self.icon_manager.get_icon("copy"))
-        if hasattr(self, 'sidebar_close_btn'):
-            self.sidebar_close_btn.setIcon(self.icon_manager.get_icon("close"))
+            self.select_none_btn.setIcon(get_icon("clear"))
         if hasattr(self, 'invert_action'):
-            self.invert_action.setIcon(self.icon_manager.get_icon("invert"))
-        if hasattr(self, 'search_edit'):
-            if hasattr(self.search_edit, 'update_icons'):
-                self.search_edit.update_icons(
-                    icon_color=theme_colors["ICON_COLOR"], clear_color=theme_colors["ICON_COLOR"]
-                )
-            elif hasattr(self.search_edit, '_clear_action'):
-                self.search_edit._clear_action.setIcon(self.icon_manager.get_icon("close", size=14))
-        self.preview_all_btn.setIcon(self.icon_manager.get_icon("preview"))
-        self.history_btn.setIcon(self.icon_manager.get_icon("history"))
-        self.rename_btn.setIcon(self.icon_manager.get_icon("rename", color_override=theme_colors["SUCCESS_FG"]))
+            self.invert_action.setIcon(get_icon("invert"))
+        self.preview_all_btn.setIcon(get_icon("preview"))
+        self.history_btn.setIcon(get_icon("history"))
+        self.rename_btn.setIcon(get_icon("rename", color_override=tokens.TEXT_ON_COMMIT))
+        if hasattr(self, 'copy_preview_btn'):
+            self.copy_preview_btn.setIcon(get_icon("copy"))
+        if hasattr(self, 'sidebar_close_btn'):
+            self.sidebar_close_btn.setIcon(get_icon("close"))
         if hasattr(self, 'empty_drop_zone'):
-            self.empty_drop_zone.update_theme_colors(theme_colors)
+            self.empty_drop_zone.refresh_icons()
 
     def copy_preview_to_clipboard(self) -> str:
         text = getattr(self, '_raw_preview_text', None)
@@ -888,7 +930,7 @@ class ClipRenamerApp(QMainWindow):
             self.statusBar().showMessage("Copied new filename to clipboard.", 2500)
             if hasattr(self, 'copy_preview_btn'):
                 self.copy_preview_btn.setText("Copied!")
-                self.copy_preview_btn.setIcon(self.icon_manager.get_icon("check"))
+                self.copy_preview_btn.setIcon(get_icon("check"))
                 QTimer.singleShot(1500, self._reset_copy_btn)
             return text
         return ""
@@ -896,7 +938,7 @@ class ClipRenamerApp(QMainWindow):
     def _reset_copy_btn(self):
         if hasattr(self, 'copy_preview_btn'):
             self.copy_preview_btn.setText("Copy")
-            self.copy_preview_btn.setIcon(self.icon_manager.get_icon("copy"))
+            self.copy_preview_btn.setIcon(get_icon("copy"))
 
     def play_selected_video(self):
         selected_rows = (
@@ -1507,6 +1549,7 @@ class ClipRenamerApp(QMainWindow):
         self.active_template_preset = preset_name
         self.active_template_pattern = self.all_naming_presets[preset_name]
         self.save_settings()
+        self._sync_controller_format_options()
         self.preview_all()
         self.statusBar().showMessage(f"Template preset switched to '{preset_name}'.", 3000)
 
@@ -1525,6 +1568,7 @@ class ClipRenamerApp(QMainWindow):
             self.active_template_pattern = dlg.get_pattern()
             self._refresh_preset_combo()
             self.save_settings()
+            self._sync_controller_format_options()
             self.preview_all()
             self.statusBar().showMessage(f"Applied template pattern: {self.active_template_preset}", 4000)
 

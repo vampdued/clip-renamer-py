@@ -3,7 +3,9 @@
 Organized into:
 - ui.dialogs: Modal workflows (actress hub, template builder, history/undo, dry-run, progress)
 - ui.widgets: Specialized input controls, completers, and thumbnail workers
-- ui.theme: Feather vector icons, design tokens, and Studio themes
+- ui.controllers: Table lifecycle and background probing
+
+Theming and vector icons are owned by the canonical design_system package.
 """
 
 from ui.dialogs import (
@@ -16,16 +18,6 @@ from ui.dialogs import (
     TmdbActressCard,
     TmdbImportDialog,
     TmdbTokenDialog,
-)
-from ui.theme import (
-    DARK_PALETTE,
-    LIGHT_PALETTE,
-    IconManager,
-    ThemeManager,
-    get_icon,
-    get_icon_manager,
-    get_qss,
-    get_qss_icon_path,
 )
 from ui.inspector_panel import ClipInspectorPanel, highlight_filename_syntax
 from ui.widgets import (
@@ -63,14 +55,6 @@ __all__ = [
     "TmdbActressCard",
     "TmdbImportDialog",
     "TmdbTokenDialog",
-    "IconManager",
-    "ThemeManager",
-    "get_icon",
-    "get_icon_manager",
-    "get_qss",
-    "get_qss_icon_path",
-    "DARK_PALETTE",
-    "LIGHT_PALETTE",
     "BadgeItemDelegate",
     "CollapsibleSection",
     "CommandToolBar",

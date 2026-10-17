@@ -41,7 +41,9 @@ from PySide6.QtWidgets import (
     QStyleOptionViewItem,
     QApplication,
 )
-from ui.theme.modern_icons import get_icon
+from design_system import DSButton
+from design_system.icons import get_icon
+from design_system.tokens import active_tokens
 
 
 class CollapsibleSection(QWidget):
@@ -241,61 +243,35 @@ class ResponsiveThumbnailLabel(QLabel):
 
 
 class BadgeItemDelegate(QStyledItemDelegate):
-    """Paints modern 4px rounded tag badges with crisp 1px borders and ClearType text for Resolution and Format."""
+    """Paints modern 4px rounded tag badges with crisp 1px borders and ClearType text for Resolution and Format.
 
-    def __init__(
-        self, parent: Optional[QWidget] = None, theme_manager: Optional[object] = None, col_type: str = "resolution"
-    ):
+    Badge colors are read live from the active design_system token set, so theme
+    switches re-tint badges on the next repaint without any explicit refresh call.
+    """
+
+    def __init__(self, parent: Optional[QWidget] = None, col_type: str = "resolution"):
         super().__init__(parent)
-        self.theme_manager = theme_manager
         self.col_type = col_type
 
-    def _get_badge_colors(self, text: str, colors: dict) -> Tuple[str, str, str]:
+    def _get_badge_colors(self, text: str, tokens) -> Tuple[str, str, str]:
         val = text.upper().strip()
         if self.col_type == "resolution":
             if any(k in val for k in ("4K", "2160", "UHD")):
-                return (
-                    colors.get("BADGE_4K_BG", "#fef3c7"),
-                    colors.get("BADGE_4K_FG", "#92400e"),
-                    colors.get("BADGE_4K_BORDER", "#fcd34d"),
-                )
+                return (tokens.BADGE_4K_BG, tokens.BADGE_4K_FG, tokens.BADGE_4K_BORDER)
             elif any(k in val for k in ("1080", "FHD")):
-                return (
-                    colors.get("BADGE_1080_BG", "#e0f2fe"),
-                    colors.get("BADGE_1080_FG", "#0369a1"),
-                    colors.get("BADGE_1080_BORDER", "#7dd3fc"),
-                )
+                return (tokens.BADGE_1080_BG, tokens.BADGE_1080_FG, tokens.BADGE_1080_BORDER)
             elif any(k in val for k in ("720", "HD")):
-                return (
-                    colors.get("BADGE_720_BG", "#f0fdf4"),
-                    colors.get("BADGE_720_FG", "#15803d"),
-                    colors.get("BADGE_720_BORDER", "#86efac"),
-                )
-            else:
-                return (
-                    colors.get("PILL_BG", "#f1f5f9"),
-                    colors.get("PILL_FG", "#475569"),
-                    colors.get("PILL_BORDER", "#cbd5e1"),
-                )
-        else:  # format
-            if any(k in val for k in ("HDR", "DOVI", "DV", "VISION")):
-                return (
-                    colors.get("BADGE_HDR_BG", "#f3e8ff"),
-                    colors.get("BADGE_HDR_FG", "#7e22ce"),
-                    colors.get("BADGE_HDR_BORDER", "#d8b4fe"),
-                )
-            elif "SDR" in val:
-                return (
-                    colors.get("BADGE_SDR_BG", "#f8fafc"),
-                    colors.get("BADGE_SDR_FG", "#475569"),
-                    colors.get("BADGE_SDR_BORDER", "#cbd5e1"),
-                )
-            else:
-                return (
-                    colors.get("PILL_BG", "#f1f5f9"),
-                    colors.get("PILL_FG", "#475569"),
-                    colors.get("PILL_BORDER", "#cbd5e1"),
-                )
+                return (tokens.BADGE_720_BG, tokens.BADGE_720_FG, tokens.BADGE_720_BORDER)
+            return (tokens.BADGE_MUTED_BG, tokens.BADGE_MUTED_FG, tokens.BADGE_MUTED_BORDER)
+
+        # Format column: Dolby Vision, HDR10/HDR10+, SDR
+        if any(k in val for k in ("DOVI", "VISION", "DV")):
+            return (tokens.BADGE_DOVI_BG, tokens.BADGE_DOVI_FG, tokens.BADGE_DOVI_BORDER)
+        elif "HDR" in val:
+            return (tokens.BADGE_HDR_BG, tokens.BADGE_HDR_FG, tokens.BADGE_HDR_BORDER)
+        elif "SDR" in val:
+            return (tokens.BADGE_SDR_BG, tokens.BADGE_SDR_FG, tokens.BADGE_SDR_BORDER)
+        return (tokens.BADGE_MUTED_BG, tokens.BADGE_MUTED_FG, tokens.BADGE_MUTED_BORDER)
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex):
         text = index.data(Qt.ItemDataRole.DisplayRole)
@@ -311,13 +287,13 @@ class BadgeItemDelegate(QStyledItemDelegate):
         style = widget.style() if widget else QApplication.style()
         style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, widget)
 
-        colors = self.theme_manager.colors() if self.theme_manager and hasattr(self.theme_manager, 'colors') else {}
-        bg_col, fg_col, border_col = self._get_badge_colors(str(text), colors)
+        tokens = active_tokens()
+        bg_col, fg_col, border_col = self._get_badge_colors(str(text), tokens)
 
         # 2. Adaptive selection: on highlighted rows, use crisp card background so badge pops
         is_selected = bool(option.state & QStyle.StateFlag.State_Selected)
         if is_selected:
-            badge_bg = colors.get("WIDGET_BG", "#ffffff")
+            badge_bg = tokens.BG_SURFACE
             badge_border = border_col
             badge_fg = fg_col
         else:
@@ -406,11 +382,9 @@ class EmptyDropZoneOverlay(QWidget):
         self.sub_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         card_layout.addWidget(self.sub_label)
 
-        # Add Files Button
-        self.add_btn = QPushButton("Add Files…")
+        # Add Files Button (DSButton keeps the icon state-coherent across themes)
+        self.add_btn = DSButton("Add Files…", variant="primary")
         self.add_btn.setObjectName("DropZoneAddBtn")
-        self.add_btn.setIcon(get_icon("plus", color_override="#ffffff"))
-        self.add_btn.setProperty("class", "primary-action")
         self.add_btn.setMinimumHeight(34)
         self.add_btn.setFixedWidth(160)
         if on_add_clicked:
@@ -444,7 +418,7 @@ class EmptyDropZoneOverlay(QWidget):
 
         root_layout.addWidget(self.card)
 
-    def _update_icon(self, colors: Optional[dict] = None):
+    def _update_icon(self):
         """Set hero icon: prefers custom app logo, falls back to vector film icon."""
         candidates = [
             "app_icon.png",
@@ -460,12 +434,13 @@ class EmptyDropZoneOverlay(QWidget):
                 self.icon_label.setPixmap(scaled)
                 return
 
-        muted = (colors or {}).get("TEXT_MUTED", "#888888")
+        muted = active_tokens().TEXT_MUTED
         film_icon = get_icon("film", color_override=muted, size=48)
         self.icon_label.setPixmap(film_icon.pixmap(48, 48))
 
-    def update_theme_colors(self, colors: dict):
-        self._update_icon(colors)
+    def refresh_icons(self):
+        """Re-tints the hero icon for the active theme."""
+        self._update_icon()
 
     def dragEnterEvent(self, event: QDragEnterEvent):
 

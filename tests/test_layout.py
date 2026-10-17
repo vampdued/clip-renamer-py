@@ -162,20 +162,22 @@ def test_table_delegates_installed(renamer_app):
     assert isinstance(del_fmt, BadgeItemDelegate)
     assert isinstance(del_dur, MonospaceItemDelegate)
 
-    # Test badge color derivation
-    colors = renamer_app.theme_manager.colors("dark")
-    bg_4k, fg_4k, border_4k = del_res._get_badge_colors("4K", colors)
-    assert bg_4k == colors["BADGE_4K_BG"]
-    assert fg_4k == colors["BADGE_4K_FG"]
-    assert border_4k == colors["BADGE_4K_BORDER"]
+    # Test badge color derivation (delegates read live design_system tokens)
+    from design_system.tokens import get_tokens
 
-    bg_1080, fg_1080, border_1080 = del_res._get_badge_colors("1080p", colors)
-    assert bg_1080 == colors["BADGE_1080_BG"]
-    assert border_1080 == colors["BADGE_1080_BORDER"]
+    tokens = get_tokens("dark")
+    bg_4k, fg_4k, border_4k = del_res._get_badge_colors("4K", tokens)
+    assert bg_4k == tokens.BADGE_4K_BG
+    assert fg_4k == tokens.BADGE_4K_FG
+    assert border_4k == tokens.BADGE_4K_BORDER
 
-    bg_hdr, fg_hdr, border_hdr = del_fmt._get_badge_colors("HDR10", colors)
-    assert bg_hdr == colors["BADGE_HDR_BG"]
-    assert border_hdr == colors["BADGE_HDR_BORDER"]
+    bg_1080, fg_1080, border_1080 = del_res._get_badge_colors("1080p", tokens)
+    assert bg_1080 == tokens.BADGE_1080_BG
+    assert border_1080 == tokens.BADGE_1080_BORDER
+
+    bg_hdr, fg_hdr, border_hdr = del_fmt._get_badge_colors("HDR10", tokens)
+    assert bg_hdr == tokens.BADGE_HDR_BG
+    assert border_hdr == tokens.BADGE_HDR_BORDER
 
 
 def test_inspector_header_and_clipboard_copy(renamer_app):

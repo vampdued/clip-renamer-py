@@ -12,6 +12,7 @@ venv/
 
 # Application runtime logs and caches
 app.log
+app.log.*
 .thumbnails/
 .opencode/
 tmdb_photos/

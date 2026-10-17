@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from design_system import DSButton, DSLineEdit
+from design_system.icons import get_icon
 from ui.widgets.modern_widgets import ResponsiveThumbnailLabel
 from ui.widgets.tmdb_widgets import CastChipsBar, TmdbHeroineEdit, TmdbMoviePopup
 
@@ -103,7 +104,6 @@ class ClipInspectorPanel(QWidget):
 
     def __init__(
         self,
-        icon_manager,
         heroine_names: Optional[List[str]] = None,
         heroine_data: Optional[Dict[str, Any]] = None,
         tmdb_cache=None,
@@ -112,7 +112,6 @@ class ClipInspectorPanel(QWidget):
         super().__init__(parent)
         self.setObjectName("SidebarWidget")
         self.setMinimumWidth(320)
-        self.icon_manager = icon_manager
         self.current_theme = "light"
         self._raw_preview_text = ""
         self._movie_tmdb_url = ""
@@ -148,8 +147,7 @@ class ClipInspectorPanel(QWidget):
         self.sidebar_close_btn.setObjectName("InspectorCloseBtn")
         self.sidebar_close_btn.setToolTip("Close Inspector (Ctrl+B)")
         self.sidebar_close_btn.setFixedSize(22, 22)
-        if self.icon_manager:
-            self.sidebar_close_btn.setIcon(self.icon_manager.get_icon("close"))
+        self.sidebar_close_btn.setIcon(get_icon("close"))
         self.sidebar_close_btn.setIconSize(QSize(13, 13))
         self.sidebar_close_btn.clicked.connect(self.closeRequested.emit)
         header_hlayout.addWidget(self.sidebar_close_btn)
@@ -217,8 +215,7 @@ class ClipInspectorPanel(QWidget):
         self.tmdb_movie_search_btn.setObjectName("TmdbMovieSearchBtn")
         self.tmdb_movie_search_btn.setToolTip("Search TMDB for canonical title, year & cast (Enter)")
         self.tmdb_movie_search_btn.setFixedSize(26, 26)
-        if self.icon_manager:
-            self.tmdb_movie_search_btn.setIcon(self.icon_manager.get_icon("search"))
+        self.tmdb_movie_search_btn.setIcon(get_icon("search"))
         self.tmdb_movie_search_btn.clicked.connect(self._on_movie_search_clicked)
         movie_layout.addWidget(self.tmdb_movie_search_btn)
 
@@ -226,8 +223,7 @@ class ClipInspectorPanel(QWidget):
         self.tmdb_movie_link_btn.setObjectName("TmdbMovieLinkBtn")
         self.tmdb_movie_link_btn.setToolTip("Open official movie page on TMDB")
         self.tmdb_movie_link_btn.setFixedSize(26, 26)
-        if self.icon_manager:
-            self.tmdb_movie_link_btn.setIcon(self.icon_manager.get_icon("external_link"))
+        self.tmdb_movie_link_btn.setIcon(get_icon("external_link"))
         self.tmdb_movie_link_btn.setVisible(False)
         self.tmdb_movie_link_btn.clicked.connect(self._on_movie_link_clicked)
         movie_layout.addWidget(self.tmdb_movie_link_btn)
@@ -348,15 +344,13 @@ class ClipInspectorPanel(QWidget):
             text = text.replace('\u200b', '').replace('&#8203;', '')
             QApplication.clipboard().setText(text)
             self.copy_preview_btn.setText("Copied!")
-            if self.icon_manager:
-                self.copy_preview_btn.setIcon(self.icon_manager.get_icon("check"))
+            self.copy_preview_btn.setIcon(get_icon("check"))
             QTimer.singleShot(1500, self._reset_copy_btn)
             self.copyPreviewRequested.emit(text)
 
     def _reset_copy_btn(self) -> None:
         self.copy_preview_btn.setText("Copy")
-        if self.icon_manager:
-            self.copy_preview_btn.setIcon(self.icon_manager.get_icon("copy"))
+        self.copy_preview_btn.setIcon(get_icon("copy"))
 
     # -------------------------------------------------------- Mode Control ---
     def set_single_edit_mode(self) -> None:

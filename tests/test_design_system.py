@@ -121,7 +121,7 @@ def test_ds_table_widget():
     table.set_columns(["Col 1", "Col 2", "Col 3"])
     assert table.columnCount() == 3
     assert table.alternatingRowColors()
-    assert table.verticalHeader().defaultSectionSize() == 32
+    assert table.verticalHeader().defaultSectionSize() == 28  # dense studio rhythm
 
 
 def test_ds_dialog():

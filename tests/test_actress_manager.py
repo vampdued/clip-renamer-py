@@ -345,12 +345,11 @@ def test_import_dialog_indian_preference_toggle(sample_heroines):
     assert dlg.indian_preference_check.isChecked()
 
 
-def test_modern_icons_registry():
-    from modern_icons import get_icon, get_icon_manager
+def test_design_system_icon_registry():
+    from design_system.icons import get_icon
 
-    mgr = get_icon_manager()
-    for name in ["sparkles", "plus", "pencil", "trash", "copy", "folder", "check", "search", "film", "play"]:
-        icon = mgr.get_icon(name)
+    for name in ["sparkles", "plus", "pencil", "trash", "copy", "folder", "check", "search", "film", "play", "link"]:
+        icon = get_icon(name)
         assert not icon.isNull()
 
     # Test color tint override
