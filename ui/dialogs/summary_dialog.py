@@ -8,9 +8,8 @@ from typing import Any, Dict, List, Optional
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
-    QDialog,
-    QDialogButtonBox,
     QFileDialog,
+    QFrame,
     QLabel,
     QMessageBox,
     QTextEdit,
@@ -18,70 +17,83 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from design_system import DSDialog
 
-class RenameSummaryDialog(QDialog):
+
+class RenameSummaryDialog(DSDialog):
     """Post-execution modal reporting detailed batch statistics and failures."""
 
     def __init__(self, summary: Dict[str, Any], parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Batch Rename Summary")
+        renamed = summary.get("renamed", 0)
+        skipped = summary.get("skipped", 0)
+        errors = summary.get("errors_count", 0)
+        err_label = "1 error" if errors == 1 else f"{errors} errors"
+        super().__init__(
+            title="Batch Rename Summary",
+            subtitle=f"{renamed} renamed · {skipped} skipped · {err_label}",
+            icon_name="check_square",
+            parent=parent,
+        )
         self.setMinimumSize(650, 450)
-        layout = QVBoxLayout(self)
-        header = QLabel("<b>Batch Results</b>")
-        layout.addWidget(header)
 
         # Summary metrics
         metrics_html_parts: List[str] = []
 
         def row(label: str, value: Any) -> None:
             metrics_html_parts.append(
-                f"<tr><td style='padding:2px 8px'><b>{label}</b></td><td style='padding:2px 8px'>{value}</td></tr>"
+                f"<tr><td style='padding:2px 10px 2px 0'>{label}</td>"
+                f"<td style='padding:2px 10px'><b>{value}</b></td></tr>"
             )
 
-        row("Total Considered", summary.get('total_considered', 0))
-        row("Renamed", summary.get('renamed', 0))
-        row("Skipped (unchanged)", summary.get('skipped', 0))
-        row("Collisions Resolved", summary.get('collisions', 0))
-        row("Safety Adjustments", summary.get('safety_adjustments', 0))
-        row("Path Too Long Skips", summary.get('path_too_long_skips', 0))
-        row("Errors", summary.get('errors_count', 0))
-        metrics_table_html = "<table>" + "".join(metrics_html_parts) + "</table>"
-        metrics_label = QLabel(metrics_table_html)
+        row("Total Considered", summary.get("total_considered", 0))
+        row("Renamed", summary.get("renamed", 0))
+        row("Skipped (unchanged)", summary.get("skipped", 0))
+        row("Collisions Resolved", summary.get("collisions", 0))
+        row("Safety Adjustments", summary.get("safety_adjustments", 0))
+        row("Path Too Long Skips", summary.get("path_too_long_skips", 0))
+        row("Errors", summary.get("errors_count", 0))
+
+        metrics_card = QFrame()
+        metrics_card.setProperty("class", "panel-inset")
+        card_layout = QVBoxLayout(metrics_card)
+        card_layout.setContentsMargins(14, 10, 14, 10)
+        metrics_label = QLabel("<table>" + "".join(metrics_html_parts) + "</table>")
         metrics_label.setTextFormat(Qt.TextFormat.RichText)
-        layout.addWidget(metrics_label)
+        card_layout.addWidget(metrics_label)
+        self.content_layout.addWidget(metrics_card)
 
         # Detailed list
-        details_label = QLabel("<b>Details</b>")
-        layout.addWidget(details_label)
+        details_label = QLabel("Details")
+        details_label.setProperty("class", "section-title")
+        self.content_layout.addWidget(details_label)
+
         self.details_text = QTextEdit()
         self.details_text.setReadOnly(True)
-        layout.addWidget(self.details_text, 1)
+        self.content_layout.addWidget(self.details_text, 1)
 
         lines: List[str] = []
-        for op in summary.get('operations', []):
-            status = op.get('status', '')
-            src = op.get('original_name', '?')
-            dst = op.get('new_name', '')
+        for op in summary.get("operations", []):
+            status = op.get("status", "")
+            src = op.get("original_name", "?")
+            dst = op.get("new_name", "")
             if dst:
                 lines.append(f"{src} -> {dst} [{status}]")
             else:
                 lines.append(f"{src} [{status}]")
-        if summary.get('errors'):
+        if summary.get("errors"):
             lines.append("\nErrors:")
-            for err in summary['errors']:
+            for err in summary["errors"]:
                 lines.append(f"  * {err}")
         self.details_text.setPlainText("\n".join(lines))
 
-        # Buttons
-        button_box = QDialogButtonBox()
-        self.copy_btn = button_box.addButton("Copy Summary", QDialogButtonBox.ButtonRole.ActionRole)
-        self.export_btn = button_box.addButton("Export CSV", QDialogButtonBox.ButtonRole.ActionRole)
-        button_box.addButton(QDialogButtonBox.StandardButton.Close)
-        layout.addWidget(button_box)
-
-        self.copy_btn.clicked.connect(lambda: self._copy_summary(summary))
-        self.export_btn.clicked.connect(lambda: self._export_csv(summary))
-        button_box.rejected.connect(self.reject)
+        # Footer actions
+        self.copy_btn = self.add_action_button(
+            "Copy Summary", variant="ghost", callback=lambda: self._copy_summary(summary)
+        )
+        self.copy_btn.set_vector_icon("copy")
+        self.export_btn = self.add_action_button("Export CSV", callback=lambda: self._export_csv(summary))
+        self.export_btn.set_vector_icon("folder")
+        self.add_action_button("Close", callback=self.reject)
 
     def _copy_summary(self, summary: Dict[str, Any]) -> None:
         cb = QApplication.clipboard()
@@ -96,17 +108,17 @@ class RenameSummaryDialog(QDialog):
         if not path:
             return
         try:
-            with open(path, 'w', newline='', encoding='utf-8') as f:
+            with open(path, "w", newline="", encoding="utf-8") as f:
                 writer = csv.writer(f)
                 writer.writerow(["original_name", "new_name", "status", "src_path", "dst_path"])
-                for op in summary.get('operations', []):
+                for op in summary.get("operations", []):
                     writer.writerow(
                         [
-                            op.get('original_name', ''),
-                            op.get('new_name', ''),
-                            op.get('status', ''),
-                            op.get('src', ''),
-                            op.get('dst', ''),
+                            op.get("original_name", ""),
+                            op.get("new_name", ""),
+                            op.get("status", ""),
+                            op.get("src", ""),
+                            op.get("dst", ""),
                         ]
                     )
             QMessageBox.information(self, "Export", "Results exported.")

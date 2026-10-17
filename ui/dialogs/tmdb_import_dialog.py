@@ -24,14 +24,12 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
-    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
     QProgressBar,
-    QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
@@ -39,7 +37,8 @@ from PySide6.QtWidgets import (
 
 import tmdb
 from ui.dialogs.tmdb_token_dialog import TmdbTokenDialog
-from design_system.icons import get_icon
+from design_system import DSButton, DSDialog
+from design_system.tokens import active_tokens
 
 THUMB_DIR = os.path.join(tmdb.PHOTO_DIR, ".thumbs")
 PORTRAIT_W = 50
@@ -48,14 +47,15 @@ PORTRAIT_H = 68
 
 def _create_placeholder_pixmap(name: str) -> QPixmap:
     """Create a clean initials avatar when no photo is available."""
+    tokens = active_tokens()
     pix = QPixmap(PORTRAIT_W, PORTRAIT_H)
-    pix.fill(QColor("#3a3d40"))
+    pix.fill(QColor(tokens.BG_INSET))
     painter = QPainter(pix)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
     # Initials
     initials = "".join([part[0].upper() for part in name.split() if part])[:2] or "?"
-    painter.setPen(QColor("#d0d5d9"))
+    painter.setPen(QColor(tokens.TEXT_SECONDARY))
     font = QFont()
     font.setPointSize(11)
     font.setBold(True)
@@ -106,20 +106,9 @@ class TmdbActressCard(QFrame):
         self.tmdb_id = int(person_data.get("tmdb_id", 0))
         self.is_in_library = is_in_library
 
-        self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setObjectName("ActressResultCard")
-        self.setStyleSheet("""
-            QFrame#ActressResultCard {
-                border: 1px solid palette(mid);
-                border-radius: 6px;
-                background-color: palette(base);
-                margin-bottom: 2px;
-            }
-            QFrame#ActressResultCard:hover {
-                border: 1px solid #3b9eff;
-            }
-        """)
+        self.setProperty("selected", "false")
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 8, 10, 8)
@@ -133,8 +122,8 @@ class TmdbActressCard(QFrame):
 
         # Portrait label
         self.photo_label = QLabel()
+        self.photo_label.setObjectName("ResultPhoto")
         self.photo_label.setFixedSize(PORTRAIT_W, PORTRAIT_H)
-        self.photo_label.setStyleSheet("border-radius: 4px; background: palette(window);")
         self.photo_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.update_photo(person_data.get("thumb"))
         layout.addWidget(self.photo_label, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -159,29 +148,13 @@ class TmdbActressCard(QFrame):
 
         # TMDB ID Pill
         id_pill = QLabel(f"TMDB: {self.tmdb_id}")
-        id_pill.setStyleSheet("""
-            background-color: #1a2f4c;
-            color: #72b9ff;
-            border: 1px solid #234b7f;
-            border-radius: 3px;
-            padding: 1px 6px;
-            font-size: 8pt;
-            font-weight: bold;
-        """)
+        id_pill.setProperty("class", "badge-pill badge-info")
         title_row.addWidget(id_pill)
 
         # Indian Cinema badge
         if person_data.get("is_indian"):
             indian_pill = QLabel("Indian Cinema [IN]")
-            indian_pill.setStyleSheet("""
-                background-color: #2b2615;
-                color: #f5c542;
-                border: 1px solid #5a4b1c;
-                border-radius: 3px;
-                padding: 1px 6px;
-                font-size: 8pt;
-                font-weight: bold;
-            """)
+            indian_pill.setProperty("class", "badge-pill badge-warn")
             indian_pill.setToolTip(
                 "Associated with Indian cinema (regional languages, production, or library alias match)."
             )
@@ -190,15 +163,7 @@ class TmdbActressCard(QFrame):
         # Library status badge
         if self.is_in_library:
             in_lib_pill = QLabel("Already in Library")
-            in_lib_pill.setStyleSheet("""
-                background-color: #1c3b28;
-                color: #5edb8e;
-                border: 1px solid #2b5f3d;
-                border-radius: 3px;
-                padding: 1px 6px;
-                font-size: 8pt;
-                font-weight: bold;
-            """)
+            in_lib_pill.setProperty("class", "badge-pill badge-success")
             in_lib_pill.setToolTip(
                 "Already in your local actress library. Importing will refresh metadata and merge aliases."
             )
@@ -211,7 +176,7 @@ class TmdbActressCard(QFrame):
         known_for = person_data.get("known_for") or ""
         if known_for:
             known_label = QLabel(f"Known for: {known_for}")
-            known_label.setStyleSheet("color: #a4abb0; font-size: 9pt;")
+            known_label.setProperty("class", "hint-label")
             info_layout.addWidget(known_label)
 
         # Additional metadata (birth / aliases snippet)
@@ -224,7 +189,7 @@ class TmdbActressCard(QFrame):
             extra_parts.append(place)
         if extra_parts:
             meta_label = QLabel(" · ".join(extra_parts))
-            meta_label.setStyleSheet("color: #7a8288; font-size: 8.5pt;")
+            meta_label.setProperty("class", "hint-label")
             info_layout.addWidget(meta_label)
 
         layout.addLayout(info_layout, 1)
@@ -244,6 +209,9 @@ class TmdbActressCard(QFrame):
         self.photo_label.setPixmap(_create_placeholder_pixmap(self.person_data.get("name") or ""))
 
     def _on_check_toggled(self, checked: bool) -> None:
+        self.setProperty("selected", "true" if checked else "false")
+        self.style().unpolish(self)
+        self.style().polish(self)
         self.toggled.emit(self.tmdb_id, checked)
 
     def mousePressEvent(self, event) -> None:
@@ -408,7 +376,7 @@ class _ImportWorker(QRunnable):
 # -------------------------------------------------------- Main Dialog ---
 
 
-class TmdbImportDialog(QDialog):
+class TmdbImportDialog(DSDialog):
     """Standalone dialog for searching and importing actresses from TMDB."""
 
     def __init__(
@@ -417,8 +385,12 @@ class TmdbImportDialog(QDialog):
         tmdb_cache: Any = None,
         existing_heroines: Optional[Dict[str, Dict[str, Any]]] = None,
     ):
-        super().__init__(parent)
-        self.setWindowTitle("Add Actresses from TMDB")
+        super().__init__(
+            title="Add Actresses from TMDB",
+            subtitle="Search by name, paste TMDB person URLs or IDs, and import portraits with metadata.",
+            icon_name="sparkles",
+            parent=parent,
+        )
         self.setMinimumSize(680, 540)
         self.resize(720, 600)
 
@@ -434,25 +406,13 @@ class TmdbImportDialog(QDialog):
         self._build_ui()
 
     def _build_ui(self) -> None:
-        main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(16, 16, 16, 16)
-        main_layout.setSpacing(12)
-
-        # Header Title
-        title_label = QLabel("Search TMDB for Actresses")
-        title_font = title_label.font()
-        title_font.setPointSize(12)
-        title_font.setBold(True)
-        title_label.setFont(title_font)
-        main_layout.addWidget(title_label)
-
         sub_label = QLabel(
             "Search by name, paste direct TMDB URLs (e.g. themoviedb.org/person/115440), "
             "or enter TMDB IDs. Separate multiple queries with commas or newlines."
         )
         sub_label.setWordWrap(True)
-        sub_label.setStyleSheet("color: #9aa2a8; font-size: 9pt;")
-        main_layout.addWidget(sub_label)
+        sub_label.setProperty("class", "hint-label")
+        self.content_layout.addWidget(sub_label)
 
         # Search Bar Group
         search_box_layout = QHBoxLayout()
@@ -476,13 +436,10 @@ class TmdbImportDialog(QDialog):
         )
         search_box_layout.addWidget(self.indian_preference_check)
 
-        self.search_button = QPushButton("Search TMDB")
-        self.search_button.setIcon(get_icon("search", color_override="#ffffff"))
-        self.search_button.setProperty("class", "accent-action")
-        self.search_button.clicked.connect(self.start_search)
+        self.search_button = DSButton("Search TMDB", variant="primary", icon_name="search", callback=self.start_search)
         search_box_layout.addWidget(self.search_button)
 
-        main_layout.addLayout(search_box_layout)
+        self.content_layout.addLayout(search_box_layout)
 
         # Progress / Status bar
         self.progress_bar = QProgressBar()
@@ -490,11 +447,11 @@ class TmdbImportDialog(QDialog):
         self.progress_bar.setFixedHeight(3)
         self.progress_bar.setTextVisible(False)
         self.progress_bar.hide()
-        main_layout.addWidget(self.progress_bar)
+        self.content_layout.addWidget(self.progress_bar)
 
         self.status_label = QLabel("Enter a query and click Search TMDB.")
-        self.status_label.setStyleSheet("color: #7a8288; font-size: 8.5pt;")
-        main_layout.addWidget(self.status_label)
+        self.status_label.setProperty("class", "hint-label")
+        self.content_layout.addWidget(self.status_label)
 
         # Selection Toolbar
         self.selection_bar = QWidget()
@@ -503,38 +460,30 @@ class TmdbImportDialog(QDialog):
         sel_layout.setSpacing(8)
 
         self.results_count_label = QLabel("0 results")
-        self.results_count_label.setStyleSheet("font-weight: bold; color: #c9cdd2;")
+        count_font = self.results_count_label.font()
+        count_font.setBold(True)
+        self.results_count_label.setFont(count_font)
         sel_layout.addWidget(self.results_count_label)
 
         sel_layout.addStretch(1)
 
-        self.select_all_btn = QPushButton("Select All")
-        self.select_all_btn.setFixedWidth(80)
-        self.select_all_btn.clicked.connect(self.select_all)
+        self.select_all_btn = DSButton("Select All", size="sm", callback=self.select_all)
         sel_layout.addWidget(self.select_all_btn)
 
-        self.deselect_all_btn = QPushButton("Deselect All")
-        self.deselect_all_btn.setFixedWidth(90)
-        self.deselect_all_btn.clicked.connect(self.deselect_all)
+        self.deselect_all_btn = DSButton("Deselect All", size="sm", callback=self.deselect_all)
         sel_layout.addWidget(self.deselect_all_btn)
 
         self.selected_count_label = QLabel("0 selected")
-        self.selected_count_label.setStyleSheet("color: #3b9eff; font-weight: bold;")
+        self.selected_count_label.setProperty("class", "accent-label")
         sel_layout.addWidget(self.selected_count_label)
 
         self.selection_bar.hide()
-        main_layout.addWidget(self.selection_bar)
+        self.content_layout.addWidget(self.selection_bar)
 
         # Results Scroll Area
         self.scroll_area = QScrollArea()
+        self.scroll_area.setObjectName("ResultsScroll")
         self.scroll_area.setWidgetResizable(True)
-        self.scroll_area.setStyleSheet("""
-            QScrollArea {
-                border: 1px solid palette(mid);
-                border-radius: 6px;
-                background-color: palette(window);
-            }
-        """)
 
         self.cards_container = QWidget()
         self.cards_layout = QVBoxLayout(self.cards_container)
@@ -543,44 +492,29 @@ class TmdbImportDialog(QDialog):
         self.cards_layout.addStretch(1)
         self.scroll_area.setWidget(self.cards_container)
 
-        main_layout.addWidget(self.scroll_area, 1)
+        self.content_layout.addWidget(self.scroll_area, 1)
 
         # Footer Actions
-        footer_layout = QHBoxLayout()
-        footer_layout.setSpacing(8)
+        self.token_btn = DSButton(
+            "TMDB API Token…", variant="ghost", icon_name="link", callback=self._open_token_dialog
+        )
+        self.footer_layout.insertWidget(0, self.token_btn)
 
-        self.token_btn = QPushButton("TMDB API Token…")
-        self.token_btn.clicked.connect(self._open_token_dialog)
-        footer_layout.addWidget(self.token_btn)
+        self.close_btn = DSButton("Close", callback=self.reject)
+        self.footer_layout.addWidget(self.close_btn)
 
-        footer_layout.addStretch(1)
-
-        self.close_btn = QPushButton("Close")
-        self.close_btn.clicked.connect(self.reject)
-        footer_layout.addWidget(self.close_btn)
-
-        self.import_button = QPushButton("Import Selected (0)")
+        self.import_button = DSButton(
+            "Import Selected (0)", variant="commit", icon_name="check", callback=self.start_import
+        )
         self.import_button.setEnabled(False)
-        self.import_button.setStyleSheet("""
-            QPushButton {
-                background-color: #2f9e4d;
-                color: #ffffff;
-                font-weight: bold;
-                padding: 6px 16px;
-                border-radius: 4px;
-            }
-            QPushButton:hover {
-                background-color: #38b65a;
-            }
-            QPushButton:disabled {
-                background-color: #2b3d30;
-                color: #65776a;
-            }
-        """)
-        self.import_button.clicked.connect(self.start_import)
-        footer_layout.addWidget(self.import_button)
+        self.footer_layout.addWidget(self.import_button)
 
-        main_layout.addLayout(footer_layout)
+    def _set_status(self, text: str, kind: Optional[str] = None) -> None:
+        """Update the status line, applying the shared [status] label styling."""
+        self.status_label.setText(text)
+        self.status_label.setProperty("status", kind or "")
+        self.status_label.style().unpolish(self.status_label)
+        self.status_label.style().polish(self.status_label)
 
     def _open_token_dialog(self) -> None:
         dlg = TmdbTokenDialog(self)
@@ -619,7 +553,7 @@ class TmdbImportDialog(QDialog):
     def start_search(self) -> None:
         raw_text = self.search_edit.text().strip()
         if not raw_text:
-            self.status_label.setText("Please enter a name, link, or ID to search.")
+            self._set_status("Please enter a name, link, or ID to search.", "warn")
             return
 
         token = tmdb.get_token()
@@ -641,7 +575,7 @@ class TmdbImportDialog(QDialog):
         self.clear_results()
         self.search_button.setEnabled(False)
         self.progress_bar.show()
-        self.status_label.setText(f"Searching TMDB for {len(queries)} query(s)…")
+        self._set_status(f"Searching TMDB for {len(queries)} query(s)…")
 
         signals = _SearchJobSignals()
         signals.progress.connect(self.status_label.setText)
@@ -679,11 +613,11 @@ class TmdbImportDialog(QDialog):
         self.progress_bar.hide()
 
         if errors:
-            self.status_label.setText("Search finished with warnings: " + "; ".join(errors))
+            self._set_status("Search finished with warnings: " + "; ".join(errors), "warn")
         elif not results:
-            self.status_label.setText("No matching actresses found on TMDB.")
+            self._set_status("No matching actresses found on TMDB.", "muted")
         else:
-            self.status_label.setText(f"Found {len(results)} actress(es).")
+            self._set_status(f"Found {len(results)} actress(es).", "success")
 
         self.results_count_label.setText(f"{len(results)} results")
         self.update_selection_counter()
@@ -762,4 +696,4 @@ class TmdbImportDialog(QDialog):
         if imported:
             self.accept()
         else:
-            self.status_label.setText("No actresses were imported.")
+            self._set_status("No actresses were imported.", "warn")

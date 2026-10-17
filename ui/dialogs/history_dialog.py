@@ -8,8 +8,6 @@ from typing import Any, Callable, Dict, List, Optional
 
 from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (
-    QDialog,
-    QDialogButtonBox,
     QHeaderView,
     QLabel,
     QMessageBox,
@@ -21,8 +19,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from design_system import DSButton, DSDialog
+from design_system.tokens import active_tokens
 
-class RenameHistoryDialog(QDialog):
+
+class RenameHistoryDialog(DSDialog):
     """Browses previous batch operations with detailed diffs and rollback capabilities."""
 
     def __init__(
@@ -31,20 +32,25 @@ class RenameHistoryDialog(QDialog):
         undo_callback: Callable[[int], Any],
         parent: Optional[QWidget] = None,
     ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Rename History & Undo")
+        super().__init__(
+            title="Rename History & Undo",
+            subtitle=f"{len(history_data)} batch(es) recorded",
+            icon_name="history",
+            parent=parent,
+        )
         self.setMinimumSize(750, 550)
         self.history_data = history_data
         self.undo_callback = undo_callback
 
-        main_layout = QVBoxLayout(self)
         splitter = QSplitter(Qt.Orientation.Horizontal)
-        main_layout.addWidget(splitter, 1)
+        self.content_layout.addWidget(splitter, 1)
 
         summary_container = QWidget()
         summary_layout = QVBoxLayout(summary_container)
         summary_layout.setContentsMargins(0, 0, 0, 0)
-        summary_layout.addWidget(QLabel("<b>Rename Batches:</b>"))
+        summary_title = QLabel("Rename Batches")
+        summary_title.setProperty("class", "section-title")
+        summary_layout.addWidget(summary_title)
         self.summary_table = QTableWidget()
         self.summary_table.setColumnCount(2)
         self.summary_table.setHorizontalHeaderLabels(["Date & Time", "# Files"])
@@ -60,7 +66,9 @@ class RenameHistoryDialog(QDialog):
         details_container = QWidget()
         details_layout = QVBoxLayout(details_container)
         details_layout.setContentsMargins(0, 0, 0, 0)
-        details_layout.addWidget(QLabel("<b>Batch Details:</b>"))
+        details_title = QLabel("Batch Details")
+        details_title.setProperty("class", "section-title")
+        details_layout.addWidget(details_title)
         self.details_text = QTextEdit()
         self.details_text.setReadOnly(True)
         self.details_text.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
@@ -68,14 +76,13 @@ class RenameHistoryDialog(QDialog):
         splitter.addWidget(details_container)
         splitter.setSizes([250, 500])
 
-        self.button_box = QDialogButtonBox()
-        self.undo_button = self.button_box.addButton("Undo Selected Batch", QDialogButtonBox.ButtonRole.ActionRole)
+        self.undo_button = DSButton(
+            "Undo Selected Batch", variant="danger", icon_name="undo", callback=self.on_undo_clicked
+        )
         self.undo_button.setEnabled(False)
-        self.button_box.addButton(QDialogButtonBox.StandardButton.Close)
-        main_layout.addWidget(self.button_box)
+        self.footer_layout.insertWidget(0, self.undo_button)
+        self.add_action_button("Close", callback=self.reject)
 
-        self.button_box.rejected.connect(self.reject)
-        self.undo_button.clicked.connect(self.on_undo_clicked)
         self.summary_table.itemSelectionChanged.connect(self.on_history_select)
 
         self.populate_summary_table()
@@ -87,12 +94,12 @@ class RenameHistoryDialog(QDialog):
         for idx, entry in enumerate(reversed(self.history_data)):
             original_index = len(self.history_data) - 1 - idx
             try:
-                ts_obj = datetime.fromisoformat(entry['timestamp'])
-                ts_str = ts_obj.strftime('%Y-%m-%d %H:%M:%S')
+                ts_obj = datetime.fromisoformat(entry["timestamp"])
+                ts_str = ts_obj.strftime("%Y-%m-%d %H:%M:%S")
             except (ValueError, TypeError):
-                ts_str = entry.get('timestamp', "Invalid Date")
+                ts_str = entry.get("timestamp", "Invalid Date")
 
-            num_files = len(entry.get('renames', []))
+            num_files = len(entry.get("renames", []))
 
             row_pos = self.summary_table.rowCount()
             self.summary_table.insertRow(row_pos)
@@ -116,13 +123,14 @@ class RenameHistoryDialog(QDialog):
 
         history_index = history_index_item.data(Qt.ItemDataRole.UserRole)
         if not isinstance(history_index, int) or not (0 <= history_index < len(self.history_data)):
-            self.details_text.setHtml("<font color='red'>Error: Invalid index.</font>")
+            danger = active_tokens().ACCENT_DANGER
+            self.details_text.setHtml(f"<font color='{danger}'>Error: Invalid index.</font>")
             self.undo_button.setEnabled(False)
             return
 
         entry = self.history_data[history_index]
         details_lines = [f"<b>Timestamp:</b> {entry.get('timestamp', 'N/A')}<br>"]
-        for op in entry.get('renames', []):
+        for op in entry.get("renames", []):
             details_lines.append(
                 f"<code>{os.path.basename(op.get('src', '?'))}</code> → <code>{os.path.basename(op.get('dst', '?'))}</code><br>"
             )

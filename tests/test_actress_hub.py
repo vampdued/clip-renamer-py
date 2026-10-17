@@ -145,6 +145,50 @@ def test_autocomplete_favorites_prioritization(sample_hub_data):
     assert items[0]["name"] == "Pooja Hegde"
 
 
+def test_hub_defers_and_caches_portraits(sample_hub_data, tmp_path):
+    """Opening/filtering must never decode photos synchronously; icons are cached per row."""
+    target_json = str(tmp_path / "heroines.json")
+    dlg = ManageActressesDialog(sample_hub_data, filename=target_json)
+
+    # 1. Construction queues deferred portrait work instead of decoding it inline
+    assert dlg._pending_icons
+    assert dlg._icon_cache == {}
+
+    # 2. Processing the batches fills the cache and applies icons
+    generation = dlg._populate_generation
+    while dlg._pending_icons:
+        dlg._process_icon_batch(generation)
+    assert not dlg.table.item(0, 0).icon().isNull()
+    assert len(dlg._icon_cache) == len(sample_hub_data)
+
+    # 3. Re-populating (e.g. filter keystroke) hits the cache: zero pending work
+    dlg.populate_table()
+    assert dlg._pending_icons == []
+
+
+def test_hub_closing_cancels_pending_portrait_work(sample_hub_data, tmp_path):
+    target_json = str(tmp_path / "heroines.json")
+    dlg = ManageActressesDialog(sample_hub_data, filename=target_json)
+    assert dlg._pending_icons
+
+    stale_generation = dlg._populate_generation
+    dlg.reject()
+    assert dlg._pending_icons == []
+
+    # A stale batch callback is a no-op after close
+    dlg._process_icon_batch(stale_generation)
+
+
+def test_hub_add_tag_button_not_clipped(sample_hub_data, tmp_path):
+    """Regression: the Add Tag button was pinned at 80px and clipped its label."""
+    target_json = str(tmp_path / "heroines.json")
+    dlg = ManageActressesDialog(sample_hub_data, filename=target_json)
+
+    btn = dlg.drawer_add_tag_btn
+    assert btn.maximumWidth() != 80
+    assert btn.sizeHint().width() >= btn.fontMetrics().horizontalAdvance(btn.text()) + btn.iconSize().width()
+
+
 def test_tmdb_enrichment_worker(tmp_path):
     db_path = str(tmp_path / "test_enrich.db")
     db = AppDatabase(db_path)

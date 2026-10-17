@@ -12,20 +12,28 @@ from typing import Optional
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
-    QDialog,
-    QDialogButtonBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QPushButton,
-    QVBoxLayout,
 )
 
 import tmdb
+from design_system import DSButton, DSDialog
 
 
 _CHECK_TIMEOUT = 10.0
+
+# Status kinds map onto the shared QSS [status] label styling
+_STATUS_PROPERTY = {
+    "success": "success",
+    "saved": "success",
+    "auth": "error",
+    "error": "error",
+    "network": "warn",
+    "unsaved": "warn",
+    "neutral": "",
+}
 
 
 class _TokenCheckWorker(QObject):
@@ -72,13 +80,16 @@ class _TokenCheckWorker(QObject):
             self.finished.emit("error", "Connection check failed.")
 
 
-class TmdbTokenDialog(QDialog):
+class TmdbTokenDialog(DSDialog):
     """Configure, clear, and check a TMDB Read Access Token or Cloudflare Worker URL."""
 
     def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("TMDB API & Cloudflare Worker Settings")
-        self.setModal(True)
+        super().__init__(
+            title="TMDB API & Cloudflare Worker Settings",
+            subtitle="Connect Clip Renamer Pro to TMDB for actress search and portraits.",
+            icon_name="link",
+            parent=parent,
+        )
 
         self._saved_token: Optional[str] = None
         self._saved_proxy: Optional[str] = None
@@ -96,6 +107,7 @@ class TmdbTokenDialog(QDialog):
             "edge proxy to bypass regional ISP throttles and cache portraits globally."
         )
         intro.setWordWrap(True)
+        intro.setProperty("class", "hint-label")
 
         self.token_edit = QLineEdit(self)
         self.token_edit.setObjectName("tmdbTokenEdit")
@@ -110,9 +122,8 @@ class TmdbTokenDialog(QDialog):
         self.proxy_edit.setClearButtonEnabled(True)
         self.proxy_edit.textChanged.connect(self._on_token_changed)
 
-        self.check_button = QPushButton("Check connection", self)
+        self.check_button = DSButton("Check connection", icon_name="refresh", callback=self._check_connection)
         self.check_button.setObjectName("tmdbCheckButton")
-        self.check_button.clicked.connect(self._check_connection)
 
         token_row = QHBoxLayout()
         token_row.setContentsMargins(0, 0, 0, 0)
@@ -135,25 +146,21 @@ class TmdbTokenDialog(QDialog):
         self.status_label.setObjectName("tmdbTokenStatus")
         self.status_label.setWordWrap(True)
 
-        self.save_button = QPushButton("Save settings", self)
+        self.save_button = DSButton("Save settings", variant="primary", callback=self._save_token)
         self.save_button.setObjectName("tmdbSaveButton")
-        self.save_button.clicked.connect(self._save_token)
 
-        self.clear_button = QPushButton("Clear all", self)
+        self.clear_button = DSButton("Clear all", variant="danger", callback=self._clear_token)
         self.clear_button.setObjectName("tmdbClearButton")
-        self.clear_button.clicked.connect(self._clear_token)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
-        buttons.rejected.connect(self.reject)
-        buttons.addButton(self.save_button, QDialogButtonBox.ButtonRole.AcceptRole)
-        buttons.addButton(self.clear_button, QDialogButtonBox.ButtonRole.ResetRole)
+        self.content_layout.addWidget(intro)
+        self.content_layout.addLayout(form)
+        self.content_layout.addWidget(self.status_label)
+        self.content_layout.addStretch(1)
 
-        layout = QVBoxLayout(self)
-        layout.addWidget(intro)
-        layout.addLayout(form)
-        layout.addWidget(self.status_label)
-        layout.addWidget(buttons)
-        self.resize(580, 210)
+        self.footer_layout.addWidget(self.clear_button)
+        self.add_action_button("Close", callback=self.reject)
+        self.footer_layout.addWidget(self.save_button)
+        self.resize(600, 260)
 
         # Useful stable aliases
         self.token_input = self.token_edit
@@ -180,17 +187,9 @@ class TmdbTokenDialog(QDialog):
 
     def _set_status(self, text: str, kind: str = "neutral") -> None:
         self.status_label.setText(text)
-        colors = {
-            "success": "#18794e",
-            "auth": "#b42318",
-            "network": "#9a6700",
-            "error": "#b42318",
-            "saved": "#18794e",
-            "unsaved": "#6b4f00",
-            "neutral": "",
-        }
-        color = colors.get(kind, "")
-        self.status_label.setStyleSheet(f"color: {color};" if color else "")
+        self.status_label.setProperty("status", _STATUS_PROPERTY.get(kind, ""))
+        self.status_label.style().unpolish(self.status_label)
+        self.status_label.style().polish(self.status_label)
 
     def _on_token_changed(self, _text: str) -> None:
         self._check_generation += 1

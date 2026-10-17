@@ -38,12 +38,12 @@ class DSDialog(QDialog):
             titles_layout = QVBoxLayout()
             titles_layout.setSpacing(2)
             title_lbl = QLabel(title)
-            title_lbl.setStyleSheet("font-size: 11pt; font-weight: 700;")
+            title_lbl.setObjectName("DSDialogTitle")
             titles_layout.addWidget(title_lbl)
 
             if subtitle:
                 sub_lbl = QLabel(subtitle)
-                sub_lbl.setStyleSheet("font-size: 8.5pt; color: palette(mid);")
+                sub_lbl.setObjectName("DSDialogSubtitle")
                 titles_layout.addWidget(sub_lbl)
 
             header_layout.addLayout(titles_layout, 1)
@@ -51,8 +51,8 @@ class DSDialog(QDialog):
 
             # Header divider
             divider = QFrame()
-            divider.setFrameShape(QFrame.Shape.HLine)
-            divider.setStyleSheet("color: palette(midlight);")
+            divider.setObjectName("DSDialogDivider")
+            divider.setFixedHeight(1)
             self.root_layout.addWidget(divider)
 
         # Content area

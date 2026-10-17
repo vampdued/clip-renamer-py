@@ -2,29 +2,25 @@
 
 from __future__ import annotations
 
-import os
 from typing import Dict, Optional
 
-from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QComboBox,
-    QDialog,
-    QDialogButtonBox,
     QFrame,
     QHBoxLayout,
     QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
+from design_system import DSButton, DSDialog
 from template_engine import FACTORY_PRESETS, TemplateEngine
 
 
-class TemplateBuilderDialog(QDialog):
+class TemplateBuilderDialog(DSDialog):
     """Visual dialog for crafting custom naming patterns with token chips and live preview."""
 
     def __init__(
@@ -34,8 +30,12 @@ class TemplateBuilderDialog(QDialog):
         custom_presets: Optional[Dict[str, str]] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Custom Naming Templates & Presets")
+        super().__init__(
+            title="Custom Naming Templates & Presets",
+            subtitle="Compose the filename pattern applied when renaming clips.",
+            icon_name="template",
+            parent=parent,
+        )
         self.setMinimumSize(720, 520)
         self.resize(760, 540)
 
@@ -49,17 +49,17 @@ class TemplateBuilderDialog(QDialog):
 
         self._build_ui()
         self._update_preview()
+        # Factory presets cannot be deleted until a custom preset is selected
+        self.delete_btn.setEnabled(self.active_preset_name not in FACTORY_PRESETS)
 
     def _build_ui(self) -> None:
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
-
         # 1. Preset Selector & Actions Bar
         preset_bar = QHBoxLayout()
         preset_bar.setSpacing(8)
 
-        preset_bar.addWidget(QLabel("<b>Preset Profile:</b>"))
+        preset_label = QLabel("Preset Profile")
+        preset_label.setProperty("class", "field-label")
+        preset_bar.addWidget(preset_label)
 
         self.preset_combo = QComboBox()
         self.preset_combo.addItems(list(self.all_presets.keys()))
@@ -67,54 +67,51 @@ class TemplateBuilderDialog(QDialog):
         self.preset_combo.currentTextChanged.connect(self._on_preset_selected)
         preset_bar.addWidget(self.preset_combo, 1)
 
-        self.save_as_btn = QPushButton("Save As…")
-        self.save_as_btn.clicked.connect(self._save_preset_as)
+        self.save_as_btn = DSButton("Save As…", icon_name="plus", callback=self._save_preset_as)
         preset_bar.addWidget(self.save_as_btn)
 
-        self.delete_btn = QPushButton("Delete")
-        self.delete_btn.setStyleSheet("color: #ef4444;")
-        self.delete_btn.clicked.connect(self._delete_current_preset)
+        self.delete_btn = DSButton("Delete", variant="danger", icon_name="trash", callback=self._delete_current_preset)
         preset_bar.addWidget(self.delete_btn)
 
-        layout.addLayout(preset_bar)
+        self.content_layout.addLayout(preset_bar)
 
         # 2. Template Pattern Input
         pattern_layout = QVBoxLayout()
         pattern_layout.setSpacing(6)
 
         pattern_header = QHBoxLayout()
-        pattern_header.addWidget(QLabel("<b>Template Pattern:</b>"))
+        pattern_label = QLabel("Template Pattern")
+        pattern_label.setProperty("class", "field-label")
+        pattern_header.addWidget(pattern_label)
         pattern_header.addStretch(1)
 
-        self.folder_helper_btn = QPushButton("📁 + Subfolder Directory")
+        self.folder_helper_btn = DSButton(
+            "Insert Subfolder Directory",
+            variant="ghost",
+            size="sm",
+            icon_name="folder",
+            callback=self._prepend_subfolder,
+        )
         self.folder_helper_btn.setToolTip("Prepends '{movie:space} ({year})/' folder hierarchy")
-        self.folder_helper_btn.clicked.connect(self._prepend_subfolder)
         pattern_header.addWidget(self.folder_helper_btn)
         pattern_layout.addLayout(pattern_header)
 
         self.pattern_edit = QLineEdit(self.active_pattern)
-        font = QFont("Consolas" if os.name == "nt" else "Monospace", 10)
-        self.pattern_edit.setFont(font)
+        self.pattern_edit.setObjectName("TemplatePatternEdit")
         self.pattern_edit.textChanged.connect(self._on_pattern_text_changed)
         pattern_layout.addWidget(self.pattern_edit)
 
-        layout.addLayout(pattern_layout)
+        self.content_layout.addLayout(pattern_layout)
 
         # 3. Clickable Token Chips Bar
         chips_frame = QFrame()
-        chips_frame.setStyleSheet("""
-            QFrame {
-                background: palette(window);
-                border: 1px solid palette(mid);
-                border-radius: 6px;
-                padding: 6px;
-            }
-        """)
+        chips_frame.setProperty("class", "panel-inset")
         chips_layout = QVBoxLayout(chips_frame)
+        chips_layout.setContentsMargins(10, 8, 10, 8)
         chips_layout.setSpacing(6)
 
-        chips_title = QLabel("<b>Click tokens to insert into pattern:</b>")
-        chips_title.setStyleSheet("font-size: 11px; color: palette(text);")
+        chips_title = QLabel("Click tokens to insert into the pattern")
+        chips_title.setProperty("class", "hint-label")
         chips_layout.addWidget(chips_title)
 
         tokens_row1 = QHBoxLayout()
@@ -126,9 +123,9 @@ class TemplateBuilderDialog(QDialog):
             ("{resolution}", "Resolution"),
             ("{source}", "Source"),
         ]:
-            btn = QPushButton(f"+ {token}")
+            btn = DSButton(f"+ {token}", size="sm", callback=lambda _, t=token: self._insert_token(t))
+            btn.setProperty("class", "token-chip")
             btn.setToolTip(label)
-            btn.clicked.connect(lambda _, t=token: self._insert_token(t))
             tokens_row1.addWidget(btn)
         chips_layout.addLayout(tokens_row1)
 
@@ -141,48 +138,40 @@ class TemplateBuilderDialog(QDialog):
             ("{media_format}", "Format (HDR)"),
             ("{ext}", "Extension"),
         ]:
-            btn = QPushButton(f"+ {token}")
+            btn = DSButton(f"+ {token}", size="sm", callback=lambda _, t=token: self._insert_token(t))
+            btn.setProperty("class", "token-chip")
             btn.setToolTip(label)
-            btn.clicked.connect(lambda _, t=token: self._insert_token(t))
             tokens_row2.addWidget(btn)
         chips_layout.addLayout(tokens_row2)
 
-        layout.addWidget(chips_frame)
+        self.content_layout.addWidget(chips_frame)
 
         # 4. Live Preview Box
         preview_frame = QFrame()
-        preview_frame.setStyleSheet("""
-            QFrame {
-                background: #181b1f;
-                border: 1px solid #2d333b;
-                border-radius: 6px;
-                padding: 10px;
-            }
-        """)
+        preview_frame.setObjectName("TemplatePreviewCard")
         preview_layout = QVBoxLayout(preview_frame)
+        preview_layout.setContentsMargins(12, 10, 12, 10)
         preview_layout.setSpacing(6)
 
-        preview_title = QLabel("<b>Live Before & After Preview:</b>")
-        preview_title.setStyleSheet("color: #60a5fa; font-size: 12px;")
+        preview_title = QLabel("LIVE BEFORE → AFTER PREVIEW")
+        preview_title.setObjectName("TemplatePreviewTitle")
         preview_layout.addWidget(preview_title)
 
-        self.sample_input_label = QLabel("Original: <i>Kiara vs Hrithik fight scene.mkv</i>")
-        self.sample_input_label.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        self.sample_input_label = QLabel("Original: Kiara vs Hrithik fight scene.mkv")
+        self.sample_input_label.setObjectName("TemplatePreviewSample")
         preview_layout.addWidget(self.sample_input_label)
 
         self.preview_output_label = QLabel("")
-        self.preview_output_label.setFont(font)
+        self.preview_output_label.setObjectName("TemplatePreviewResult")
         self.preview_output_label.setWordWrap(True)
-        self.preview_output_label.setStyleSheet("color: #4ade80; font-weight: bold; font-size: 12px;")
         preview_layout.addWidget(self.preview_output_label)
 
-        layout.addWidget(preview_frame)
+        self.content_layout.addWidget(preview_frame)
+        self.content_layout.addStretch(1)
 
-        # 5. Dialog Buttons
-        button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        button_box.accepted.connect(self.accept)
-        button_box.rejected.connect(self.reject)
-        layout.addWidget(button_box)
+        # 5. Dialog Footer Actions
+        self.add_action_button("Cancel", callback=self.reject)
+        self.add_action_button("Use This Pattern", variant="primary", callback=self.accept)
 
     def _insert_token(self, token: str) -> None:
         """Inserts token string at the current cursor position."""

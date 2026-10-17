@@ -19,11 +19,10 @@ import os
 import tempfile
 from typing import Any, Dict, List, Optional, Set
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
-    QDialogButtonBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -45,7 +44,9 @@ from PySide6.QtWidgets import (
 import tmdb
 from ui.dialogs.tmdb_import_dialog import TmdbImportDialog
 from ui.widgets.tmdb_worker import TmdbEnrichmentWorker
+from design_system import DSButton
 from design_system.icons import get_icon
+from design_system.tokens import active_tokens
 from ui.widgets.modern_widgets import SearchLineEdit
 
 logger = logging.getLogger(__name__)
@@ -53,13 +54,14 @@ logger = logging.getLogger(__name__)
 
 def _create_avatar_icon(name: str, width: int = 32, height: int = 42) -> QIcon:
     """Create a crisp initials placeholder icon."""
+    tokens = active_tokens()
     pix = QPixmap(width, height)
-    pix.fill(QColor("#24282c"))
+    pix.fill(QColor(tokens.BG_INSET))
     painter = QPainter(pix)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
     initials = "".join([part[0].upper() for part in name.split() if part])[:2] or "?"
-    painter.setPen(QColor("#c5cbd0"))
+    painter.setPen(QColor(tokens.TEXT_SECONDARY))
     font = QFont()
     font.setPointSize(9)
     font.setBold(True)
@@ -78,8 +80,10 @@ def _load_portrait_icon(data: Dict[str, Any], tmdb_cache=None, width: int = 36, 
     if local_photo and os.path.exists(local_photo):
         candidates.append(local_photo)
     if tid:
-        candidates.append(os.path.join(tmdb.PHOTO_DIR, f"tmdb_{tid}.jpg"))
+        # Prefer pre-scaled thumbnails for the table: they decode faster and keep
+        # the open/filter path cheap even with cold file caches.
         candidates.append(os.path.join(tmdb.PHOTO_DIR, ".thumbs", f"tmdb_{tid}.jpg"))
+        candidates.append(os.path.join(tmdb.PHOTO_DIR, f"tmdb_{tid}.jpg"))
 
     if not candidates and tmdb_cache and tid:
         try:
@@ -163,11 +167,12 @@ def _load_large_portrait_pixmap(data: Dict[str, Any], tmdb_cache=None, width: in
                 return target
 
     # Placeholder
+    tokens = active_tokens()
     pix = QPixmap(width, height)
-    pix.fill(QColor("#1e2227"))
+    pix.fill(QColor(tokens.BG_INSET))
     p = QPainter(pix)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.setPen(QColor("#64748b"))
+    p.setPen(QColor(tokens.TEXT_MUTED))
     font = QFont()
     font.setPointSize(14)
     font.setBold(True)
@@ -208,6 +213,7 @@ class ManualAddActressDialog(QDialog):
         self.existing_names = [n.casefold() for n in existing_names]
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(12)
 
         form_layout = QFormLayout()
@@ -228,10 +234,12 @@ class ManualAddActressDialog(QDialog):
 
         layout.addLayout(form_layout)
 
-        button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        button_box.accepted.connect(self._validate_and_accept)
-        button_box.rejected.connect(self.reject)
-        layout.addWidget(button_box)
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        footer.addStretch(1)
+        footer.addWidget(DSButton("Cancel", callback=self.reject))
+        footer.addWidget(DSButton("Add Actress", variant="primary", icon_name="plus", callback=self._validate_and_accept))
+        layout.addLayout(footer)
 
     def _validate_and_accept(self) -> None:
         name = self.name_edit.text().strip()
@@ -276,6 +284,7 @@ class EditAliasesDialog(QDialog):
         self.actress_name = name
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(12)
 
         form_layout = QFormLayout()
@@ -298,10 +307,12 @@ class EditAliasesDialog(QDialog):
 
         layout.addLayout(form_layout)
 
-        button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        button_box.accepted.connect(self._validate_and_accept)
-        button_box.rejected.connect(self.reject)
-        layout.addWidget(button_box)
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        footer.addStretch(1)
+        footer.addWidget(DSButton("Cancel", callback=self.reject))
+        footer.addWidget(DSButton("Save", variant="primary", icon_name="check", callback=self._validate_and_accept))
+        layout.addLayout(footer)
 
     def _validate_and_accept(self) -> None:
         code = self.code_edit.text().strip().upper()
@@ -353,6 +364,13 @@ class ManageActressesDialog(QDialog):
         self.filter_only_favorites: bool = False
         self.selected_actress_name: Optional[str] = None
 
+        # Deferred portrait pipeline: opening/filtering never decodes photos
+        # synchronously — cached icons apply instantly, the rest stream in.
+        self._icon_cache: Dict[str, QIcon] = {}
+        self._pending_icons: List[Any] = []
+        self._populate_generation = 0
+        self._drawer_pix_cache: Dict[Any, QPixmap] = {}
+
         self._build_ui()
         self.populate_table()
 
@@ -377,13 +395,16 @@ class ManageActressesDialog(QDialog):
 
         self.pill_all = QPushButton("All")
         self.pill_all.setCheckable(True)
+        self.pill_all.setProperty("class", "filter-pill")
         self.pill_all.setChecked(True)
         self.pill_all.clicked.connect(lambda: self._set_filter_tag(None, favorites_only=False))
         self.pills_layout.addWidget(self.pill_all)
 
-        self.pill_fav = QPushButton("★ Favorites")
+        self.pill_fav = QPushButton("Favorites")
         self.pill_fav.setCheckable(True)
-        self.pill_fav.setStyleSheet("color: #eab308; font-weight: bold;")
+        self.pill_fav.setProperty("class", "filter-pill")
+        self.pill_fav.setProperty("goldText", "true")
+        self.pill_fav.setIcon(get_icon("star", color_override=active_tokens().ACCENT_WARNING))
         self.pill_fav.clicked.connect(lambda: self._set_filter_tag(None, favorites_only=True))
         self.pills_layout.addWidget(self.pill_fav)
 
@@ -440,41 +461,41 @@ class ManageActressesDialog(QDialog):
         action_bar.setSpacing(8)
 
         # Creation actions
-        self.add_tmdb_btn = QPushButton("Add from TMDB…")
-        self.add_tmdb_btn.setIcon(get_icon("sparkles", color_override="#ffffff"))
-        self.add_tmdb_btn.setProperty("class", "accent-action")
-        self.add_tmdb_btn.clicked.connect(self.open_tmdb_import_dialog)
+        self.add_tmdb_btn = DSButton(
+            "Add from TMDB…",
+            variant="primary",
+            icon_name="sparkles",
+            callback=self.open_tmdb_import_dialog,
+        )
         action_bar.addWidget(self.add_tmdb_btn)
 
-        self.add_manual_btn = QPushButton("Add Manually…")
-        self.add_manual_btn.setIcon(get_icon("plus"))
-        self.add_manual_btn.clicked.connect(self.add_manually)
+        self.add_manual_btn = DSButton("Add Manually…", icon_name="plus", callback=self.add_manually)
         action_bar.addWidget(self.add_manual_btn)
 
         # Batch TMDB enrichment
-        self.enrich_tmdb_btn = QPushButton("⚡ Enrich via TMDB…")
+        self.enrich_tmdb_btn = DSButton(
+            "Enrich via TMDB…", icon_name="refresh", callback=self.run_batch_tmdb_enrichment
+        )
         self.enrich_tmdb_btn.setToolTip("Backfill photos, bios, birthdays, and popularity from TMDB")
-        self.enrich_tmdb_btn.clicked.connect(self.run_batch_tmdb_enrichment)
         action_bar.addWidget(self.enrich_tmdb_btn)
 
         # Separator between creation and contextual row actions
         sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.VLine)
-        sep.setFrameShadow(QFrame.Shadow.Sunken)
-        sep.setStyleSheet("color: palette(mid); margin: 2px 4px;")
+        sep.setProperty("class", "v-divider")
+        sep.setFixedWidth(1)
         action_bar.addWidget(sep)
 
-        self.edit_btn = QPushButton("Edit Aliases…")
-        self.edit_btn.setIcon(get_icon("pencil"))
+        self.edit_btn = DSButton("Edit Aliases…", icon_name="pencil", callback=self.edit_selected_actress)
         self.edit_btn.setEnabled(False)
-        self.edit_btn.clicked.connect(self.edit_selected_actress)
         action_bar.addWidget(self.edit_btn)
 
-        self.delete_btn = QPushButton("Delete Selected")
-        self.delete_btn.setIcon(get_icon("trash", color_override="#ef4444"))
-        self.delete_btn.setProperty("class", "danger-action")
+        self.delete_btn = DSButton(
+            "Delete Selected",
+            variant="danger",
+            icon_name="trash",
+            callback=self.delete_selected_actresses,
+        )
         self.delete_btn.setEnabled(False)
-        self.delete_btn.clicked.connect(self.delete_selected_actresses)
         action_bar.addWidget(self.delete_btn)
 
         action_bar.addStretch(1)
@@ -485,19 +506,16 @@ class ManageActressesDialog(QDialog):
         footer.setSpacing(8)
 
         self.status_msg_label = QLabel("")
-        self.status_msg_label.setStyleSheet("color: #5edb8e; font-weight: bold;")
         footer.addWidget(self.status_msg_label)
 
         footer.addStretch(1)
 
-        self.cancel_btn = QPushButton("Cancel")
-        self.cancel_btn.clicked.connect(self.reject)
+        self.cancel_btn = DSButton("Cancel", callback=self.reject)
         footer.addWidget(self.cancel_btn)
 
-        self.save_btn = QPushButton("Save Changes")
-        self.save_btn.setIcon(get_icon("check", color_override="#ffffff"))
-        self.save_btn.setProperty("class", "primary-action")
-        self.save_btn.clicked.connect(self.accept)
+        self.save_btn = DSButton(
+            "Save Changes", variant="commit", icon_name="check", callback=self.accept
+        )
         footer.addWidget(self.save_btn)
 
         main_layout.addLayout(footer)
@@ -506,12 +524,6 @@ class ManageActressesDialog(QDialog):
         """Constructs the master-detail inspector drawer widget."""
         drawer = QFrame()
         drawer.setObjectName("DetailDrawer")
-        drawer.setStyleSheet("""
-            QFrame#DetailDrawer {
-                background: palette(window);
-                border-left: 1px solid palette(mid);
-            }
-        """)
         layout = QVBoxLayout(drawer)
         layout.setContentsMargins(14, 8, 10, 8)
         layout.setSpacing(10)
@@ -521,6 +533,7 @@ class ManageActressesDialog(QDialog):
         header_layout.setSpacing(12)
 
         self.drawer_photo_label = QLabel()
+        self.drawer_photo_label.setObjectName("DrawerPhoto")
         self.drawer_photo_label.setFixedSize(130, 180)
         self.drawer_photo_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         header_layout.addWidget(self.drawer_photo_label)
@@ -529,29 +542,26 @@ class ManageActressesDialog(QDialog):
         info_layout.setSpacing(6)
 
         self.drawer_name_label = QLabel("Select an Actress")
-        name_font = QFont()
-        name_font.setPointSize(13)
-        name_font.setBold(True)
-        self.drawer_name_label.setFont(name_font)
+        self.drawer_name_label.setObjectName("DrawerName")
         self.drawer_name_label.setWordWrap(True)
         info_layout.addWidget(self.drawer_name_label)
 
         self.drawer_code_badge = QLabel("")
-        self.drawer_code_badge.setStyleSheet("""
-            background: #2563eb; color: #ffffff;
-            border-radius: 4px; padding: 2px 8px; font-weight: bold;
-        """)
+        self.drawer_code_badge.setProperty("class", "badge-pill badge-info")
+        self.drawer_code_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.drawer_code_badge.setMaximumWidth(120)
         self.drawer_code_badge.setFixedHeight(22)
         info_layout.addWidget(self.drawer_code_badge)
 
-        self.drawer_fav_btn = QPushButton("☆ Mark Favorite")
+        self.drawer_fav_btn = DSButton(
+            "Mark Favorite", variant="ghost", size="sm", icon_name="star", callback=self._toggle_current_favorite
+        )
         self.drawer_fav_btn.setCheckable(True)
-        self.drawer_fav_btn.clicked.connect(self._toggle_current_favorite)
         info_layout.addWidget(self.drawer_fav_btn)
 
-        self.drawer_link_btn = QPushButton("Link with TMDB…")
-        self.drawer_link_btn.setIcon(get_icon("link"))
-        self.drawer_link_btn.clicked.connect(self._link_current_with_tmdb)
+        self.drawer_link_btn = DSButton(
+            "Link with TMDB…", size="sm", icon_name="link", callback=self._link_current_with_tmdb
+        )
         info_layout.addWidget(self.drawer_link_btn)
 
         info_layout.addStretch(1)
@@ -560,31 +570,33 @@ class ManageActressesDialog(QDialog):
 
         # Tags Section
         tags_header_layout = QHBoxLayout()
-        tags_header_layout.addWidget(QLabel("<b>Tags:</b>"))
+        tags_label = QLabel("Tags")
+        tags_label.setProperty("class", "field-label")
+        tags_header_layout.addWidget(tags_label)
         tags_header_layout.addStretch(1)
-        self.drawer_add_tag_btn = QPushButton("+ Add Tag")
-        self.drawer_add_tag_btn.setFixedWidth(80)
-        self.drawer_add_tag_btn.clicked.connect(self._prompt_add_tag)
+        self.drawer_add_tag_btn = DSButton("Add Tag", size="sm", icon_name="tag", callback=self._prompt_add_tag)
         tags_header_layout.addWidget(self.drawer_add_tag_btn)
         layout.addLayout(tags_header_layout)
 
         self.drawer_tags_label = QLabel("No tags")
+        self.drawer_tags_label.setObjectName("DrawerTags")
         self.drawer_tags_label.setWordWrap(True)
-        self.drawer_tags_label.setStyleSheet("color: #94a3b8; font-size: 11px;")
         layout.addWidget(self.drawer_tags_label)
 
         # Metadata Details (Birthday, Place, Popularity)
         self.drawer_meta_label = QLabel("")
+        self.drawer_meta_label.setObjectName("DrawerMeta")
         self.drawer_meta_label.setWordWrap(True)
-        self.drawer_meta_label.setStyleSheet("color: #cbd5e1; font-size: 11px;")
         layout.addWidget(self.drawer_meta_label)
 
         # Scrollable Biography
-        layout.addWidget(QLabel("<b>Biography:</b>"))
+        bio_label = QLabel("Biography")
+        bio_label.setProperty("class", "field-label")
+        layout.addWidget(bio_label)
         self.drawer_bio_text = QTextEdit()
+        self.drawer_bio_text.setObjectName("DrawerBio")
         self.drawer_bio_text.setReadOnly(True)
         self.drawer_bio_text.setPlaceholderText("No biography available.")
-        self.drawer_bio_text.setStyleSheet("font-size: 11px; line-height: 1.4;")
         layout.addWidget(self.drawer_bio_text, 1)
 
         return drawer
@@ -621,6 +633,7 @@ class ManageActressesDialog(QDialog):
 
         for tag in sorted(unique_tags)[:6]:  # Limit top 6 tags in pill bar
             pill = QPushButton(tag)
+            pill.setProperty("class", "filter-pill")
             pill.setCheckable(True)
             pill.setChecked(self.active_filter_tag == tag)
             pill.clicked.connect(lambda checked, t=tag: self._set_filter_tag(t if checked else None, False))
@@ -657,14 +670,21 @@ class ManageActressesDialog(QDialog):
         self.drawer_photo_label.setPixmap(QPixmap())
         self.drawer_name_label.setText("Select an Actress")
         self.drawer_code_badge.setText("")
-        self.drawer_fav_btn.setText("☆ Mark Favorite")
         self.drawer_fav_btn.setChecked(False)
+        self._refresh_fav_button()
         self.drawer_fav_btn.setEnabled(False)
         self.drawer_link_btn.setEnabled(False)
         self.drawer_add_tag_btn.setEnabled(False)
         self.drawer_tags_label.setText("")
         self.drawer_meta_label.setText("")
         self.drawer_bio_text.clear()
+
+    def _refresh_fav_button(self) -> None:
+        """Sync the drawer favorite toggle (text + gold star) with its checked state."""
+        tokens = active_tokens()
+        checked = self.drawer_fav_btn.isChecked()
+        self.drawer_fav_btn.setText("Favorited" if checked else "Mark Favorite")
+        self.drawer_fav_btn.set_vector_icon("star", color_override=tokens.ACCENT_WARNING if checked else None)
 
     def _populate_drawer_for_actress(self, name: str) -> None:
         """Fills inspector drawer with complete metadata for the selected actress."""
@@ -683,14 +703,16 @@ class ManageActressesDialog(QDialog):
 
         is_fav = bool(data.get("is_favorite", False))
         self.drawer_fav_btn.setChecked(is_fav)
-        self.drawer_fav_btn.setText("★ Favorited" if is_fav else "☆ Mark Favorite")
-        if is_fav:
-            self.drawer_fav_btn.setStyleSheet("color: #eab308; font-weight: bold;")
-        else:
-            self.drawer_fav_btn.setStyleSheet("")
+        self._refresh_fav_button()
 
-        # High-res Portrait
-        pix = _load_large_portrait_pixmap(data, self.tmdb_cache, width=130, height=180)
+        # High-res Portrait (cached per actress; invalidated when photo metadata changes)
+        cache_key = (name, data.get("local_photo"), data.get("tmdb_id"))
+        pix = self._drawer_pix_cache.get(cache_key)
+        if pix is None:
+            if len(self._drawer_pix_cache) > 256:
+                self._drawer_pix_cache.clear()
+            pix = _load_large_portrait_pixmap(data, self.tmdb_cache, width=130, height=180)
+            self._drawer_pix_cache[cache_key] = pix
         self.drawer_photo_label.setPixmap(pix)
 
         # Tags
@@ -698,7 +720,7 @@ class ManageActressesDialog(QDialog):
         if tags:
             self.drawer_tags_label.setText("  ".join(f"[{t}]" for t in tags))
         else:
-            self.drawer_tags_label.setText("No tags assigned (click + Add Tag)")
+            self.drawer_tags_label.setText("No tags assigned (use Add Tag)")
 
         # TMDB Metadata
         meta_lines = []
@@ -774,6 +796,8 @@ class ManageActressesDialog(QDialog):
     def populate_table(self) -> None:
         """Populate the table with heroine entries matching search and pill filters."""
         previous_selected = self.selected_actress_name
+        tokens = active_tokens()
+        pending_icons: List[Any] = []
         self.table.blockSignals(True)
         self.table.setRowCount(0)
         filter_text = self.filter_edit.text().strip().lower()
@@ -811,12 +835,17 @@ class ManageActressesDialog(QDialog):
             row = self.table.rowCount()
             self.table.insertRow(row)
 
-            # Col 0: Photo Icon
+            # Col 0: Photo Icon (cached; uncached portraits stream in via _process_icon_batch)
             photo_item = QTableWidgetItem()
             photo_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             photo_item.setFlags(photo_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            icon = _load_portrait_icon(data, tmdb_cache=self.tmdb_cache)
-            photo_item.setIcon(icon)
+            cache_key = self._portrait_cache_key(name, data)
+            cached_icon = self._icon_cache.get(cache_key)
+            if cached_icon is not None:
+                photo_item.setIcon(cached_icon)
+            else:
+                photo_item.setIcon(_create_avatar_icon(name, 36, 46))
+                pending_icons.append((row, cache_key, data))
             self.table.setItem(row, 0, photo_item)
 
             # Col 1: Name (Kept exact for backwards compatibility with tests)
@@ -825,7 +854,7 @@ class ManageActressesDialog(QDialog):
             name_font.setBold(True)
             name_item.setFont(name_font)
             if is_fav:
-                name_item.setForeground(QColor("#facc15"))
+                name_item.setForeground(QColor(tokens.ACCENT_WARNING))
             name_item.setFlags(name_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.table.setItem(row, 1, name_item)
 
@@ -852,22 +881,30 @@ class ManageActressesDialog(QDialog):
             tid = data.get("tmdb_id")
             if is_staged:
                 status_str = "Staged (New)"
-                color = QColor("#5edb8e")
+                color = QColor(tokens.ACCENT_COMMIT)
             elif is_fav:
                 status_str = "★ Favorite"
-                color = QColor("#eab308")
+                color = QColor(tokens.ACCENT_WARNING)
             elif tid:
                 status_str = f"TMDB #{tid}"
-                color = QColor("#60a5fa")
+                color = QColor(tokens.ACCENT_PRIMARY)
             else:
                 status_str = "Manual"
-                color = QColor("#9aa2a8")
+                color = QColor(tokens.TEXT_MUTED)
 
             status_item = QTableWidgetItem(status_str)
             status_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             status_item.setFlags(status_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             status_item.setForeground(color)
             self.table.setItem(row, 5, status_item)
+
+        # Defer portrait decoding: rows render instantly with cached/placeholder
+        # icons; real photos stream in a few per event-loop tick and are cached.
+        self._populate_generation += 1
+        self._pending_icons = pending_icons
+        if pending_icons:
+            generation = self._populate_generation
+            QTimer.singleShot(0, lambda: self._process_icon_batch(generation))
 
         total = len(self.heroine_data)
         staged_count = len(self._staged_new)
@@ -896,6 +933,45 @@ class ManageActressesDialog(QDialog):
 
         self._on_table_selection_changed()
 
+    @staticmethod
+    def _portrait_cache_key(name: str, data: Dict[str, Any]) -> str:
+        """Identity key for cached portrait icons (changes when photo metadata changes)."""
+        return f"{name}|{data.get('local_photo') or ''}|{data.get('tmdb_id') or ''}"
+
+    def _process_icon_batch(self, generation: int) -> None:
+        """Load the next batch of portrait icons off the critical path."""
+        if generation != self._populate_generation:
+            return
+        try:
+            table = self.table
+        except RuntimeError:
+            return  # dialog torn down with work still pending
+        batch = self._pending_icons[:8]
+        self._pending_icons = self._pending_icons[8:]
+        for row, cache_key, data in batch:
+            icon = self._icon_cache.get(cache_key)
+            if icon is None:
+                icon = _load_portrait_icon(data, tmdb_cache=self.tmdb_cache)
+                self._icon_cache[cache_key] = icon
+            item = table.item(row, 0)
+            if item is not None:
+                item.setIcon(icon)
+        if self._pending_icons and generation == self._populate_generation:
+            QTimer.singleShot(0, lambda: self._process_icon_batch(generation))
+
+    def done(self, result: int) -> None:
+        """Cancel any pending portrait work once the dialog is closing."""
+        self._populate_generation += 1
+        self._pending_icons = []
+        super().done(result)
+
+    def _set_status_msg(self, text: str) -> None:
+        """Show a success message in the hub footer."""
+        self.status_msg_label.setText(text)
+        self.status_msg_label.setProperty("status", "success")
+        self.status_msg_label.style().unpolish(self.status_msg_label)
+        self.status_msg_label.style().polish(self.status_msg_label)
+
     def filter_rows(self) -> None:
         self.populate_table()
 
@@ -910,20 +986,25 @@ class ManageActressesDialog(QDialog):
         # Prepare progress modal dialog
         prog_dialog = QDialog(self)
         prog_dialog.setWindowTitle("Enriching Actresses via TMDB")
-        prog_dialog.setFixedWidth(420)
+        prog_dialog.setFixedWidth(440)
         prog_layout = QVBoxLayout(prog_dialog)
+        prog_layout.setContentsMargins(20, 18, 20, 18)
         prog_layout.setSpacing(10)
 
         label = QLabel("Scanning actresses with TMDB profiles...")
         label.setWordWrap(True)
+        label.setProperty("class", "hint-label")
         prog_layout.addWidget(label)
 
         pbar = QProgressBar()
         pbar.setRange(0, 100)
         prog_layout.addWidget(pbar)
 
-        cancel_btn = QPushButton("Cancel")
-        prog_layout.addWidget(cancel_btn)
+        cancel_row = QHBoxLayout()
+        cancel_row.addStretch(1)
+        cancel_btn = DSButton("Cancel")
+        cancel_row.addWidget(cancel_btn)
+        prog_layout.addLayout(cancel_row)
 
         # Worker initialization
         worker = TmdbEnrichmentWorker(
@@ -947,7 +1028,7 @@ class ManageActressesDialog(QDialog):
         def _on_finished(success: int, errors: int):
             prog_dialog.accept()
             self.populate_table()
-            self.status_msg_label.setText(f"Enriched {success} actress(es) from TMDB.")
+            self._set_status_msg(f"Enriched {success} actress(es) from TMDB.")
             QMessageBox.information(
                 self,
                 "Enrichment Complete",
@@ -1039,7 +1120,7 @@ class ManageActressesDialog(QDialog):
         if updated_count:
             msg_parts.append(f"{updated_count} updated")
         summary_str = f"Imported from TMDB: {', '.join(msg_parts)}."
-        self.status_msg_label.setText(summary_str)
+        self._set_status_msg(summary_str)
 
     def add_manually(self) -> None:
         suggested_code = self.get_next_hn_code()
@@ -1060,7 +1141,7 @@ class ManageActressesDialog(QDialog):
         self.heroine_data[name] = entry
         self._staged_new.add(name)
         self.populate_table()
-        self.status_msg_label.setText(f"Manually added '{name}'.")
+        self._set_status_msg(f"Manually added '{name}'.")
 
     def edit_selected_actress(self) -> None:
         selected_rows = self.table.selectionModel().selectedRows()
@@ -1094,7 +1175,7 @@ class ManageActressesDialog(QDialog):
         self.populate_table()
         if self.selected_actress_name == name:
             self._populate_drawer_for_actress(name)
-        self.status_msg_label.setText(f"Updated '{name}'.")
+        self._set_status_msg(f"Updated '{name}'.")
 
     def delete_selected_actresses(self) -> None:
         selected_rows = self.table.selectionModel().selectedRows()
@@ -1128,7 +1209,7 @@ class ManageActressesDialog(QDialog):
             self._staged_new.discard(name)
 
         self.populate_table()
-        self.status_msg_label.setText(f"Deleted {count} actress(es).")
+        self._set_status_msg(f"Deleted {count} actress(es).")
 
     def reject(self) -> None:
         """Prompt if uncommitted changes exist before closing."""

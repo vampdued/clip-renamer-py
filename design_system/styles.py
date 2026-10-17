@@ -39,6 +39,21 @@ def build_stylesheet(
         QMainWindow, QDialog, QMessageBox {{
             background-color: {c.BG_CANVAS};
         }}
+        /* === DSDialog Header === */
+        QLabel#DSDialogTitle {{
+            font-size: {t.SIZE_SECTION}pt;
+            font-weight: {t.WEIGHT_BOLD};
+            color: {c.TEXT_PRIMARY};
+        }}
+        QLabel#DSDialogSubtitle {{
+            font-size: {t.SIZE_CAPTION}pt;
+            color: {c.TEXT_MUTED};
+        }}
+        QFrame#DSDialogDivider {{
+            background-color: {c.BORDER_DEFAULT};
+            border: none;
+            max-height: 1px;
+        }}
         QWidget#CentralWidget, QWidget#ShowcaseRoot, QWidget#GalleryRoot {{
             background-color: {c.BG_CANVAS};
         }}
@@ -56,6 +71,34 @@ def build_stylesheet(
             color: {c.TEXT_MUTED};
             font-size: {t.SIZE_CAPTION}pt;
             font-weight: {t.WEIGHT_SEMIBOLD};
+        }}
+        QLabel.hint-label {{
+            color: {c.TEXT_MUTED};
+            font-size: {t.SIZE_CAPTION}pt;
+        }}
+        QLabel.section-title {{
+            color: {c.TEXT_PRIMARY};
+            font-size: {t.SIZE_SECTION}pt;
+            font-weight: {t.WEIGHT_BOLD};
+        }}
+        QLabel.accent-label {{
+            color: {c.ACCENT_PRIMARY};
+            font-weight: {t.WEIGHT_SEMIBOLD};
+        }}
+        QLabel[status="success"] {{
+            color: {c.ACCENT_COMMIT};
+            font-weight: {t.WEIGHT_SEMIBOLD};
+        }}
+        QLabel[status="error"] {{
+            color: {c.ACCENT_DANGER};
+            font-weight: {t.WEIGHT_SEMIBOLD};
+        }}
+        QLabel[status="warn"] {{
+            color: {c.ACCENT_WARNING};
+            font-weight: {t.WEIGHT_SEMIBOLD};
+        }}
+        QLabel[status="muted"] {{
+            color: {c.TEXT_MUTED};
         }}
         QToolTip {{
             background-color: {c.BG_ELEVATED};
@@ -223,6 +266,11 @@ def build_stylesheet(
             border-color: transparent;
             color: {c.TEXT_PRIMARY};
         }}
+        QPushButton[variant="ghost"]:checked, QPushButton.ghost-action:checked {{
+            background-color: {c.SELECTION_BG};
+            color: {c.SELECTION_FG};
+            border: 1px solid {c.ACCENT_PRIMARY};
+        }}
 
         /* Button Sizes */
         QPushButton[buttonSize="sm"] {{
@@ -239,6 +287,49 @@ def build_stylesheet(
             padding: 8px 18px;
             font-size: {t.SIZE_SECTION - 0.5}pt;
             min-height: 26px;
+        }}
+
+        /* Filter pills (tag/favorite quick filters in the actress hub) */
+        QPushButton.filter-pill {{
+            background-color: {c.BG_SURFACE};
+            color: {c.TEXT_SECONDARY};
+            border: 1px solid {c.BORDER_DEFAULT};
+            border-radius: {s.RADIUS_PILL}px;
+            padding: 2px 12px;
+            font-size: {t.SIZE_CAPTION}pt;
+            font-weight: {t.WEIGHT_MEDIUM};
+            min-height: 18px;
+        }}
+        QPushButton.filter-pill:hover {{
+            background-color: {c.BG_HOVER};
+            border-color: {c.BORDER_STRONG};
+            color: {c.TEXT_PRIMARY};
+        }}
+        QPushButton.filter-pill:checked {{
+            background-color: {c.SELECTION_BG};
+            color: {c.SELECTION_FG};
+            border-color: {c.ACCENT_PRIMARY};
+            font-weight: {t.WEIGHT_SEMIBOLD};
+        }}
+        QPushButton.filter-pill[goldText="true"]:!checked {{
+            color: {c.ACCENT_WARNING};
+        }}
+
+        /* Template token chips (click-to-insert pattern tokens) */
+        QPushButton.token-chip {{
+            font-family: {t.FONT_FAMILY_MONO};
+            font-size: {t.SIZE_MONO_BADGE}pt;
+            font-weight: {t.WEIGHT_SEMIBOLD};
+            color: {c.TEXT_SECONDARY};
+            background-color: {c.BG_HOVER};
+            border: 1px solid {c.BORDER_DEFAULT};
+            border-radius: {s.RADIUS_SM}px;
+            padding: 2px 8px;
+            min-height: 16px;
+        }}
+        QPushButton.token-chip:hover {{
+            color: {c.ACCENT_PRIMARY};
+            border-color: {c.ACCENT_PRIMARY};
         }}
 
         /* === Text Inputs, Combos & Spin Boxes === */
@@ -443,6 +534,21 @@ def build_stylesheet(
             color: {c.BADGE_DANGER_FG};
             border: 1px solid {c.BADGE_DANGER_BORDER};
         }}
+        QLabel.badge-info {{
+            background-color: {c.BADGE_1080_BG};
+            color: {c.BADGE_1080_FG};
+            border: 1px solid {c.BADGE_1080_BORDER};
+        }}
+        QLabel.badge-success {{
+            background-color: {c.BADGE_720_BG};
+            color: {c.BADGE_720_FG};
+            border: 1px solid {c.BADGE_720_BORDER};
+        }}
+        QLabel.badge-warn {{
+            background-color: {c.BADGE_4K_BG};
+            color: {c.BADGE_4K_FG};
+            border: 1px solid {c.BADGE_4K_BORDER};
+        }}
 
         /* === Menus & Popups === */
         QMenu {{
@@ -541,6 +647,87 @@ def build_stylesheet(
             font-size: {t.SIZE_MONO}pt;
             color: {c.ACCENT_PRIMARY};
             font-weight: {t.WEIGHT_SEMIBOLD};
+        }}
+        QFrame.panel-inset {{
+            background-color: {c.BG_CANVAS};
+            border: 1px solid {c.BORDER_DEFAULT};
+            border-radius: {s.RADIUS_MD}px;
+        }}
+
+        /* === Modal Dialog Surfaces === */
+        QFrame#ActressResultCard {{
+            background-color: {c.BG_SURFACE};
+            border: 1px solid {c.BORDER_DEFAULT};
+            border-radius: {s.RADIUS_MD}px;
+        }}
+        QFrame#ActressResultCard:hover {{
+            background-color: {c.BG_HOVER};
+            border-color: {c.ACCENT_PRIMARY};
+        }}
+        QFrame#ActressResultCard[selected="true"] {{
+            background-color: {c.SELECTION_BG};
+            border-color: {c.ACCENT_PRIMARY};
+        }}
+        QLabel#ResultPhoto {{
+            background-color: {c.BG_INSET};
+            border: 1px solid {c.BORDER_DEFAULT};
+            border-radius: {s.RADIUS_SM}px;
+        }}
+        QScrollArea#ResultsScroll {{
+            background-color: {c.BG_CANVAS};
+            border: 1px solid {c.BORDER_DEFAULT};
+            border-radius: {s.RADIUS_MD}px;
+        }}
+        QFrame#TemplatePreviewCard {{
+            background-color: {c.BG_CANVAS};
+            border: 1px solid {c.BORDER_DEFAULT};
+            border-radius: {s.RADIUS_MD}px;
+        }}
+        QLabel#TemplatePreviewTitle {{
+            color: {c.TEXT_MUTED};
+            font-size: {t.SIZE_MONO_BADGE}pt;
+            font-weight: {t.WEIGHT_BOLD};
+            letter-spacing: 0.5px;
+        }}
+        QLabel#TemplatePreviewSample {{
+            color: {c.TEXT_MUTED};
+            font-family: {t.FONT_FAMILY_MONO};
+            font-size: {t.SIZE_MONO}pt;
+        }}
+        QLabel#TemplatePreviewResult {{
+            color: {c.ACCENT_PRIMARY};
+            font-family: {t.FONT_FAMILY_MONO};
+            font-size: {t.SIZE_MONO}pt;
+            font-weight: {t.WEIGHT_SEMIBOLD};
+        }}
+        QLineEdit#TemplatePatternEdit {{
+            font-family: {t.FONT_FAMILY_MONO};
+            font-size: {t.SIZE_MONO}pt;
+        }}
+        QFrame#DetailDrawer {{
+            background-color: {c.BG_SURFACE};
+            border-left: 1px solid {c.BORDER_DEFAULT};
+        }}
+        QLabel#DrawerPhoto {{
+            background-color: {c.BG_INSET};
+            border: 1px solid {c.BORDER_DEFAULT};
+            border-radius: {s.RADIUS_MD}px;
+        }}
+        QLabel#DrawerName {{
+            font-size: {t.SIZE_SECTION + 2}pt;
+            font-weight: {t.WEIGHT_BOLD};
+            color: {c.TEXT_PRIMARY};
+        }}
+        QLabel#DrawerTags {{
+            color: {c.TEXT_MUTED};
+            font-size: {t.SIZE_CAPTION}pt;
+        }}
+        QLabel#DrawerMeta {{
+            color: {c.TEXT_SECONDARY};
+            font-size: {t.SIZE_CAPTION}pt;
+        }}
+        QTextEdit#DrawerBio {{
+            font-size: {t.SIZE_CAPTION}pt;
         }}
 
         /* === Segmented Tabs (DSSegmentedTabs) === */
@@ -747,6 +934,13 @@ def build_stylesheet(
         QStatusBar QLabel {{
             color: {c.TEXT_MUTED};
             padding: 0 4px;
+        }}
+
+        /* Vertical separators inside dialog action bars */
+        QFrame.v-divider {{
+            background-color: {c.BORDER_DEFAULT};
+            border: none;
+            max-width: 1px;
         }}
 
         /* === Splitters === */
