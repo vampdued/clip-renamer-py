@@ -134,19 +134,47 @@ def legacy_search_dirs(extra: Iterable[Path] = ()) -> List[Path]:
     return directories
 
 
+def ephemeral_roots() -> List[str]:
+    """Every location the OS may wipe, as this machine reports them.
+
+    ``tempfile.gettempdir()`` names only the *active* temporary directory, and a
+    machine can have several.  A CI runner is the clearest example: its
+    ``TMP``/``TEMP`` sit on the runner's scratch disk while pytest's ``tmp_path``
+    lands under ``%LOCALAPPDATA%\\Temp``.  Trusting a single root would let the
+    one-time migration move a library into whichever root went unchecked.
+    """
+    roots = {tempfile.gettempdir()}
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        value = os.environ.get(name)
+        if value:
+            roots.add(value)
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        roots.add(os.path.join(local_app_data, "Temp"))
+    if os.name != "nt":
+        roots.update({"/tmp", "/var/tmp", "/usr/tmp"})
+    return sorted(roots)
+
+
+def _resolved(path: "Path | str") -> str:
+    """The real, case-normalised absolute form of *path* (junctions included)."""
+    return os.path.normcase(str(Path(path).resolve()))
+
+
 def is_ephemeral(root: "Path | str") -> bool:
-    """Whether a Data Directory sits inside the system temporary directory.
+    """Whether a Data Directory sits inside a location the OS may wipe.
 
     The one-time legacy migration *moves* files. Moving a user's library into a
     directory the OS may wipe is a data-loss trap, so callers must refuse to
-    migrate into an ephemeral location.
+    migrate into an ephemeral location.  Both sides are resolved first, so a
+    junction or a short (8.3) name still matches the directory it points at.
     """
     try:
-        temp = os.path.normcase(os.path.abspath(tempfile.gettempdir()))
-        candidate = os.path.normcase(os.path.abspath(str(root)))
+        candidate = _resolved(root)
+        temps = [_resolved(entry) for entry in ephemeral_roots()]
     except OSError:
         return False
-    return candidate == temp or candidate.startswith(temp + os.sep)
+    return any(candidate == temp or candidate.startswith(temp + os.sep) for temp in temps)
 
 
 def _path_from_argv(argv: Sequence[str]) -> Optional[str]:

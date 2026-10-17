@@ -322,20 +322,36 @@ def test_is_ephemeral_detects_the_system_temp_directory():
 
 def test_is_ephemeral_allows_a_permanent_location(tmp_path, monkeypatch):
     permanent = tmp_path / "permanent"
-    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path / "tmp"))
+    monkeypatch.setattr(data_directory, "ephemeral_roots", lambda: [str(tmp_path / "tmp")])
     assert data_directory.is_ephemeral(permanent) is False
     assert data_directory.is_ephemeral(tmp_path / "tmp" / "inside") is True
 
 
 def test_is_ephemeral_does_not_confuse_a_sibling_of_temp(tmp_path, monkeypatch):
-    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path / "tmp"))
+    monkeypatch.setattr(data_directory, "ephemeral_roots", lambda: [str(tmp_path / "tmp")])
     # "tmp-other" must not be treated as living inside "tmp".
     assert data_directory.is_ephemeral(tmp_path / "tmp-other") is False
 
 
+def test_is_ephemeral_covers_every_temp_root(tmp_path, monkeypatch):
+    """A machine has several temp roots: CI splits TMP/TEMP from %LOCALAPPDATA%\\Temp."""
+    scratch = tmp_path / "scratch"
+    user_temp = tmp_path / "Temp"
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(scratch))
+    monkeypatch.setenv("TEMP", str(scratch))
+    monkeypatch.setenv("TMP", str(scratch))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    # The user temp is ephemeral even though TMP/TEMP point at the scratch disk.
+    assert data_directory.is_ephemeral(user_temp / "pytest-of-runner" / "test_x") is True
+    assert data_directory.is_ephemeral(scratch / "nested") is True
+    assert data_directory.is_ephemeral(tmp_path / "elsewhere") is False
+
+
 def test_pytest_tmp_path_would_be_treated_as_ephemeral(tmp_path):
     """Regression guard: this is exactly the trap that moved real data once."""
-    assert data_directory.is_ephemeral(tmp_path) is True
+    assert data_directory.is_ephemeral(tmp_path) is True, (
+        f"tmp_path={tmp_path!s} gettempdir={tempfile.gettempdir()!s} roots={data_directory.ephemeral_roots()!r}"
+    )
 
 
 # --- TMDB defaults live in the Data Directory -----------------------------
