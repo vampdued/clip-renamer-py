@@ -14,8 +14,8 @@ Started 2026-10-16. Context: a full UI review with live screenshots identified r
 
 | Stage | Deliverable | Checkpoint |
 | --- | --- | --- |
-| 0 (current) | New tokens + tokenized stylesheet + `design_system/gallery.py` Style Gallery | Gallery screenshots (light/dark) → `stage-0/` |
-| 1 | App shell on the new system: command bar, table, status bar; delete `ui/theme/`; preview-consistency fix | Main window screenshots vs baseline |
+| 0 — done, signed off | New tokens + tokenized stylesheet + `design_system/gallery.py` Style Gallery | Gallery screenshots (light/dark) → `stage-0/` |
+| 1 (current) | App shell on the new system: command bar, table, status bar; delete `ui/theme/`; preview-consistency fix | Main window screenshots vs baseline |
 | 2 | Inspector: panel restyle, bulk-edit fix, cast chips | Main window + inspector states |
 | 3 | Dialogs: template, actress hub (+ performance fix), history, dry-run, summary, progress, TMDB import/token | Dialog screenshot set |
 | 4 | Finishing: empty state, menus/context menus, scrollbars, tooltips, focus states | Full screenshot set |
