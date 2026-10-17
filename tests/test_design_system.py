@@ -16,6 +16,7 @@ from design_system import (
     DSSegmentedTabs,
     DSTableWidget,
     DSDialog,
+    DSMenu,
 )
 from design_system.styles import build_stylesheet
 
@@ -44,6 +45,26 @@ def test_design_system_stylesheet_compilation():
     light_tokens = get_tokens("light")
     qss_light = build_stylesheet(light_tokens)
     assert light_tokens.ACCENT_PRIMARY in qss_light
+
+
+def test_design_system_menu_and_focus_selectors():
+    qss = build_stylesheet(get_tokens("light"))
+    for selector in (
+        "QMenuBar::item:selected",
+        "QMenu::icon",
+        "QCheckBox::indicator:focus",
+        "QCheckBox:focus",
+        "QScrollBar::handle:vertical:pressed",
+        "QAbstractScrollArea::corner",
+        "QTableWidget:focus",
+        "QToolTip",
+    ):
+        assert selector in qss
+
+    # Popup windows must be translucent for the QSS border-radius to show.
+    menu = DSMenu("TestMenu")
+    assert menu.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    assert menu.windowFlags() & Qt.WindowType.FramelessWindowHint
 
 
 def test_ds_button_variants_and_sizes():

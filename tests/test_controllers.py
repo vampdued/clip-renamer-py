@@ -79,6 +79,23 @@ def test_table_controller_filter_by_text(table_controller):
     assert not table_controller.table.isRowHidden(1)
 
 
+def test_table_controller_column_menu(table_controller):
+    from design_system import DSMenu
+
+    menu = table_controller._build_column_menu()
+    assert isinstance(menu, DSMenu)
+
+    menu_actions = [a for a in menu.actions() if not a.isSeparator()]
+    assert len(menu_actions) == len(table_controller.COLUMNS_SPEC) + 1
+
+    by_text = {a.text(): a for a in menu_actions}
+    assert not by_text["Original (Locked)"].isEnabled()
+    assert by_text["Original (Locked)"].isChecked()
+    assert by_text["Movie/Series"].isCheckable()
+    assert by_text["Movie/Series"].isChecked()
+    assert by_text["Reset Column Visibility"].isEnabled()
+
+
 def test_table_controller_remove_selected(table_controller):
     v1 = VideoFile("C:/fake/path/Clip1.mp4")
     v2 = VideoFile("C:/fake/path/Clip2.mp4")

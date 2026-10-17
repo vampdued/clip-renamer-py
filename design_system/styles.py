@@ -272,6 +272,22 @@ def build_stylesheet(
             border: 1px solid {c.ACCENT_PRIMARY};
         }}
 
+        /* Focus rings: variant borders outrank the base :focus rule, so each
+           variant restates its ring. Filled variants ring in on-fill colors. */
+        QPushButton[variant="primary"]:focus, QPushButton.accent-action:focus {{
+            border: 2px solid {c.TEXT_ON_ACCENT};
+        }}
+        QPushButton[variant="commit"]:focus, QPushButton.primary-action:focus {{
+            border: 2px solid {c.TEXT_ON_COMMIT};
+        }}
+        QPushButton[variant="danger"]:focus, QPushButton.danger-action:focus {{
+            border: 2px solid {c.BORDER_FOCUS};
+        }}
+        QPushButton[variant="ghost"]:focus, QPushButton[variant="ghost"]:checked:focus,
+        QPushButton.ghost-action:focus, QPushButton.ghost-action:checked:focus {{
+            border: 2px solid {c.BORDER_FOCUS};
+        }}
+
         /* Button Sizes */
         QPushButton[buttonSize="sm"] {{
             padding: 3px 10px;
@@ -413,6 +429,14 @@ def build_stylesheet(
             background-color: {c.ACCENT_PRIMARY_HOVER};
             border-color: {c.ACCENT_PRIMARY_HOVER};
         }}
+        QCheckBox::indicator:focus {{
+            border: 2px solid {c.BORDER_FOCUS};
+        }}
+        /* Checked fills sit directly on the surface, so a ring in the fill color
+           would vanish; keyboard focus also tints the label. */
+        QCheckBox:focus {{
+            color: {c.ACCENT_PRIMARY};
+        }}
         QCheckBox::indicator:disabled {{
             background-color: {c.BG_CANVAS};
             border-color: {c.BORDER_SUBTLE};
@@ -440,6 +464,9 @@ def build_stylesheet(
             color: {c.SELECTION_FG};
             border-color: {c.ACCENT_PRIMARY};
         }}
+        QToolButton:focus {{
+            border-color: {c.BORDER_FOCUS};
+        }}
 
         /* === Clip Table Grid (dense studio rhythm) === */
         QTableWidget, QTableView {{
@@ -460,6 +487,9 @@ def build_stylesheet(
         QTableWidget::item:selected {{
             background-color: {c.SELECTION_BG};
             color: {c.SELECTION_FG};
+        }}
+        QTableWidget:focus, QTableView:focus {{
+            border-color: {c.BORDER_FOCUS};
         }}
         QHeaderView::section {{
             background-color: {c.BG_CANVAS};
@@ -550,6 +580,29 @@ def build_stylesheet(
             border: 1px solid {c.BADGE_4K_BORDER};
         }}
 
+        /* === Menu Bar === */
+        QMenuBar {{
+            background-color: {c.BG_SURFACE};
+            color: {c.TEXT_SECONDARY};
+            border-bottom: 1px solid {c.BORDER_DEFAULT};
+            padding: 2px 6px;
+            font-size: {t.SIZE_BODY}pt;
+        }}
+        QMenuBar::item {{
+            background: transparent;
+            border-radius: {s.RADIUS_SM}px;
+            padding: 4px 10px;
+            margin: 1px;
+        }}
+        QMenuBar::item:selected {{
+            background-color: {c.BG_HOVER};
+            color: {c.TEXT_PRIMARY};
+        }}
+        QMenuBar::item:pressed {{
+            background-color: {c.SELECTION_BG};
+            color: {c.SELECTION_FG};
+        }}
+
         /* === Menus & Popups === */
         QMenu {{
             background-color: {c.BG_ELEVATED};
@@ -569,6 +622,13 @@ def build_stylesheet(
         }}
         QMenu::item:disabled {{
             color: {c.TEXT_DISABLED};
+        }}
+        QMenu::icon {{
+            subcontrol-origin: padding;
+            subcontrol-position: left center;
+            left: 8px;
+            width: 16px;
+            height: 16px;
         }}
         QMenu::separator {{
             height: 1px;
@@ -998,5 +1058,12 @@ def build_stylesheet(
         }}
         QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
             background: transparent;
+        }}
+        QScrollBar::handle:vertical:pressed, QScrollBar::handle:horizontal:pressed {{
+            background: {c.ACCENT_PRIMARY};
+        }}
+        QAbstractScrollArea::corner {{
+            background: transparent;
+            border: none;
         }}
     """

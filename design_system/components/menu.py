@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from typing import Optional, Callable
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import QMenu, QWidget
 from design_system.icons import get_icon, register_icon_target
@@ -12,6 +13,11 @@ class DSMenu(QMenu):
 
     def __init__(self, title: str = "", parent: Optional[QWidget] = None):
         super().__init__(title, parent)
+        # Rounded token popups need a translucent frameless window; the QSS
+        # border-radius draws the visible shape.
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
+        self.setWindowFlag(Qt.WindowType.NoDropShadowWindowHint, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
     def add_vector_action(
         self,

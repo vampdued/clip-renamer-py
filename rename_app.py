@@ -553,6 +553,7 @@ class ClipRenamerApp(QMainWindow):
         self.table_controller.item_open_folder_requested.connect(self._open_folder_by_row)
         self.table_controller.clips_removed.connect(self.probe_queue.cancel_filepaths)
         self.table_controller.clips_mutated.connect(lambda _: self._update_empty_state())
+        self.table_controller.clips_mutated.connect(lambda _: self.update_selection_counter())
 
         if getattr(self, '_saved_visible_cols', None):
             self.table_controller.set_visible_columns(self._saved_visible_cols)
@@ -745,22 +746,27 @@ class ClipRenamerApp(QMainWindow):
 
     def create_menus(self):
         menubar = self.menuBar()
-        file_menu = menubar.addMenu("&File")
+        file_menu = DSMenu("&File", self)
+        menubar.addMenu(file_menu)
         file_menu.addAction(self.select_files_action)
         file_menu.addAction(self.history_action)
         file_menu.addAction(self.undo_last_batch_action)
         file_menu.addSeparator()
         file_menu.addAction(self.quit_action)
 
-        view_menu = menubar.addMenu("&View")
+        view_menu = DSMenu("&View", self)
+        menubar.addMenu(view_menu)
         view_menu.addAction(self.toggle_sidebar_action)
 
-        settings_menu = menubar.addMenu("&Settings")
-        theme_menu = settings_menu.addMenu("&Theme")
+        settings_menu = DSMenu("&Settings", self)
+        menubar.addMenu(settings_menu)
+        theme_menu = DSMenu("&Theme", settings_menu)
+        settings_menu.addMenu(theme_menu)
         theme_menu.addAction(self.light_theme_action)
         theme_menu.addAction(self.dark_theme_action)
         settings_menu.addSeparator()
-        collision_menu = settings_menu.addMenu("File Collision Strategy")
+        collision_menu = DSMenu("File Collision Strategy", settings_menu)
+        settings_menu.addMenu(collision_menu)
         for strat in COLLISION_STRATEGIES:
             collision_menu.addAction(self.collision_actions[strat])
         settings_menu.addSeparator()
@@ -775,14 +781,16 @@ class ClipRenamerApp(QMainWindow):
         tmdb_token_action = settings_menu.addAction("TMDB API Token\u2026")
         tmdb_token_action.triggered.connect(self.show_tmdb_token_dialog)
 
-        tools_menu = menubar.addMenu("&Tools")
+        tools_menu = DSMenu("&Tools", self)
+        menubar.addMenu(tools_menu)
         tools_menu.addAction(self.preview_all_action)
         tools_menu.addAction(self.dry_run_action)
         tools_action_templates = tools_menu.addAction("Naming Templates…")
         tools_action_templates.triggered.connect(self.show_template_dialog)
         tools_menu.addSeparator()
         tools_menu.addAction(self.open_log_action)
-        help_menu = menubar.addMenu("&Help")
+        help_menu = DSMenu("&Help", self)
+        menubar.addMenu(help_menu)
         help_menu.addAction(self.about_action)
 
     def show_about_dialog(self):

@@ -404,7 +404,7 @@ class EmptyDropZoneOverlay(QWidget):
             pill = QLabel(key)
             pill.setProperty("class", "shortcut-pill")
             lbl = QLabel(desc)
-            lbl.setStyleSheet("color: palette(mid); font-size: 8pt;")
+            lbl.setProperty("class", "hint-label")
             h_lay.addWidget(pill)
             h_lay.addWidget(lbl)
             return box
