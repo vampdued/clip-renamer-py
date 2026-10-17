@@ -1339,7 +1339,7 @@ class ClipRenamerApp(QMainWindow):
                     self.actress_repo.upsert(model)
 
     def show_tmdb_token_dialog(self):
-        from tmdb_token_dialog import TmdbTokenDialog
+        from ui.dialogs.tmdb_token_dialog import TmdbTokenDialog
 
         TmdbTokenDialog(self).exec()
 

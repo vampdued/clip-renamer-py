@@ -12,7 +12,7 @@ The rebuild itself is staged (app shell → inspector → dialogs → finishing 
 
 - Theme/icon imports in `rename_app.py`, `ui/widgets/`, `ui/dialogs/`, and `ui/inspector_panel.py` migrate to `design_system`, after which `ui/theme/` is removed.
 - `tests/test_design_system.py` expectations track the new palette; UI tests change only where they referenced the retired system.
-- `design_system/showcase.py` is superseded by `design_system/gallery.py` and is removed in the cleanup stage.
+- `design_system/showcase.py` is superseded by `design_system/gallery.py` and was retired in Stage 5 (cleanup).
 
 ## Amendment — Stage 4 review polish: radius role-map & single-hairline junctions
 

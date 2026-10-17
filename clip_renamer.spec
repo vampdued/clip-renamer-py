@@ -14,21 +14,18 @@ app_name = 'ClipRenamer'
 
 # Data files to include (source, destination relative to dist/app)
 # Each tuple: (source_path, dest_subdir)
+# Post-ui-redesign: UI lives under ui/ + design_system/; the legacy root
+# re-export shims and ui/theme files are retired.
 raw_datas = [
     ('heroine_codes.json', '.'),
     ('settings.json', '.'),
     ('app_icon.png', '.'),
     ('app.ico', '.'),
-    ('modern_themes.py', '.'),
-    ('modern_widgets.py', '.'),
-    ('modern_icons.py', '.'),
     ('media_utils.py', '.'),
     ('rename_engine.py', '.'),
     ('template_engine.py', '.'),
-    ('template_dialog.py', '.'),
     ('settings_store.py', '.'),
     ('tmdb.py', '.'),
-    ('tmdb_widgets.py', '.'),
     ('ui', 'ui'),
     ('database', 'database'),
     ('design_system', 'design_system'),

@@ -22,15 +22,14 @@ Keep business logic headless and decoupled from Qt GUI:
   - `ui/controllers/`: Application controllers decoupling table operations (`clip_table_controller.py`: semantic natural sorting, cluster selection, column visibility menus) and background probing (`probe_queue.py`).
   - `ui/dialogs/`: Modal workflows (`actress_manager_dialog`, `template_dialog`, `history_dialog`, `dry_run_dialog`, `progress_dialog`, `summary_dialog`, `tmdb_import_dialog`, `tmdb_token_dialog`).
   - `ui/widgets/`: Specialized input controls, background workers, and view delegates (`completer_edit`, `probe_worker`, `tmdb_widgets`, `tmdb_worker`, `modern_widgets`).
-  - `ui/theme/`: Studio stylesheets and SVG vector icon registry (`modern_themes`, `modern_icons`).
   - `ui/inspector_panel.py`: `ClipInspectorPanel` encapsulating sidebar forms, thumbnail play triggers, metadata pills, and syntax-highlighted live filename preview.
 - `design_system/`: Modular PySide6 design tokens and LCD-calibrated components (`DSTableWidget`, `DSButton`, `DSLineEdit`, `DSSearchInput`, `DSCard`, `DSBadge`, `DSMenu`).
 - `rename_app.py`: PySide6 GUI window delegating planning, probing, caching, persistence, and presentation to the above packages.
 
-## Architectural References & Root Facades
-- **Terminology & Domain Models:** Consult [`GLOSSARY.md`](GLOSSARY.md) for domain concepts (*Movie Enrichment*, *Cast Bridge*, *Quick-Add Cast Chips*, *Semantic Natural Sorting*, *Cluster Selection*).
-- **Architecture Decisions:** Consult [`docs/adr/`](docs/adr/) for ADR records (ADR 0001 through 0004).
-- **Root Facades:** Root UI files (e.g. `actress_manager_dialog.py`, `template_dialog.py`, `tmdb_widgets.py`, `modern_widgets.py`) are legacy 1-line re-export shims. Always make UI modifications directly in canonical implementations under `ui/`.
+## Architectural References
+- **Terminology & Domain Models:** Consult [`GLOSSARY.md`](GLOSSARY.md) for domain concepts (*Movie Enrichment*, *Cast Bridge*, *Quick-Add Cast Chips*, *Semantic Natural Sorting*, *Cluster Selection*, *Radius Role-Map*, *Junction Hairline*).
+- **Architecture Decisions:** Consult [`docs/adr/`](docs/adr/) for ADR records (ADR 0001 through 0005).
+- **Canonical UI Modules:** All UI code lives under `ui/` (`ui/dialogs/`, `ui/widgets/`, `ui/controllers/`, `ui/inspector_panel.py`) plus `design_system/`; the legacy root re-export shims were retired in Stage 5 of the UI redesign — import canonical modules directly.
 
 ## Preserved Files
 - Do not stage, overwrite, or revert `heroine_codes.json` changes made by manual or test runs without explicit user authorization.

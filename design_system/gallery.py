@@ -155,7 +155,7 @@ class StyleGallery(QMainWindow):
         self.setCentralWidget(scroll)
 
         self.root = QWidget()
-        self.root.setObjectName("ShowcaseRoot")
+        self.root.setObjectName("GalleryRoot")
         self.root_layout = QVBoxLayout(self.root)
         self.root_layout.setContentsMargins(24, 20, 24, 24)
         self.root_layout.setSpacing(16)

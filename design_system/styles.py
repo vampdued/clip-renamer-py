@@ -54,7 +54,7 @@ def build_stylesheet(
             border: none;
             max-height: 1px;
         }}
-        QWidget#CentralWidget, QWidget#ShowcaseRoot, QWidget#GalleryRoot {{
+        QWidget#CentralWidget, QWidget#GalleryRoot {{
             background-color: {c.BG_CANVAS};
         }}
         QScrollArea {{

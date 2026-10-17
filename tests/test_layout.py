@@ -152,7 +152,7 @@ def test_modern_command_bar_and_invert_selection(renamer_app):
 
 
 def test_table_delegates_installed(renamer_app):
-    from modern_widgets import BadgeItemDelegate, MonospaceItemDelegate
+    from ui.widgets.modern_widgets import BadgeItemDelegate, MonospaceItemDelegate
 
     del_res = renamer_app.file_table.itemDelegateForColumn(renamer_app.COL_RESOLUTION)
     del_fmt = renamer_app.file_table.itemDelegateForColumn(renamer_app.COL_MEDIA_FORMAT)
@@ -217,7 +217,7 @@ def test_no_compact_density_and_clean_theme_menu(renamer_app):
 
 
 def test_empty_drop_zone_overlay(renamer_app):
-    from modern_widgets import EmptyDropZoneOverlay
+    from ui.widgets.modern_widgets import EmptyDropZoneOverlay
     from rename_app import VideoFile
 
     assert hasattr(renamer_app, "empty_drop_zone")
