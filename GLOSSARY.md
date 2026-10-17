@@ -67,5 +67,15 @@ Asynchronous technical inspection of video streams via `ffprobe`/`ffmpeg`.
 - **`Quick-Add Cast Chips`:** Interactive UI pill buttons displaying the top-billed female performers for a synced film, allowing one-click toggling of an actress into a specific trimmed clip's `heroines` field.
   _Avoid_: Actress tags, cast pills.
 
+### 9. Design System & Presentation Language (`design_system/`)
+- **`Design System`:** The authoritative package owning UI tokens, the compiled application stylesheet, the shared components, and the icon registry. _Avoid_: theme kit, widget library, style folder.
+- **`Design Token`:** A named, theme-aware value (color, spacing, radius, type size) compiled into the application stylesheet; UI code references tokens rather than raw values. _Avoid_: color constant, style variable.
+- **`Studio Theme`:** The application's visual identity, shipped as *Studio Light* (default) and *Studio Dark* — calm LCD-calibrated surfaces with soft tinted selections. _Avoid_: skin, color scheme, day/night mode.
+- **`Media Badge`:** A color-coded chip classifying a clip's technical attributes — `4K`/`1080p`/`720p` resolution and `HDR10`/`DoVi`/`SDR` format. _Avoid_: tag, label.
+- **`Commit Accent`:** The emerald accent reserved exclusively for final commit actions (renaming, applying); all other affirmative affordances use the primary accent. _Avoid_: success color, green.
+- **`Command Bar`:** The main window's top action strip: add/select/remove, search, template selection, and inspector toggle. _Avoid_: toolbar, header bar.
+- **`Clip Inspector Panel`:** The main window's sidebar surface for editing the focused clip — or bulk-editing the selection — with a live output-filename preview. _Avoid_: sidebar, properties pane.
+- **`Style Gallery`:** The standalone visual catalog of tokens, components, and an application-shell mock rendered in both Studio themes; the reference rendering for UI reviews. _Avoid_: showcase, demo app.
+
 
 
