@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QContextMenuEvent, QMouseEvent, QKeyEvent
 from PySide6.QtWidgets import QTableWidget, QWidget
 from design_system.components.menu import DSMenu
+from design_system.tokens import SpatialTokens
 
 
 class DSTableWidget(QTableWidget):
@@ -31,7 +32,7 @@ class DSTableWidget(QTableWidget):
         self.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         self.verticalHeader().setVisible(False)
-        self.verticalHeader().setDefaultSectionSize(32)  # Standard 32px row height
+        self.verticalHeader().setDefaultSectionSize(SpatialTokens().ROW_HEIGHT)  # dense studio rhythm
 
         header = self.horizontalHeader()
         header.setHighlightSections(False)
