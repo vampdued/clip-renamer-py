@@ -256,9 +256,7 @@ def set_data_directory(directory: "DataDirectory | str | Path") -> DataDirectory
     """Override the Data Directory for this process (startup wiring and tests)."""
     global _data_directory
     with _lock:
-        _data_directory = (
-            directory if isinstance(directory, DataDirectory) else DataDirectory(Path(directory))
-        )
+        _data_directory = directory if isinstance(directory, DataDirectory) else DataDirectory(Path(directory))
         return _data_directory
 
 

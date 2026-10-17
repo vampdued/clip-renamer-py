@@ -281,8 +281,7 @@ class ClipRecorder:
         record = ClipRecordModel(
             path=path,
             original_path=str(
-                original_path
-                or (existing.original_path if existing and existing.original_path else path)
+                original_path or (existing.original_path if existing and existing.original_path else path)
             ),
             filename=str(getattr(clip, "filename", "") or os.path.basename(path)),
             movie_title=str(movie.get("title") or getattr(clip, "movie_name", "") or "").strip(),
@@ -316,9 +315,7 @@ class ClipRecorder:
                 continue
             hit = table.get(clean.lower())
             if hit:
-                members.append(
-                    CastMember(code=hit["code"], name=hit["canonical_name"], tmdb_person_id=hit["tmdb_id"])
-                )
+                members.append(CastMember(code=hit["code"], name=hit["canonical_name"], tmdb_person_id=hit["tmdb_id"]))
             else:
                 # Keep the performer, leave the code empty: a gap should be visible
                 # rather than silently dropped from the clip's cast assignment.

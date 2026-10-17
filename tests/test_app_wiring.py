@@ -194,14 +194,10 @@ def test_probing_waits_for_a_real_tool_check(renamer_app, monkeypatch, tmp_path)
     import rename_app as rename_app_module
     from media_utils import ToolAvailability
 
-    monkeypatch.setattr(
-        rename_app_module, "check_tools", lambda: ToolAvailability(ffmpeg=True, ffprobe=True)
-    )
+    monkeypatch.setattr(rename_app_module, "check_tools", lambda: ToolAvailability(ffmpeg=True, ffprobe=True))
 
     captured = {}
-    monkeypatch.setattr(
-        renamer_app.probe_queue, "enqueue_batch", lambda filepaths, **kwargs: captured.update(kwargs)
-    )
+    monkeypatch.setattr(renamer_app.probe_queue, "enqueue_batch", lambda filepaths, **kwargs: captured.update(kwargs))
 
     clip = tmp_path / "clip.mp4"
     clip.write_text("video", encoding="utf-8")
@@ -275,9 +271,7 @@ def test_recording_a_renamed_clip_keeps_source_and_destination(renamer_app, tmp_
     video.heroines = ["Rashmika Mandanna"]
     video.scene_tag = "Climax"
 
-    renamer_app._record_clip(
-        video, current_path=str(destination), original_path=str(source), renamed=True
-    )
+    renamer_app._record_clip(video, current_path=str(destination), original_path=str(source), renamed=True)
 
     record = renamer_app.clip_repo.get(str(destination))
     assert record.movie_title == "Pushpa The Rise"

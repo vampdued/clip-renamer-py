@@ -193,9 +193,7 @@ def test_apply_codebook_entry_resolves_aliases_and_tmdb_ids(temp_db):
     repo.upsert(ActressModel(canonical_name="Stray Entry", code="HN98", aliases=["famous alias"]))
     repo.upsert(ActressModel(canonical_name="Real Person", code="TMDB999", tmdb_id=999))
 
-    landed = repo.apply_codebook_entry(
-        "Famous Alias", {"code": "TMDB999", "tmdb_id": 999, "profile_path": "/p.jpg"}
-    )
+    landed = repo.apply_codebook_entry("Famous Alias", {"code": "TMDB999", "tmdb_id": 999, "profile_path": "/p.jpg"})
 
     assert landed.canonical_name == "Real Person"
     assert landed.profile_path == "/p.jpg"

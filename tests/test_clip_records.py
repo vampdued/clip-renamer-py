@@ -138,12 +138,8 @@ def test_cast_round_trips_through_json(clip_repo):
 
 
 def test_get_all_orders_most_recently_updated_first(clip_repo):
-    clip_repo.upsert(
-        ClipRecordModel(path=os.path.abspath("a.mp4"), movie_title="A", updated_at="2026-01-01T00:00:00")
-    )
-    clip_repo.upsert(
-        ClipRecordModel(path=os.path.abspath("b.mp4"), movie_title="B", updated_at="2026-06-01T00:00:00")
-    )
+    clip_repo.upsert(ClipRecordModel(path=os.path.abspath("a.mp4"), movie_title="A", updated_at="2026-01-01T00:00:00"))
+    clip_repo.upsert(ClipRecordModel(path=os.path.abspath("b.mp4"), movie_title="B", updated_at="2026-06-01T00:00:00"))
 
     assert [record.movie_title for record in clip_repo.get_all()] == ["B", "A"]
 
@@ -353,9 +349,7 @@ def test_recorder_ignores_blank_performer_names(clip_repo):
 
 
 def test_recorder_tolerates_a_clip_that_was_never_probed(clip_repo):
-    record = ClipRecorder(clip_repo).record(
-        FakeClip(os.path.abspath("clip.mp4"), media_info={}, heroines=[])
-    )
+    record = ClipRecorder(clip_repo).record(FakeClip(os.path.abspath("clip.mp4"), media_info={}, heroines=[]))
 
     assert record.resolution == ""
     assert record.duration == ""

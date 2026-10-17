@@ -229,8 +229,7 @@ class ClipRenamerApp(QMainWindow):
         # live beside the application on a legacy install.
         self._legacy_dirs = legacy_search_dirs()
         self.codebook_path = str(
-            locate(HEROINE_CODES_NAME, self.data_dir, self._legacy_dirs)
-            or self.data_dir.file(HEROINE_CODES_NAME)
+            locate(HEROINE_CODES_NAME, self.data_dir, self._legacy_dirs) or self.data_dir.file(HEROINE_CODES_NAME)
         )
 
         # Database & Data Access Layer
@@ -1565,6 +1564,7 @@ class ClipRenamerApp(QMainWindow):
         selected_rows = self.file_table.selectionModel().selectedRows() if self.file_table.selectionModel() else []
         selected_clips = [self._get_video_for_row(row.row()) for row in selected_rows]
         self.inspector_panel.bind([clip for clip in selected_clips if clip])
+
     @Slot(int, int)
     def on_table_cell_changed(self, row, column):
         video = self._get_video_for_row(row)
@@ -1953,9 +1953,7 @@ class ClipRenamerApp(QMainWindow):
             if not video:
                 continue
 
-            changed = edit.apply_to(
-                video, only_non_empty=True, use_original_scene=use_original_scene
-            )
+            changed = edit.apply_to(video, only_non_empty=True, use_original_scene=use_original_scene)
             if changed:
                 self._set_field_cells(row, video, changed)
                 self.update_preview_for_item(row, video)
@@ -2047,9 +2045,7 @@ class ClipRenamerApp(QMainWindow):
                 renamed=renamed,
             )
         except Exception as exc:
-            self.logger.warning(
-                "Could not record clip %s: %s", getattr(video, "filepath", "?"), exc
-            )
+            self.logger.warning("Could not record clip %s: %s", getattr(video, "filepath", "?"), exc)
 
     def _get_video_for_row(self, row: int) -> Optional[VideoFile]:
         path_item = self.file_table.item(row, self.COL_ORIGINAL)

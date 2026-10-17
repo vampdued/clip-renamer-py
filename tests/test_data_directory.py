@@ -141,9 +141,7 @@ def test_macos_default_uses_application_support(monkeypatch):
 
 def test_linux_default_uses_xdg_data_home(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
-    assert default_root({"XDG_DATA_HOME": "/home/someone/.data"}) == Path(
-        "/home/someone/.data"
-    ) / "clip-renamer"
+    assert default_root({"XDG_DATA_HOME": "/home/someone/.data"}) == Path("/home/someone/.data") / "clip-renamer"
 
 
 # --- Legacy migration ------------------------------------------------------

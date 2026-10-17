@@ -353,9 +353,7 @@ def test_horizontal_scrollbar_eliminated_and_word_wrap(renamer_app):
 
     # Preview label must have word wrap enabled and horizontal size policy Ignored
     assert renamer_app.inspector_panel.preview_label.wordWrap() is True
-    assert (
-        renamer_app.inspector_panel.preview_label.sizePolicy().horizontalPolicy() == QSizePolicy.Policy.Ignored
-    )
+    assert renamer_app.inspector_panel.preview_label.sizePolicy().horizontalPolicy() == QSizePolicy.Policy.Ignored
 
     # Test syntax highlighter generates wrapping CSS
     long_name = "[scloudx.lol].Nannaku.Prematho.Telugu.SUNNXT.WEB.DL.1080p.AVC.DD5.1.192KbpsAAC2.0.Halwa.5.5GB.2016.1080p.SRC.HN0.mp4"

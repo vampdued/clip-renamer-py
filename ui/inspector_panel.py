@@ -550,10 +550,7 @@ class ClipInspectorPanel(QWidget):
         self._set_field("scene_tag", own.scene_tag, "e.g. Song, Climax…")
 
     def _fill_bulk(self, clips: Sequence[Any]) -> None:
-        shared = {
-            name: self._shared_value([self._field_text(name, clip) for clip in clips])
-            for name in FIELD_ATTRS
-        }
+        shared = {name: self._shared_value([self._field_text(name, clip) for clip in clips]) for name in FIELD_ATTRS}
         self._set_field(
             "movie",
             shared["movie"],
@@ -625,9 +622,7 @@ class ClipInspectorPanel(QWidget):
             self.set_movie_cast(cached.get("cast", []))
             tmdb_id = cached.get("id")
             media_type = cached.get("media_type", "movie")
-            url = cached.get("url") or (
-                f"https://www.themoviedb.org/{media_type}/{tmdb_id}" if tmdb_id else ""
-            )
+            url = cached.get("url") or (f"https://www.themoviedb.org/{media_type}/{tmdb_id}" if tmdb_id else "")
             self.set_movie_link(url)
         else:
             self.clear_movie_cast()
