@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 from typing import Optional, Literal, Callable
-from PySide6.QtCore import Qt, QSize
-from PySide6.QtGui import QCursor
+from PySide6.QtCore import Qt, QSize, QEvent
+from PySide6.QtGui import QCursor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QPushButton, QWidget
-from design_system.icons import get_icon
+from design_system.icons import get_icon, register_icon_target
+from design_system.tokens import active_tokens
 
 
 ButtonVariant = Literal["default", "primary", "commit", "danger", "ghost"]
@@ -30,6 +31,8 @@ class DSButton(QPushButton):
         self._variant = variant
         self._size = size
         self._icon_name = icon_name
+        self._icon_color = icon_color
+        self._hovered = False
 
         self.set_variant(variant)
         self.set_size(size)
@@ -40,36 +43,101 @@ class DSButton(QPushButton):
         if callback:
             self.clicked.connect(callback)
 
+        self.toggled.connect(self._on_toggled)
+        register_icon_target(self)
+
     def set_variant(self, variant: ButtonVariant):
         self._variant = variant
         self.setProperty("variant", variant)
         self.style().unpolish(self)
         self.style().polish(self)
+        self.refresh_vector_icon()
 
     def set_size(self, size: ButtonSize):
         self._size = size
         self.setProperty("buttonSize", size)
-        icon_px = 14 if size == "sm" else (20 if size == "lg" else 16)
-        self.setIconSize(QSize(icon_px, icon_px))
+        self.setIconSize(QSize(*self._icon_px()))
         self.style().unpolish(self)
         self.style().polish(self)
+        self.refresh_vector_icon()
+
+    def _icon_px(self) -> tuple:
+        px = 14 if self._size == "sm" else (20 if self._size == "lg" else 16)
+        return (px, px)
 
     def set_vector_icon(self, name: str, color_override: Optional[str] = None):
         self._icon_name = name
         self._icon_color = color_override
+        self.refresh_vector_icon()
 
-        # High-contrast defaults for themed variants if not explicitly specified
-        if color_override is None:
-            if self._variant in ("primary", "commit"):
-                color_override = "#ffffff"
-            elif self._variant == "danger":
-                color_override = "#ef4444"
+    def refresh_vector_icon(self):
+        """Re-renders the icon so its tint always matches the button's live state."""
+        if not self._icon_name:
+            return
+        tokens = active_tokens()
+
+        if self._icon_color is not None:
+            color: Optional[str] = self._icon_color  # explicit override wins
+        elif not self.isEnabled():
+            color = tokens.TEXT_DISABLED
+        elif self._variant == "primary":
+            color = tokens.TEXT_ON_ACCENT
+        elif self._variant == "commit":
+            color = tokens.TEXT_ON_COMMIT
+        elif self._variant == "danger":
+            # outline red normally, but the hover fill is solid red
+            color = "#ffffff" if self._hovered else tokens.ACCENT_DANGER
+        elif self.isChecked():
+            color = tokens.SELECTION_FG
+        else:
+            color = None  # global themed icon color
 
         icon_px = 14 if self._size == "sm" else (20 if self._size == "lg" else 16)
-        icon = get_icon(name, color_override=color_override, size=icon_px)
-        self.setIcon(icon)
+        self.setIcon(self._compose_icon(self._icon_name, color, icon_px))
+
+    def _compose_icon(self, name: str, color: Optional[str], px: int) -> QIcon:
+        """Builds the button icon; labelled buttons get a right inset so the glyph
+        doesn't touch the text (the QSS style draws icon and label with no gap)."""
+        icon = get_icon(name, color_override=color, size=px)
+        if not self.text():
+            return icon
+
+        base = icon.pixmap(px)
+        dpr = base.devicePixelRatio() or 1.0
+        gap = max(1, round(4 * dpr))
+        padded = QPixmap(base.width() + gap, base.height())
+        padded.setDevicePixelRatio(dpr)
+        padded.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(padded)
+        painter.drawPixmap(0, 0, base)
+        painter.end()
+        self.setIconSize(QSize(px + 4, px))
+        return QIcon(padded)
+
+    def _on_toggled(self, _checked: bool):
+        self.refresh_vector_icon()
+
+    def setText(self, text: str):  # noqa: N802 (Qt override)
+        super().setText(text)
+        if getattr(self, "_icon_name", None):
+            self.refresh_vector_icon()
+
+    def changeEvent(self, event: QEvent):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.EnabledChange:
+            self.refresh_vector_icon()
+
+    def enterEvent(self, event: QEvent):
+        self._hovered = True
+        self.refresh_vector_icon()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event: QEvent):
+        self._hovered = False
+        self.refresh_vector_icon()
+        super().leaveEvent(event)
 
     def refresh_icon(self, color_override: Optional[str] = None):
-        """Refreshes the vector icon, optionally updating its tint color."""
+        """Refreshes the vector icon, optionally pinning a new tint color."""
         if self._icon_name:
             self.set_vector_icon(self._icon_name, color_override=color_override or self._icon_color)

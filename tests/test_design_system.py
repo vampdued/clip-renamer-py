@@ -24,15 +24,15 @@ def test_design_system_tokens():
     dark = get_tokens("dark")
     light = get_tokens("light")
 
-    assert dark.BG_CANVAS == "#181b20"
-    assert dark.ACCENT_PRIMARY == "#3b82f6"
-    assert dark.ACCENT_COMMIT == "#10b981"
-    assert dark.TEXT_PRIMARY == "#f1f5f9"
+    assert dark.BG_CANVAS == "#141618"
+    assert dark.ACCENT_PRIMARY == "#4c9ff5"
+    assert dark.ACCENT_COMMIT == "#34d399"
+    assert dark.TEXT_PRIMARY == "#e6edf3"
 
-    assert light.BG_CANVAS == "#f8fafc"
-    assert light.ACCENT_PRIMARY == "#2563eb"
-    assert light.ACCENT_COMMIT == "#059669"
-    assert light.TEXT_PRIMARY == "#0f172a"
+    assert light.BG_CANVAS == "#f4f6f8"
+    assert light.ACCENT_PRIMARY == "#1d6fdb"
+    assert light.ACCENT_COMMIT == "#047857"
+    assert light.TEXT_PRIMARY == "#1f2328"
 
 
 def test_design_system_stylesheet_compilation():
@@ -92,7 +92,7 @@ def test_ds_badge_variants():
 
     # Re-apply for light mode
     badge.apply_variant("1080p", theme="light")
-    assert "#dbeafe" in badge.styleSheet()
+    assert "#e3edfc" in badge.styleSheet()
 
 
 def test_ds_segmented_tabs():

@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Optional, Callable
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import QMenu, QWidget
-from design_system.icons import get_icon
+from design_system.icons import get_icon, register_icon_target
 
 
 class DSMenu(QMenu):
@@ -23,10 +23,21 @@ class DSMenu(QMenu):
         """Helper to create and add a QAction with a vector SVG icon."""
         action = QAction(text, self)
         if icon_name:
+            action.setProperty("vectorIconName", icon_name)
             action.setIcon(get_icon(icon_name, size=16))
+            register_icon_target(self)
         if shortcut:
             action.setShortcut(QKeySequence(shortcut))
         if callback:
             action.triggered.connect(callback)
         self.addAction(action)
         return action
+
+    def refresh_vector_icon(self):
+        """Re-tints every vector action icon after a theme switch."""
+        for action in self.actions():
+            icon_name = action.property("vectorIconName")
+            if icon_name:
+                action.setIcon(get_icon(icon_name, size=16))
+        for submenu in self.findChildren(DSMenu):
+            submenu.refresh_vector_icon()

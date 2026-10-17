@@ -40,6 +40,7 @@ class DSCard(QFrame):
             if subtitle:
                 self.sub_label = QLabel(subtitle)
                 self.sub_label.setStyleSheet("font-size: 8.5pt; color: palette(mid);")
+                self.sub_label.setWordWrap(True)
                 titles_layout.addWidget(self.sub_label)
 
             self.header_layout.addLayout(titles_layout, 1)

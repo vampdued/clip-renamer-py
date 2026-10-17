@@ -5,9 +5,9 @@ from typing import Literal
 from PySide6.QtGui import QPalette, QColor
 from PySide6.QtWidgets import QApplication
 
-from design_system.tokens import ColorTokens, TypographyTokens, SpatialTokens, get_tokens
+from design_system.tokens import ColorTokens, TypographyTokens, SpatialTokens, get_tokens, set_active_theme, active_tokens
 from design_system.styles import build_stylesheet
-from design_system.icons import get_icon, set_global_icon_color
+from design_system.icons import get_icon, set_global_icon_color, get_qss_icon_path, refresh_registered_icons
 from design_system.components import (
     DSButton,
     DSLineEdit,
@@ -26,11 +26,12 @@ class ThemeManager:
     """Manages theme application, palette synchronization, and dynamic QSS compilation."""
 
     def __init__(self):
-        self.current_theme: Literal["dark", "light"] = "dark"
+        self.current_theme: Literal["dark", "light"] = "light"
 
-    def apply(self, app: QApplication, theme_name: Literal["dark", "light"] = "dark"):
+    def apply(self, app: QApplication, theme_name: Literal["dark", "light"] = "light"):
         self.current_theme = theme_name
         tokens = get_tokens(theme_name)
+        set_active_theme(theme_name)
 
         # 1. Update native QPalette for fallback and native controls
         palette = QPalette()
@@ -41,10 +42,12 @@ class ThemeManager:
         palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(tokens.BG_ELEVATED))
         palette.setColor(QPalette.ColorRole.ToolTipText, QColor(tokens.TEXT_PRIMARY))
         palette.setColor(QPalette.ColorRole.Text, QColor(tokens.TEXT_PRIMARY))
+        palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(tokens.TEXT_MUTED))
         palette.setColor(QPalette.ColorRole.Button, QColor(tokens.BG_SURFACE))
         palette.setColor(QPalette.ColorRole.ButtonText, QColor(tokens.TEXT_PRIMARY))
-        palette.setColor(QPalette.ColorRole.Highlight, QColor(tokens.ACCENT_PRIMARY))
-        palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+        palette.setColor(QPalette.ColorRole.Link, QColor(tokens.ACCENT_PRIMARY))
+        palette.setColor(QPalette.ColorRole.Highlight, QColor(tokens.SELECTION_BG))
+        palette.setColor(QPalette.ColorRole.HighlightedText, QColor(tokens.SELECTION_FG))
         palette.setColor(QPalette.ColorRole.Mid, QColor(tokens.TEXT_MUTED))
         palette.setColor(QPalette.ColorRole.Midlight, QColor(tokens.BORDER_DEFAULT))
 
@@ -57,6 +60,9 @@ class ThemeManager:
         stylesheet = build_stylesheet(tokens)
         app.setStyleSheet(stylesheet)
 
+        # 4. Re-tint every live icon bearer so no widget keeps a stale tint
+        refresh_registered_icons()
+
 
 __all__ = [
     "ThemeManager",
@@ -64,8 +70,12 @@ __all__ = [
     "TypographyTokens",
     "SpatialTokens",
     "get_tokens",
+    "set_active_theme",
+    "active_tokens",
     "get_icon",
     "set_global_icon_color",
+    "get_qss_icon_path",
+    "refresh_registered_icons",
     "DSButton",
     "DSLineEdit",
     "DSSearchInput",

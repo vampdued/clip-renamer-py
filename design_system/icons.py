@@ -5,9 +5,12 @@ Provides automatic caching, stroke tinting, and zero external font or image file
 """
 
 from __future__ import annotations
-from typing import Dict, Optional
-from PySide6.QtCore import QByteArray, Qt
-from PySide6.QtGui import QIcon, QPainter, QPixmap
+import os
+import tempfile
+import weakref
+from typing import Dict, List, Optional
+from PySide6.QtCore import QByteArray, QRectF, Qt
+from PySide6.QtGui import QGuiApplication, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 SVG_REGISTRY: Dict[str, str] = {
@@ -18,6 +21,7 @@ SVG_REGISTRY: Dict[str, str] = {
     "trash": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>""",
     "copy": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>""",
     "check": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>""",
+    "check_square": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><polyline points="8 12.5 11 15.5 16 9.5"></polyline></svg>""",
     "close": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>""",
     # Selection & Folders
     "folder": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>""",
@@ -45,7 +49,15 @@ SVG_REGISTRY: Dict[str, str] = {
     "chevron_left": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>""",
     "chevron_up": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>""",
     "sidebar": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="15" y1="3" x2="15" y2="21"></line></svg>""",
+    "sliders": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>""",
+    "template": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>""",
 }
+
+
+def _current_device_pixel_ratio() -> float:
+    """Returns the primary screen DPR so SVG pixmaps render device-crisp."""
+    screen = QGuiApplication.primaryScreen()
+    return float(screen.devicePixelRatio()) if screen is not None else 1.0
 
 
 class IconRegistry:
@@ -61,7 +73,8 @@ class IconRegistry:
             self._cache.clear()
 
     def get_icon(self, name: str, color_override: Optional[str] = None, size: int = 20) -> QIcon:
-        cache_key = f"{name}:{color_override or self.theme_icon_color}:{size}"
+        dpr = _current_device_pixel_ratio()
+        cache_key = f"{name}:{color_override or self.theme_icon_color}:{size}:{dpr}"
         if cache_key in self._cache:
             return self._cache[cache_key]
 
@@ -86,11 +99,18 @@ class IconRegistry:
         svg_colored = svg.replace('stroke="currentColor"', f'stroke="{color}"')
 
         renderer = QSvgRenderer(QByteArray(svg_colored.encode("utf-8")))
-        pixmap = QPixmap(size, size)
+        physical = max(1, round(size * dpr))
+        pixmap = QPixmap(physical, physical)
+        pixmap.setDevicePixelRatio(dpr)
         pixmap.fill(Qt.GlobalColor.transparent)
 
         painter = QPainter(pixmap)
-        renderer.render(painter)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        # Explicit logical target rect: with devicePixelRatio set, Qt scales the
+        # painter by the DPR, and an unscaled render() call would overflow the
+        # pixmap and clip the glyph's right/bottom edges.
+        renderer.render(painter, QRectF(0.0, 0.0, float(size), float(size)))
         painter.end()
 
         icon = QIcon(pixmap)
@@ -109,3 +129,58 @@ def get_icon(name: str, color_override: Optional[str] = None, size: int = 20) ->
 def set_global_icon_color(color: str):
     """Sets the default tint color for all global icons."""
     _GLOBAL_ICON_REGISTRY.set_theme_color(color)
+
+
+# === Icon refresh registry ===
+# Components that carry vector icons register themselves here; a global theme
+# switch re-tints every live icon bearer so no widget is left with a stale tint.
+_ICON_REFRESH_TARGETS: "List[weakref.ReferenceType]" = []
+
+
+def register_icon_target(obj) -> None:
+    """Registers an object exposing ``refresh_vector_icon()`` for global re-tinting."""
+    for ref in _ICON_REFRESH_TARGETS:
+        if ref() is obj:
+            return
+    try:
+        _ICON_REFRESH_TARGETS.append(weakref.ref(obj))
+    except TypeError:
+        pass  # non-weakreferencable object: skip silently
+
+
+def refresh_registered_icons() -> None:
+    """Re-tints every registered icon bearer; call after applying a new theme."""
+    alive: "List[weakref.ReferenceType]" = []
+    for ref in _ICON_REFRESH_TARGETS:
+        obj = ref()
+        if obj is None:
+            continue
+        alive.append(ref)
+        try:
+            obj.refresh_vector_icon()
+        except RuntimeError:
+            pass  # underlying C++ object already deleted
+    _ICON_REFRESH_TARGETS[:] = alive
+
+
+_QSS_ICON_DIR = os.path.join(tempfile.gettempdir(), "clip_renamer_qss_icons")
+
+
+def get_qss_icon_path(name: str, color: str = "#57606a") -> str:
+    """Writes a standalone tinted SVG for use in QSS ``url()`` rules; returns a forward-slash path."""
+    os.makedirs(_QSS_ICON_DIR, exist_ok=True)
+    clean_color = color.replace("#", "").replace(" ", "").replace("(", "").replace(")", "").replace(",", "_").lower()
+    filename = f"{name}_{clean_color}.svg"
+    filepath = os.path.join(_QSS_ICON_DIR, filename)
+
+    svg = SVG_REGISTRY.get(name)
+    if not svg:
+        aliases = {"edit": "pencil", "delete": "trash", "add": "plus"}
+        svg = SVG_REGISTRY.get(aliases.get(name, ""))
+
+    if svg:
+        svg_colored = svg.replace('stroke="currentColor"', f'stroke="{color}"')
+        with open(filepath, "w", encoding="utf-8") as f:
+            f.write(svg_colored)
+
+    return filepath.replace("\\", "/")

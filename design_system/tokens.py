@@ -1,7 +1,12 @@
-"""design_system.tokens — Central Design Tokens for PySide6 Desktop Applications.
+"""design_system.tokens — Central Design Tokens for Clip Renamer Pro.
 
-Calibrated specifically for LCD (IPS/TN/VA) panels to eliminate backlight bleed,
-prevent halation contrast glare, and strictly satisfy WCAG AA/AAA standards.
+The "Studio" visual language: calm LCD-calibrated surfaces, soft tinted
+selections, and color-coded media badges. Studio Light is the default theme.
+
+Accessibility contract: solid accent fills always pair with a dedicated
+"on-fill" text token (``TEXT_ON_ACCENT`` / ``TEXT_ON_COMMIT``). Studio Dark
+therefore flips solid fills to *dark* on-fill text so bright accents stay
+WCAG AA-compliant; light themes use white on-fill text over deeper fills.
 """
 
 from __future__ import annotations
@@ -17,6 +22,7 @@ class ColorTokens:
     BG_ELEVATED: str
     BG_SUBTLE: str
     BG_HOVER: str
+    BG_INSET: str  # media wells (thumbnail boxes)
 
     # Borders & Dividers
     BORDER_SUBTLE: str
@@ -29,132 +35,178 @@ class ColorTokens:
     TEXT_SECONDARY: str
     TEXT_MUTED: str
     TEXT_DISABLED: str
+    TEXT_ON_ACCENT: str  # text/icons painted on solid accent fills
+    TEXT_ON_COMMIT: str  # text/icons painted on solid commit (rename) fills
 
     # Semantic Accents
-    ACCENT_PRIMARY: str  # Cobalt Blue (UI focus, active tabs, inputs, primary CTA)
+    ACCENT_PRIMARY: str  # primary UI accent: focus, active tabs, primary CTA
     ACCENT_PRIMARY_HOVER: str
-    ACCENT_COMMIT: str  # Emerald Green (reserved strictly for final rename/apply actions)
+    ACCENT_COMMIT: str  # reserved strictly for final rename/apply actions
     ACCENT_COMMIT_HOVER: str
-    ACCENT_DANGER: str  # Crimson Red (destructive delete/warning)
+    ACCENT_DANGER: str
     ACCENT_DANGER_HOVER: str
-    ACCENT_WARNING: str  # Amber (warnings, collisions)
-    ACCENT_INFO: str  # Info blue
+    ACCENT_WARNING: str
+    ACCENT_INFO: str
 
     # Selection & Highlights
-    SELECTION_BG: str
+    SELECTION_BG: str  # soft tinted row/tab selection (never a solid fill)
     SELECTION_FG: str
 
-    # Media & Technical Badges
+    # Media & Technical Badge Chips
     BADGE_4K_BG: str
     BADGE_4K_FG: str
+    BADGE_4K_BORDER: str
     BADGE_1080_BG: str
     BADGE_1080_FG: str
+    BADGE_1080_BORDER: str
     BADGE_720_BG: str
     BADGE_720_FG: str
+    BADGE_720_BORDER: str
     BADGE_HDR_BG: str
     BADGE_HDR_FG: str
+    BADGE_HDR_BORDER: str
     BADGE_DOVI_BG: str
     BADGE_DOVI_FG: str
-    BADGE_MUTED_BG: str
+    BADGE_DOVI_BORDER: str
+    BADGE_SDR_BG: str
+    BADGE_SDR_FG: str
+    BADGE_SDR_BORDER: str
+    BADGE_MUTED_BG: str  # generic neutral chip
     BADGE_MUTED_FG: str
+    BADGE_MUTED_BORDER: str
+    BADGE_DANGER_BG: str  # semantic red chip (errors, collisions)
+    BADGE_DANGER_FG: str
+    BADGE_DANGER_BORDER: str
 
     # Icons
     ICON_COLOR: str
 
 
-DARK_TOKENS = ColorTokens(
-    # Elevated Slate-Zinc surfaces (avoids LCD backlight bleed while preventing harsh halation glare)
-    BG_CANVAS="#181b20",
-    BG_SURFACE="#20242c",
-    BG_ELEVATED="#2a2f3a",
-    BG_SUBTLE="#1c2027",
-    BG_HOVER="#2c3340",
-    BORDER_SUBTLE="#262c37",
-    BORDER_DEFAULT="#323846",
-    BORDER_STRONG="#475163",
-    BORDER_FOCUS="#3b82f6",
-    # Contrast ratios: Primary ~11.2:1 (WCAG AAA), Secondary ~5.5:1 (WCAG AA)
-    TEXT_PRIMARY="#f1f5f9",
-    TEXT_SECONDARY="#94a3b8",
-    TEXT_MUTED="#64748b",
-    TEXT_DISABLED="#475569",
-    ACCENT_PRIMARY="#3b82f6",
-    ACCENT_PRIMARY_HOVER="#60a5fa",
-    ACCENT_COMMIT="#10b981",
-    ACCENT_COMMIT_HOVER="#34d399",
-    ACCENT_DANGER="#ef4444",
-    ACCENT_DANGER_HOVER="#f87171",
-    ACCENT_WARNING="#f59e0b",
-    ACCENT_INFO="#0284c7",
-    SELECTION_BG="#1e3a5f",
-    SELECTION_FG="#ffffff",
-    BADGE_4K_BG="#3b1b22",
-    BADGE_4K_FG="#fca5a5",
-    BADGE_1080_BG="#172e42",
-    BADGE_1080_FG="#93c5fd",
-    BADGE_720_BG="#1d2633",
-    BADGE_720_FG="#94a3b8",
-    BADGE_HDR_BG="#2e2213",
-    BADGE_HDR_FG="#fcd34d",
-    BADGE_DOVI_BG="#2b1838",
-    BADGE_DOVI_FG="#d8b4fe",
-    BADGE_MUTED_BG="#232936",
-    BADGE_MUTED_FG="#94a3b8",
-    ICON_COLOR="#94a3b8",
-)
-
+# === Studio Light — crisp cool-gray canvas, white cards, vivid cobalt accent ===
 LIGHT_TOKENS = ColorTokens(
-    # Crisp Studio surfaces (soft cool off-white canvas with clean white cards)
-    BG_CANVAS="#f8fafc",
+    BG_CANVAS="#f4f6f8",
     BG_SURFACE="#ffffff",
-    BG_ELEVATED="#f1f5f9",
+    BG_ELEVATED="#ffffff",
     BG_SUBTLE="#f8fafc",
     BG_HOVER="#eef2f6",
-    BORDER_SUBTLE="#edf2f7",
-    BORDER_DEFAULT="#e2e8f0",
-    BORDER_STRONG="#cbd5e1",
-    BORDER_FOCUS="#2563eb",
-    # Contrast ratios: Primary ~14.2:1 (WCAG AAA), Secondary ~7.1:1 (WCAG AAA)
-    TEXT_PRIMARY="#0f172a",
-    TEXT_SECONDARY="#475569",
-    TEXT_MUTED="#94a3b8",
-    TEXT_DISABLED="#cbd5e1",
-    ACCENT_PRIMARY="#2563eb",
-    ACCENT_PRIMARY_HOVER="#1d4ed8",
-    ACCENT_COMMIT="#059669",
-    ACCENT_COMMIT_HOVER="#047857",
+    BG_INSET="#eef1f5",
+    BORDER_SUBTLE="#e8edf2",
+    BORDER_DEFAULT="#d0d7de",
+    BORDER_STRONG="#b8c2cc",
+    BORDER_FOCUS="#1d6fdb",
+    # Contrast vs surfaces: Primary ~15:1 (AAA), Secondary ~7:1 (AAA), Muted ~5:1 (AA)
+    TEXT_PRIMARY="#1f2328",
+    TEXT_SECONDARY="#57606a",
+    TEXT_MUTED="#6e7781",
+    TEXT_DISABLED="#a9b1ba",
+    TEXT_ON_ACCENT="#ffffff",  # white on #1d6fdb ≈ 4.9:1 (AA)
+    TEXT_ON_COMMIT="#ffffff",  # white on #047857 ≈ 5.4:1
+    ACCENT_PRIMARY="#1d6fdb",
+    ACCENT_PRIMARY_HOVER="#1b61bf",
+    ACCENT_COMMIT="#047857",
+    ACCENT_COMMIT_HOVER="#065f46",
     ACCENT_DANGER="#dc2626",
     ACCENT_DANGER_HOVER="#b91c1c",
-    ACCENT_WARNING="#d97706",
-    ACCENT_INFO="#0284c7",
-    SELECTION_BG="#e0edff",
-    SELECTION_FG="#0f172a",
-    BADGE_4K_BG="#fee2e2",
-    BADGE_4K_FG="#991b1b",
-    BADGE_1080_BG="#dbeafe",
-    BADGE_1080_FG="#1e40af",
-    BADGE_720_BG="#f1f5f9",
-    BADGE_720_FG="#475569",
-    BADGE_HDR_BG="#fef3c7",
-    BADGE_HDR_FG="#92400e",
-    BADGE_DOVI_BG="#f3e8ff",
-    BADGE_DOVI_FG="#6b21a8",
+    ACCENT_WARNING="#b45309",
+    ACCENT_INFO="#1d6fdb",
+    SELECTION_BG="#e3edfc",
+    SELECTION_FG="#1b61bf",
+    BADGE_4K_BG="#fef3c7",
+    BADGE_4K_FG="#92400e",
+    BADGE_4K_BORDER="#fcd34d",
+    BADGE_1080_BG="#e3edfc",
+    BADGE_1080_FG="#1b61bf",
+    BADGE_1080_BORDER="#a9c8f5",
+    BADGE_720_BG="#f0fdf4",
+    BADGE_720_FG="#15803d",
+    BADGE_720_BORDER="#86efac",
+    BADGE_HDR_BG="#f3e8ff",
+    BADGE_HDR_FG="#7e22ce",
+    BADGE_HDR_BORDER="#d8b4fe",
+    BADGE_DOVI_BG="#ffe4e6",
+    BADGE_DOVI_FG="#be123c",
+    BADGE_DOVI_BORDER="#fda4af",
+    BADGE_SDR_BG="#f8fafc",
+    BADGE_SDR_FG="#475569",
+    BADGE_SDR_BORDER="#cbd5e1",
     BADGE_MUTED_BG="#f1f5f9",
-    BADGE_MUTED_FG="#64748b",
-    ICON_COLOR="#475569",
+    BADGE_MUTED_FG="#475569",
+    BADGE_MUTED_BORDER="#cbd5e1",
+    BADGE_DANGER_BG="#fee2e2",
+    BADGE_DANGER_FG="#991b1b",
+    BADGE_DANGER_BORDER="#fca5a5",
+    ICON_COLOR="#57606a",
+)
+
+# === Studio Dark — near-black canvas, slate surfaces, vivid cobalt accent ===
+DARK_TOKENS = ColorTokens(
+    BG_CANVAS="#141618",
+    BG_SURFACE="#1c1e22",
+    BG_ELEVATED="#22252a",
+    BG_SUBTLE="#181a1d",
+    BG_HOVER="#24282e",
+    BG_INSET="#22252a",
+    BORDER_SUBTLE="#26292e",
+    BORDER_DEFAULT="#30363d",
+    BORDER_STRONG="#444c56",
+    BORDER_FOCUS="#4c9ff5",
+    TEXT_PRIMARY="#e6edf3",
+    TEXT_SECONDARY="#a8b3bd",
+    TEXT_MUTED="#8b949e",
+    TEXT_DISABLED="#5c6670",
+    TEXT_ON_ACCENT="#0b1220",  # dark ink on #4c9ff5 ≈ 7.1:1 (AAA)
+    TEXT_ON_COMMIT="#04291b",  # dark ink on #34d399 ≈ 8.9:1 (AAA)
+    ACCENT_PRIMARY="#4c9ff5",
+    ACCENT_PRIMARY_HOVER="#7db8f8",
+    ACCENT_COMMIT="#34d399",
+    ACCENT_COMMIT_HOVER="#6ee7b7",
+    ACCENT_DANGER="#ef4444",
+    ACCENT_DANGER_HOVER="#dc2626",
+    ACCENT_WARNING="#f59e0b",
+    ACCENT_INFO="#4c9ff5",
+    SELECTION_BG="#16283f",
+    SELECTION_FG="#8ec4f9",
+    BADGE_4K_BG="#3b2606",
+    BADGE_4K_FG="#fcd34d",
+    BADGE_4K_BORDER="#784b0f",
+    BADGE_1080_BG="#0e2743",
+    BADGE_1080_FG="#4c9ff5",
+    BADGE_1080_BORDER="#1d4f86",
+    BADGE_720_BG="#052e16",
+    BADGE_720_FG="#4ade80",
+    BADGE_720_BORDER="#166534",
+    BADGE_HDR_BG="#2b143f",
+    BADGE_HDR_FG="#c084fc",
+    BADGE_HDR_BORDER="#581c87",
+    BADGE_DOVI_BG="#3b121b",
+    BADGE_DOVI_FG="#fb7185",
+    BADGE_DOVI_BORDER="#881337",
+    BADGE_SDR_BG="#21262d",
+    BADGE_SDR_FG="#94a3b8",
+    BADGE_SDR_BORDER="#334155",
+    BADGE_MUTED_BG="#21262d",
+    BADGE_MUTED_FG="#94a3b8",
+    BADGE_MUTED_BORDER="#334155",
+    BADGE_DANGER_BG="#3b1b1f",
+    BADGE_DANGER_FG="#fca5a5",
+    BADGE_DANGER_BORDER="#7f1d1d",
+    ICON_COLOR="#c9d1d9",
 )
 
 
 @dataclass(frozen=True)
 class TypographyTokens:
-    FONT_FAMILY_SANS: str = '"Segoe UI", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", Roboto, sans-serif'
+    FONT_FAMILY_SANS: str = (
+        '"Segoe UI Variable", "Segoe UI", "Inter", -apple-system, "SF Pro Text", Roboto, sans-serif'
+    )
     FONT_FAMILY_MONO: str = '"Consolas", "Cascadia Code", "JetBrains Mono", "Courier New", monospace'
 
-    SIZE_DISPLAY: int = 13  # 17px
-    SIZE_SECTION: int = 11  # 15px
-    SIZE_BODY: int = 10  # 13px
-    SIZE_CAPTION: int = 8  # 11px
-    SIZE_MONO_BADGE: int = 8  # 11px
+    SIZE_DISPLAY: float = 13
+    SIZE_SECTION: float = 11
+    SIZE_BODY: float = 9.5
+    SIZE_CAPTION: float = 8.5
+    SIZE_MONO: float = 9
+    SIZE_MONO_BADGE: float = 8
 
     WEIGHT_REGULAR: int = 400
     WEIGHT_MEDIUM: int = 500
@@ -177,11 +229,31 @@ class SpatialTokens:
     RADIUS_XL: int = 12
     RADIUS_PILL: int = 14
 
-    HEIGHT_SM: int = 28
-    HEIGHT_MD: int = 32
-    HEIGHT_LG: int = 38
+    HEIGHT_SM: int = 24
+    HEIGHT_MD: int = 28
+    HEIGHT_LG: int = 34
+
+    ROW_HEIGHT: int = 28  # dense studio table rhythm
 
 
-def get_tokens(theme: Literal["dark", "light"] = "dark") -> ColorTokens:
+def get_tokens(theme: Literal["dark", "light"] = "light") -> ColorTokens:
     """Returns the ColorTokens dataclass for the requested theme."""
     return DARK_TOKENS if theme == "dark" else LIGHT_TOKENS
+
+
+# === Active theme (lets components resolve theme-aware colors, e.g. icons) ===
+_ACTIVE_THEME: Literal["dark", "light"] = "light"
+
+
+def set_active_theme(theme: Literal["dark", "light"]):
+    """Records which theme is currently applied application-wide."""
+    global _ACTIVE_THEME
+    _ACTIVE_THEME = theme
+
+
+def active_theme() -> Literal["dark", "light"]:
+    return _ACTIVE_THEME
+
+
+def active_tokens() -> ColorTokens:
+    return get_tokens(_ACTIVE_THEME)
