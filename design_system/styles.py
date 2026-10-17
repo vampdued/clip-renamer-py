@@ -525,6 +525,17 @@ def build_stylesheet(
             border-radius: {s.RADIUS_MD}px;
             background-color: {c.BG_CANVAS};
         }}
+        QLabel#PreviewCardTitle {{
+            font-weight: {t.WEIGHT_BOLD};
+            font-size: {t.SIZE_MONO_BADGE}pt;
+            letter-spacing: 0.5px;
+            color: {c.TEXT_MUTED};
+        }}
+        QLabel#PreviewScopeHint {{
+            color: {c.TEXT_MUTED};
+            font-size: {t.SIZE_CAPTION}pt;
+            font-style: italic;
+        }}
         QLabel#PreviewText {{
             font-family: {t.FONT_FAMILY_MONO};
             font-size: {t.SIZE_MONO}pt;
@@ -623,7 +634,7 @@ def build_stylesheet(
         }}
 
         /* === Clip Inspector Panel === */
-        QFrame#SidebarWidget {{
+        #SidebarWidget {{
             background-color: {c.BG_SURFACE};
             border-left: 1px solid {c.BORDER_DEFAULT};
         }}
@@ -668,7 +679,7 @@ def build_stylesheet(
             background: transparent;
             color: {c.TEXT_MUTED};
         }}
-        QLabel.meta-pill {{
+        QFrame.meta-pill, QLabel.meta-pill {{
             background-color: {c.BG_HOVER};
             color: {c.TEXT_SECONDARY};
             border: 1px solid {c.BORDER_DEFAULT};
@@ -677,20 +688,31 @@ def build_stylesheet(
             font-size: {t.SIZE_MONO_BADGE}pt;
             font-weight: {t.WEIGHT_SEMIBOLD};
         }}
-        QLabel.cast-chip {{
+        QLabel.meta-pill-tag {{
+            color: {c.TEXT_MUTED};
+            font-size: {t.SIZE_MONO_BADGE - 0.5}pt;
+            font-weight: {t.WEIGHT_BOLD};
+        }}
+        QLabel.meta-pill-value {{
+            color: {c.TEXT_PRIMARY};
+            font-size: {t.SIZE_MONO_BADGE + 0.5}pt;
+            font-weight: {t.WEIGHT_BOLD};
+        }}
+        QLabel.cast-chip, QPushButton.cast-chip {{
             background-color: {c.BG_HOVER};
             color: {c.TEXT_SECONDARY};
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_PILL}px;
-            padding: 2px 10px;
+            padding: 1px 9px;
             font-size: {t.SIZE_CAPTION}pt;
             font-weight: {t.WEIGHT_SEMIBOLD};
+            min-height: 16px;
         }}
-        QLabel.cast-chip:hover {{
+        QLabel.cast-chip:hover, QPushButton.cast-chip:hover {{
             border-color: {c.ACCENT_PRIMARY};
             color: {c.TEXT_PRIMARY};
         }}
-        QLabel.cast-chip[selected="true"] {{
+        QLabel.cast-chip[selected="true"], QPushButton.cast-chip[active="true"] {{
             background-color: {c.SELECTION_BG};
             color: {c.SELECTION_FG};
             border-color: {c.ACCENT_PRIMARY};

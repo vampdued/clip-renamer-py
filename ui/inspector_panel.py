@@ -31,22 +31,23 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from design_system import DSButton, DSLineEdit
+from design_system import DSButton, DSLineEdit, active_tokens
 from design_system.icons import get_icon
 from ui.widgets.modern_widgets import ResponsiveThumbnailLabel
 from ui.widgets.tmdb_widgets import CastChipsBar, TmdbHeroineEdit, TmdbMoviePopup
 
 
-def highlight_filename_syntax(filename: str, is_dark: bool = False) -> str:
+def highlight_filename_syntax(filename: str) -> str:
     """Format a proposed filename into color-coded, word-wrapping HTML markup."""
     if not filename:
         return '<span style="color: palette(mid); font-style: italic;">No preview available</span>'
 
-    c_year = "#94a3b8" if is_dark else "#475569"
-    c_spec = "#f59e0b" if is_dark else "#b45309"
-    c_heroine = "#c084fc" if is_dark else "#7c3aed"
-    c_ext = "#64748b" if is_dark else "#94a3b8"
-    c_badge_bg = "rgba(245, 158, 11, 0.14)" if is_dark else "rgba(180, 83, 9, 0.10)"
+    tokens = active_tokens()
+    c_year = tokens.TEXT_SECONDARY
+    c_spec = tokens.BADGE_4K_FG
+    c_heroine = tokens.BADGE_HDR_FG
+    c_ext = tokens.TEXT_MUTED
+    c_badge_bg = tokens.BADGE_4K_BG
 
     escaped = html.escape(filename)
 
@@ -169,11 +170,11 @@ class ClipInspectorPanel(QWidget):
             pill = QFrame()
             pill.setProperty("class", "meta-pill")
             p_layout = QHBoxLayout(pill)
-            p_layout.setContentsMargins(6, 2, 6, 2)
+            p_layout.setContentsMargins(4, 1, 4, 1)
             p_layout.setSpacing(4)
             tag = QLabel(tag_text)
-            tag.setStyleSheet("color: palette(mid); font-weight: bold; font-size: 8pt;")
-            val_label.setStyleSheet("font-weight: bold; font-size: 8.5pt;")
+            tag.setProperty("class", "meta-pill-tag")
+            val_label.setProperty("class", "meta-pill-value")
             p_layout.addWidget(tag)
             p_layout.addWidget(val_label)
             return pill
@@ -211,19 +212,17 @@ class ClipInspectorPanel(QWidget):
         self.movie_edit.returnPressed.connect(self._on_movie_search_clicked)
         movie_layout.addWidget(self.movie_edit, 1)
 
-        self.tmdb_movie_search_btn = QPushButton()
+        self.tmdb_movie_search_btn = DSButton(variant="ghost", size="sm", icon_name="search")
         self.tmdb_movie_search_btn.setObjectName("TmdbMovieSearchBtn")
         self.tmdb_movie_search_btn.setToolTip("Search TMDB for canonical title, year & cast (Enter)")
         self.tmdb_movie_search_btn.setFixedSize(26, 26)
-        self.tmdb_movie_search_btn.setIcon(get_icon("search"))
         self.tmdb_movie_search_btn.clicked.connect(self._on_movie_search_clicked)
         movie_layout.addWidget(self.tmdb_movie_search_btn)
 
-        self.tmdb_movie_link_btn = QPushButton()
+        self.tmdb_movie_link_btn = DSButton(variant="ghost", size="sm", icon_name="external_link")
         self.tmdb_movie_link_btn.setObjectName("TmdbMovieLinkBtn")
         self.tmdb_movie_link_btn.setToolTip("Open official movie page on TMDB")
         self.tmdb_movie_link_btn.setFixedSize(26, 26)
-        self.tmdb_movie_link_btn.setIcon(get_icon("external_link"))
         self.tmdb_movie_link_btn.setVisible(False)
         self.tmdb_movie_link_btn.clicked.connect(self._on_movie_link_clicked)
         movie_layout.addWidget(self.tmdb_movie_link_btn)
@@ -236,7 +235,7 @@ class ClipInspectorPanel(QWidget):
         self.year_edit.setFixedWidth(64)
         yr_src_layout.addWidget(self.year_edit)
         src_lbl = QLabel("Source:")
-        src_lbl.setStyleSheet("color: palette(mid); font-weight: bold;")
+        src_lbl.setProperty("class", "field-label")
         yr_src_layout.addSpacing(4)
         yr_src_layout.addWidget(src_lbl)
         self.source_edit = DSLineEdit(placeholder="e.g. WEB-DL")
@@ -277,7 +276,7 @@ class ClipInspectorPanel(QWidget):
 
         preview_header = QHBoxLayout()
         preview_title = QLabel("NEW FILENAME PREVIEW")
-        preview_title.setStyleSheet("font-weight: 700; font-size: 7.5pt; letter-spacing: 0.5px; color: palette(mid);")
+        preview_title.setObjectName("PreviewCardTitle")
         preview_header.addWidget(preview_title)
         preview_header.addStretch(1)
 
@@ -296,12 +295,31 @@ class ClipInspectorPanel(QWidget):
         self.preview_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         preview_card_layout.addWidget(self.preview_label)
 
+        self.preview_scope_hint = QLabel(
+            "Preview shows the first selected clip — blank fields keep each clip's own values."
+        )
+        self.preview_scope_hint.setObjectName("PreviewScopeHint")
+        self.preview_scope_hint.setWordWrap(True)
+        self.preview_scope_hint.setVisible(False)
+        preview_card_layout.addWidget(self.preview_scope_hint)
+
         unified_form_layout.addRow(preview_card)
 
         # 5. Action Commit Button
         self.action_btn = DSButton("Update Selected Clip", variant="commit", size="md", icon_name="check")
         self.action_btn.clicked.connect(self.applyRequested.emit)
         unified_form_layout.addRow(self.action_btn)
+
+        # Leftover height collects at the bottom so content rows keep natural sizes
+        form_spacer = QWidget()
+        form_spacer.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
+        unified_form_layout.addRow(form_spacer)
+
+        # Form row labels share the muted field-label treatment
+        for row in range(unified_form_layout.rowCount()):
+            label_item = unified_form_layout.itemAt(row, QFormLayout.ItemRole.LabelRole)
+            if label_item is not None and label_item.widget() is not None:
+                label_item.widget().setProperty("class", "field-label")
 
         self.inspector_scroll.setWidget(unified_form_widget)
         sidebar_layout.addWidget(self.inspector_scroll, 1)
@@ -326,8 +344,7 @@ class ClipInspectorPanel(QWidget):
     def set_raw_preview(self, filename: str) -> None:
         """Set preview text and format with syntax highlighting."""
         self._raw_preview_text = filename
-        is_dark = self.current_theme == "dark"
-        self.preview_label.setText(highlight_filename_syntax(filename, is_dark))
+        self.preview_label.setText(highlight_filename_syntax(filename))
 
     def clear_preview(self) -> None:
         self._raw_preview_text = ""
@@ -344,34 +361,18 @@ class ClipInspectorPanel(QWidget):
             text = text.replace('\u200b', '').replace('&#8203;', '')
             QApplication.clipboard().setText(text)
             self.copy_preview_btn.setText("Copied!")
-            self.copy_preview_btn.setIcon(get_icon("check"))
+            self.copy_preview_btn.set_vector_icon("check")
             QTimer.singleShot(1500, self._reset_copy_btn)
             self.copyPreviewRequested.emit(text)
 
     def _reset_copy_btn(self) -> None:
         self.copy_preview_btn.setText("Copy")
-        self.copy_preview_btn.setIcon(get_icon("copy"))
+        self.copy_preview_btn.set_vector_icon("copy")
 
     # -------------------------------------------------------- Mode Control ---
-    def set_single_edit_mode(self) -> None:
-        """Configure inspector for single-item editing."""
-        self.action_btn.setText("Update Selected Clip")
-        self.action_btn.setProperty("variant", "commit")
-        self.action_btn.style().unpolish(self.action_btn)
-        self.action_btn.style().polish(self.action_btn)
-        self.use_original_filename_as_scene_btn.show()
-        self.bulk_use_original_for_scene_checkbox.hide()
-        self.sidebar_tabs.setCurrentIndex(0)
-
-    def set_bulk_edit_mode(self, count: int) -> None:
-        """Configure inspector for multi-item bulk editing."""
-        self.action_btn.setText(f" Apply to All {count} Selected Clips")
-        self.action_btn.setProperty("variant", "primary")
-        self.action_btn.style().unpolish(self.action_btn)
-        self.action_btn.style().polish(self.action_btn)
-        self.use_original_filename_as_scene_btn.hide()
-        self.bulk_use_original_for_scene_checkbox.show()
-        self.sidebar_tabs.setCurrentIndex(1)
+    def set_preview_scope_hint(self, visible: bool) -> None:
+        """Shows the bulk-mode clarification under the filename preview."""
+        self.preview_scope_hint.setVisible(bool(visible))
 
     # ------------------------------------------------ TMDB Movie & Cast Bridge ---
     @Slot()

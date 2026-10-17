@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -445,7 +446,7 @@ class TmdbMoviePopup(QListWidget):
 
 
 class CastChipsBar(QWidget):
-    """Pill-based quick-select bar for top-billed movie cast members."""
+    """Quick-Add Cast Chips — pill buttons toggling top-billed cast into ``heroines``."""
 
     actress_toggled = Signal(str)
 
@@ -458,8 +459,8 @@ class CastChipsBar(QWidget):
         main_layout.setContentsMargins(0, 2, 0, 4)
         main_layout.setSpacing(3)
 
-        self._title_label = QLabel("Movie Cast (click to assign to scene):")
-        self._title_label.setStyleSheet("color: palette(mid); font-size: 7.5pt; font-weight: bold;")
+        self._title_label = QLabel("Quick-add cast:")
+        self._title_label.setProperty("class", "field-label")
         main_layout.addWidget(self._title_label)
 
         scroll = QScrollArea()
@@ -478,6 +479,8 @@ class CastChipsBar(QWidget):
         scroll.setWidget(self._chips_container)
         main_layout.addWidget(scroll)
 
+        # Keep the chips row at its natural height inside QFormLayout rows
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.setVisible(False)
 
     def set_cast(self, cast: List[Dict[str, Any]], active_text: str = "") -> None:
@@ -501,6 +504,7 @@ class CastChipsBar(QWidget):
                 continue
             is_active = name.lower() in active_set
             btn = QPushButton()
+            btn.setProperty("class", "cast-chip")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setFixedHeight(22)
             self._update_button_state(btn, name, is_active)
@@ -521,22 +525,11 @@ class CastChipsBar(QWidget):
         return {k: v[0] for k, v in self._chip_buttons.items()}
 
     def _update_button_state(self, btn: QPushButton, name: str, is_active: bool) -> None:
+        """Flips a chip between '+ Name' (idle) and '✓ Name' (assigned to the clip)."""
         btn.setProperty("active", "true" if is_active else "false")
-        if is_active:
-            btn.setText(f"✓ {name}")
-            btn.setStyleSheet(
-                "QPushButton { background-color: #0d6efd; color: white; border: 1px solid #0d6efd; "
-                "border-radius: 11px; padding: 1px 7px; font-size: 8pt; font-weight: bold; } "
-                "QPushButton:hover { background-color: #0b5ed7; }"
-            )
-        else:
-            btn.setText(f"+ {name}")
-            btn.setStyleSheet(
-                "QPushButton { background-color: palette(button); color: palette(text); "
-                "border: 1px solid palette(midlight); border-radius: 11px; padding: 1px 7px; "
-                "font-size: 8pt; } "
-                "QPushButton:hover { background-color: palette(midlight); border-color: palette(mid); }"
-            )
+        btn.setText(f"✓ {name}" if is_active else f"+ {name}")
+        btn.style().unpolish(btn)
+        btn.style().polish(btn)
 
     def clear_cast(self) -> None:
         self.set_cast([])
