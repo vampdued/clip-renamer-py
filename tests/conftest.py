@@ -5,7 +5,7 @@ import os
 import tempfile
 
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 # Set offscreen platform for headless, stable execution if not explicitly specified
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -32,6 +32,33 @@ def clean_qt_widgets():
             widget.deleteLater()
         app.processEvents()
         gc.collect()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def silent_message_boxes():
+    """Answer every message box instead of waiting for a click that never comes.
+
+    ``clean_qt_widgets`` flushes the Qt event loop after every test, which fires
+    deferred startup work — for example the missing-ffmpeg alert raised by
+    ``ClipRenamerApp.detect_backend_tools_once``.  A modal dialog then waits for a
+    click no headless machine can deliver, which is how CI hung: it has no ffmpeg,
+    so the alert appeared and never went away.
+
+    Session-scoped on purpose: a per-test ``monkeypatch`` is undone *before* the
+    fixture teardown that flushes the event loop, which would let the real dialog
+    appear right at the end of every test.  Tests that assert on a dialog install
+    their own stub on top of this one.
+    """
+    ok = QMessageBox.StandardButton.Ok
+
+    def _answer(*_args, **_kwargs):
+        return ok
+
+    patcher = pytest.MonkeyPatch()
+    for method in ("warning", "information", "critical", "about", "question"):
+        patcher.setattr(QMessageBox, method, staticmethod(_answer))
+    yield
+    patcher.undo()
 
 
 def pytest_sessionfinish(session, exitstatus):

@@ -41,11 +41,4 @@ jobs:
         run: uv run ruff format --check .
 
       - name: Run unit tests (pytest)
-        run: uv run python -u _ci_diag.py
-
-      - name: Show diagnostic trace
-        if: always()
-        shell: pwsh
-        run: |
-          if (Test-Path ci_trace.txt) { "=== ci_trace.txt (tail) ==="; Get-Content ci_trace.txt -Tail 80 }
-          if (Test-Path ci_hang_stacks.txt) { "=== ci_hang_stacks.txt ==="; Get-Content ci_hang_stacks.txt }
+        run: uv run pytest

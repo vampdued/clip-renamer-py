@@ -233,6 +233,35 @@ def test_the_missing_tools_alert_does_not_lock_the_user_out(renamer_app, monkeyp
     assert renamer_app.acceptDrops()
 
 
+def test_startup_tool_detection_warns_without_blocking(renamer_app, monkeypatch):
+    """Startup detection must finish on a machine that has no ffmpeg (CI).
+
+    The alert it raises is modal, and the event-loop flush after every test is
+    what fires the deferred startup timer — so an unstubbed alert waited forever
+    for a click and hung the whole run.
+    """
+    import rename_app as rename_app_module
+    from media_utils import ToolAvailability
+
+    shown = []
+
+    class StubMessageBox:
+        @staticmethod
+        def warning(*args, **kwargs):
+            shown.append(args)
+
+    monkeypatch.setattr(rename_app_module, "check_tools", lambda: ToolAvailability(ffmpeg=False, ffprobe=False))
+    monkeypatch.setattr(rename_app_module, "QMessageBox", StubMessageBox)
+
+    renamer_app._tools_detected = False
+    renamer_app.detect_backend_tools_once()
+
+    assert shown, "a machine without the media tools must be told about it"
+    assert renamer_app._tools_detected is True
+    assert renamer_app._ffmpeg_missing_alerted is True
+    assert renamer_app._ffprobe_missing_alerted is True
+
+
 # --- Step 2: clips become durable records ----------------------------------
 
 
