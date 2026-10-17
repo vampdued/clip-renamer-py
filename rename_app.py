@@ -541,6 +541,7 @@ class ClipRenamerApp(QMainWindow):
 
         # Main Table & Controller
         self.file_table = DSTableWidget()
+        self.file_table.setObjectName("ClipTable")
         self.table_controller = ClipTableController(
             table=self.file_table,
             rename_engine=self.rename_engine,
@@ -886,16 +887,11 @@ class ClipRenamerApp(QMainWindow):
         # Sets the active token set, palette, and compiled QSS; every registered
         # vector icon (DSButton, DSSearchInput, DSMenu) re-tints itself.
         self.theme_manager.apply(app, theme_name)
-        tokens = active_tokens()
         self.preview_label.setStyleSheet("")
         self.thumbnail_label.setStyleSheet("")  # style via QSS object name
         if hasattr(self, 'inspector_panel'):
             self.inspector_panel.current_theme = theme_name
-        # Add specific styling for progress dialog bar without polluting global QSS
-        app.setStyleSheet(
-            app.styleSheet()
-            + f"\nQProgressBar#FileLoadProgressBar {{ padding: 2px; text-align: center; border: 1px solid {tokens.BORDER_DEFAULT}; border-radius: 4px; }} QProgressBar#FileLoadProgressBar::chunk {{ margin: 0px; border-radius: 3px; }}"
-        )
+        # Progress-bar specifics live in the design-system QSS (FileLoadProgressBar)
         self.update_all_icons()
         # The syntax-highlighted preview embeds token colors — re-render it
         if getattr(self, '_raw_preview_text', ''):

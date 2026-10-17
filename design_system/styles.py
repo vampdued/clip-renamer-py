@@ -104,7 +104,7 @@ def build_stylesheet(
             background-color: {c.BG_ELEVATED};
             color: {c.TEXT_PRIMARY};
             border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: {s.RADIUS_SM}px;
+            border-radius: {s.RADIUS_LG}px;
             padding: 5px 9px;
             font-size: {t.SIZE_CAPTION}pt;
         }}
@@ -137,14 +137,14 @@ def build_stylesheet(
             background-color: {c.BG_HOVER};
             color: {c.TEXT_SECONDARY};
             border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: 11px;
+            border-radius: {s.RADIUS_MD}px;
             padding: 2px 10px;
             font-weight: {t.WEIGHT_SEMIBOLD};
             font-size: {t.SIZE_CAPTION}pt;
         }}
         QPushButton#InspectorToggleBtn {{
             border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: {s.RADIUS_SM}px;
+            border-radius: {s.RADIUS_MD}px;
             padding: 4px 10px;
             font-weight: {t.WEIGHT_SEMIBOLD};
         }}
@@ -305,12 +305,12 @@ def build_stylesheet(
             min-height: 26px;
         }}
 
-        /* Filter pills (tag/favorite quick filters in the actress hub) */
+        /* Filter chips (tag/favorite quick filters in the actress hub) */
         QPushButton.filter-pill {{
             background-color: {c.BG_SURFACE};
             color: {c.TEXT_SECONDARY};
             border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: {s.RADIUS_PILL}px;
+            border-radius: {s.RADIUS_MD}px;
             padding: 2px 12px;
             font-size: {t.SIZE_CAPTION}pt;
             font-weight: {t.WEIGHT_MEDIUM};
@@ -339,7 +339,7 @@ def build_stylesheet(
             color: {c.TEXT_SECONDARY};
             background-color: {c.BG_HOVER};
             border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: {s.RADIUS_SM}px;
+            border-radius: {s.RADIUS_MD}px;
             padding: 2px 8px;
             min-height: 16px;
         }}
@@ -387,13 +387,13 @@ def build_stylesheet(
         QComboBox QAbstractItemView {{
             background-color: {c.BG_ELEVATED};
             border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: {s.RADIUS_SM}px;
+            border-radius: {s.RADIUS_LG}px;
             padding: 4px;
             outline: none;
         }}
         QComboBox QAbstractItemView::item {{
             padding: 4px 8px;
-            border-radius: {s.RADIUS_SM}px;
+            border-radius: {s.RADIUS_MD}px;
             min-height: 20px;
         }}
         QComboBox QAbstractItemView::item:hover {{
@@ -450,7 +450,7 @@ def build_stylesheet(
         QToolButton {{
             background: transparent;
             border: 1px solid transparent;
-            border-radius: {s.RADIUS_SM}px;
+            border-radius: {s.RADIUS_MD}px;
             padding: 3px 6px;
             color: {c.TEXT_SECONDARY};
         }}
@@ -491,6 +491,10 @@ def build_stylesheet(
         QTableWidget:focus, QTableView:focus {{
             border-color: {c.BORDER_FOCUS};
         }}
+        /* Main clip grid: the command bar's bottom border is the shared top edge */
+        QTableWidget#ClipTable {{
+            border-top: none;
+        }}
         QHeaderView::section {{
             background-color: {c.BG_CANVAS};
             color: {c.TEXT_MUTED};
@@ -513,7 +517,7 @@ def build_stylesheet(
 
         /* === Media & Status Badge Chips === */
         QLabel.badge-pill {{
-            border-radius: {s.RADIUS_SM}px;
+            border-radius: {s.RADIUS_MD}px;
             padding: 1px 7px;
             font-family: {t.FONT_FAMILY_MONO};
             font-size: {t.SIZE_MONO_BADGE}pt;
@@ -590,7 +594,7 @@ def build_stylesheet(
         }}
         QMenuBar::item {{
             background: transparent;
-            border-radius: {s.RADIUS_SM}px;
+            border-radius: {s.RADIUS_MD}px;
             padding: 4px 10px;
             margin: 1px;
         }}
@@ -608,12 +612,12 @@ def build_stylesheet(
             background-color: {c.BG_ELEVATED};
             color: {c.TEXT_PRIMARY};
             border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: {s.RADIUS_MD}px;
+            border-radius: {s.RADIUS_LG}px;
             padding: 4px;
         }}
         QMenu::item {{
             padding: 5px 24px 5px 28px;
-            border-radius: {s.RADIUS_SM}px;
+            border-radius: {s.RADIUS_MD}px;
             font-size: {t.SIZE_BODY}pt;
         }}
         QMenu::item:selected {{
@@ -666,7 +670,7 @@ def build_stylesheet(
         }}
         QListWidget::item, QListView::item {{
             padding: 4px 8px;
-            border-radius: {s.RADIUS_SM}px;
+            border-radius: {s.RADIUS_MD}px;
         }}
         QListWidget::item:hover, QListView::item:hover {{
             background-color: {c.BG_HOVER};
@@ -688,7 +692,6 @@ def build_stylesheet(
             border-radius: {s.RADIUS_LG}px;
         }}
         QFrame#PreviewCard {{
-            border-radius: {s.RADIUS_MD}px;
             background-color: {c.BG_CANVAS};
         }}
         QLabel#PreviewCardTitle {{
@@ -711,14 +714,14 @@ def build_stylesheet(
         QFrame.panel-inset {{
             background-color: {c.BG_CANVAS};
             border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: {s.RADIUS_MD}px;
+            border-radius: {s.RADIUS_LG}px;
         }}
 
         /* === Modal Dialog Surfaces === */
         QFrame#ActressResultCard {{
             background-color: {c.BG_SURFACE};
             border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: {s.RADIUS_MD}px;
+            border-radius: {s.RADIUS_LG}px;
         }}
         QFrame#ActressResultCard:hover {{
             background-color: {c.BG_HOVER};
@@ -731,17 +734,17 @@ def build_stylesheet(
         QLabel#ResultPhoto {{
             background-color: {c.BG_INSET};
             border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: {s.RADIUS_SM}px;
+            border-radius: {s.RADIUS_MD}px;
         }}
         QScrollArea#ResultsScroll {{
             background-color: {c.BG_CANVAS};
             border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: {s.RADIUS_MD}px;
+            border-radius: {s.RADIUS_LG}px;
         }}
         QFrame#TemplatePreviewCard {{
             background-color: {c.BG_CANVAS};
             border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: {s.RADIUS_MD}px;
+            border-radius: {s.RADIUS_LG}px;
         }}
         QLabel#TemplatePreviewTitle {{
             color: {c.TEXT_MUTED};
@@ -766,12 +769,11 @@ def build_stylesheet(
         }}
         QFrame#DetailDrawer {{
             background-color: {c.BG_SURFACE};
-            border-left: 1px solid {c.BORDER_DEFAULT};
         }}
         QLabel#DrawerPhoto {{
             background-color: {c.BG_INSET};
             border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: {s.RADIUS_MD}px;
+            border-radius: {s.RADIUS_LG}px;
         }}
         QLabel#DrawerName {{
             font-size: {t.SIZE_SECTION + 2}pt;
@@ -794,7 +796,7 @@ def build_stylesheet(
         QFrame#DSSegmentContainer {{
             background-color: {c.BG_SUBTLE};
             border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: {s.RADIUS_MD + 2}px;
+            border-radius: {s.RADIUS_LG}px;
             padding: 2px;
         }}
         QPushButton#DSSegmentTab {{
@@ -825,14 +827,14 @@ def build_stylesheet(
         /* === Legacy Tab Widgets (compat until retirement) === */
         QTabWidget#SidebarTabs::pane {{
             border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: {s.RADIUS_MD}px;
+            border-radius: {s.RADIUS_LG}px;
             background-color: {c.BG_SURFACE};
         }}
         QTabBar::tab {{
             background-color: {c.BG_CANVAS};
             color: {c.TEXT_MUTED};
             border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: {s.RADIUS_SM}px;
+            border-radius: {s.RADIUS_MD}px;
             padding: 5px 14px;
             margin: 2px;
             font-weight: {t.WEIGHT_SEMIBOLD};
@@ -852,7 +854,7 @@ def build_stylesheet(
         QFrame#DropZoneCard {{
             background-color: {c.BG_CANVAS};
             border: 2px dashed {c.BORDER_DEFAULT};
-            border-radius: {s.RADIUS_XL}px;
+            border-radius: {s.RADIUS_LG}px;
             padding: 28px 36px;
             min-width: 380px;
             max-width: 480px;
@@ -874,7 +876,7 @@ def build_stylesheet(
             background-color: {c.BG_HOVER};
             color: {c.TEXT_SECONDARY};
             border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: {s.RADIUS_SM}px;
+            border-radius: {s.RADIUS_MD}px;
             padding: 2px 7px;
             font-size: {t.SIZE_CAPTION}pt;
             font-weight: {t.WEIGHT_SEMIBOLD};
@@ -883,7 +885,10 @@ def build_stylesheet(
         /* === Clip Inspector Panel === */
         #SidebarWidget {{
             background-color: {c.BG_SURFACE};
-            border-left: 1px solid {c.BORDER_DEFAULT};
+        }}
+        /* Split-pane text views: the divider line is owned by the left pane */
+        QTextEdit#HistoryDetailsView {{
+            border-left: none;
         }}
         QFrame#InspectorHeader {{
             border-bottom: 1px solid {c.BORDER_DEFAULT};
@@ -896,7 +901,7 @@ def build_stylesheet(
         QPushButton#InspectorCloseBtn {{
             background: transparent;
             border: 1px solid transparent;
-            border-radius: {s.RADIUS_SM}px;
+            border-radius: {s.RADIUS_MD}px;
             padding: 2px;
         }}
         QPushButton#InspectorCloseBtn:hover {{
@@ -906,7 +911,7 @@ def build_stylesheet(
         QPushButton#CopyPreviewBtn {{
             background: transparent;
             border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: {s.RADIUS_SM}px;
+            border-radius: {s.RADIUS_MD}px;
             color: {c.TEXT_MUTED};
             font-size: {t.SIZE_MONO_BADGE}pt;
             font-weight: {t.WEIGHT_SEMIBOLD};
@@ -930,7 +935,7 @@ def build_stylesheet(
             background-color: {c.BG_HOVER};
             color: {c.TEXT_SECONDARY};
             border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: {s.RADIUS_SM}px;
+            border-radius: {s.RADIUS_MD}px;
             padding: 1px 8px;
             font-size: {t.SIZE_MONO_BADGE}pt;
             font-weight: {t.WEIGHT_SEMIBOLD};
@@ -980,6 +985,13 @@ def build_stylesheet(
             background-color: {c.ACCENT_PRIMARY};
             border-radius: {s.RADIUS_SM - 1}px;
         }}
+        /* Progress dialog bar geometry (colors/radii inherit from QProgressBar) */
+        QProgressBar#FileLoadProgressBar {{
+            padding: 2px;
+        }}
+        QProgressBar#FileLoadProgressBar::chunk {{
+            margin: 0px;
+        }}
 
         /* === Unified Status Bar === */
         QStatusBar {{
@@ -1005,7 +1017,7 @@ def build_stylesheet(
 
         /* === Splitters === */
         QSplitter::handle {{
-            background-color: {c.BORDER_DEFAULT};
+            background-color: transparent;
         }}
         QSplitter::handle:horizontal {{
             width: 1px;
@@ -1029,7 +1041,7 @@ def build_stylesheet(
         QScrollBar::handle:vertical {{
             background: {c.BORDER_DEFAULT};
             min-height: 28px;
-            border-radius: 5px;
+            border-radius: {s.RADIUS_SM}px;
         }}
         QScrollBar::handle:vertical:hover {{
             background: {c.BORDER_STRONG};
@@ -1048,7 +1060,7 @@ def build_stylesheet(
         QScrollBar::handle:horizontal {{
             background: {c.BORDER_DEFAULT};
             min-width: 28px;
-            border-radius: 5px;
+            border-radius: {s.RADIUS_SM}px;
         }}
         QScrollBar::handle:horizontal:hover {{
             background: {c.BORDER_STRONG};

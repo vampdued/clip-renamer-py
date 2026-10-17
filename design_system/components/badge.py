@@ -61,7 +61,7 @@ class DSBadge(QLabel):
                 font-family: {font_family};
                 font-size: {TypographyTokens.SIZE_MONO_BADGE}pt;
                 font-weight: 700;
-                border-radius: {spatial.RADIUS_SM}px;
+                border-radius: {spatial.RADIUS_MD}px;
                 padding: 1px 7px;
             }}
         """)

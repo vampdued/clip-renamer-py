@@ -43,7 +43,7 @@ from PySide6.QtWidgets import (
 )
 from design_system import DSButton
 from design_system.icons import get_icon
-from design_system.tokens import active_tokens
+from design_system.tokens import active_tokens, SpatialTokens
 
 
 class CollapsibleSection(QWidget):
@@ -243,7 +243,7 @@ class ResponsiveThumbnailLabel(QLabel):
 
 
 class BadgeItemDelegate(QStyledItemDelegate):
-    """Paints modern 4px rounded tag badges with crisp 1px borders and ClearType text for Resolution and Format.
+    """Paints modern 6px rounded tag badges with crisp 1px borders and ClearType text for Resolution and Format.
 
     Badge colors are read live from the active design_system token set, so theme
     switches re-tint badges on the next repaint without any explicit refresh call.
@@ -320,7 +320,7 @@ class BadgeItemDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(QPen(QColor(badge_border), 1.0))
         painter.setBrush(QBrush(QColor(badge_bg)))
-        painter.drawRoundedRect(pill_rect, 4.0, 4.0)
+        painter.drawRoundedRect(pill_rect, float(SpatialTokens.RADIUS_MD), float(SpatialTokens.RADIUS_MD))
 
         # 5. Crisp ClearType text rendering (disable shape antialiasing to preserve subpixel hinting)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)

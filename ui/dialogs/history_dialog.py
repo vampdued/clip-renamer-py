@@ -72,6 +72,7 @@ class RenameHistoryDialog(DSDialog):
         self.details_text = QTextEdit()
         self.details_text.setReadOnly(True)
         self.details_text.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
+        self.details_text.setObjectName("HistoryDetailsView")
         details_layout.addWidget(self.details_text)
         splitter.addWidget(details_container)
         splitter.setSizes([250, 500])

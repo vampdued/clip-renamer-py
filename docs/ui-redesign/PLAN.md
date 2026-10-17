@@ -18,7 +18,7 @@ Started 2026-10-16. Context: a full UI review with live screenshots identified r
 | 1 — done, signed off | App shell on the new system: command bar, table, status bar; delete `ui/theme/`; preview-consistency fix | Main window screenshots vs baseline |
 | 2 — done, signed off | Inspector: panel restyle, bulk-edit fix, cast chips | Main window + inspector states |
 | 3 — done, signed off | Dialogs: template, actress hub (+ performance fix), history, dry-run, summary, progress, TMDB import/token, hub sub-dialogs | Dialog screenshot set (light/dark) → `stage-3/` |
-| 4 (current) | Finishing: empty state, menus/context menus, scrollbars, tooltips, focus states | Full screenshot set → `stage-4/` |
+| 4 (current) | Finishing: empty state, menus/context menus, scrollbars, tooltips, focus states; review polish: radius role-map + single-hairline junctions | Full screenshot set → `stage-4/`; before/after zooms → `stage-4/polish/` |
 | 5 | Cleanup: retire `showcase.py` and touched root shims, final test pass | Final set vs baseline |
 
 ## Screenshot workflow

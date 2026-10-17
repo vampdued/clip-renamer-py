@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from design_system import DSButton, DSLineEdit, active_tokens
+from design_system import DSButton, DSLineEdit, SpatialTokens, active_tokens
 from design_system.icons import get_icon
 from ui.widgets.modern_widgets import ResponsiveThumbnailLabel
 from ui.widgets.tmdb_widgets import CastChipsBar, TmdbHeroineEdit, TmdbMoviePopup
@@ -54,7 +54,7 @@ def highlight_filename_syntax(filename: str) -> str:
     # 1. Bracketed technical specs: [2160p HDR WEB-DL]
     escaped = re.sub(
         r'\[(.*?)\]',
-        rf'<span style="background-color: {c_badge_bg}; color: {c_spec}; font-weight: 600; padding: 1px 5px; border-radius: 4px;">[\1]</span>',
+        rf'<span style="background-color: {c_badge_bg}; color: {c_spec}; font-weight: 600; padding: 1px 5px; border-radius: {SpatialTokens.RADIUS_MD}px;">[\1]</span>',
         escaped,
     )
 

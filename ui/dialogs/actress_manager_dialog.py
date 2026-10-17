@@ -46,7 +46,7 @@ from ui.dialogs.tmdb_import_dialog import TmdbImportDialog
 from ui.widgets.tmdb_worker import TmdbEnrichmentWorker
 from design_system import DSButton
 from design_system.icons import get_icon
-from design_system.tokens import active_tokens
+from design_system.tokens import active_tokens, SpatialTokens
 from ui.widgets.modern_widgets import SearchLineEdit
 
 logger = logging.getLogger(__name__)
@@ -113,7 +113,7 @@ def _load_portrait_icon(data: Dict[str, Any], tmdb_cache=None, width: int = 36, 
                 p = QPainter(target)
                 p.setRenderHint(QPainter.RenderHint.Antialiasing)
                 path_obj = QPainterPath()
-                path_obj.addRoundedRect(0, 0, width, height, 4, 4)
+                path_obj.addRoundedRect(0, 0, width, height, SpatialTokens.RADIUS_MD, SpatialTokens.RADIUS_MD)
                 p.setClipPath(path_obj)
                 p.drawPixmap(0, 0, cropped)
                 p.end()

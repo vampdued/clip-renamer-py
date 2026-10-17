@@ -76,6 +76,8 @@ Asynchronous technical inspection of video streams via `ffprobe`/`ffmpeg`.
 - **`Command Bar`:** The main window's top action strip: add/select/remove, search, template selection, and inspector toggle. _Avoid_: toolbar, header bar.
 - **`Clip Inspector Panel`:** The main window's sidebar surface for editing the focused clip — or bulk-editing the selection — with a live output-filename preview. _Avoid_: sidebar, properties pane.
 - **`Style Gallery`:** The standalone visual catalog of tokens, components, and an application-shell mock rendered in both Studio themes; the reference rendering for UI reviews. _Avoid_: showcase, demo app.
+- **`Radius Role-Map`:** The single rule assigning every corner radius to a role — 6px controls/chips, 8px surfaces/popups, 14px tag chips only, 4px micro sub-controls, 0 on data grids. _Avoid_: ad-hoc pixel radii, capsule buttons, per-screen rounding.
+- **`Junction Hairline`:** The single divider line at a shared pane edge (clip table | inspector, hub table | drawer, splitter seams). Owned by the leading pane's border; the splitter handle stays transparent at rest and trailing panes drop their `border-left`. _Avoid_: seam, double border, stacked dividers.
 
 
 

@@ -673,7 +673,7 @@ class StyleGallery(QMainWindow):
         chip = QFrame()
         chip.setFixedSize(18, 18)
         chip.setStyleSheet(
-            f"background-color: {hexval}; border: 1px solid rgba(128, 128, 128, 0.45); border-radius: 4px;"
+            f"background-color: {hexval}; border: 1px solid rgba(128, 128, 128, 0.45); border-radius: {SpatialTokens.RADIUS_MD}px;"
         )
         text_col = QVBoxLayout()
         text_col.setSpacing(0)

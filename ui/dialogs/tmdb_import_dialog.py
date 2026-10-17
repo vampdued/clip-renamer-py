@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (
 import tmdb
 from ui.dialogs.tmdb_token_dialog import TmdbTokenDialog
 from design_system import DSButton, DSDialog
-from design_system.tokens import active_tokens
+from design_system.tokens import active_tokens, SpatialTokens
 
 THUMB_DIR = os.path.join(tmdb.PHOTO_DIR, ".thumbs")
 PORTRAIT_W = 50
@@ -83,7 +83,7 @@ def _rounded_pixmap(source_pix: QPixmap) -> QPixmap:
     painter = QPainter(target)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     path = QPainterPath()
-    path.addRoundedRect(0, 0, PORTRAIT_W, PORTRAIT_H, 4, 4)
+    path.addRoundedRect(0, 0, PORTRAIT_W, PORTRAIT_H, SpatialTokens.RADIUS_MD, SpatialTokens.RADIUS_MD)
     painter.setClipPath(path)
     painter.drawPixmap(0, 0, cropped)
     painter.end()

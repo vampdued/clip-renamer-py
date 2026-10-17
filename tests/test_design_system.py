@@ -1,5 +1,7 @@
 """Unit tests for the modular PySide6 Design System."""
 
+import re
+
 from PySide6.QtCore import Qt, QEvent
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication
@@ -65,6 +67,70 @@ def test_design_system_menu_and_focus_selectors():
     menu = DSMenu("TestMenu")
     assert menu.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
     assert menu.windowFlags() & Qt.WindowType.FramelessWindowHint
+
+
+def _qss_block(qss: str, selector: str) -> str:
+    """Returns the declaration block for the first exact selector match in the compiled QSS."""
+    match = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", qss)
+    assert match, f"selector not found in stylesheet: {selector}"
+    return match.group(1)
+
+
+def test_radius_role_map():
+    """Studio 2.0 radius roles: 6px controls/chips, 8px surfaces/popups, 14px tag chips only."""
+    qss = build_stylesheet(get_tokens("light"))
+
+    # Controls and chips share one radius (6px)
+    for selector in (
+        "QLabel#SelectionCountPill",
+        "QPushButton#InspectorToggleBtn",
+        "QPushButton.filter-pill",
+        "QPushButton.token-chip",
+        "QToolButton",
+        "QLabel.badge-pill",
+        "QMenuBar::item",
+        "QMenu::item",
+        "QListWidget::item, QListView::item",
+        "QFrame.meta-pill, QLabel.meta-pill",
+        "QFrame.shortcut-pill, QLabel.shortcut-pill",
+        "QPushButton#InspectorCloseBtn",
+        "QPushButton#CopyPreviewBtn",
+        "QComboBox QAbstractItemView::item",
+    ):
+        assert "border-radius: 6px" in _qss_block(qss, selector), selector
+
+    # Surfaces and popups share one radius (8px)
+    for selector in (
+        "QToolTip",
+        "QMenu",
+        "QComboBox QAbstractItemView",
+        "QFrame#DSCard, QFrame#PreviewCard",
+        "QFrame#DSCardElevated",
+        "QFrame#DropZoneCard",
+        "QFrame.panel-inset",
+        "QFrame#ActressResultCard",
+        "QFrame#TemplatePreviewCard",
+        "QScrollArea#ResultsScroll",
+        "QFrame#DSSegmentContainer",
+    ):
+        assert "border-radius: 8px" in _qss_block(qss, selector), selector
+
+    # Pills survive only for true tag chips; the old one-offs are gone
+    assert "border-radius: 14px" in _qss_block(qss, "QLabel.cast-chip, QPushButton.cast-chip")
+    assert qss.count("border-radius: 14px") == 1
+    assert "border-radius: 11px" not in qss
+    assert "border-radius: 12px" not in qss
+
+
+def test_junction_hairline_rules():
+    """Splitters and pane edges render exactly one hairline."""
+    qss = build_stylesheet(get_tokens("light"))
+
+    assert "background-color: transparent" in _qss_block(qss, "QSplitter::handle")
+    assert "border-left" not in _qss_block(qss, "#SidebarWidget")
+    assert "border-left" not in _qss_block(qss, "QFrame#DetailDrawer")
+    assert "border-left: none" in _qss_block(qss, "QTextEdit#HistoryDetailsView")
+    assert "border-top: none" in _qss_block(qss, "QTableWidget#ClipTable")
 
 
 def test_ds_button_variants_and_sizes():
