@@ -798,6 +798,24 @@ class ManageActressesDialog(QDialog):
                     continue
         return f"HN{max_num + 1}"
 
+    def refresh_from_repo(self) -> bool:
+        """Reload the working set from the repository (e.g. after an external mutation).
+
+        Only safe when the user has no staged edits — returns False and leaves
+        everything untouched when the working set differs from the original, so
+        an external change can never stomp in-progress work.
+        """
+        if self.actress_repo is None:
+            return False
+        if self.heroine_data != self._original_data:
+            return False
+        fresh = self.actress_repo.as_codebook_dict()
+        self._original_data = copy.deepcopy(fresh)
+        self.heroine_data = copy.deepcopy(fresh)
+        self._staged_new.clear()
+        self.populate_table()
+        return True
+
     def populate_table(self) -> None:
         """Populate the table with heroine entries matching search and pill filters."""
         previous_selected = self.selected_actress_name

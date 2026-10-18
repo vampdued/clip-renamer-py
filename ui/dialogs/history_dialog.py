@@ -113,6 +113,14 @@ class RenameHistoryDialog(DSDialog):
             self.summary_table.setItem(row_pos, 0, ts_item)
             self.summary_table.setItem(row_pos, 1, QTableWidgetItem(str(num_files)))
 
+    def refresh(self, history_data: List[Dict[str, Any]]) -> None:
+        """Reload with fresh history data (e.g. after an external mutation).
+
+        Read-only view: safe to call while the dialog is open.
+        """
+        self.history_data = history_data
+        self.populate_summary_table()
+
     def _entry_for_batch_id(self, batch_id: Any) -> Optional[Dict[str, Any]]:
         if not isinstance(batch_id, int):
             return None

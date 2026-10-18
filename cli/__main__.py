@@ -1,0 +1,212 @@
+"""cli.__main__ — argparse frontend over control_plane.
+
+Contract: JSON on stdout, JSON errors on stderr.
+Exit codes: 0 ok, 2 usage/safety refusal, 1 operational failure.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from typing import Any, Dict, List, Optional
+
+from control_plane import (
+    ACTOR_CLI,
+    COLLISION_CHOICES,
+    ControlPlane,
+    ControlPlaneError,
+    build_control_plane,
+    load_plan,
+    op_codebook_add,
+    op_codebook_lookup,
+    op_enrich_movie,
+    op_execute,
+    op_history,
+    op_plan,
+    op_probe,
+    op_resolve_actress,
+    op_templates,
+    op_undo,
+)
+
+#: Error codes that mean "you asked wrong / you may not", not "something broke".
+REFUSAL_CODES = {"usage", "confirmation_required", "read_only", "not_found", "invalid_plan"}
+
+
+def emit(result: Dict[str, Any], pretty: bool) -> None:
+    print(json.dumps(result, indent=2 if pretty else None, ensure_ascii=False))
+
+
+def emit_error(exc: ControlPlaneError, pretty: bool) -> int:
+    payload = {"error": exc.to_dict()}
+    print(json.dumps(payload, indent=2 if pretty else None, ensure_ascii=False), file=sys.stderr)
+    return 2 if exc.code in REFUSAL_CODES else 1
+
+
+def emit_progress(current: int, total: int, filename: str) -> None:
+    print(
+        json.dumps({"progress": {"current": current, "total": total, "file": filename}}, ensure_ascii=False),
+        file=sys.stderr,
+        flush=True,
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    # Global flags live on a parent parser so they work both before and
+    # after the subcommand: `cli --yes execute ...` and `cli execute ... --yes`.
+    # SUPPRESS defaults: without it, the subparser's default would overwrite a
+    # value parsed before the subcommand (argparse reapplies subparser defaults).
+    _SUPPRESS = argparse.SUPPRESS
+    globals_p = argparse.ArgumentParser(add_help=False)
+    globals_p.add_argument("--data-dir", default=_SUPPRESS, help="Data Directory (default: the app's real one).")
+    globals_p.add_argument(
+        "--read-only",
+        action="store_true",
+        default=_SUPPRESS,
+        help="Disable all state-changing operations, even with --yes.",
+    )
+    globals_p.add_argument("--pretty", action="store_true", default=_SUPPRESS, help="Pretty-print JSON output.")
+    globals_p.add_argument(
+        "--yes",
+        action="store_true",
+        default=_SUPPRESS,
+        help="Confirm state-changing operations (execute, undo, codebook add).",
+    )
+
+    p = argparse.ArgumentParser(
+        prog="clip-renamer-cli",
+        parents=[globals_p],
+        description="Headless control plane for Clip Renamer: plan, execute, undo, "
+        "probe, resolve, enrich, and inspect — all as JSON. Shares the GUI's "
+        "Data Directory by default.",
+        epilog="Safety: 'plan' never changes files. 'execute', 'undo' and "
+        "'codebook add' require --yes (and are disabled entirely by --read-only).",
+    )
+
+    sub = p.add_subparsers(dest="command", required=True, metavar="<command>")
+
+    pl = sub.add_parser("plan", help="Dry-run: build a Rename Plan as JSON (never touches files).", parents=[globals_p])
+    pl.add_argument("files", nargs="+", help="Video files and/or directories.")
+    pl.add_argument("--template", default=None, help="Naming preset name (default: the active preset).")
+    pl.add_argument("--template-pattern", default=None, help="Ad-hoc template pattern (overrides --template).")
+    pl.add_argument(
+        "--collision", default="skip", choices=COLLISION_CHOICES, help="Collision strategy (default: skip)."
+    )
+    pl.add_argument("--nfo", action="store_true", help="Plan Kodi .nfo generation on execute.")
+    pl.add_argument("--probe", action="store_true", help="Fill media info via ffprobe before planning.")
+    pl.add_argument("--heroines", default=None, help="Comma-separated performer names, applied to all files.")
+    pl.add_argument("--scene", default=None, help="Scene tag, applied to all files.")
+    pl.add_argument("--source", default=None, help="Source tag (e.g. NF, AMZN), applied to all files.")
+    pl.add_argument("--movie", default=None, help="Movie title override (e.g. from a TMDB pick).")
+    pl.add_argument("--year", default=None, help="Release year override.")
+    pl.add_argument("--recursive", action="store_true", help="Recurse into directories.")
+
+    ex = sub.add_parser("execute", help="Execute a plan verbatim. Requires --yes.", parents=[globals_p])
+    mex = ex.add_mutually_exclusive_group(required=True)
+    mex.add_argument("--plan-id", default=None, help="Plan id from a previous 'plan' call.")
+    mex.add_argument("--plan-file", default=None, help="Path to a plan JSON file.")
+    ex.add_argument("--progress", action="store_true", help="Emit per-file progress as JSON lines on stderr.")
+
+    un = sub.add_parser("undo", help="Roll back a batch by id. Requires --yes.", parents=[globals_p])
+    un.add_argument("--batch-id", type=int, required=True, help="Stable batch id from 'history'.")
+
+    pr = sub.add_parser("probe", help="Inspect media files (resolution, duration, HDR class).", parents=[globals_p])
+    pr.add_argument("files", nargs="+", help="Video files and/or directories.")
+    pr.add_argument("--recursive", action="store_true", help="Recurse into directories.")
+
+    ra = sub.add_parser("resolve-actress", help="Resolve performer names to Actress Codes.", parents=[globals_p])
+    ra.add_argument("names", nargs="+", help="Performer names to resolve.")
+
+    em = sub.add_parser("enrich-movie", help="TMDB movie lookup (cache-first, then network).", parents=[globals_p])
+    em.add_argument("--query", required=True, help="Movie title to search for.")
+    em.add_argument("--year", default=None, help="Release year hint.")
+    em.add_argument("--limit", type=int, default=5, help="Max network results (default: 5).")
+
+    hi = sub.add_parser("history", help="List recorded rename batches (most recent first).", parents=[globals_p])
+    hi.add_argument("--limit", type=int, default=50, help="Max batches (default: 50).")
+
+    sub.add_parser("templates", help="List naming template presets.", parents=[globals_p])
+
+    cb = sub.add_parser("codebook", help="Actress Codebook lookup and management.", parents=[globals_p])
+    cbsub = cb.add_subparsers(dest="codebook_command", required=True, metavar="<lookup|add>")
+    lk = cbsub.add_parser("lookup", help="Look up codebook entries by name prefix.", parents=[globals_p])
+    lk.add_argument("--query", required=True, help="Name or prefix to look up.")
+    lk.add_argument("--limit", type=int, default=20, help="Max entries (default: 20).")
+    ad = cbsub.add_parser("add", help="Add a codebook entry. Requires --yes.", parents=[globals_p])
+    ad.add_argument("--name", required=True, help="Canonical performer name.")
+    ad.add_argument("--code", required=True, help="Actress code (e.g. HN42 or TMDB53975).")
+    ad.add_argument("--aliases", default=None, help="Comma-separated aliases.")
+    ad.add_argument("--tmdb-id", type=int, default=None, help="TMDB person id.")
+
+    return p
+
+
+def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
+    """Dispatch one command; returns the JSON-serializable result."""
+    if args.command == "plan":
+        heroines = [h.strip() for h in args.heroines.split(",") if h.strip()] if args.heroines else None
+        return op_plan(
+            cp,
+            files=args.files,
+            template=args.template,
+            template_pattern=args.template_pattern,
+            collision=args.collision,
+            generate_nfo=args.nfo,
+            probe=args.probe,
+            heroines=heroines,
+            scene=args.scene,
+            source=args.source,
+            movie=args.movie,
+            year=args.year,
+            recursive=args.recursive,
+        )
+    if args.command == "execute":
+        plan = load_plan(cp, plan_id=args.plan_id, plan_file=args.plan_file)
+        on_progress = emit_progress if getattr(args, "progress", False) else None
+        return op_execute(cp, plan, confirmed=args.yes, on_progress=on_progress)
+    if args.command == "undo":
+        return op_undo(cp, batch_id=args.batch_id, confirmed=args.yes)
+    if args.command == "probe":
+        return op_probe(cp, files=args.files, recursive=args.recursive)
+    if args.command == "resolve-actress":
+        return op_resolve_actress(cp, names=args.names)
+    if args.command == "enrich-movie":
+        return op_enrich_movie(cp, query=args.query, year=args.year, limit=args.limit)
+    if args.command == "history":
+        return op_history(cp, limit=args.limit)
+    if args.command == "templates":
+        return op_templates(cp)
+    if args.command == "codebook":
+        if args.codebook_command == "lookup":
+            return op_codebook_lookup(cp, query=args.query, limit=args.limit)
+        aliases = [a.strip() for a in args.aliases.split(",") if a.strip()] if args.aliases else []
+        return op_codebook_add(
+            cp, name=args.name, code=args.code, aliases=aliases, tmdb_id=args.tmdb_id, confirmed=args.yes
+        )
+    raise ControlPlaneError(f"Unknown command '{args.command}'.", code="usage")
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    # Global flags use SUPPRESS defaults (see build_parser), so read defensively.
+    data_dir = getattr(args, "data_dir", None)
+    read_only = getattr(args, "read_only", False)
+    pretty = getattr(args, "pretty", False)
+    yes = getattr(args, "yes", False)
+    # Stash resolved globals back for run_command.
+    args.yes = yes
+    try:
+        cp = build_control_plane(data_dir=data_dir, read_only=read_only, actor=ACTOR_CLI)
+        result = run_command(cp, args)
+    except ControlPlaneError as exc:
+        return emit_error(exc, pretty=pretty)
+    except Exception as exc:  # never leak a traceback to an AI consumer; JSON instead
+        return emit_error(ControlPlaneError(f"Unexpected failure: {exc}"), pretty=pretty)
+    emit(result, pretty=pretty)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

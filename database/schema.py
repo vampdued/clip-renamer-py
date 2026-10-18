@@ -113,9 +113,31 @@ def _migration_v2(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_V2)
 
 
+# Schema v3 — Activity Events: a feed of mutations made through the headless
+# control plane (CLI / MCP), so a running GUI can surface them live.
+# The GUI only reads this table; writers are the control-plane operations.
+SCHEMA_V3 = """
+CREATE TABLE IF NOT EXISTS activity_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    details_json TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE INDEX IF NOT EXISTS idx_activity_events_id ON activity_events(id);
+"""
+
+
+def _migration_v3(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA_V3)
+
+
 MIGRATIONS: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "initial_schema", _migration_v1),
     (2, "clip_records", _migration_v2),
+    (3, "activity_events", _migration_v3),
 ]
 
 

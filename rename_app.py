@@ -66,6 +66,7 @@ import tmdb
 from database import (
     get_database,
     ActressRepository,
+    ActivityRepository,
     ClipRecorder,
     ClipRepository,
     HistoryRepository,
@@ -231,6 +232,14 @@ class ClipRenamerApp(QMainWindow):
         self.rename_history: List[Dict[str, Any]] = self.load_history()
         self.heroine_data: Dict[str, Dict[str, Any]] = self._heroine_data_from_repo()
         self.heroine_names: List[str] = sorted(list(self.heroine_data.keys()))
+        # Live activity feed: the headless control plane (CLI / MCP) records
+        # one row per mutation here; the poll timer below surfaces them live.
+        # The GUI only reads this table — it never writes to it.
+        self.activity_repo = ActivityRepository(self.db)
+        self._last_activity_id: int = self.activity_repo.latest_id()
+        self._activity_poll_warned: bool = False
+        self._history_dialog = None
+        self._actress_dialog = None
         # TMDB deep client: encapsulates credentials, proxy, SQLite cache, and photo storage.
         self.tmdb_client = tmdb.TmdbClient(
             db_path=self.tmdb_cache_path,
@@ -290,6 +299,10 @@ class ClipRenamerApp(QMainWindow):
         QTimer.singleShot(0, self.restore_ui_state)
         # Perform backend tool detection once startup UI is ready
         QTimer.singleShot(0, self.detect_backend_tools_once)
+        # Live activity feed: surface CLI/MCP mutations about once a second.
+        self._activity_timer = QTimer(self)
+        self._activity_timer.timeout.connect(self._poll_activity_events)
+        self._activity_timer.start(1000)
 
     def _apply_initial_geometry(self):
         """Sizes the main window to fit comfortably on the current display."""
@@ -1219,6 +1232,45 @@ class ClipRenamerApp(QMainWindow):
             return self.history_repo.as_legacy_history()
         return []
 
+    def _poll_activity_events(self) -> None:
+        """Surface control-plane (CLI/MCP) mutations live in the GUI.
+
+        Runs about once a second. Rebuilds the cached history from the
+        repository (never trusts a stale list) and pushes fresh data into any
+        open History/Actress dialogs. Never raises: a failed poll is logged
+        once and retried on the next tick.
+        """
+        try:
+            events = self.activity_repo.since(self._last_activity_id)
+        except Exception as exc:
+            if not self._activity_poll_warned:
+                self.logger.warning("Activity feed poll failed (will retry silently): %s", exc)
+                self._activity_poll_warned = True
+            return
+        if not events:
+            return
+        self._last_activity_id = events[-1].id or self._last_activity_id
+        latest = events[-1]
+        self.statusBar().showMessage(f"[{latest.actor}] {latest.summary}", 5000)
+        # Rebuild, don't repaint: the cached lists may be arbitrarily stale.
+        # Caches are always refreshed (so dialogs opened later see fresh
+        # data); open dialogs additionally get the new data pushed live.
+        try:
+            if any(ev.operation == "execute" for ev in events):
+                self.rename_history = self.load_history()
+                if self._history_dialog is not None:
+                    self._history_dialog.refresh(self.rename_history)
+            if any(ev.operation == "codebook_add" for ev in events):
+                self.heroine_data = self._heroine_data_from_repo()
+                self.heroine_names = sorted(list(self.heroine_data.keys()))
+                self.rename_engine.resolver.invalidate()
+                if self._actress_dialog is not None:
+                    # Returns False when the user has staged edits — never
+                    # stomp those; the dialog keeps its view, cache is fresh.
+                    self._actress_dialog.refresh_from_repo()
+        except Exception as exc:
+            self.logger.warning("Activity feed refresh failed: %s", exc)
+
     def show_manage_actresses_dialog(self):
         dialog = ManageActressesDialog(
             self.heroine_data,
@@ -1226,7 +1278,12 @@ class ClipRenamerApp(QMainWindow):
             tmdb_cache=getattr(self, "tmdb_cache", None),
             actress_repo=getattr(self, "actress_repo", None),
         )
-        if dialog.exec() == QDialog.DialogCode.Accepted:
+        self._actress_dialog = dialog
+        try:
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        finally:
+            self._actress_dialog = None
+        if accepted:
             # The dialog owns persistence (SQLite only). Rebuild the working
             # set from the repository so Cancel (and a failed Save) cannot
             # touch the parent.
@@ -1853,7 +1910,14 @@ class ClipRenamerApp(QMainWindow):
     @Slot()
     def show_history_window(self):
         dialog = RenameHistoryDialog(self.rename_history, self.undo_history_entry, self)
-        dialog.exec()
+        self._history_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            self._history_dialog = None
+            # Rebuild the cached list — the dialog (or an external actor)
+            # may have changed what the repository holds.
+            self.rename_history = self.load_history()
 
     @Slot(int)
     def undo_history_entry(self, batch_id: int):

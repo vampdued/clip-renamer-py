@@ -1,0 +1,203 @@
+"""tests/test_mcp.py — MCP tool tests: direct calls + stdio wire protocol."""
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from clip_mcp.server import (
+    create_server,
+    tool_codebook_add,
+    tool_codebook_lookup,
+    tool_enrich_movie,
+    tool_execute,
+    tool_history,
+    tool_plan,
+    tool_probe,
+    tool_resolve_actress,
+    tool_templates,
+    tool_undo,
+)
+from control_plane import ACTOR_MCP, build_control_plane
+
+
+@pytest.fixture
+def cp(tmp_path):
+    """An isolated control plane (actor=mcp) per test."""
+    data = tmp_path / "data"
+    data.mkdir()
+    plane = build_control_plane(data_dir=str(data), actor=ACTOR_MCP)
+    yield plane
+    plane.db.close()
+
+
+@pytest.fixture
+def clips(tmp_path):
+    d = tmp_path / "clips"
+    d.mkdir()
+    p = d / "Show.S01E01.1080p.mp4"
+    p.write_bytes(b"\x00" * 64)
+    return d
+
+
+def loads_json(text):
+    return json.loads(text)
+
+
+def test_tool_plan(clips, cp):
+    out = tool_plan(cp, [str(clips)], movie="Test Movie", year="2022")
+    payload = loads_json(out)
+    assert payload["plan_id"]
+    assert payload["counts"]["will_rename"] == 1
+    assert payload["items"][0]["movie"] == "Test Movie"
+
+
+def test_tool_execute_refuses_without_confirm(clips, cp):
+    plan = loads_json(tool_plan(cp, [str(clips)]))
+    out = tool_execute(cp, plan_id=plan["plan_id"], confirm=False)
+    assert loads_json(out)["error"]["code"] == "confirmation_required"
+    assert os.path.exists(str(clips / "Show.S01E01.1080p.mp4"))
+
+
+def test_tool_execute_confirm_renames(clips, cp):
+    plan = loads_json(tool_plan(cp, [str(clips)], movie="Test Movie", year="2022"))
+    out = tool_execute(cp, plan_id=plan["plan_id"], confirm=True)
+    payload = loads_json(out)
+    assert payload["renamed"] == 1
+    assert payload["batch_id"] == 1
+    assert not os.path.exists(str(clips / "Show.S01E01.1080p.mp4"))
+
+
+def test_tool_execute_read_only(cp, clips, tmp_path):
+    from control_plane import build_control_plane as bcp
+
+    ro_data = tmp_path / "ro"
+    ro_data.mkdir()
+    ro = bcp(data_dir=str(ro_data), read_only=True, actor=ACTOR_MCP)
+    try:
+        plan = loads_json(tool_plan(ro, [str(clips)]))
+        out = tool_execute(ro, plan_id=plan["plan_id"], confirm=True)
+        assert loads_json(out)["error"]["code"] == "read_only"
+    finally:
+        ro.db.close()
+
+
+def test_tool_undo_flow(clips, cp):
+    src = str(clips / "Show.S01E01.1080p.mp4")
+    plan = loads_json(tool_plan(cp, [str(clips)], movie="Test Movie", year="2022"))
+    executed = loads_json(tool_execute(cp, plan_id=plan["plan_id"], confirm=True))
+    out = tool_undo(cp, batch_id=executed["batch_id"], confirm=False)
+    assert loads_json(out)["error"]["code"] == "confirmation_required"
+    out = tool_undo(cp, batch_id=executed["batch_id"], confirm=True)
+    assert loads_json(out)["success_count"] == 1
+    assert os.path.exists(src)
+
+
+def test_tool_codebook_add_confirm_and_validation(cp):
+    out = tool_codebook_add(cp, name="MCP Person", code="HN998")
+    assert loads_json(out)["error"]["code"] == "confirmation_required"
+    out = tool_codebook_add(cp, name="MCP Person", code="nope", confirm=True)
+    assert loads_json(out)["error"]["code"] == "usage"
+    out = tool_codebook_add(cp, name="MCP Person", code="HN998", confirm=True)
+    assert loads_json(out)["added"]["code"] == "HN998"
+    out = tool_codebook_lookup(cp, "MCP Person")
+    assert any(e["code"] == "HN998" for e in loads_json(out)["entries"])
+
+
+def test_read_tools(clips, cp):
+    assert "files" in loads_json(tool_probe(cp, [str(clips)]))
+    assert "resolved" in loads_json(tool_resolve_actress(cp, ["Pooja Hegde"]))
+    assert "batches" in loads_json(tool_history(cp))
+    assert "presets" in loads_json(tool_templates(cp))
+    assert "entries" in loads_json(tool_codebook_lookup(cp, "Pooja"))
+    # enrich_movie with no token and empty cache: JSON error, never a traceback.
+    out = loads_json(tool_enrich_movie(cp, "Some Nonexistent Film XYZ"))
+    assert "error" in out
+
+
+def test_execute_reports_progress_via_context(clips, cp):
+    """The registered async execute wrapper streams per-file progress."""
+    server = create_server(cp)
+    # Find the registered execute tool and call it with a fake Context.
+    tools = server._tool_manager._tools
+    assert "execute" in tools
+
+    plan = loads_json(tool_plan(cp, [str(clips)], movie="Test Movie", year="2022"))
+
+    reported = []
+
+    class FakeCtx:
+        async def report_progress(self, progress, total=None, message=None):
+            reported.append((progress, total, message))
+
+    tool = tools["execute"]
+    result = asyncio.run(tool.fn(plan_id=plan["plan_id"], confirm=True, ctx=FakeCtx()))
+    payload = loads_json(result)
+    assert payload["renamed"] == 1
+    assert reported, "expected per-file progress events"
+    assert reported[0][0] == 1.0 and reported[0][1] == 1.0
+
+
+def test_stdio_wire_lists_all_tools(tmp_path):
+    """Full stdio handshake: initialize -> tools/list over the real wire."""
+    data = tmp_path / "mcpdata"
+    data.mkdir()
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "clip_mcp", "--data-dir", str(data)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    )
+    try:
+        init = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1"},
+            },
+        }
+        proc.stdin.write(json.dumps(init) + "\n")
+        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}) + "\n")
+        proc.stdin.flush()
+
+        names = None
+        schemas = {}
+        for _ in range(50):
+            line = proc.stdout.readline()
+            if not line:
+                break
+            msg = json.loads(line)
+            if msg.get("id") == 2:
+                names = [t["name"] for t in msg["result"]["tools"]]
+                schemas = {t["name"]: t["inputSchema"]["properties"] for t in msg["result"]["tools"]}
+                break
+        assert names is not None, "no tools/list response on the wire"
+        assert sorted(names) == sorted(
+            [
+                "plan",
+                "execute",
+                "undo",
+                "probe",
+                "resolve_actress",
+                "enrich_movie",
+                "history",
+                "templates",
+                "codebook_lookup",
+                "codebook_add",
+            ]
+        )
+        # The injected Context must not leak into the tool schema.
+        assert "ctx" not in schemas["execute"]
+        assert set(schemas["execute"]) == {"plan_id", "plan_file", "confirm"}
+    finally:
+        proc.kill()
+        proc.wait(timeout=10)

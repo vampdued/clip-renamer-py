@@ -9,6 +9,7 @@ from .history_repo import HistoryRepository, RenameBatchModel, RenameItemModel
 from .clip_repo import CastMember, ClipRecordModel, ClipRecorder, ClipRepository, path_key
 from .migration import LegacyDataMigrator, MigrationSummary
 from .seed import SEED_ACTRESSES, SEED_ENTRY_COUNT, ensure_seed_actresses
+from .activity_repo import ActivityEvent, ActivityRepository
 
 __all__ = [
     "AppDatabase",
@@ -30,4 +31,6 @@ __all__ = [
     "SEED_ACTRESSES",
     "SEED_ENTRY_COUNT",
     "ensure_seed_actresses",
+    "ActivityEvent",
+    "ActivityRepository",
 ]

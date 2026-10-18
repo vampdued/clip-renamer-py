@@ -8,6 +8,7 @@ dependencies = [
     "requests",
     "keyring",
     "pywin32; sys_platform == 'win32'",
+    "mcp>=2.3.0",
 ]
 
 [project.optional-dependencies]
