@@ -339,6 +339,44 @@ def test_manage_actresses_save_keeps_database_only_fields(tmp_path, monkeypatch)
         db.close()
 
 
+def test_manage_actresses_save_preserves_remote_additions(sample_heroines, tmp_path, monkeypatch):
+    """A remote codebook_add that landed after the dialog opened survives save.
+
+    Scenario: dialog opens (open-time snapshot taken) -> another instance
+    adds an actress to the repo -> the dialog has staged edits, so a refresh
+    was refused -> on save the delete set must be computed against the
+    snapshot, never the live repo, or the remote entry would be silently
+    reverted.
+    """
+    from PySide6.QtWidgets import QMessageBox
+
+    from database.actress_repo import ActressModel, ActressRepository
+    from database.connection import AppDatabase
+
+    db = AppDatabase(str(tmp_path / "actresses.db"))
+    try:
+        repo = ActressRepository(db)
+        dlg = ManageActressesDialog(sample_heroines, actress_repo=repo)
+
+        # Remote addition AFTER the dialog snapshotted its working set.
+        repo.upsert(ActressModel(canonical_name="Remote Actress", code="HN77", aliases=["remote"]))
+
+        # Stage a local edit so accept() takes the save path.
+        dlg.heroine_data["Alia Bhatt"]["aliases"] = ["alia", "ab", "ali"]
+        monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes)
+
+        dlg.accept()
+
+        # The local edit landed...
+        assert repo.find_by_name("Alia Bhatt").aliases == ["alia", "ab", "ali"]
+        # ...and the remote addition survived the save.
+        remote = repo.find_by_name("Remote Actress")
+        assert remote is not None
+        assert remote.code == "HN77"
+    finally:
+        db.close()
+
+
 # ----------------------------------------------- Indian Preference Tests ---
 
 

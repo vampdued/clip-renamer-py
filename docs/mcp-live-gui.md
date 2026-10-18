@@ -219,6 +219,66 @@ and timeout/unreachable/wrong-token tests.
 listener) clicks, focuses, types, or otherwise drives the UI — the listener
 is strictly request → JSON-response.
 
+## Cross-instance live rescan (Phase 4)
+
+The GUI's 1s activity poll (`_poll_activity_events` in `rename_app.py`)
+now detects `execute`/`undo`/data-edit events from **other instances** and
+refreshes only what changed — affected paths, never a whole-table rebuild.
+
+**Filtering rule:** an event is processed when
+`event.instance_id != self.gui_instance_id` — never merely
+`actor != "user"`. Two GUIs on one data dir is real: GUI #1's
+`actor="user"` edit must live-refresh GUI #2. Own-instance events are
+already applied locally and are skipped (they still toast).
+
+**Rename moves:** for `execute`/`undo` events, `affected_json.moves` carries
+`[{"old": "…", "new": "…"}]` pairs (undo moves are reversed: old=dst,
+new=src). The controller swaps the row's path reference old→new
+**before** re-probing — the old src path no longer exists on disk, so it is
+never marked "missing". The swap goes through the controller's public
+interface only (`relocate_video`, which mirrors what
+`RenameEngine.execute_plan` does to the domain model, then `refresh_row`);
+the window never touches the table widget directly. Re-probing is async via
+the existing `MediaProbeQueue` (which dedupes already-pending paths, so a
+rescan racing an in-flight probe is a safe no-op); probe completion repaints
+the media cells and regenerates the preview through the normal
+`_on_async_probe_complete` path.
+
+**Other surfaces** (generic dispatch on the `affected_json` keys present, so
+Phase 6/7 tools plug in with no new wiring):
+- `{"paths": [...]}` (`clip_edit`-shaped) → `refresh_row` + re-probe those paths.
+- `{"codebook_ids": [...]}` → rebuild the in-memory Codebook working set and
+  push it into the open Actress Manager via `refresh_from_repo()` (which
+  refuses when the user has staged edits — the dialog keeps its view, the
+  cache underneath is fresh, and the GUI toasts that edits were kept).
+- `{"templates": [...]}` → re-read custom presets from the settings file,
+  refresh the preset combo, re-sync controller format options, regenerate
+  previews (the same post-save treatment the local template dialog uses).
+
+**Staged-edit conflict rule:** if the user has staged (unsaved) inspector
+edits on a row the rescan touches (detected via the same
+`_snapshot_staged_edits()` diff the Phase 3 snapshot publishes), the row is
+**not** stomped — it gets a translucent-amber "stale" badge (controller
+`mark_row_stale`, path-keyed so sorting/removal can't misattribute it) and
+the status bar offers one-click **"Reload stale row(s)"**. Clicking applies
+the deferred change (path swap or in-place re-probe), re-probes, clears the
+badge, and rebinds the inspector — the previously protected staged view is
+discarded only by this explicit consent. This mirrors the existing "staged
+edits never stomped" rule for dialog refresh hooks.
+
+**No-op safety:** events with empty/unknown `affected_json` shapes toast
+only (the poll's status-bar toast) — a rescan never wipes the table on a
+malformed event. Every dispatch step is guarded; a failed rescan is logged,
+never raised.
+
+Covered by `tests/test_live_rescan.py` (21 tests, offscreen Qt, feed rows
+recorded directly against the poll handler — no second GUI needed):
+instance_id filtering (own skipped; CLI/MCP and other-GUI `actor="user"`
+rescanned), moves swap-then-reprobe and reversed undo moves, staged-row
+stale badge + one-click reload round-trip, codebook/template surface
+refresh with open/closed/staged dialogs, and malformed-shape toast-only
+cases.
+
 ## Safety model
 
 1. Read tools always run; mutations need `confirm:true`/`--yes`; `--read-only`

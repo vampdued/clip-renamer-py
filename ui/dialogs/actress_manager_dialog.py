@@ -1269,9 +1269,11 @@ class ManageActressesDialog(QDialog):
         # flat-file codebook anymore.
         if self.actress_repo is not None:
             try:
-                existing_models = {m.canonical_name: m for m in self.actress_repo.get_all()}
-                # Remove deleted
-                for old_name in set(existing_models.keys()) - set(self.heroine_data.keys()):
+                # The delete set is computed against the open-time snapshot,
+                # NOT the live repo: a remote codebook_add that landed after
+                # this dialog opened (and was deliberately kept out of the
+                # working set to protect staged edits) must survive the save.
+                for old_name in set(self._original_data.keys()) - set(self.heroine_data.keys()):
                     self.actress_repo.delete(old_name)
                 # Upsert all current; the staged dict omits database-only fields
                 # (biography, birthday, popularity), so merge instead of replace.
