@@ -377,6 +377,55 @@ def test_manage_actresses_save_preserves_remote_additions(sample_heroines, tmp_p
         db.close()
 
 
+def test_tmdb_enrichment_does_not_permanently_dirty_refresh(tmp_path):
+    """Regression: TMDB enrichment syncs into ``_original_data`` too, so the
+    dirty check in ``refresh_from_repo()`` is not permanently tripped.
+
+    Before the fix, the enrichment ``_on_updated`` handler updated
+    ``heroine_data`` only, injecting in-memory-only keys (``revision``,
+    ``biography``, ...) — the dirty check then stayed True forever, so
+    every remote codebook event only toasted "kept your edits" and dialog
+    close nagged about phantom changes.
+    """
+    from database.actress_repo import ActressModel, ActressRepository
+    from database.connection import AppDatabase
+
+    db = AppDatabase(str(tmp_path / "actresses.db"))
+    try:
+        repo = ActressRepository(db)
+        repo.upsert(ActressModel(canonical_name="Samantha Ruth Prabhu", code="HN19", aliases=["samantha"]))
+        dlg = ManageActressesDialog(repo.as_codebook_dict(), actress_repo=repo)
+
+        # Simulate the enrichment signal path: the worker persists the
+        # enriched model, then emits it; the handler mirrors it into the
+        # in-memory working set.
+        enriched = repo.find_by_name("Samantha Ruth Prabhu")
+        enriched.biography = "Bio text"
+        enriched.imdb_id = "nm0000001"
+        enriched.birthday = "1987-04-28"
+        enriched.place_of_birth = "Chennai"
+        enriched.popularity = 30.0
+        enriched.tmdb_id = 225312
+        repo.upsert(enriched)
+        dlg._apply_enrichment_update(repo.find_by_name("Samantha Ruth Prabhu"))
+
+        # The drawer-facing data carries the enrichment...
+        assert dlg.heroine_data["Samantha Ruth Prabhu"]["biography"] == "Bio text"
+        # ...but the dirty check stays clean.
+        assert dlg.heroine_data == dlg._original_data
+        assert dlg.refresh_from_repo() is True
+
+        # A subsequent remote codebook event refreshes the dialog (not a toast).
+        remote = repo.find_by_name("Samantha Ruth Prabhu")
+        remote.code = "TMDB999"
+        repo.upsert(remote)
+        assert dlg.refresh_from_repo() is True
+        assert dlg.heroine_data["Samantha Ruth Prabhu"]["code"] == "TMDB999"
+        assert dlg._original_data["Samantha Ruth Prabhu"]["code"] == "TMDB999"
+    finally:
+        db.close()
+
+
 # ----------------------------------------------- Indian Preference Tests ---
 
 

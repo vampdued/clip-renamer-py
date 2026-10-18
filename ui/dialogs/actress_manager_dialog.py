@@ -998,6 +998,22 @@ class ManageActressesDialog(QDialog):
     def filter_rows(self) -> None:
         self.populate_table()
 
+    def _apply_enrichment_update(self, model) -> None:
+        """Sync one TMDB enrichment result into the in-memory working set.
+
+        The enriched model carries in-memory-only keys (``revision``,
+        ``biography``, ``imdb_id``, ``birthday``, ...) that the detail drawer
+        reads from ``heroine_data`` — they are never stripped. They are
+        mirrored into ``_original_data`` too: enrichment is not user-staged
+        editing, so it must not trip the dirty check in
+        :meth:`refresh_from_repo` (a permanently-True dirty check made every
+        remote codebook refresh toast "kept your edits" and nagged on close).
+        """
+        name = model.canonical_name
+        if name in self.heroine_data:
+            self.heroine_data[name].update(model.to_dict())
+            self._original_data.setdefault(name, {}).update(model.to_dict())
+
     def run_batch_tmdb_enrichment(self) -> None:
         """Spawns background worker to backfill photos, bios, and birthdays from TMDB."""
         if not self.tmdb_client.has_token():
@@ -1044,9 +1060,7 @@ class ManageActressesDialog(QDialog):
 
         def _on_updated(model):
             # Sync to local in-memory staging dict
-            name = model.canonical_name
-            if name in self.heroine_data:
-                self.heroine_data[name].update(model.to_dict())
+            self._apply_enrichment_update(model)
 
         def _on_finished(success: int, errors: int):
             prog_dialog.accept()
