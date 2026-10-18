@@ -268,10 +268,14 @@ class ClipRenamerApp(QMainWindow):
         self.heroine_names: List[str] = sorted(list(self.heroine_data.keys()))
         # Live activity feed: the headless control plane (CLI / MCP) records
         # one row per mutation here; the poll timer below surfaces them live.
-        # The GUI only reads this table — it never writes to it.
+        # The GUI also logs its own user actions (actor="user", stamped with
+        # this instance's gui_instance_id) so agents polling the feed see
+        # what the user did — the same shape as control-plane rows.
         self.activity_repo = ActivityRepository(self.db)
         self._last_activity_id: int = self.activity_repo.latest_id()
         self._activity_poll_warned: bool = False
+        # Set by main() after _register_gui_instance; None in tests/headless.
+        self.gui_instance_id: Optional[str] = None
         self._history_dialog = None
         self._actress_dialog = None
         # TMDB deep client: encapsulates credentials, proxy, SQLite cache, and photo storage.
@@ -1167,6 +1171,24 @@ class ClipRenamerApp(QMainWindow):
         self.rename_history = self.load_history()
         if self._history_dialog is not None:
             self._history_dialog.refresh(self.rename_history)
+        # Live-GUI feed: a session undo of a rename batch is the menu/Ctrl+Z
+        # undo — the lineage's gui.undo writer, whose old undo_last_batch
+        # host is gone under ADR-0008. The guarded payload build is
+        # observability only (the control-plane op_undo standard): a payload
+        # problem can never break the undo that already happened.
+        if direction == "undo" and isinstance(command, RenameBatchCommand):
+            restored = getattr(result, "success_count", 0) or 0
+            if restored > 0:
+                affected: Dict[str, Any] = {"moves": []}
+                try:
+                    affected["moves"] = self._undo_affected_moves(command.batch_id)
+                except Exception as exc:
+                    self.logger.warning("Could not build undo affected moves: %s", exc)
+                self._record_user_activity(
+                    "gui.undo",
+                    f"Undid batch #{command.batch_id} ({restored} file(s) restored)",
+                    affected=affected,
+                )
         self.update_selection_counter()
         self._update_empty_state()
         if self.table_controller.has_selection():
@@ -1561,6 +1583,47 @@ class ClipRenamerApp(QMainWindow):
             return self.history_repo.as_legacy_history()
         return []
 
+    def _record_user_activity(self, operation: str, summary: str, affected: Optional[Dict[str, Any]] = None) -> None:
+        """Log one of the user's own GUI actions to the live activity feed.
+
+        Same shape as the control plane's rows (actor="user" + this GUI's
+        instance_id + structured ``affected`` targets), so agents polling the
+        feed see what the user did. Observability only: never raises, never
+        breaks the operation — the feed contract of _record_activity.
+        """
+        try:
+            self.activity_repo.record(
+                "user",
+                operation,
+                summary,
+                affected=dict(affected or {}),
+                instance_id=getattr(self, "gui_instance_id", None),
+            )
+        except Exception as exc:
+            self.logger.warning("Could not record user activity event: %s", exc)
+
+    def _undo_affected_moves(self, batch_id: int) -> List[Dict[str, str]]:
+        """Reversed {"old","new"} moves for an undone batch, from the cached history.
+
+        The undo puts each dst back to src, so Phase 4's rescan can swap the
+        row's path reference before re-probing. Items with an "error" key in
+        the legacy dict were not renamed successfully and carry no move.
+
+        Never raises: the moves payload is observability, not the undo —
+        any error yields [] and a warning.
+        """
+        try:
+            for entry in self.rename_history:
+                if entry.get("id") == batch_id:
+                    return [
+                        {"old": item.get("dst", ""), "new": item.get("src", "")}
+                        for item in entry.get("renames", [])
+                        if "error" not in item
+                    ]
+        except Exception as exc:
+            self.logger.warning("Could not build undo affected moves: %s", exc)
+        return []
+
     def _poll_activity_events(self) -> None:
         """Surface control-plane (CLI/MCP) mutations live in the GUI.
 
@@ -1608,6 +1671,11 @@ class ClipRenamerApp(QMainWindow):
                     )
                 elif ev.operation == "undo":
                     self._drop_batch_commands(batch_id)
+            # gui.* operations (actor="user") are the user's own actions from
+            # this or another GUI: their names match none of the rebuild
+            # checks above, so they don't rebuild this window's state — the
+            # action already did — but they DO toast, so his own actions are
+            # visible in the feed to agents polling history/activity tools.
             if any(ev.operation == "codebook_add" for ev in events):
                 self.heroine_data = self._heroine_data_from_repo()
                 self.heroine_names = sorted(list(self.heroine_data.keys()))
@@ -1640,6 +1708,7 @@ class ClipRenamerApp(QMainWindow):
             self.heroine_names = sorted(list(self.heroine_data.keys()))
             self.table_controller.refresh_heroine_completer_widgets(self.heroine_names, self.heroine_data)
             self.inspector_panel.set_heroine_data(self.heroine_data, self.heroine_names)
+            self._record_user_activity("gui.codebook_edit", "Updated codebook in Actress Manager")
             # A selected TMDB person is deliberately not enriched until Save:
             # cancelling management must not mutate the offline cache either.
             for name, data in self.heroine_data.items():
@@ -1678,6 +1747,7 @@ class ClipRenamerApp(QMainWindow):
         key = self._resolve_codebook_key(name)
         entry = self.heroine_data.get(key) if key else None
         new_aliases = [a for a in (person.get("aliases") or []) if a and a.casefold() != name.casefold()]
+        was_new_codebook_entry = entry is None
         if entry is None:
             entry = self.heroine_data[name] = {
                 "aliases": new_aliases,
@@ -1702,7 +1772,7 @@ class ClipRenamerApp(QMainWindow):
                     entry["aliases"].append(a)
         if hasattr(self, "actress_repo") and self.actress_repo:
             # Merge-safe: keeps biography/photo/favourites the entry does not carry.
-            self.actress_repo.apply_codebook_entry(
+            model = self.actress_repo.apply_codebook_entry(
                 name,
                 {
                     "code": code,
@@ -1711,6 +1781,7 @@ class ClipRenamerApp(QMainWindow):
                     "aliases": list(entry.get("aliases") or []),
                 },
             )
+            self._log_codebook_pick(name, code, was_new_codebook_entry, getattr(model, "id", None))
 
         # The repository changed: drop the resolvers' built indexes so both
         # the filename path and the Clip Record projection see it.
@@ -1722,6 +1793,13 @@ class ClipRenamerApp(QMainWindow):
         # Fetch the full record + photo into the local cache (background).
         if person.get("source") != "cache":
             self._enrich_tmdb_cache(name, tid, person.get("known_for") or "")
+
+    def _log_codebook_pick(self, name: str, code: str, was_new: bool, model_id: Optional[int]) -> None:
+        """Log a TMDB-pick codebook write as the user's own feed event."""
+        operation = "gui.codebook_add" if was_new else "gui.codebook_edit"
+        summary = f"Added codebook entry '{name}' ({code})" if was_new else f"Updated codebook entry '{name}' ({code})"
+        affected = {"codebook_ids": [model_id]} if model_id is not None else {}
+        self._record_user_activity(operation, summary, affected=affected)
 
     def _enrich_tmdb_cache(self, name: str, tid: int, known_for: str):
         client = getattr(self, "tmdb_client", None)
@@ -1786,6 +1864,11 @@ class ClipRenamerApp(QMainWindow):
             self._on_project_mutation()
             self._refresh_preset_combo()
             self.save_settings()
+            self._record_user_activity(
+                "gui.template_save",
+                f"Saved template preset '{self.active_template_preset}'",
+                affected={"templates": [self.active_template_preset]},
+            )
             self._sync_controller_format_options()
             self.preview_all()
             self.statusBar().showMessage(f"Applied template pattern: {self.active_template_preset}", 4000)
@@ -1890,6 +1973,11 @@ class ClipRenamerApp(QMainWindow):
             self._record_field_changes([(video, before_subset, changed)], "Inspector edit")
 
         self._record_clip(video, current_path=video.filepath)
+        self._record_user_activity(
+            "gui.clip_edit",
+            f"Updated details for '{video.filename}'",
+            affected={"paths": [video.filepath]},
+        )
         self.statusBar().showMessage(f"Details updated for '{video.filename}'. Preview generated.")
 
     def _rename_options(self) -> RenameOptions:
@@ -2034,6 +2122,26 @@ class ClipRenamerApp(QMainWindow):
 
         self.rename_history = self.load_history()
 
+        if batch_result.renamed > 0 or batch_result.errors_count > 0:
+            # The moves payload is observability, not the rename: build it
+            # inside a guarded region (control-plane op_undo standard) so a
+            # payload problem can never swallow the "Renamed N/M" status below.
+            affected: Dict[str, Any] = {"moves": []}
+            try:
+                affected["moves"] = [
+                    {"old": op.get("src", ""), "new": op.get("dst", "")}
+                    for op in batch_result.operations
+                    if op.get("status") in ("renamed", "success")
+                ]
+            except Exception as exc:
+                self.logger.warning("Could not build execute affected moves: %s", exc)
+            self._record_user_activity(
+                "gui.execute",
+                f"Renamed {batch_result.renamed} file(s)"
+                + (f", skipped {batch_result.skipped}" if batch_result.skipped else ""),
+                affected=affected,
+            )
+
         if batch_result.renamed > 0:
             msg = f"Renamed {batch_result.renamed}/{batch_result.total_considered}"
             if batch_result.safety_adjustments:
@@ -2143,6 +2251,7 @@ class ClipRenamerApp(QMainWindow):
 
         changed_count = 0
         changes = []
+        changed_paths: List[str] = []
         for row in target_rows:
             video = self.table_controller.video_for_row(row)
             if not video:
@@ -2158,11 +2267,18 @@ class ClipRenamerApp(QMainWindow):
                 self.table_controller.set_field_cells(row, video, changed)
                 self.table_controller.update_preview_for_video(video)
                 self._record_clip(video, current_path=video.filepath)
+                changed_paths.append(video.filepath)
                 changed_count += 1
 
         if changes:
             self._record_field_changes(changes, f"Bulk edit ({len(changes)} clips)")
 
+        if changed_count:
+            self._record_user_activity(
+                "gui.clip_edit",
+                f"Bulk-edited {changed_count} clip(s)",
+                affected={"paths": changed_paths},
+            )
         self.statusBar().showMessage(f"Bulk edit applied to {changed_count} files.")
         if changed_count > 0 and self.table_controller.has_selection():
             self.on_file_select_table()
@@ -2323,6 +2439,18 @@ class ClipRenamerApp(QMainWindow):
         # Same dirty contract as Ctrl+Z: the working set diverged from the file.
         if undo_result.success_count > 0:
             self.project_session.mark_dirty()
+            # Live-GUI feed (gui.undo): the guarded payload build is
+            # observability, not the undo itself.
+            affected: Dict[str, Any] = {"moves": []}
+            try:
+                affected["moves"] = self._undo_affected_moves(batch_id)
+            except Exception as exc:
+                self.logger.warning("Could not build undo affected moves: %s", exc)
+            self._record_user_activity(
+                "gui.undo",
+                f"Undid batch #{batch_id} ({undo_result.success_count} file(s) restored)",
+                affected=affected,
+            )
 
         if undo_result.issues:
             QMessageBox.warning(
@@ -2903,7 +3031,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     main_window = ClipRenamerApp(data_dir=data_dir)
     main_window.show()
-    _register_gui_instance(app, data_dir)
+    # The feed stamps this instance_id on every gui.* row the user writes,
+    # so Phase 4's rescan can filter out this instance's own events.
+    main_window.gui_instance_id = _register_gui_instance(app, data_dir)
     return app.exec()
 
 

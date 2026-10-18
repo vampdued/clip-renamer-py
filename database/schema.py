@@ -134,6 +134,23 @@ def _migration_v3(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_V3)
 
 
+# Schema v4 — Activity Events, Phase 2 (unified activity feed): structured
+# attribution for Phase 4's affected-paths-only rescan.
+#   instance_id: the live-GUI instance that performed the action; NULL for
+#     CLI/MCP rows (unless the call targeted a GUI instance's data dir).
+#   affected_json: structured rescan targets — {"paths": [...]},
+#     {"codebook_ids": [...]}, {"templates": [...]}, or for execute/undo
+#     {"moves": [{"old": "...", "new": "..."}]}.
+SCHEMA_V4 = """
+ALTER TABLE activity_events ADD COLUMN instance_id TEXT;
+ALTER TABLE activity_events ADD COLUMN affected_json TEXT NOT NULL DEFAULT '{}';
+"""
+
+
+def _migration_v4(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA_V4)
+
+
 # Schema v7 — Per-item undo state: a batch may be undone one item at a time.
 # `rename_items.undo_state` ('applied' | 'undone') records each file move
 # independently; `rename_batches.is_undone` becomes a rollup that seals a batch
@@ -162,6 +179,7 @@ MIGRATIONS: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "initial_schema", _migration_v1),
     (2, "clip_records", _migration_v2),
     (3, "activity_events", _migration_v3),
+    (4, "activity_events_phase2_columns", _migration_v4),
     (7, "rename_item_undo_state", _migration_v7),
 ]
 

@@ -94,6 +94,60 @@ Surfaces: every MCP tool (all except `instances.list`) accepts an optional
 resolved once per invocation so `plan`/`execute` share the target's plan
 store and feed.
 
+## Unified activity feed (Phase 2)
+
+Schema v4 of `activity_events` adds two columns:
+
+- `instance_id TEXT` — the live-GUI instance that performed the action.
+  NULL for CLI/MCP rows (unless the call targeted a GUI instance's data
+  dir, in which case the target instance's id is stamped).
+- `affected_json TEXT` — structured rescan targets for Phase 4, so the
+  rescan never has to regex-parse toast strings:
+  `{"paths": [...]}`, `{"codebook_ids": [...]}`, `{"templates": [...]}`,
+  and for `execute`/`undo` `{"moves": [{"old": "…", "new": "…"}]}`
+  (undo moves run in the restored direction: `old` = the renamed name,
+  `new` = the original). `summary` stays human-readable — the feed is also
+  his glanceable history.
+
+**Writers.** `control_plane._record_activity()` gained a keyword-only
+`affected` dict and stamps the plane's `instance_id` automatically; the
+GUI gained `ClipRenamerApp._record_user_activity()` with the same
+never-breaks-the-operation contract. The user's own GUI actions now log the
+same shape, `actor="user"` + the GUI's `instance_id` (registered at
+startup by `_register_gui_instance` → `main_window.gui_instance_id`):
+
+| GUI action | operation | affected |
+|---|---|---|
+| Rename button / dry-run "Rename Now" | `gui.execute` | `{"moves": […]}` |
+| Menu / History-dialog undo | `gui.undo` | `{"moves": […]}` (reversed) |
+| TMDB person pick → new entry | `gui.codebook_add` | `{"codebook_ids": […]}` |
+| TMDB person pick → lazy HN→TMDB upgrade | `gui.codebook_edit` | `{"codebook_ids": […]}` |
+| Actress Manager → Save | `gui.codebook_edit` | `{}` |
+| Template dialog → Apply | `gui.template_save` | `{"templates": [name]}` |
+| Inspector single/bulk edit → apply | `gui.clip_edit` | `{"paths": […]}` |
+
+The existing 1s poll is unchanged: `gui.*` operations toast (so his own
+actions are visible in the feed agents poll) but don't rebuild this
+window's cached state — it already knows its own actions.
+
+**Retention.** `ActivityRepository.record()` prunes amortized: only when the
+new row id is a multiple of 500, as `DELETE FROM activity_events WHERE id <=
+(? - 10000);` — outside the operation's transaction, never a `NOT IN`
+scan. Bound at 10k rows per data dir (`FEED_RETENTION_ROWS`).
+
+**Concurrency (decision, Phase 2).** The plan's §3.2 called for
+`busy_timeout=5000`. Recon found every main-DB connection already sets
+WAL + `busy_timeout=30000` (both the `sqlite3.connect(timeout=30.0)` arg and
+an explicit `PRAGMA busy_timeout = 30000;` in `database/connection.py`).
+**Decision: keep 30000, do not downgrade to 5000** — 30s is strictly safer
+for the GUI's 1s poller vs. MCP writers and costs nothing (it only ever
+waits on a contended lock). Audit of every connection path: the only other
+SQLite connection in the app is `TmdbCache` (`tmdb.py`), which had WAL + a
+30s connect-timeout but no explicit pragma — Phase 2 adds the explicit
+`PRAGMA busy_timeout = 30000;` next to its WAL pragma. `instance_registry`
+reads JSON files only (no SQLite). All targeted planes close their handles
+after the call (`targeted_plane`).
+
 ## Safety model
 
 1. Read tools always run; mutations need `confirm:true`/`--yes`; `--read-only`

@@ -230,10 +230,26 @@ def _record_activity(
     operation: str,
     summary: str,
     details: Optional[Dict[str, Any]] = None,
+    *,
+    affected: Optional[Dict[str, Any]] = None,
 ) -> None:
-    """Append one row to the live activity feed. Never breaks the operation."""
+    """Append one row to the live activity feed. Never breaks the operation.
+
+    The row is stamped with the plane's ``instance_id`` — the live-GUI
+    instance whose data dir (and feed) the call was resolved against, or None
+    for the caller's own startup dir. ``affected`` carries the structured
+    rescan targets ({"moves": [...]} for execute/undo, {"codebook_ids": [...]}
+    for codebook_add).
+    """
     try:
-        cp.activity_repo.record(cp.actor, operation, summary, details or {})
+        cp.activity_repo.record(
+            cp.actor,
+            operation,
+            summary,
+            details or {},
+            instance_id=cp.instance_id,
+            affected=affected or {},
+        )
     except Exception as exc:  # the feed is observability, not the operation
         logger.warning("Could not record activity event: %s", exc)
 
@@ -608,9 +624,7 @@ def op_plan(
         raise NotFoundError("No video files found in the given paths.")
     with targeted_plane(cp, instance_id) as plane:
         template_name, pattern = _resolve_template(plane, template, template_pattern)
-        options = RenameOptions(
-            collision_strategy=collision, generate_nfo=generate_nfo, template_pattern=pattern
-        )
+        options = RenameOptions(collision_strategy=collision, generate_nfo=generate_nfo, template_pattern=pattern)
         videos = _make_videos(
             plane, filepaths, probe=probe, heroines=heroines, scene=scene, source=source, movie=movie, year=year
         )
@@ -658,18 +672,24 @@ def op_execute(
         # The batch id comes straight from execute_plan (the recorded model's id),
         # so it addresses exactly this batch even if another writer interleaves.
         # None when nothing was renamed or the history write failed.
-        result = plane.engine.execute_plan(
-            rename_plan, options, on_progress=_guarded_progress if on_progress else None
-        )
+        result = plane.engine.execute_plan(rename_plan, options, on_progress=_guarded_progress if on_progress else None)
         batch_id: Optional[int] = result.batch_id
         summary = f"Renamed {result.renamed} file(s)"
         if result.skipped:
             summary += f", skipped {result.skipped}"
+        affected = {
+            "moves": [
+                {"old": op.get("src", ""), "new": op.get("dst", "")}
+                for op in (result.operations or [])
+                if op.get("status") in ("renamed", "success")
+            ]
+        }
         _record_activity(
             plane,
             "execute",
             summary,
             {"batch_id": batch_id, "renamed": result.renamed, "skipped": result.skipped},
+            affected=affected,
         )
         return {
             "batch_id": batch_id,
@@ -699,11 +719,25 @@ def op_undo(
     with targeted_plane(cp, instance_id) as plane:
         _require_writable(plane, confirmed, "undo")
         result = plane.engine.undo_batch(batch_id)
+        # Reversed moves: the undo puts dst back to src, so the GUI's
+        # Phase 4 rescan can swap the row's path reference before re-probing.
+        affected: Dict[str, Any] = {"moves": []}
+        try:
+            batch = plane.history_repo.get_batch(batch_id)
+            if batch is not None:
+                affected["moves"] = [
+                    {"old": item.dst_path, "new": item.src_path}
+                    for item in batch.items
+                    if item.status in ("renamed", "success")
+                ]
+        except Exception as exc:  # affected is observability, not the undo
+            logger.warning("Could not load undo batch items for activity event: %s", exc)
         _record_activity(
             plane,
             "undo",
             f"Undid batch #{batch_id} ({result.success_count} file(s) restored)",
             {"batch_id": batch_id, "success_count": result.success_count, "issues": result.issues},
+            affected=affected,
         )
         return {"batch_id": batch_id, "success_count": result.success_count, "issues": result.issues}
 
@@ -914,5 +948,6 @@ def op_codebook_add(
             "codebook_add",
             f"Added codebook entry '{name}' ({code})",
             {"name": name, "code": code, "tmdb_id": tmdb_id},
+            affected={"codebook_ids": [model.id]} if model.id is not None else {},
         )
         return {"added": model.to_dict()}

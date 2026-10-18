@@ -1328,6 +1328,11 @@ class TmdbCache:
                 self._conn.execute("PRAGMA journal_mode=WAL;")
             except Exception:
                 pass
+            # Explicit per-connection busy_timeout, matching AppDatabase
+            # (database/connection.py): the GUI's TMDB cache reads/writes run
+            # on the UI thread while CLI/MCP enrich_movie writes can land at
+            # the same time — both must wait on locks, never fail fast.
+            self._conn.execute("PRAGMA busy_timeout = 30000;")
             self._conn.executescript(_SCHEMA)
             self._conn.commit()
 
