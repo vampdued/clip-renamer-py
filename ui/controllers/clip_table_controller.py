@@ -59,6 +59,7 @@ class ClipTableController(QObject):
     item_inspect_requested = Signal(str)  # filepath
     item_open_folder_requested = Signal(str)  # filepath
     column_visibility_changed = Signal(list)  # List[str] (visible column keys)
+    add_files_requested = Signal()  # user asked to add files (drop zone / empty state)
 
     def __init__(
         self,
@@ -152,7 +153,7 @@ class ClipTableController(QObject):
 
     def _connect_signals(self) -> None:
         self.table.itemSelectionChanged.connect(self._on_table_selection_changed)
-        self.table.cellChanged.connect(self._on_cell_changed)
+        self.table.cellChanged.connect(self.on_cell_changed)
         self.table.itemPlayRequested.connect(self._on_play_requested)
         self.table.itemInspectRequested.connect(self._on_inspect_requested)
         self.table.itemOpenFolderRequested.connect(self._on_open_folder_requested)
@@ -160,6 +161,7 @@ class ClipTableController(QObject):
         self.table.itemsCopyRequested.connect(self.copy_selection_to_clipboard)
         self.table.selectSameFolderRequested.connect(self.select_clips_by_directory)
         self.table.selectSameMovieRequested.connect(self.select_clips_by_movie)
+        self.table.addFilesRequested.connect(self.add_files_requested.emit)
 
     def set_options(
         self,
@@ -186,11 +188,6 @@ class ClipTableController(QObject):
             return []
         return [idx.row() for idx in model.selectedRows()]
 
-    def get_video_for_row(self, row: int) -> Optional[VideoFile]:
-        if 0 <= row < len(self.video_files):
-            return self.video_files[row]
-        return None
-
     def get_video_by_filepath(self, filepath: str) -> Optional[VideoFile]:
         norm = os.path.normpath(filepath)
         for v in self.video_files:
@@ -198,12 +195,148 @@ class ClipTableController(QObject):
                 return v
         return None
 
-    def get_selected_videos(self) -> List[VideoFile]:
+    def get_all_videos(self) -> List[VideoFile]:
+        return list(self.video_files)
+
+    # -------------------------------------------------------------------------
+    # Public presentation interface (the window's only way into the table)
+    # -------------------------------------------------------------------------
+
+    # Which table column mirrors each editable clip field.
+    EDIT_FIELD_COLUMNS = {
+        "movie": COL_MOVIE,
+        "year": COL_YEAR,
+        "source": COL_SOURCE,
+        "heroines": COL_HEROINES,
+        "scene_tag": COL_SCENE,
+    }
+
+    @property
+    def clips(self) -> List[VideoFile]:
+        """The live clip list, in current table order. Read-only access: never
+        mutate or rebind — call controller methods to change it."""
+        return self.video_files
+
+    @property
+    def viewport(self):
+        """The table's viewport widget (for overlays and event filters)."""
+        return self.table.viewport()
+
+    def video_for_row(self, row: int) -> Optional[VideoFile]:
+        """The clip shown at a table row, or None when the row is out of range."""
+        if 0 <= row < len(self.video_files):
+            return self.video_files[row]
+        return None
+
+    # Backwards-compatible alias (tests and older call sites).
+    get_video_for_row = video_for_row
+
+    def selected_videos(self) -> List[VideoFile]:
+        """The clips behind the current table selection, in row order."""
         indices = self.get_selected_row_indices()
         return [self.video_files[r] for r in indices if 0 <= r < len(self.video_files)]
 
-    def get_all_videos(self) -> List[VideoFile]:
-        return list(self.video_files)
+    # Backwards-compatible alias (tests and older call sites).
+    get_selected_videos = selected_videos
+
+    def current_row(self) -> int:
+        """The table's current (focused) row, or -1 when there is none."""
+        return self.table.currentRow()
+
+    def has_selection(self) -> bool:
+        return self.selected_count() > 0
+
+    def column_widths(self) -> List[int]:
+        if self.table.columnCount() == 0:
+            return []
+        return [self.table.columnWidth(c) for c in range(self.table.columnCount())]
+
+    def set_column_widths(self, widths) -> None:
+        """Restores persisted column widths (same guards as the settings restore)."""
+        if not isinstance(widths, list) or len(widths) != self.table.columnCount():
+            return
+        for i, w in enumerate(widths):
+            if isinstance(w, int) and w > 10:
+                self.table.setColumnWidth(i, w)
+
+    def refresh_row(self, row: int) -> None:
+        """Repopulates a row's cells from its clip (programmatic; no edit signals)."""
+        video = self.video_for_row(row)
+        if video is None:
+            return
+        self.table.blockSignals(True)
+        try:
+            self._populate_row(row, video)
+        finally:
+            self.table.blockSignals(False)
+
+    @staticmethod
+    def _field_display_value(name: str, video: VideoFile) -> str:
+        attr = {
+            "movie": "movie_name",
+            "year": "year",
+            "source": "source",
+            "heroines": "heroines",
+            "scene_tag": "scene_tag",
+        }[name]
+        value = getattr(video, attr, "")
+        if isinstance(value, (list, tuple)):
+            return ", ".join(str(v) for v in value)
+        return "" if value is None else str(value)
+
+    def set_field_cells(self, row: int, video: VideoFile, fields) -> None:
+        """Mirrors the given edit fields from a clip onto its table row.
+
+        Blocks edit signals internally: callers never touch the widget.
+        """
+        self.table.blockSignals(True)
+        try:
+            for name in fields:
+                column = self.EDIT_FIELD_COLUMNS.get(name)
+                if column is None:
+                    continue
+                item = self.table.item(row, column)
+                if item is not None:
+                    item.setText(self._field_display_value(name, video))
+        finally:
+            self.table.blockSignals(False)
+
+    def sync_video_from_row(self, row: int) -> Optional[VideoFile]:
+        """Reads a row's editable cells back onto its clip and returns it.
+
+        The table is the staging area for edits, so planning reads through it —
+        otherwise a hand-edited cell would be previewed but not renamed.
+        """
+        video = self.video_for_row(row)
+        if video is None:
+            return None
+        video._table_row = row
+        movie_item = self.table.item(row, self.COL_MOVIE)
+        year_item = self.table.item(row, self.COL_YEAR)
+        source_item = self.table.item(row, self.COL_SOURCE)
+        heroines_item = self.table.item(row, self.COL_HEROINES)
+        scene_item = self.table.item(row, self.COL_SCENE)
+        if movie_item is not None:
+            video.movie_name = movie_item.text()
+        if year_item is not None:
+            video.year = year_item.text()
+        if source_item is not None:
+            video.source = source_item.text()
+        if heroines_item is not None:
+            video.heroines = [h.strip() for h in heroines_item.text().split(",") if h.strip()]
+        if scene_item is not None:
+            video.scene_tag = scene_item.text()
+        return video
+
+    def refresh_heroine_completer_widgets(self, heroine_names, heroine_data) -> None:
+        """Pushes the latest Codebook into the heroine cell completer widgets."""
+        from ui.widgets.completer_edit import CommaSeparatedCompleterLineEdit
+
+        for row in range(self.table.rowCount()):
+            heroine_cell = self.table.cellWidget(row, self.COL_HEROINES)
+            if isinstance(heroine_cell, CommaSeparatedCompleterLineEdit):
+                heroine_cell.autocomplete_list = heroine_names
+                heroine_cell.heroine_data = heroine_data
 
     def _populate_row(self, row: int, video: VideoFile) -> None:
         """Sets or updates cell widgets and flags for a given row and video."""
@@ -502,26 +635,43 @@ class ClipTableController(QObject):
                     item.setText(new_name)
         self.table.blockSignals(False)
 
-    def on_batch_renamed(self, operations: List[Dict[str, Any]]) -> None:
-        """Updates original and new name columns following batch execution."""
+    def apply_renamed_operations(self, operations: List[Dict[str, Any]]) -> None:
+        """Mirrors batch execution results into the table.
+
+        Rows are resolved from each operation's destination path — the plan no
+        longer carries row indices, so the controller (which owns row order)
+        maps results back to rows itself.
+        """
         self.table.blockSignals(True)
-        for op in operations:
-            row = op.get("row")
-            if row is not None and 0 <= row < self.table.rowCount():
-                if op.get("status") == "renamed":
-                    new_name = op.get("new_name", "")
-                    dst = op.get("dst", "")
-                    orig_item = self.table.item(row, self.COL_ORIGINAL)
-                    if orig_item:
-                        orig_item.setText(new_name)
-                        orig_item.setData(Qt.ItemDataRole.UserRole, dst)
-                    new_item = self.table.item(row, self.COL_NEW_NAME)
-                    if new_item:
-                        new_item.setText("")
-        self.table.blockSignals(False)
+        try:
+            for op in operations:
+                if op.get("status") != "renamed":
+                    continue
+                video = self.get_video_by_filepath(op.get("dst", ""))
+                if video is None:
+                    continue
+                row = self.video_files.index(video)
+                if not 0 <= row < self.table.rowCount():
+                    continue
+                new_name = op.get("new_name", "")
+                dst = op.get("dst", "")
+                orig_item = self.table.item(row, self.COL_ORIGINAL)
+                if orig_item:
+                    orig_item.setText(new_name)
+                    orig_item.setData(Qt.ItemDataRole.UserRole, dst)
+                new_item = self.table.item(row, self.COL_NEW_NAME)
+                if new_item:
+                    new_item.setText("")
+        finally:
+            self.table.blockSignals(False)
 
     @Slot(int, int)
-    def _on_cell_changed(self, row: int, column: int) -> None:
+    def on_cell_changed(self, row: int, column: int) -> None:
+        """The single handler for the table's cellChanged signal.
+
+        Validates the edit, writes it onto the clip, regenerates the preview,
+        and notifies listeners — the only place row/cell edits enter the model.
+        """
         video = self.get_video_for_row(row)
         if not video:
             return
@@ -653,8 +803,9 @@ class ClipTableController(QObject):
         selected_paths = {v.filepath for v in self.get_selected_videos()}
 
         if self._sort_order == 0 or self._sort_column is None:
-            # Revert to original import order
-            self.video_files = list(self._import_order)
+            # Revert to original import order — in place, so no consumer can
+            # hold a stale reference to the previous list object.
+            self.video_files[:] = self._import_order
             header.setSortIndicatorShown(False)
         else:
             ascending = self._sort_order == 1
@@ -667,26 +818,28 @@ class ClipTableController(QObject):
                 Qt.SortOrder.AscendingOrder if ascending else Qt.SortOrder.DescendingOrder,
             )
 
-        self._sync_table_rows(preserve_selection_paths=selected_paths)
+        self.sync_all_rows(preserve_selection_paths=selected_paths)
         self.clips_mutated.emit(self.video_files)
 
-    def _sync_table_rows(self, preserve_selection_paths: Optional[set] = None) -> None:
-        """Synchronizes QTableWidget row contents with the order of self.video_files."""
+    def sync_all_rows(self, preserve_selection_paths: Optional[set] = None) -> None:
+        """Synchronizes QTableWidget row contents with the order of the clip list."""
         self.table.blockSignals(True)
-        cols = self.table.columnCount()
-        for row, video in enumerate(self.video_files):
-            video._table_row = row
-            self._populate_row(row, video)
-
-        if preserve_selection_paths is not None:
-            self.table.clearSelection()
+        try:
+            cols = self.table.columnCount()
             for row, video in enumerate(self.video_files):
-                if video.filepath in preserve_selection_paths:
-                    self.table.setRangeSelected(
-                        QTableWidgetSelectionRange(row, 0, row, cols - 1),
-                        True,
-                    )
-        self.table.blockSignals(False)
+                video._table_row = row
+                self._populate_row(row, video)
+
+            if preserve_selection_paths is not None:
+                self.table.clearSelection()
+                for row, video in enumerate(self.video_files):
+                    if video.filepath in preserve_selection_paths:
+                        self.table.setRangeSelected(
+                            QTableWidgetSelectionRange(row, 0, row, cols - 1),
+                            True,
+                        )
+        finally:
+            self.table.blockSignals(False)
         self._on_table_selection_changed()
 
     @staticmethod

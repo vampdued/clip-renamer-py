@@ -100,7 +100,6 @@ def test_table_copy_clipboard(renamer_app, tmp_path):
     v2 = VideoFile(str(tmp_path / "Clip2.mp4"))
     v2.new_filename = "Renamed2.mp4"
 
-    renamer_app.video_files.extend([v1, v2])
     renamer_app._add_video_to_table(v1)
     renamer_app._add_video_to_table(v2)
 

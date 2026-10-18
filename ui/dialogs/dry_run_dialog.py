@@ -93,9 +93,9 @@ class RenamePlanDialog(DSDialog):
             with open(path, "w", newline="", encoding="utf-8") as f:
                 writer = csv.writer(f)
                 writer.writerow(["row", "original", "proposed", "status", "src_path", "dst_path"])
-                for item in self.plan.items:
+                for idx, item in enumerate(self.plan.items):
                     writer.writerow(
-                        [item.row, item.original_name, item.proposed_name, item.status, item.src_path, item.dst_path]
+                        [idx, item.original_name, item.proposed_name, item.status, item.src_path, item.dst_path]
                     )
             QMessageBox.information(self, "Export", "Plan exported successfully.")
         except Exception as e:

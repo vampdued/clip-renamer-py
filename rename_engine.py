@@ -104,10 +104,14 @@ class RenameOptions:
 
 @dataclass
 class RenamePlanItem:
-    """Individual item in a rename plan."""
+    """Individual item in a rename plan.
+
+    Identified by paths, never by table row: presentation coordinates do not
+    belong in the headless plan. The presentation layer maps src/dst back to
+    rows when mirroring results into the table.
+    """
 
     video: VideoFile
-    row: int
     original_name: str
     proposed_name: str
     src_path: str
@@ -461,8 +465,7 @@ class RenameEngine:
         seen_new_names: Set[str] = set()
         plan_items: List[RenamePlanItem] = []
 
-        for default_idx, video in enumerate(files):
-            row_idx = getattr(video, '_table_row', default_idx)
+        for video in files:
             heroine_codes = self.match_heroines(video.heroines)
             proposed = self.format_filename(
                 movie=video.movie_name,
@@ -492,7 +495,6 @@ class RenameEngine:
             plan_items.append(
                 RenamePlanItem(
                     video=video,
-                    row=row_idx,
                     original_name=os.path.basename(current_path),
                     proposed_name=proposed,
                     src_path=current_path,
@@ -617,7 +619,6 @@ class RenameEngine:
                     'original_name': os.path.basename(src_path),
                     'new_name': os.path.basename(final_dst_path),
                     'status': 'renamed',
-                    'row': item.row,
                 }
                 current_batch_ops.append(op_record)
                 result.operations.append(op_record)
@@ -634,7 +635,6 @@ class RenameEngine:
                     'new_name': '',
                     'status': 'error',
                     'error': err_msg,
-                    'row': item.row,
                 }
                 current_batch_ops.append(op_record)
                 result.operations.append(op_record)

@@ -72,7 +72,6 @@ def test_selection_counter_and_adaptive_tabs(renamer_app):
     # Add 3 real clips so the inspector can resolve a selection mode
     for r in range(3):
         video = VideoFile(f"C:/fake/path/Clip{r}.mp4")
-        renamer_app.video_files.append(video)
         renamer_app._add_video_to_table(video)
 
     renamer_app.update_selection_counter()
@@ -230,7 +229,6 @@ def test_empty_drop_zone_overlay(renamer_app):
 
     # Add a video to table -> drop zone becomes hidden
     v = VideoFile("C:/fake/path/Sample_Video.mp4")
-    renamer_app.video_files.append(v)
     renamer_app._add_video_to_table(v)
     assert renamer_app.file_table.rowCount() == 1
     assert renamer_app.empty_drop_zone.isHidden()
@@ -257,7 +255,6 @@ def test_unified_adaptive_inspector(renamer_app):
     v2.year = "2016"
     v2.source = "HDTV"
 
-    renamer_app.video_files.extend([v1, v2])
     renamer_app._add_video_to_table(v1)
     renamer_app._add_video_to_table(v2)
 
@@ -308,7 +305,6 @@ def test_bulk_preview_falls_back_to_first_clip(renamer_app):
     v2.scene_tag = "dance"
     v2.media_info.update({"resolution": "720p", "media_format": "SDR"})
 
-    renamer_app.video_files.extend([v1, v2])
     renamer_app._add_video_to_table(v1)
     renamer_app._add_video_to_table(v2)
 
@@ -430,7 +426,6 @@ def test_on_file_select_table_restores_cached_movie_cast(renamer_app):
     v = VideoFile("C:/fake/path/Theri_Song_Clip.mp4")
     v.movie_name = "Theri"
     v.year = "2016"
-    renamer_app.video_files.append(v)
     renamer_app._add_video_to_table(v)
 
     # Select row -> should restore cast and link

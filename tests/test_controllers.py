@@ -107,10 +107,9 @@ def test_table_controller_remove_selected(table_controller):
     removed = table_controller.remove_selected_clips()
     assert removed == ["C:/fake/path/Clip2.mp4"]
     assert table_controller.row_count() == 2
+    assert table_controller.video_for_row(0) == v1
+    assert table_controller.video_for_row(1) == v3
     assert table_controller.get_video_for_row(0) == v1
-    assert table_controller.get_video_for_row(1) == v3
-    assert v1._table_row == 0
-    assert v3._table_row == 1
 
 
 def test_table_controller_cell_change_year_validation(table_controller, monkeypatch):
@@ -341,3 +340,126 @@ def test_settings_store_visible_columns_persistence(tmp_path):
     store2 = SettingsStore(store_file)
     cfg = store2.load()
     assert cfg.visible_columns == ["original", "movie", "resolution"]
+
+
+def test_video_for_row_is_the_public_row_lookup(table_controller):
+    v1 = VideoFile("C:/fake/path/Clip1.mp4")
+    v2 = VideoFile("C:/fake/path/Clip2.mp4")
+    table_controller.add_videos([v1, v2])
+
+    assert table_controller.video_for_row(0) == v1
+    assert table_controller.video_for_row(1) == v2
+    assert table_controller.video_for_row(2) is None
+    assert table_controller.video_for_row(-1) is None
+
+
+def test_selected_videos_is_the_public_selection_lookup(table_controller):
+    v1 = VideoFile("C:/fake/path/Clip1.mp4")
+    v2 = VideoFile("C:/fake/path/Clip2.mp4")
+    table_controller.add_videos([v1, v2])
+
+    assert table_controller.selected_videos() == []
+    table_controller.select_row(1)
+    assert table_controller.selected_videos() == [v2]
+    assert table_controller.has_selection()
+    table_controller.select_none()
+    assert not table_controller.has_selection()
+
+
+def test_sort_reset_never_rebinds_the_clip_list(table_controller):
+    """The stale-alias bug: resetting the sort rebound video_files, so a
+    consumer holding the old list read stale data. Sorts are in-place now."""
+    v1 = VideoFile("C:/fake/Clip_10.mp4")
+    v2 = VideoFile("C:/fake/Clip_2.mp4")
+    v3 = VideoFile("C:/fake/Clip_1.mp4")
+    table_controller.add_videos([v1, v2, v3])
+
+    seen = table_controller.clips  # a consumer holding the reference
+
+    table_controller._on_header_clicked(table_controller.COL_ORIGINAL)  # ascending
+    assert [v.filename for v in seen] == ["Clip_1.mp4", "Clip_2.mp4", "Clip_10.mp4"]
+
+    table_controller._on_header_clicked(table_controller.COL_ORIGINAL)  # descending
+    table_controller._on_header_clicked(table_controller.COL_ORIGINAL)  # reset to import order
+    assert seen is table_controller.clips  # the list object is never rebound
+    assert [v.filename for v in seen] == ["Clip_10.mp4", "Clip_2.mp4", "Clip_1.mp4"]
+    assert table_controller.video_for_row(0) == v1
+
+
+def test_set_field_cells_writes_cells_without_touching_the_widget(table_controller):
+    v1 = VideoFile("C:/fake/path/Clip1.mp4")
+    table_controller.add_video(v1)
+
+    v1.movie_name = "Pushpa"
+    v1.year = "2021"
+    v1.heroines = ["Samantha", "Rashmika"]
+    table_controller.set_field_cells(0, v1, {"movie", "year", "heroines"})
+
+    table = table_controller.table
+    assert table.item(0, table_controller.COL_MOVIE).text() == "Pushpa"
+    assert table.item(0, table_controller.COL_YEAR).text() == "2021"
+    assert table.item(0, table_controller.COL_HEROINES).text() == "Samantha, Rashmika"
+    # The write is programmatic: the cell-edit handler must not have fired.
+    assert v1.new_filename != ""
+
+
+def test_sync_video_from_row_reads_cells_back_onto_the_clip(table_controller):
+    v1 = VideoFile("C:/fake/path/Clip1.mp4")
+    table_controller.add_video(v1)
+
+    table = table_controller.table
+    table.blockSignals(True)
+    table.item(0, table_controller.COL_MOVIE).setText("Ala Vaikunthapurramuloo")
+    table.item(0, table_controller.COL_SCENE).setText("Interval")
+    table.blockSignals(False)
+
+    synced = table_controller.sync_video_from_row(0)
+    assert synced is v1
+    assert v1.movie_name == "Ala Vaikunthapurramuloo"
+    assert v1.scene_tag == "Interval"
+
+
+def test_apply_renamed_operations_resolves_rows_by_path(table_controller):
+    """Operations carry src/dst only — the controller maps them back to rows."""
+    v1 = VideoFile("C:/fake/path/Clip1.mp4")
+    v1.movie_name = "Kalki"
+    v2 = VideoFile("C:/fake/path/Clip2.mp4")
+    v2.movie_name = "RRR"
+    table_controller.add_videos([v1, v2])
+
+    # execute_plan has already moved the file and updated the clip's path.
+    dst1 = "C:/fake/path/Kalki.2024.1080p.WEB-DL.HN0.mp4"
+    v1.filepath = dst1
+    v1.filename = os.path.basename(dst1)
+
+    table_controller.apply_renamed_operations(
+        [
+            {
+                "src": "C:/fake/path/Clip1.mp4",
+                "dst": dst1,
+                "original_name": "Clip1.mp4",
+                "new_name": os.path.basename(dst1),
+                "status": "renamed",
+            },
+            {"src": "C:/fake/path/Clip2.mp4", "dst": "", "status": "error", "error": "boom"},
+        ]
+    )
+
+    table = table_controller.table
+    assert table.item(0, table_controller.COL_ORIGINAL).text() == os.path.basename(dst1)
+    assert table.item(0, table_controller.COL_NEW_NAME).text() == ""
+    # The failed row is untouched by the mirroring.
+    assert table.item(1, table_controller.COL_ORIGINAL).text() == "Clip2.mp4"
+
+
+def test_plan_batch_carries_no_row_indices(table_controller):
+    """The headless plan must not read video._table_row or carry row indices."""
+    v1 = VideoFile("C:/fake/path/Clip1.mp4")
+    v1.movie_name = "Kalki"
+    v1.year = "2024"
+    v1._table_row = 99  # even when a row is stamped, the plan must ignore it
+
+    plan = table_controller.rename_engine.plan_batch([v1])
+    assert len(plan.items) == 1
+    assert not hasattr(plan.items[0], "row")
+    assert plan.items[0].src_path == "C:/fake/path/Clip1.mp4"
