@@ -258,17 +258,20 @@ def test_stdio_wire_lists_all_tools(tmp_path):
                 "templates",
                 "codebook_lookup",
                 "codebook_add",
+                "instances.list",
             ]
         )
         # The injected Context must not leak into the tool schema.
         assert "ctx" not in schemas["execute"]
         assert "generate_nfo" in schemas["plan"]
+        # instance_id is the Phase-1 per-call instance targeting knob.
+        assert "instance_id" in schemas["history"]
         # The bound ControlPlane must not leak into ANY tool's wire schema
         # (regression: functools.update_wrapper once set __wrapped__, making
         # the SDK build schemas from the unbound function with `cp` required).
         for tool_name, props in schemas.items():
             assert "cp" not in props, f"internal cp leaked into {tool_name}"
-        assert set(schemas["execute"]) == {"plan_id", "plan_file", "confirm"}
+        assert set(schemas["execute"]) == {"plan_id", "plan_file", "confirm", "instance_id"}
     finally:
         proc.kill()
         proc.wait(timeout=10)

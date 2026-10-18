@@ -23,11 +23,13 @@ from control_plane import (
     op_enrich_movie,
     op_execute,
     op_history,
+    op_instances_list,
     op_plan,
     op_probe,
     op_resolve_actress,
     op_templates,
     op_undo,
+    targeted_plane,
 )
 
 #: Error codes that mean "you asked wrong / you may not", not "something broke".
@@ -72,6 +74,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         default=_SUPPRESS,
         help="Confirm state-changing operations (execute, undo, codebook add).",
+    )
+    globals_p.add_argument(
+        "--instance-id",
+        default=_SUPPRESS,
+        help="Target a live GUI instance's data dir for this invocation "
+        "(from 'list-instances'; default: this process's data dir).",
     )
 
     p = argparse.ArgumentParser(
@@ -130,6 +138,12 @@ def build_parser() -> argparse.ArgumentParser:
     hi = sub.add_parser("history", help="List recorded rename batches (most recent first).", parents=[globals_p])
     hi.add_argument("--limit", type=int, default=50, help="Max batches (default: 50).")
 
+    sub.add_parser(
+        "list-instances",
+        help="List live GUI instances from the shared registry.",
+        parents=[globals_p],
+    )
+
     sub.add_parser("templates", help="List naming template presets.", parents=[globals_p])
 
     cb = sub.add_parser("codebook", help="Actress Codebook lookup and management.", parents=[globals_p])
@@ -179,6 +193,8 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
         return op_enrich_movie(cp, query=args.query, year=args.year, limit=args.limit)
     if args.command == "history":
         return op_history(cp, limit=args.limit)
+    if args.command == "list-instances":
+        return op_instances_list(cp)
     if args.command == "templates":
         return op_templates(cp)
     if args.command == "codebook":
@@ -201,9 +217,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     yes = getattr(args, "yes", False)
     # Stash resolved globals back for run_command.
     args.yes = yes
+    instance_id = getattr(args, "instance_id", None)
     try:
         cp = build_control_plane(data_dir=data_dir, read_only=read_only, actor=ACTOR_CLI)
-        result = run_command(cp, args)
+        # Resolve once per invocation: every command runs against the target
+        # instance's data dir, and any re-rooted plane is closed afterwards.
+        with targeted_plane(cp, instance_id) as plane:
+            result = run_command(plane, args)
     except ControlPlaneError as exc:
         return emit_error(exc, pretty=pretty)
     except Exception as exc:  # never leak a traceback to an AI consumer; JSON instead

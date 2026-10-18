@@ -30,16 +30,18 @@ Safety model (enforced here, so both frontends inherit it):
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Union
 
+import instance_registry
 from data_directory import (
     DATABASE_NAME,
     SETTINGS_NAME,
@@ -150,6 +152,9 @@ class ControlPlane:
     read_only: bool = False
     actor: str = ACTOR_CLI
     plans_dir: Path = field(default_factory=lambda: Path("."))
+    #: The live-GUI instance this plane is rooted at, when resolved via
+    #: resolve_instance_plane(). None = the process's own startup data dir.
+    instance_id: Optional[str] = None
 
 
 def build_control_plane(
@@ -234,6 +239,70 @@ def _record_activity(
 
 
 # ---------------------------------------------------------------------------
+# Live-GUI instances
+# ---------------------------------------------------------------------------
+
+
+def resolve_instance_plane(cp: ControlPlane, instance_id: Optional[str]) -> ControlPlane:
+    """Re-root a ControlPlane at another live GUI instance's Data Directory.
+
+    ``instance_id=None`` returns ``cp`` unchanged: the default target is the
+    caller's own startup data dir. A live instance id returns a plane wired
+    against that instance's data dir (inheriting ``read_only`` and ``actor``),
+    so mutations land in the *target* instance's feed. Unknown or stale ids
+    raise :class:`NotFoundError` — the registry reaps the stale file first.
+    """
+    if not instance_id:
+        return cp
+    entry = instance_registry.get_instance(instance_id)
+    if entry is None:
+        raise NotFoundError(
+            f"Unknown or stale instance_id {instance_id!r}: the GUI may have exited. "
+            "Run 'instances.list' (CLI: list-instances) for the live set."
+        )
+    target_root = os.path.abspath(entry["data_dir"])
+    if target_root == os.path.abspath(str(cp.data_dir.root)):
+        return replace(cp, instance_id=instance_id)
+    plane = build_control_plane(data_dir=entry["data_dir"], read_only=cp.read_only, actor=cp.actor)
+    plane.instance_id = instance_id
+    return plane
+
+
+@contextlib.contextmanager
+def targeted_plane(cp: ControlPlane, instance_id: Optional[str]) -> Iterator[ControlPlane]:
+    """Resolve ``instance_id`` to an effective plane, closing re-rooted planes after use.
+
+    Yields ``cp`` unchanged when ``instance_id`` is None (or the target *is*
+    this plane's own data dir). When the resolver builds a fresh plane for
+    another instance's data dir, that plane's database handles are closed on
+    exit, so a long-running MCP server does not leak one connection per
+    targeted call.
+    """
+    plane = resolve_instance_plane(cp, instance_id)
+    try:
+        yield plane
+    finally:
+        if plane is not cp and plane.db is not cp.db:
+            for handle in (plane.db, plane.tmdb_client):
+                try:
+                    close = getattr(handle, "close", None)
+                    if close is not None:
+                        close()
+                except Exception as exc:
+                    logger.warning("Could not close targeted plane handle: %s", exc)
+
+
+def op_instances_list(cp: ControlPlane) -> Dict[str, Any]:
+    """List live GUI instances from the shared registry. Read-only.
+
+    The registry is global (one per user, under the default root), not per
+    data dir, so this sees GUIs on other data dirs too. Stale entries are
+    reaped as a side effect of listing.
+    """
+    return {"instances": instance_registry.list_instances()}
+
+
+# ---------------------------------------------------------------------------
 # Templates
 # ---------------------------------------------------------------------------
 
@@ -257,15 +326,20 @@ def _active_preset_name(cp: ControlPlane) -> str:
     return name if name in _all_presets(cp) else "Canonical (Default)"
 
 
-def op_templates(cp: ControlPlane) -> Dict[str, Any]:
-    """List naming template presets: factory + custom, and the active one."""
-    presets = _all_presets(cp)
-    return {
-        "active": _active_preset_name(cp),
-        "presets": presets,
-        "factory": sorted(FACTORY_PRESETS),
-        "custom": sorted(set(presets) - set(FACTORY_PRESETS)),
-    }
+def op_templates(cp: ControlPlane, instance_id: Optional[str] = None) -> Dict[str, Any]:
+    """List naming template presets: factory + custom, and the active one.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    with targeted_plane(cp, instance_id) as plane:
+        presets = _all_presets(plane)
+        return {
+            "active": _active_preset_name(plane),
+            "presets": presets,
+            "factory": sorted(FACTORY_PRESETS),
+            "custom": sorted(set(presets) - set(FACTORY_PRESETS)),
+        }
 
 
 def _resolve_template(cp: ControlPlane, name: Optional[str], pattern: Optional[str]) -> tuple[str, str]:
@@ -514,12 +588,15 @@ def op_plan(
     movie: Optional[str] = None,
     year: Optional[str] = None,
     recursive: bool = False,
+    instance_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Dry-run: build a Rename Plan. Never changes media files.
 
     The plan JSON is saved under the Data Directory so ``execute`` can address it
     by ``plan_id``. ``movie``/``year`` override the parsed title on every video —
     this is how a TMDB pick from ``enrich_movie`` flows directly into the plan.
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
     """
     if collision not in COLLISION_CHOICES:
         raise ControlPlaneError(
@@ -529,17 +606,24 @@ def op_plan(
     filepaths = _expand_files(files, recursive=recursive)
     if not filepaths:
         raise NotFoundError("No video files found in the given paths.")
-    template_name, pattern = _resolve_template(cp, template, template_pattern)
-    options = RenameOptions(collision_strategy=collision, generate_nfo=generate_nfo, template_pattern=pattern)
-    videos = _make_videos(
-        cp, filepaths, probe=probe, heroines=heroines, scene=scene, source=source, movie=movie, year=year
-    )
-    plan = cp.engine.plan_batch(videos, options)
-    plan_dict = plan_to_dict(
-        plan, plan_id=uuid.uuid4().hex[:12], template_name=template_name, template_pattern=pattern, options=options
-    )
-    plan_dict["plan_id"] = save_plan(cp, plan_dict)
-    return plan_dict
+    with targeted_plane(cp, instance_id) as plane:
+        template_name, pattern = _resolve_template(plane, template, template_pattern)
+        options = RenameOptions(
+            collision_strategy=collision, generate_nfo=generate_nfo, template_pattern=pattern
+        )
+        videos = _make_videos(
+            plane, filepaths, probe=probe, heroines=heroines, scene=scene, source=source, movie=movie, year=year
+        )
+        plan = plane.engine.plan_batch(videos, options)
+        plan_dict = plan_to_dict(
+            plan,
+            plan_id=uuid.uuid4().hex[:12],
+            template_name=template_name,
+            template_pattern=pattern,
+            options=options,
+        )
+        plan_dict["plan_id"] = save_plan(plane, plan_dict)
+        return plan_dict
 
 
 def op_execute(
@@ -547,65 +631,81 @@ def op_execute(
     plan: Dict[str, Any],
     confirmed: bool = False,
     on_progress: Optional[Callable[[int, int, str], None]] = None,
+    instance_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Execute a Rename Plan verbatim. Destructive: requires confirmed=True.
 
     ``on_progress`` receives ``(current, total, filename)`` per renamed file;
     the engine already supports it, so this is a pure passthrough. A throwing
     callback is logged and swallowed — it must never abort the batch, since
-    the engine fires it outside its per-item error handling.
+    the engine fires it outside its per-item error handling. ``instance_id``
+    targets another live instance's data dir; the activity event is recorded
+    against the *target* instance's feed.
     """
-    _require_writable(cp, confirmed, "execute")
-    rename_plan, options = plan_from_dict(plan)
-    # "ask" can never be honored non-interactively; fail loudly instead of hanging.
-    if options.collision_strategy == "ask":
-        options.collision_strategy = "skip"
+    with targeted_plane(cp, instance_id) as plane:
+        _require_writable(plane, confirmed, "execute")
+        rename_plan, options = plan_from_dict(plan)
+        # "ask" can never be honored non-interactively; fail loudly instead of hanging.
+        if options.collision_strategy == "ask":
+            options.collision_strategy = "skip"
 
-    def _guarded_progress(current: int, total: int, filename: str) -> None:
-        try:
-            on_progress(current, total, filename)
-        except Exception as exc:
-            logger.warning("on_progress callback failed (batch continues): %s", exc)
+        def _guarded_progress(current: int, total: int, filename: str) -> None:
+            try:
+                on_progress(current, total, filename)
+            except Exception as exc:
+                logger.warning("on_progress callback failed (batch continues): %s", exc)
 
-    # The batch id comes straight from execute_plan (the recorded model's id),
-    # so it addresses exactly this batch even if another writer interleaves.
-    # None when nothing was renamed or the history write failed.
-    result = cp.engine.execute_plan(rename_plan, options, on_progress=_guarded_progress if on_progress else None)
-    batch_id: Optional[int] = result.batch_id
-    summary = f"Renamed {result.renamed} file(s)"
-    if result.skipped:
-        summary += f", skipped {result.skipped}"
-    _record_activity(
-        cp,
-        "execute",
-        summary,
-        {"batch_id": batch_id, "renamed": result.renamed, "skipped": result.skipped},
-    )
-    return {
-        "batch_id": batch_id,
-        "renamed": result.renamed,
-        "skipped": result.skipped,
-        "collisions": result.collisions,
-        "safety_adjustments": result.safety_adjustments,
-        "path_too_long_skips": result.path_too_long_skips,
-        "errors_count": result.errors_count,
-        "errors": result.errors,
-        "operations": result.operations,
-        "cancelled": result.cancelled,
-    }
+        # The batch id comes straight from execute_plan (the recorded model's id),
+        # so it addresses exactly this batch even if another writer interleaves.
+        # None when nothing was renamed or the history write failed.
+        result = plane.engine.execute_plan(
+            rename_plan, options, on_progress=_guarded_progress if on_progress else None
+        )
+        batch_id: Optional[int] = result.batch_id
+        summary = f"Renamed {result.renamed} file(s)"
+        if result.skipped:
+            summary += f", skipped {result.skipped}"
+        _record_activity(
+            plane,
+            "execute",
+            summary,
+            {"batch_id": batch_id, "renamed": result.renamed, "skipped": result.skipped},
+        )
+        return {
+            "batch_id": batch_id,
+            "renamed": result.renamed,
+            "skipped": result.skipped,
+            "collisions": result.collisions,
+            "safety_adjustments": result.safety_adjustments,
+            "path_too_long_skips": result.path_too_long_skips,
+            "errors_count": result.errors_count,
+            "errors": result.errors,
+            "operations": result.operations,
+            "cancelled": result.cancelled,
+        }
 
 
-def op_undo(cp: ControlPlane, batch_id: int, confirmed: bool = False) -> Dict[str, Any]:
-    """Roll back a batch by stable id. Destructive: requires confirmed=True."""
-    _require_writable(cp, confirmed, "undo")
-    result = cp.engine.undo_batch(batch_id)
-    _record_activity(
-        cp,
-        "undo",
-        f"Undid batch #{batch_id} ({result.success_count} file(s) restored)",
-        {"batch_id": batch_id, "success_count": result.success_count, "issues": result.issues},
-    )
-    return {"batch_id": batch_id, "success_count": result.success_count, "issues": result.issues}
+def op_undo(
+    cp: ControlPlane,
+    batch_id: int,
+    confirmed: bool = False,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Roll back a batch by stable id. Destructive: requires confirmed=True.
+
+    ``instance_id`` targets another live instance's data dir; the activity
+    event is recorded against the *target* instance's feed.
+    """
+    with targeted_plane(cp, instance_id) as plane:
+        _require_writable(plane, confirmed, "undo")
+        result = plane.engine.undo_batch(batch_id)
+        _record_activity(
+            plane,
+            "undo",
+            f"Undid batch #{batch_id} ({result.success_count} file(s) restored)",
+            {"batch_id": batch_id, "success_count": result.success_count, "issues": result.issues},
+        )
+        return {"batch_id": batch_id, "success_count": result.success_count, "issues": result.issues}
 
 
 # ---------------------------------------------------------------------------
@@ -613,115 +713,161 @@ def op_undo(cp: ControlPlane, batch_id: int, confirmed: bool = False) -> Dict[st
 # ---------------------------------------------------------------------------
 
 
-def op_probe(cp: ControlPlane, files: Sequence[str], recursive: bool = False) -> Dict[str, Any]:
-    """Media inspection for files: resolution, duration, HDR class. Read-only."""
+def op_probe(
+    cp: ControlPlane,
+    files: Sequence[str],
+    recursive: bool = False,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Media inspection for files: resolution, duration, HDR class. Read-only.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
     filepaths = _expand_files(files, recursive=recursive)
     if not filepaths:
         raise NotFoundError("No video files found in the given paths.")
-    results = []
-    for fp in filepaths:
-        try:
-            probed = cp.inspector.probe_media(fp, extract_thumbnail=False)
-            results.append(
-                {
-                    "filepath": fp,
-                    "media_info": dict(probed.media_info),
-                    "warnings": list(probed.warnings),
-                    "errors": list(probed.errors),
-                    "ffprobe_missing": probed.ffprobe_missing,
-                    "ffmpeg_missing": probed.ffmpeg_missing,
-                }
-            )
-        except Exception as exc:
-            results.append({"filepath": fp, "error": str(exc)})
-    return {"files": results}
+    with targeted_plane(cp, instance_id) as plane:
+        results = []
+        for fp in filepaths:
+            try:
+                probed = plane.inspector.probe_media(fp, extract_thumbnail=False)
+                results.append(
+                    {
+                        "filepath": fp,
+                        "media_info": dict(probed.media_info),
+                        "warnings": list(probed.warnings),
+                        "errors": list(probed.errors),
+                        "ffprobe_missing": probed.ffprobe_missing,
+                        "ffmpeg_missing": probed.ffmpeg_missing,
+                    }
+                )
+            except Exception as exc:
+                results.append({"filepath": fp, "error": str(exc)})
+        return {"files": results}
 
 
-def op_resolve_actress(cp: ControlPlane, names: Sequence[str]) -> Dict[str, Any]:
-    """Resolve performer names to Actress Codes via the single rulebook."""
-    resolver = cp.engine.resolver
-    resolved = []
-    for name in names:
-        try:
-            r = resolver.resolve(name)
-            resolved.append(
-                {
-                    "name": name,
-                    "code": r.code,
-                    "canonical_name": r.canonical_name,
-                    "tmdb_person_id": r.tmdb_person_id,
-                }
-            )
-        except Exception as exc:
-            resolved.append({"name": name, "error": str(exc)})
-    return {"resolved": resolved}
+def op_resolve_actress(
+    cp: ControlPlane,
+    names: Sequence[str],
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Resolve performer names to Actress Codes via the single rulebook.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    with targeted_plane(cp, instance_id) as plane:
+        resolver = plane.engine.resolver
+        resolved = []
+        for name in names:
+            try:
+                r = resolver.resolve(name)
+                resolved.append(
+                    {
+                        "name": name,
+                        "code": r.code,
+                        "canonical_name": r.canonical_name,
+                        "tmdb_person_id": r.tmdb_person_id,
+                    }
+                )
+            except Exception as exc:
+                resolved.append({"name": name, "error": str(exc)})
+        return {"resolved": resolved}
 
 
-def op_enrich_movie(cp: ControlPlane, query: str, year: Optional[str] = None, limit: int = 5) -> Dict[str, Any]:
+def op_enrich_movie(
+    cp: ControlPlane,
+    query: str,
+    year: Optional[str] = None,
+    limit: int = 5,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
     """Movie Enrichment via TmdbClient: cache-first, then network search.
 
     Read-only with respect to the library — it only reads/writes the TMDB
     cache, never user files. Uses the client directly (not the Qt-bound
-    MovieEnrichment coordinator).
+    MovieEnrichment coordinator). ``instance_id`` targets another live
+    instance's data dir (default: this process's startup data dir).
     """
     query = (query or "").strip()
     if not query:
         raise ControlPlaneError("Provide a movie title to search for.", code="usage")
-    client = cp.tmdb_client
-    cached = client.find_movie_by_title(query, year)
-    if cached:
-        return {"source": "cache", "query": query, "movie": cached}
-    if not client.has_token():
-        raise ControlPlaneError(
-            "No TMDB token or Worker URL configured and no cached movie found. "
-            "Set the token in the GUI (TMDB token dialog) or via the OS keyring first.",
-            code="no_token",
-        )
-    try:
-        results = client.search_media(query)[: max(1, limit)]
-    except Exception as exc:
-        raise ControlPlaneError(f"TMDB search failed: {exc}")
-    if results:
+    with targeted_plane(cp, instance_id) as plane:
+        client = plane.tmdb_client
+        cached = client.find_movie_by_title(query, year)
+        if cached:
+            return {"source": "cache", "query": query, "movie": cached}
+        if not client.has_token():
+            raise ControlPlaneError(
+                "No TMDB token or Worker URL configured and no cached movie found. "
+                "Set the token in the GUI (TMDB token dialog) or via the OS keyring first.",
+                code="no_token",
+            )
         try:
-            client.save_movie(results[0])
+            results = client.search_media(query)[: max(1, limit)]
         except Exception as exc:
-            logger.warning("Could not cache top movie result: %s", exc)
-    return {"source": "network", "query": query, "results": results}
+            raise ControlPlaneError(f"TMDB search failed: {exc}")
+        if results:
+            try:
+                client.save_movie(results[0])
+            except Exception as exc:
+                logger.warning("Could not cache top movie result: %s", exc)
+        return {"source": "network", "query": query, "results": results}
 
 
-def op_history(cp: ControlPlane, limit: int = 50) -> Dict[str, Any]:
-    """List recorded rename batches, most recent first. Read-only."""
-    batches = cp.history_repo.get_all_batches(limit=max(1, limit), chronological=False)
-    return {
-        "batches": [
-            {
-                "id": b.id,
-                "timestamp": b.timestamp,
-                "total_files": b.total_files,
-                "strategy_used": b.strategy_used,
-                "is_undone": b.is_undone,
-                "undone_at": b.undone_at,
-            }
-            for b in batches
-        ]
-    }
+def op_history(
+    cp: ControlPlane,
+    limit: int = 50,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """List recorded rename batches, most recent first. Read-only.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    with targeted_plane(cp, instance_id) as plane:
+        batches = plane.history_repo.get_all_batches(limit=max(1, limit), chronological=False)
+        return {
+            "batches": [
+                {
+                    "id": b.id,
+                    "timestamp": b.timestamp,
+                    "total_files": b.total_files,
+                    "strategy_used": b.strategy_used,
+                    "is_undone": b.is_undone,
+                    "undone_at": b.undone_at,
+                }
+                for b in batches
+            ]
+        }
 
 
-def op_codebook_lookup(cp: ControlPlane, query: str, limit: int = 20) -> Dict[str, Any]:
-    """Look up Actress Codebook entries by name prefix. Read-only."""
+def op_codebook_lookup(
+    cp: ControlPlane,
+    query: str,
+    limit: int = 20,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Look up Actress Codebook entries by name prefix. Read-only.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
     query = (query or "").strip()
     if not query:
         raise ControlPlaneError("Provide a name or prefix to look up.", code="usage")
-    models = cp.actress_repo.search_prefix(query, limit=max(1, limit))
-    exact = cp.actress_repo.find_by_name(query)
-    seen = set()
-    entries = []
-    for m in ([exact] if exact else []) + list(models):
-        if m is None or m.id in seen:
-            continue
-        seen.add(m.id)
-        entries.append(m.to_dict())
-    return {"query": query, "entries": entries}
+    with targeted_plane(cp, instance_id) as plane:
+        models = plane.actress_repo.search_prefix(query, limit=max(1, limit))
+        exact = plane.actress_repo.find_by_name(query)
+        seen = set()
+        entries = []
+        for m in ([exact] if exact else []) + list(models):
+            if m is None or m.id in seen:
+                continue
+            seen.add(m.id)
+            entries.append(m.to_dict())
+        return {"query": query, "entries": entries}
 
 
 def op_codebook_add(
@@ -731,36 +877,42 @@ def op_codebook_add(
     aliases: Sequence[str] = (),
     tmdb_id: Optional[int] = None,
     confirmed: bool = False,
+    instance_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Add an Actress Codebook entry. Writes state: requires confirmed=True."""
-    _require_writable(cp, confirmed, "codebook add")
-    name = (name or "").strip()
-    code = (code or "").strip().upper()
-    if not name or not code:
-        raise ControlPlaneError("Both --name and --code are required.", code="usage")
-    if not _CODE_RE.match(code):
-        raise ControlPlaneError(
-            f"Invalid actress code {code!r}: expected HN<number> or TMDB<number> (e.g. HN42, TMDB53975).",
-            code="usage",
+    """Add an Actress Codebook entry. Writes state: requires confirmed=True.
+
+    ``instance_id`` targets another live instance's data dir; the activity
+    event is recorded against the *target* instance's feed.
+    """
+    with targeted_plane(cp, instance_id) as plane:
+        _require_writable(plane, confirmed, "codebook add")
+        name = (name or "").strip()
+        code = (code or "").strip().upper()
+        if not name or not code:
+            raise ControlPlaneError("Both --name and --code are required.", code="usage")
+        if not _CODE_RE.match(code):
+            raise ControlPlaneError(
+                f"Invalid actress code {code!r}: expected HN<number> or TMDB<number> (e.g. HN42, TMDB53975).",
+                code="usage",
+            )
+        model = plane.actress_repo.upsert(
+            ActressModel(
+                canonical_name=name,
+                code=code,
+                aliases=[a.strip() for a in aliases if a.strip()],
+                tmdb_id=tmdb_id,
+            )
         )
-    model = cp.actress_repo.upsert(
-        ActressModel(
-            canonical_name=name,
-            code=code,
-            aliases=[a.strip() for a in aliases if a.strip()],
-            tmdb_id=tmdb_id,
+        # The resolver derives its index from the repo; invalidate so this
+        # process sees the new entry immediately.
+        try:
+            plane.engine.resolver.invalidate()
+        except Exception as exc:
+            logger.warning("Could not invalidate resolver index: %s", exc)
+        _record_activity(
+            plane,
+            "codebook_add",
+            f"Added codebook entry '{name}' ({code})",
+            {"name": name, "code": code, "tmdb_id": tmdb_id},
         )
-    )
-    # The resolver derives its index from the repo; invalidate so this process
-    # sees the new entry immediately.
-    try:
-        cp.engine.resolver.invalidate()
-    except Exception as exc:
-        logger.warning("Could not invalidate resolver index: %s", exc)
-    _record_activity(
-        cp,
-        "codebook_add",
-        f"Added codebook entry '{name}' ({code})",
-        {"name": name, "code": code, "tmdb_id": tmdb_id},
-    )
-    return {"added": model.to_dict()}
+        return {"added": model.to_dict()}

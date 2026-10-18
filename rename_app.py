@@ -94,6 +94,7 @@ from media_utils import (
 )
 from settings_store import SettingsStore
 from template_engine import FACTORY_PRESETS
+from instance_registry import register_instance, unregister_instance
 from data_directory import (
     ARG_FLAG,
     DATABASE_NAME,
@@ -2840,6 +2841,33 @@ def _application_args(argv: Optional[List[str]]) -> List[str]:
     return list(sys.argv[1:] if argv is None else argv)
 
 
+def _argv_label() -> str:
+    """Short label for this process's invocation, for the instance registry."""
+    if sys.argv and sys.argv[0]:
+        return os.path.basename(sys.argv[0])
+    return "gui"
+
+
+def _register_gui_instance(app, data_dir: DataDirectory) -> Optional[str]:
+    """Register this GUI process in the shared instance registry.
+
+    Best-effort by design: a registry failure must never stop the GUI from
+    starting. Returns the instance_id, or None when registration failed.
+    """
+    try:
+        instance_id = register_instance(data_dir=data_dir.root, argv_label=_argv_label())
+    except Exception as exc:
+        logger.warning("Could not register GUI instance: %s", exc)
+        return None
+    try:
+        # Clean shutdown removes the entry; a hard kill leaves it for the
+        # reaper (PID-liveness check on the next list).
+        app.aboutToQuit.connect(lambda: unregister_instance(instance_id))
+    except Exception as exc:
+        logger.warning("Could not hook GUI instance unregistration: %s", exc)
+    return instance_id
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """Entry point: resolve the Data Directory, migrate legacy artefacts once, then start the GUI."""
     args = _application_args(argv)
@@ -2875,6 +2903,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     main_window = ClipRenamerApp(data_dir=data_dir)
     main_window.show()
+    _register_gui_instance(app, data_dir)
     return app.exec()
 
 

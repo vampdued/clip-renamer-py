@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional
 
 from mcp.server.mcpserver import Context, MCPServer
 
+import instance_registry
 from control_plane import (
     ACTOR_MCP,
     ControlPlane,
@@ -30,42 +31,57 @@ from control_plane import (
     op_enrich_movie,
     op_execute,
     op_history,
+    op_instances_list,
     op_plan,
     op_probe,
     op_resolve_actress,
     op_templates,
     op_undo,
+    targeted_plane,
 )
 from version import __version__
 
 
-def _target(cp: ControlPlane) -> Dict[str, str]:
+def _target(cp: ControlPlane, instance_id: Optional[str] = None) -> Dict[str, str]:
     """The effective Data Directory, stamped into every MCP payload.
 
     A tool call that omits explicit targeting silently works the server's
     startup Data Directory; echoing it makes a wrong-target call visible
-    before its effects are trusted.
+    before its effects are trusted. When the call targets a live GUI
+    instance, the effective directory is that instance's — resolved through
+    the same registry lookup the op itself performs. An unknown or stale
+    instance makes the op raise before it reaches any target, so the stamp
+    falls back to the server's own directory.
     """
-    return {"data_dir": str(cp.data_dir.root)}
+    root: Any = cp.data_dir.root
+    if instance_id:
+        try:
+            entry = instance_registry.get_instance(instance_id)
+        except Exception:
+            entry = None
+        if entry is not None:
+            root = entry["data_dir"]
+    return {"data_dir": str(root)}
 
 
-def _ok(cp: ControlPlane, result: Dict[str, Any]) -> str:
-    return json.dumps({**result, **_target(cp)}, ensure_ascii=False)
+def _ok(cp: ControlPlane, result: Dict[str, Any], instance_id: Optional[str] = None) -> str:
+    return json.dumps({**result, **_target(cp, instance_id)}, ensure_ascii=False)
 
 
-def _err(cp: ControlPlane, exc: Exception) -> str:
+def _err(cp: ControlPlane, exc: Exception, instance_id: Optional[str] = None) -> str:
     if isinstance(exc, ControlPlaneError):
         payload = {"error": exc.to_dict()}
     else:
         payload = {"error": {"code": "operational", "message": f"Unexpected failure: {exc}"}}
-    return json.dumps({**payload, **_target(cp)}, ensure_ascii=False)
+    return json.dumps({**payload, **_target(cp, instance_id)}, ensure_ascii=False)
 
 
 def _call(cp: ControlPlane, fn, *args, **kwargs) -> str:
+    instance_id = kwargs.get("instance_id")
     try:
-        return _ok(cp, fn(cp, *args, **kwargs))
+        return _ok(cp, fn(cp, *args, **kwargs), instance_id=instance_id)
     except Exception as exc:
-        return _err(cp, exc)
+        return _err(cp, exc, instance_id=instance_id)
 
 
 # ---------------------------------------------------------------------------
@@ -87,8 +103,13 @@ def tool_plan(
     year: Optional[str] = None,
     recursive: bool = False,
     generate_nfo: bool = False,
+    instance_id: Optional[str] = None,
 ) -> str:
-    """Dry-run: build a Rename Plan as JSON. Saves the plan; never changes media files."""
+    """Dry-run: build a Rename Plan as JSON. Saves the plan; never changes media files.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
     return _call(
         cp,
         op_plan,
@@ -104,6 +125,7 @@ def tool_plan(
         movie=movie,
         year=year,
         recursive=recursive,
+        instance_id=instance_id,
     )
 
 
@@ -112,10 +134,14 @@ def _execute_core(
     plan_id: Optional[str],
     plan_file: Optional[str],
     confirm: bool,
+    instance_id: Optional[str] = None,
     on_progress=None,
 ) -> Dict[str, Any]:
-    plan = load_plan(cp, plan_id=plan_id, plan_file=plan_file)
-    return op_execute(cp, plan, confirmed=confirm, on_progress=on_progress)
+    # Resolve once: the plan loads from the target instance's plan store, and
+    # execute records against the target instance's feed.
+    with targeted_plane(cp, instance_id) as plane:
+        plan = load_plan(plane, plan_id=plan_id, plan_file=plan_file)
+        return op_execute(plane, plan, confirmed=confirm, on_progress=on_progress)
 
 
 def tool_execute(
@@ -123,44 +149,114 @@ def tool_execute(
     plan_id: Optional[str] = None,
     plan_file: Optional[str] = None,
     confirm: bool = False,
+    instance_id: Optional[str] = None,
 ) -> str:
-    """Execute a plan verbatim (from plan_id or plan_file). Requires confirm=true."""
-    return _call(cp, _execute_core, plan_id, plan_file, confirm, None)
+    """Execute a plan verbatim (from plan_id or plan_file). Requires confirm=true.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, _execute_core, plan_id, plan_file, confirm, instance_id=instance_id)
 
 
-def tool_undo(cp: ControlPlane, batch_id: int, confirm: bool = False) -> str:
-    """Roll back a rename batch by stable id. Requires confirm=true."""
-    return _call(cp, op_undo, batch_id, confirmed=confirm)
+def tool_undo(
+    cp: ControlPlane,
+    batch_id: int,
+    confirm: bool = False,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Roll back a rename batch by stable id. Requires confirm=true.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_undo, batch_id, confirmed=confirm, instance_id=instance_id)
 
 
-def tool_probe(cp: ControlPlane, files: List[str], recursive: bool = False) -> str:
-    """Inspect media files: resolution, duration, HDR class."""
-    return _call(cp, op_probe, files, recursive=recursive)
+def tool_probe(
+    cp: ControlPlane,
+    files: List[str],
+    recursive: bool = False,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Inspect media files: resolution, duration, HDR class.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_probe, files, recursive=recursive, instance_id=instance_id)
 
 
-def tool_resolve_actress(cp: ControlPlane, names: List[str]) -> str:
-    """Resolve performer names to Actress Codes."""
-    return _call(cp, op_resolve_actress, names)
+def tool_resolve_actress(
+    cp: ControlPlane,
+    names: List[str],
+    instance_id: Optional[str] = None,
+) -> str:
+    """Resolve performer names to Actress Codes.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_resolve_actress, names, instance_id=instance_id)
 
 
-def tool_enrich_movie(cp: ControlPlane, query: str, year: Optional[str] = None, limit: int = 5) -> str:
-    """TMDB movie lookup, cache-first then network."""
-    return _call(cp, op_enrich_movie, query, year=year, limit=limit)
+def tool_enrich_movie(
+    cp: ControlPlane,
+    query: str,
+    year: Optional[str] = None,
+    limit: int = 5,
+    instance_id: Optional[str] = None,
+) -> str:
+    """TMDB movie lookup, cache-first then network.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_enrich_movie, query, year=year, limit=limit, instance_id=instance_id)
 
 
-def tool_history(cp: ControlPlane, limit: int = 50) -> str:
-    """List recorded rename batches, most recent first."""
-    return _call(cp, op_history, limit)
+def tool_history(
+    cp: ControlPlane,
+    limit: int = 50,
+    instance_id: Optional[str] = None,
+) -> str:
+    """List recorded rename batches, most recent first.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_history, limit, instance_id=instance_id)
 
 
-def tool_templates(cp: ControlPlane) -> str:
-    """List naming template presets (factory + custom) and the active one."""
-    return _call(cp, op_templates)
+def tool_instances_list(cp: ControlPlane) -> str:
+    """List live GUI instances (instance_id, pid, data dir, liveness)."""
+    return _call(cp, op_instances_list)
 
 
-def tool_codebook_lookup(cp: ControlPlane, query: str, limit: int = 20) -> str:
-    """Look up Actress Codebook entries by name prefix."""
-    return _call(cp, op_codebook_lookup, query, limit=limit)
+def tool_templates(
+    cp: ControlPlane,
+    instance_id: Optional[str] = None,
+) -> str:
+    """List naming template presets (factory + custom) and the active one.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_templates, instance_id=instance_id)
+
+
+def tool_codebook_lookup(
+    cp: ControlPlane,
+    query: str,
+    limit: int = 20,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Look up Actress Codebook entries by name prefix.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_codebook_lookup, query, limit=limit, instance_id=instance_id)
 
 
 def tool_codebook_add(
@@ -170,8 +266,13 @@ def tool_codebook_add(
     aliases: Optional[List[str]] = None,
     tmdb_id: Optional[int] = None,
     confirm: bool = False,
+    instance_id: Optional[str] = None,
 ) -> str:
-    """Add an Actress Codebook entry. Requires confirm=true."""
+    """Add an Actress Codebook entry. Requires confirm=true.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
     return _call(
         cp,
         op_codebook_add,
@@ -180,23 +281,29 @@ def tool_codebook_add(
         aliases=aliases or [],
         tmdb_id=tmdb_id,
         confirmed=confirm,
+        instance_id=instance_id,
     )
 
+
+#: Optional instance_id tail shared by every tool description that supports
+#: per-call instance targeting (all except instances.list).
+_TARGETING_TAIL = " Optional instance_id targets a live GUI instance's data dir (default: startup dir)."
 
 _TOOL_SPECS = [
     (
         "plan",
         tool_plan,
-        "Dry-run: build a Rename Plan as JSON. Saves the plan; never changes media files.",
+        "Dry-run: build a Rename Plan as JSON. Saves the plan; never changes media files." + _TARGETING_TAIL,
     ),
-    ("probe", tool_probe, "Inspect media files: resolution, duration, HDR class."),
-    ("resolve_actress", tool_resolve_actress, "Resolve performer names to Actress Codes."),
-    ("enrich_movie", tool_enrich_movie, "TMDB movie lookup, cache-first then network."),
-    ("history", tool_history, "List recorded rename batches, most recent first."),
-    ("templates", tool_templates, "List naming template presets."),
-    ("codebook_lookup", tool_codebook_lookup, "Look up Actress Codebook entries by name prefix."),
-    ("codebook_add", tool_codebook_add, "Add an Actress Codebook entry. Requires confirm=true."),
-    ("undo", tool_undo, "Roll back a rename batch by stable id. Requires confirm=true."),
+    ("probe", tool_probe, "Inspect media files: resolution, duration, HDR class." + _TARGETING_TAIL),
+    ("resolve_actress", tool_resolve_actress, "Resolve performer names to Actress Codes." + _TARGETING_TAIL),
+    ("enrich_movie", tool_enrich_movie, "TMDB movie lookup, cache-first then network." + _TARGETING_TAIL),
+    ("history", tool_history, "List recorded rename batches, most recent first." + _TARGETING_TAIL),
+    ("instances.list", tool_instances_list, "List live GUI instances (pid, data dir, liveness)."),
+    ("templates", tool_templates, "List naming template presets." + _TARGETING_TAIL),
+    ("codebook_lookup", tool_codebook_lookup, "Look up Actress Codebook entries by name prefix." + _TARGETING_TAIL),
+    ("codebook_add", tool_codebook_add, "Add an Actress Codebook entry. Requires confirm=true." + _TARGETING_TAIL),
+    ("undo", tool_undo, "Roll back a rename batch by stable id. Requires confirm=true." + _TARGETING_TAIL),
 ]
 
 
@@ -236,6 +343,7 @@ def create_server(cp: ControlPlane) -> MCPServer:
         plan_id: Optional[str] = None,
         plan_file: Optional[str] = None,
         confirm: bool = False,
+        instance_id: Optional[str] = None,
         ctx: Optional[Context] = None,
     ) -> str:
         loop = asyncio.get_running_loop()
@@ -255,14 +363,15 @@ def create_server(cp: ControlPlane) -> MCPServer:
                 plan_id,
                 plan_file,
                 confirm,
-                _on_progress if ctx is not None else None,
+                instance_id=instance_id,
+                on_progress=_on_progress if ctx is not None else None,
             ),
         )
 
     server.tool(
         name="execute",
         description="Execute a plan verbatim (from plan_id or plan_file). Requires confirm=true. "
-        "Reports per-file progress.",
+        "Reports per-file progress." + _TARGETING_TAIL,
     )(execute)
 
     return server
