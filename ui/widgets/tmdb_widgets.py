@@ -179,15 +179,6 @@ class TmdbHeroineEdit(QLineEdit):
             self._current_items = []
             self._popup.hide()
 
-    @Slot(bool)
-    def set_female_only(self, enabled: bool):
-        """Configure whether live results must be explicitly female."""
-        self.female_only = bool(enabled)
-        # Do not leave results from the previous filter visible.
-        self._popup.hide()
-        if self._active_segment().strip():
-            self._run_search()
-
     def _run_search(self):
         seg = self._active_segment().strip()
         if len(seg) < 2:

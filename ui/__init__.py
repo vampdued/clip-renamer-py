@@ -1,7 +1,7 @@
 """ui package — Central presentation layer for Clip Renamer Pro.
 
 Organized into:
-- ui.dialogs: Modal workflows (actress hub, template builder, history/undo, dry-run, progress)
+- ui.dialogs: Modal workflows (actress hub, template builder, history/undo, dry-run)
 - ui.widgets: Specialized input controls, completers, and thumbnail workers
 - ui.controllers: Table lifecycle and background probing
 
@@ -10,7 +10,6 @@ Theming and vector icons are owned by the canonical design_system package.
 
 from ui.dialogs import (
     ManageActressesDialog,
-    ProcessingDialog,
     RenameHistoryDialog,
     RenamePlanDialog,
     RenameSummaryDialog,
@@ -47,7 +46,6 @@ __all__ = [
     "display_value",
     "highlight_filename_syntax",
     "ManageActressesDialog",
-    "ProcessingDialog",
     "RenameHistoryDialog",
     "RenamePlanDialog",
     "RenameSummaryDialog",

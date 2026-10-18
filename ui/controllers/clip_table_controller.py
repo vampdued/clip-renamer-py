@@ -195,9 +195,6 @@ class ClipTableController(QObject):
                 return v
         return None
 
-    def get_all_videos(self) -> List[VideoFile]:
-        return list(self.video_files)
-
     # -------------------------------------------------------------------------
     # Public presentation interface (the window's only way into the table)
     # -------------------------------------------------------------------------

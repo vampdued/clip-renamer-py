@@ -249,9 +249,5 @@ def set_active_theme(theme: Literal["dark", "light"]):
     _ACTIVE_THEME = theme
 
 
-def active_theme() -> Literal["dark", "light"]:
-    return _ACTIVE_THEME
-
-
 def active_tokens() -> ColorTokens:
     return get_tokens(_ACTIVE_THEME)

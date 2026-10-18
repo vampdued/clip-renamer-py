@@ -136,8 +136,3 @@ class DSButton(QPushButton):
         self._hovered = False
         self.refresh_vector_icon()
         super().leaveEvent(event)
-
-    def refresh_icon(self, color_override: Optional[str] = None):
-        """Refreshes the vector icon, optionally pinning a new tint color."""
-        if self._icon_name:
-            self.set_vector_icon(self._icon_name, color_override=color_override or self._icon_color)

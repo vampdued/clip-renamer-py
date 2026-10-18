@@ -208,8 +208,3 @@ class TemplateEngine:
 
         final_path = os.path.join(*sanitized_parts) if sanitized_parts else cleaned
         return final_path
-
-    @staticmethod
-    def get_presets() -> Dict[str, str]:
-        """Returns default factory presets."""
-        return dict(FACTORY_PRESETS)

@@ -255,8 +255,8 @@ class HistoryRepository:
         issues: List[str] = []
 
         # Iterate in reverse order of rename operations.
-        # Success vocabulary: the engine records 'renamed'; migrated legacy
-        # entries and fixtures use 'success'. Anything else is not undone.
+        # Success vocabulary: the engine records 'renamed'; test fixtures
+        # use 'success'. Anything else is not undone.
         for item in reversed(batch.items):
             src = item.src_path
             dst = item.dst_path

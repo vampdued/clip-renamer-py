@@ -31,10 +31,6 @@ class ToolAvailability:
     ffmpeg: bool = False
     ffprobe: bool = False
 
-    @property
-    def all_available(self) -> bool:
-        return self.ffmpeg and self.ffprobe
-
 
 @dataclass
 class MediaProbeResult:

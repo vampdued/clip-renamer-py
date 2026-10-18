@@ -114,31 +114,6 @@ class MediaProbeQueue(QObject):
         with self._lock:
             return len(self._queue)
 
-    def active_count(self) -> int:
-        with self._lock:
-            return len(self._active_tokens)
-
-    def enqueue(
-        self,
-        filepath: str,
-        use_standard_res: bool = True,
-        include_media_format: bool = True,
-        probe_enabled: bool = True,
-        thumb_enabled: bool = True,
-        cache_dir: Optional[str] = None,
-        tools: Optional[ToolAvailability] = None,
-    ) -> None:
-        """Enqueues a single media probe task."""
-        self.enqueue_batch(
-            filepaths=[filepath],
-            use_standard_res=use_standard_res,
-            include_media_format=include_media_format,
-            probe_enabled=probe_enabled,
-            thumb_enabled=thumb_enabled,
-            cache_dir=cache_dir,
-            tools=tools,
-        )
-
     def enqueue_batch(
         self,
         filepaths: List[str],
@@ -184,23 +159,6 @@ class MediaProbeQueue(QObject):
         if added_count > 0:
             self.progress_updated.emit(self._completed_in_batch, self._total_in_batch)
             self._schedule_next()
-
-    def cancel_filepath(self, filepath: str) -> None:
-        """Cancels a specific pending or active probe task."""
-        norm = os.path.normpath(filepath)
-        with self._lock:
-            # If active, signal token to discard result
-            token = self._active_tokens.pop(norm, None)
-            if token is not None:
-                token.set()
-
-            # If pending in queue, remove it
-            if norm in self._pending_filepaths:
-                self._pending_filepaths.discard(norm)
-                self._queue = collections.deque(item for item in self._queue if item[0] != norm)
-                self._total_in_batch = max(0, self._total_in_batch - 1)
-
-        self._check_drained()
 
     def cancel_filepaths(self, filepaths: Iterable[str]) -> None:
         """Cancels multiple pending or active probe tasks."""

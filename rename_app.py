@@ -1214,11 +1214,7 @@ class ClipRenamerApp(QMainWindow):
         return {}
 
     def load_history(self) -> List[Dict[str, Any]]:
-        """History lives in a single store: the SQLite HistoryRepository.
-
-        Legacy JSON files are imported exactly once by LegacyDataMigrator at
-        startup; the JSON file is never read as a live history source.
-        """
+        """History lives in a single store: the SQLite HistoryRepository."""
         if getattr(self, "history_repo", None) is not None:
             return self.history_repo.as_legacy_history()
         return []
@@ -1858,9 +1854,6 @@ class ClipRenamerApp(QMainWindow):
     def show_history_window(self):
         dialog = RenameHistoryDialog(self.rename_history, self.undo_history_entry, self)
         dialog.exec()
-
-    def on_history_dialog_closed(self, result: int):
-        pass
 
     @Slot(int)
     def undo_history_entry(self, batch_id: int):
