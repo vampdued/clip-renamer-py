@@ -38,7 +38,7 @@ class RenameItemModel:
             "original_name": os.path.basename(self.src_path),
             "new_name": os.path.basename(self.dst_path) if self.dst_path else "",
         }
-        if self.status != "success":
+        if self.status not in ("success", "renamed"):
             data["error"] = self.status
         return data
 
@@ -254,11 +254,13 @@ class HistoryRepository:
         success_count = 0
         issues: List[str] = []
 
-        # Iterate in reverse order of rename operations
+        # Iterate in reverse order of rename operations.
+        # Success vocabulary: the engine records 'renamed'; migrated legacy
+        # entries and fixtures use 'success'. Anything else is not undone.
         for item in reversed(batch.items):
             src = item.src_path
             dst = item.dst_path
-            if not dst or not src or item.status != "success":
+            if not dst or not src or item.status not in ("success", "renamed"):
                 continue
 
             try:
@@ -271,6 +273,16 @@ class HistoryRepository:
                         src_nfo = os.path.splitext(src)[0] + ".nfo"
                         if os.path.exists(dst_nfo) and not os.path.exists(src_nfo):
                             shutil.move(dst_nfo, src_nfo)
+
+                        # Clean up created subfolder if it is now empty
+                        dst_dir = os.path.dirname(dst)
+                        src_dir = os.path.dirname(src)
+                        if dst_dir != src_dir and os.path.exists(dst_dir):
+                            try:
+                                if not os.listdir(dst_dir):
+                                    os.rmdir(dst_dir)
+                            except Exception:
+                                pass
                     else:
                         issues.append(f"Original exists: {os.path.basename(src)}")
                 else:

@@ -17,6 +17,8 @@ from rename_engine import (
     RenameOptions,
     VideoFile,
 )
+from database.connection import AppDatabase
+from database.history_repo import HistoryRepository
 
 
 # ---------------------------------------------------------------- Modifier Tests ---
@@ -191,13 +193,14 @@ def test_rename_engine_subfolder_creation_and_undo(tmp_path):
     video.scene_tag = "Docking"
     video.media_info = {"resolution": "2160p", "media_format": "HDR10"}
 
-    engine = RenameEngine(heroine_data={"Anne Hathaway": {"code": "HN10"}})
-    history_file = str(tmp_path / "history.json")
+    engine = RenameEngine(
+        heroine_data={"Anne Hathaway": {"code": "HN10"}},
+        history_repo=HistoryRepository(AppDatabase(str(tmp_path / "test.db"))),
+    )
 
     # Use Plex template with subfolder
     opts = RenameOptions(
         template_pattern="{movie:space} ({year})/{movie:space} - {scene:space}{ext}",
-        history_file=history_file,
     )
 
     plan = engine.plan_batch([video], opts)
@@ -215,8 +218,9 @@ def test_rename_engine_subfolder_creation_and_undo(tmp_path):
     subfolder = os.path.join(str(src_dir), "Interstellar (2014)")
     assert os.path.isdir(subfolder)
 
-    # Undo batch
-    undo_res = engine.undo_batch(history_index=-1, history_file=history_file)
+    # Undo batch by stable id (single history store: the repository)
+    batch_id = engine.history_repo.as_legacy_history()[-1]["id"]
+    undo_res = engine.undo_batch(batch_id)
     assert undo_res.success_count == 1
     assert os.path.exists(str(clip_file))
     assert not os.path.exists(expected_subpath)

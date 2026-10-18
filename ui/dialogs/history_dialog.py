@@ -29,7 +29,7 @@ class RenameHistoryDialog(DSDialog):
     def __init__(
         self,
         history_data: List[Dict[str, Any]],
-        undo_callback: Callable[[int], Any],
+        undo_callback: Callable[[int], Any],  # receives the batch id, not a list index
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(
@@ -92,8 +92,11 @@ class RenameHistoryDialog(DSDialog):
 
     def populate_summary_table(self) -> None:
         self.summary_table.setRowCount(0)
-        for idx, entry in enumerate(reversed(self.history_data)):
-            original_index = len(self.history_data) - 1 - idx
+        # Entries arrive chronological (oldest first); display newest first.
+        # The selection model is batch-id based: each row carries its stable
+        # batch id, never a list index, so undo can never address the wrong batch.
+        for entry in reversed(self.history_data):
+            batch_id = entry.get("id")
             try:
                 ts_obj = datetime.fromisoformat(entry["timestamp"])
                 ts_str = ts_obj.strftime("%Y-%m-%d %H:%M:%S")
@@ -106,9 +109,17 @@ class RenameHistoryDialog(DSDialog):
             self.summary_table.insertRow(row_pos)
 
             ts_item = QTableWidgetItem(ts_str)
-            ts_item.setData(Qt.ItemDataRole.UserRole, original_index)
+            ts_item.setData(Qt.ItemDataRole.UserRole, batch_id)
             self.summary_table.setItem(row_pos, 0, ts_item)
             self.summary_table.setItem(row_pos, 1, QTableWidgetItem(str(num_files)))
+
+    def _entry_for_batch_id(self, batch_id: Any) -> Optional[Dict[str, Any]]:
+        if not isinstance(batch_id, int):
+            return None
+        for entry in self.history_data:
+            if entry.get("id") == batch_id:
+                return entry
+        return None
 
     @Slot()
     def on_history_select(self) -> None:
@@ -122,22 +133,27 @@ class RenameHistoryDialog(DSDialog):
         if not history_index_item:
             return
 
-        history_index = history_index_item.data(Qt.ItemDataRole.UserRole)
-        if not isinstance(history_index, int) or not (0 <= history_index < len(self.history_data)):
+        batch_id = history_index_item.data(Qt.ItemDataRole.UserRole)
+        entry = self._entry_for_batch_id(batch_id)
+        if entry is None:
             danger = active_tokens().ACCENT_DANGER
-            self.details_text.setHtml(f"<font color='{danger}'>Error: Invalid index.</font>")
+            self.details_text.setHtml(f"<font color='{danger}'>Error: Invalid batch.</font>")
             self.undo_button.setEnabled(False)
             return
 
-        entry = self.history_data[history_index]
         details_lines = [f"<b>Timestamp:</b> {entry.get('timestamp', 'N/A')}<br>"]
         for op in entry.get("renames", []):
             details_lines.append(
                 f"<code>{os.path.basename(op.get('src', '?'))}</code> → <code>{os.path.basename(op.get('dst', '?'))}</code><br>"
             )
 
+        if entry.get("is_undone"):
+            details_lines.append("<br><i>This batch has already been undone.</i>")
+            self.undo_button.setEnabled(False)
+        else:
+            self.undo_button.setEnabled(True)
+
         self.details_text.setHtml("".join(details_lines))
-        self.undo_button.setEnabled(True)
 
     @Slot()
     def on_undo_clicked(self) -> None:
@@ -146,7 +162,9 @@ class RenameHistoryDialog(DSDialog):
             return
 
         history_index_item = self.summary_table.item(self.summary_table.currentRow(), 0)
-        history_index = history_index_item.data(Qt.ItemDataRole.UserRole)
+        batch_id = history_index_item.data(Qt.ItemDataRole.UserRole)
+        if self._entry_for_batch_id(batch_id) is None:
+            return
 
         reply = QMessageBox.question(
             self,
@@ -156,5 +174,5 @@ class RenameHistoryDialog(DSDialog):
             QMessageBox.StandardButton.No,
         )
         if reply == QMessageBox.StandardButton.Yes:
-            self.undo_callback(history_index)
+            self.undo_callback(batch_id)
             self.accept()

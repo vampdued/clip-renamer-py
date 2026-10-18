@@ -98,7 +98,6 @@ class RenameOptions:
     collision_strategy: str = "ask"  # "ask", "skip", "suffix", "overwrite"
     generate_nfo: bool = False
     include_media_format: bool = True
-    history_file: str = "rename_history.json"
     max_path_len: int = MAX_PATH_LEN
     template_pattern: Optional[str] = None
 
@@ -311,28 +310,6 @@ def save_nfo(video_data: Dict[str, Any], output_path: str) -> None:
     tree = ET.ElementTree(movie)
     nfo_filename = os.path.splitext(output_path)[0] + ".nfo"
     tree.write(nfo_filename, encoding="utf-8", xml_declaration=True)
-
-
-def load_history(history_file: str) -> List[Dict[str, Any]]:
-    """Loads rename history from a JSON file."""
-    if os.path.exists(history_file):
-        try:
-            with open(history_file, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except (json.JSONDecodeError, IOError) as e:
-            logger.warning(f"Could not load history file {history_file}: {e}")
-    return []
-
-
-def save_history(history_data: List[Dict[str, Any]], history_file: str) -> None:
-    """Atomically saves rename history to a JSON file."""
-    try:
-        temp_file = history_file + f".tmp.{os.getpid()}"
-        with open(temp_file, 'w', encoding='utf-8') as f:
-            json.dump(history_data, f, indent=2, ensure_ascii=False)
-        os.replace(temp_file, history_file)
-    except IOError as e:
-        logger.error(f"Could not save history file {history_file}: {e}")
 
 
 def load_heroine_codes(filename: str) -> Dict[str, Dict[str, Any]]:
@@ -610,7 +587,8 @@ class RenameEngine:
                 current_batch_ops.append(op_record)
                 result.operations.append(op_record)
 
-        # Record history if files were successfully renamed
+        # Record history if files were successfully renamed.
+        # HistoryRepository is the single history store: no JSON writes here.
         if result.renamed > 0:
             if self.history_repo:
                 try:
@@ -636,77 +614,15 @@ class RenameEngine:
                 except Exception as e:
                     logger.warning("Could not record batch to history_repo: %s", e)
 
-            if opts.history_file:
-                history = load_history(opts.history_file)
-                history.append(
-                    {
-                        'timestamp': datetime.now().isoformat(),
-                        'renames': current_batch_ops,
-                        'safety_adjustments': result.safety_adjustments,
-                        'path_too_long_skips': result.path_too_long_skips,
-                    }
-                )
-                save_history(history, opts.history_file)
-
         return result
 
-    def undo_batch(self, history_index: int = -1, history_file: str = "rename_history.json") -> UndoResult:
-        """Rolls back a batch rename entry by index, restoring original filenames and NFOs."""
-        history = load_history(history_file)
-        if not history and self.history_repo:
-            history = self.history_repo.as_legacy_history()
+    def undo_batch(self, batch_id: int) -> UndoResult:
+        """Rolls back a batch rename by stable batch id, restoring original filenames and NFOs.
 
-        if not history:
-            return UndoResult(0, ["No rename history found."])
-
-        try:
-            entry = history[history_index]
-        except IndexError:
-            return UndoResult(0, [f"Invalid history index: {history_index}"])
-
-        success_count = 0
-        issues: List[str] = []
-
-        for op in reversed(entry.get('renames', [])):
-            src = op.get('src')
-            dst = op.get('dst')
-            if not dst or not src:
-                continue
-
-            try:
-                if os.path.exists(dst):
-                    if not os.path.exists(src):
-                        shutil.move(dst, src)
-                        success_count += 1
-                        # Rollback associated NFO if present
-                        dst_nfo = os.path.splitext(dst)[0] + ".nfo"
-                        src_nfo = os.path.splitext(src)[0] + ".nfo"
-                        if os.path.exists(dst_nfo) and not os.path.exists(src_nfo):
-                            shutil.move(dst_nfo, src_nfo)
-
-                        # Clean up created subfolder if it is now empty
-                        dst_dir = os.path.dirname(dst)
-                        src_dir = os.path.dirname(src)
-                        if dst_dir != src_dir and os.path.exists(dst_dir):
-                            try:
-                                if not os.listdir(dst_dir):
-                                    os.rmdir(dst_dir)
-                            except Exception:
-                                pass
-                    else:
-                        issues.append(f"Original exists: {os.path.basename(src)}")
-                else:
-                    issues.append(f"Renamed file missing: {os.path.basename(dst)}")
-            except Exception as e:
-                issues.append(f"Failed to restore {os.path.basename(dst)}: {e}")
-
-        if success_count > 0:
-            if entry.get("id") and self.history_repo:
-                self.history_repo.mark_undone(entry["id"])
-            if os.path.exists(history_file):
-                file_history = load_history(history_file)
-                if 0 <= history_index < len(file_history) or (history_index == -1 and file_history):
-                    file_history.pop(history_index)
-                    save_history(file_history, history_file)
-
+        History lives in a single store (HistoryRepository): there is no JSON
+        index to go stale, so an id can never address the wrong batch.
+        """
+        if self.history_repo is None:
+            return UndoResult(0, ["No rename history store available."])
+        success_count, issues = self.history_repo.undo_batch(batch_id)
         return UndoResult(success_count=success_count, issues=issues)

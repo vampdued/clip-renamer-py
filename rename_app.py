@@ -848,7 +848,8 @@ class ClipRenamerApp(QMainWindow):
             f"ffmpeg: {ffmpeg_status}<br>ffprobe: {ffprobe_status}<br>"
             f"Log File: {log_path}<br><br>"
             f"Settings File: {os.path.abspath(self.settings_path)}<br>"
-            f"History File: {os.path.abspath(self.history_file)}"
+            f"History: SQLite ({self.history_repo.count()} batch(es))<br>"
+            f"Legacy History JSON: {os.path.abspath(self.history_file)} (imported once at startup)"
         )
         QMessageBox.information(self, "About Clip Renamer", text)
 
@@ -982,7 +983,9 @@ class ClipRenamerApp(QMainWindow):
         if not self.rename_history:
             self.statusBar().showMessage("No rename history to undo.")
             return
-        undo_result = self.rename_engine.undo_batch(-1, self.history_file)
+        # rename_history is chronological (oldest first): the last entry is the most recent batch.
+        batch_id = self.rename_history[-1].get("id")
+        undo_result = self.rename_engine.undo_batch(batch_id)
         self.rename_history = self.load_history()
         if undo_result.success_count > 0:
             self.refresh_file_list()
@@ -1214,24 +1217,14 @@ class ClipRenamerApp(QMainWindow):
             return {}
 
     def load_history(self) -> List[Dict[str, Any]]:
-        if hasattr(self, "history_repo") and self.history_repo and self.history_repo.count() > 0:
-            batches = self.history_repo.as_legacy_history()
-            if batches:
-                return batches
-        if os.path.exists(self.history_file):
-            try:
-                with open(self.history_file, 'r', encoding='utf-8') as f:
-                    return json.load(f)
-            except Exception:
-                pass
-        return []
+        """History lives in a single store: the SQLite HistoryRepository.
 
-    def save_history(self):
-        try:
-            with open(self.history_file, 'w', encoding='utf-8') as f:
-                json.dump(self.rename_history, f, indent=2)
-        except Exception as e:
-            QMessageBox.warning(self, "Warning", f"Could not save history: {e}")
+        Legacy JSON files are imported exactly once by LegacyDataMigrator at
+        startup; the JSON file is never read as a live history source.
+        """
+        if getattr(self, "history_repo", None) is not None:
+            return self.history_repo.as_legacy_history()
+        return []
 
     def show_manage_actresses_dialog(self):
         dialog = ManageActressesDialog(
@@ -1634,7 +1627,6 @@ class ClipRenamerApp(QMainWindow):
             include_media_format=(
                 getattr(self, "media_format_action", None) is None or self.media_format_action.isChecked()
             ),
-            history_file=self.history_file,
             max_path_len=MAX_PATH_LEN,
             template_pattern=getattr(self, 'active_template_pattern', None),
         )
@@ -2004,11 +1996,12 @@ class ClipRenamerApp(QMainWindow):
         pass
 
     @Slot(int)
-    def undo_history_entry(self, history_index: int):
-        if not (0 <= history_index < len(self.rename_history)):
+    def undo_history_entry(self, batch_id: int):
+        known_ids = {entry.get("id") for entry in self.rename_history}
+        if batch_id not in known_ids:
             return
 
-        undo_result = self.rename_engine.undo_batch(history_index, self.history_file)
+        undo_result = self.rename_engine.undo_batch(batch_id)
         self.rename_history = self.load_history()
 
         if undo_result.issues:

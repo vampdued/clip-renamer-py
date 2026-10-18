@@ -11,9 +11,18 @@ from rename_engine import (
     RenameEngine,
     RenameOptions,
     format_filename,
-    load_history,
     WINDOWS_RESERVED_NAMES,
 )
+from database.connection import AppDatabase
+from database.history_repo import HistoryRepository
+
+
+def _engine_with_history_repo(tmp_path):
+    """RenameEngine backed by a real HistoryRepository in a temp database."""
+    db = AppDatabase(str(tmp_path / "test.db"))
+    repo = HistoryRepository(db)
+    engine = RenameEngine(history_repo=repo)
+    return engine, repo
 
 
 def test_format_filename_windows_reserved_names():
@@ -103,7 +112,7 @@ def test_execute_plan_touches_only_pending_items(tmp_path):
     pending.media_info = {"resolution": "1080p"}
 
     engine = RenameEngine()
-    options = RenameOptions(history_file="")
+    options = RenameOptions()
     plan = engine.plan_batch([unchanged, pending], options)
 
     result = engine.execute_plan(plan, options)
@@ -129,9 +138,8 @@ def test_execute_plan_collision_suffix(tmp_path):
     video.source = "SRC"
     video.media_info = {"resolution": "1080p"}
 
-    history_file = str(tmp_path / "history.json")
     engine = RenameEngine()
-    options = RenameOptions(collision_strategy="suffix", history_file=history_file)
+    options = RenameOptions(collision_strategy="suffix")
     plan = engine.plan_batch([video], options)
 
     result = engine.execute_plan(plan, options)
@@ -158,7 +166,7 @@ def test_execute_plan_collision_skip(tmp_path):
     video.media_info = {"resolution": "1080p"}
 
     engine = RenameEngine()
-    options = RenameOptions(collision_strategy="skip", history_file="")
+    options = RenameOptions(collision_strategy="skip")
     plan = engine.plan_batch([video], options)
 
     result = engine.execute_plan(plan, options)
@@ -180,7 +188,7 @@ def test_execute_plan_nfo_generation(tmp_path):
     video.media_info = {"resolution": "2160p"}
 
     engine = RenameEngine()
-    options = RenameOptions(generate_nfo=True, history_file="")
+    options = RenameOptions(generate_nfo=True)
     plan = engine.plan_batch([video], options)
 
     result = engine.execute_plan(plan, options)
@@ -212,9 +220,8 @@ def test_undo_batch(tmp_path):
     video.year = "2024"
     video.source = "SRC"
 
-    history_file = str(tmp_path / "history.json")
-    engine = RenameEngine()
-    options = RenameOptions(generate_nfo=True, history_file=history_file)
+    engine, repo = _engine_with_history_repo(tmp_path)
+    options = RenameOptions(generate_nfo=True)
     plan = engine.plan_batch([video], options)
 
     result = engine.execute_plan(plan, options)
@@ -224,8 +231,12 @@ def test_undo_batch(tmp_path):
     renamed_nfo = os.path.splitext(renamed_path)[0] + ".nfo"
     assert os.path.exists(renamed_nfo)
 
-    # Now execute undo
-    undo_result = engine.undo_batch(history_index=-1, history_file=history_file)
+    batches = repo.as_legacy_history()
+    assert len(batches) == 1
+    batch_id = batches[0]["id"]
+
+    # Now execute undo by stable batch id
+    undo_result = engine.undo_batch(batch_id)
     assert undo_result.success_count == 1
     assert len(undo_result.issues) == 0
 
@@ -235,6 +246,57 @@ def test_undo_batch(tmp_path):
     assert os.path.exists(original_nfo)
     assert not os.path.exists(renamed_nfo)
 
-    # History should be cleared
-    history = load_history(history_file)
-    assert len(history) == 0
+    # Batch stays in history but is marked undone
+    assert repo.get_batch(batch_id).is_undone
+
+
+def test_undo_by_id_ignores_divergent_json(tmp_path):
+    """Regression test for the reported 'Invalid history index: 1' undo failure.
+
+    The history dialog lists batches from HistoryRepository, but the old
+    engine.read JSON-first undo indexed the JSON file with the dialog's index.
+    When the two stores diverged, undo failed (or worse, hit the wrong batch).
+    Undo is now id-addressed against the single store: a divergent JSON file
+    must not affect it.
+    """
+    import json
+
+    engine, repo = _engine_with_history_repo(tmp_path)
+
+    # Two batches recorded in the repo
+    originals = []
+    renamed = []
+    batch_ids = []
+    for name in ("First.mkv", "Second.mkv"):
+        clip_src = tmp_path / name
+        clip_src.write_text("video data")
+        originals.append(str(clip_src))
+        video = VideoFile(str(clip_src))
+        video.movie_name = f"Movie {name}"
+        video.year = "2024"
+        options = RenameOptions()
+        result = engine.execute_plan(engine.plan_batch([video], options), options)
+        assert result.renamed == 1
+        renamed.append(video.filepath)
+        batch_ids.append(repo.as_legacy_history()[-1]["id"])
+    assert len(batch_ids) == 2
+    assert all(os.path.exists(p) for p in renamed)
+
+    # A divergent legacy JSON file: fewer entries, unrelated content
+    json_path = tmp_path / "rename_history.json"
+    json_path.write_text(json.dumps([{"timestamp": "2020-01-01T00:00:00", "renames": []}]))
+
+    # Undo the second batch by id: succeeds, restores the right file,
+    # leaves the JSON file untouched and the first batch intact.
+    undo_result = engine.undo_batch(batch_ids[1])
+    assert undo_result.success_count == 1
+    assert len(undo_result.issues) == 0
+
+    assert os.path.exists(originals[1])
+    assert not os.path.exists(renamed[1])
+    # The other batch is untouched
+    assert os.path.exists(renamed[0])
+    assert not os.path.exists(originals[0])
+    assert not repo.get_batch(batch_ids[0]).is_undone
+    assert repo.get_batch(batch_ids[1]).is_undone
+    assert json.loads(json_path.read_text()) == [{"timestamp": "2020-01-01T00:00:00", "renames": []}]
