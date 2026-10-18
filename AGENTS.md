@@ -18,7 +18,7 @@ Keep business logic headless and decoupled from Qt GUI:
 - `tmdb.py`: `TmdbClient` managing OS keyring tokens, Cloudflare Worker proxy, SQLite `tmdb_cache.db`, photo downloads, and `enrich_person()`.
 - `actress_resolver.py`: `ActressResolver` — the single rulebook for performer name -> Actress Code (TMDB cache first, then codebook exact/alias, then difflib fuzzy 0.75) with a built-once, invalidatable index; serves both `RenameEngine.match_heroines` and `ClipRecorder._resolve_cast`.
 - `settings_store.py`: `SettingsStore` managing typed `AppConfig`, atomic write-replace (`.tmp` -> `os.replace`), corrupt file recovery (`.bak`), and unknown-key preservation.
-- `database/`: `AppDatabase` (SQLite WAL mode, transactions, versioned migrations via `MigrationEngine`), `ActressRepository` (CRUD, alias lookup, prefix search, tags, favorites), `HistoryRepository` (batch recording, item linking, undo state), and `LegacyDataMigrator` (auto-import from `heroine_codes.json`, `rename_history.json`, and `tmdb_cache.db` with `.bak` safety backups).
+- `database/`: `AppDatabase` (SQLite WAL mode, transactions, versioned migrations via `MigrationEngine`), `ActressRepository` (CRUD, alias lookup, prefix search, tags, favorites; the single source of truth for actress data, seeded from `database/seed.py` on empty tables), `HistoryRepository` (batch recording, item linking, undo state), and `LegacyDataMigrator` (auto-import of `rename_history.json` with `.bak` safety backup).
 - `ui/`: Presentation layer package:
   - `ui/controllers/`: Application controllers decoupling table operations (`clip_table_controller.py`: semantic natural sorting, cluster selection, column visibility menus), Cast Bridge choreography (`movie_enrichment.py`: cache-first search, candidate/auto-apply, credits, bulk clip updates), and background probing (`probe_queue.py`).
 - `ui/seq_worker.py`: the single seq-guarded QRunnable background-task pattern (stale results rejected by sequence counter).
@@ -34,4 +34,4 @@ Keep business logic headless and decoupled from Qt GUI:
 - **Canonical UI Modules:** All UI code lives under `ui/` (`ui/dialogs/`, `ui/widgets/`, `ui/controllers/`, `ui/inspector_panel.py`) plus `design_system/`; the legacy root re-export shims were retired in Stage 5 of the UI redesign — import canonical modules directly.
 
 ## Preserved Files
-- Do not stage, overwrite, or revert `heroine_codes.json` changes made by manual or test runs without explicit user authorization.
+- (Removed 2026-10-18: the `heroine_codes.json` preservation rule died with the file — the actress database is the single source of truth now.)

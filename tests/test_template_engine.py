@@ -17,6 +17,7 @@ from rename_engine import (
     RenameOptions,
     VideoFile,
 )
+from database.actress_repo import ActressModel, ActressRepository
 from database.connection import AppDatabase
 from database.history_repo import HistoryRepository
 
@@ -193,8 +194,11 @@ def test_rename_engine_subfolder_creation_and_undo(tmp_path):
     video.scene_tag = "Docking"
     video.media_info = {"resolution": "2160p", "media_format": "HDR10"}
 
+    actress_db = AppDatabase(str(tmp_path / "actresses.db"))
+    actress_repo = ActressRepository(actress_db)
+    actress_repo.upsert(ActressModel(canonical_name="Anne Hathaway", code="HN10"))
     engine = RenameEngine(
-        heroine_data={"Anne Hathaway": {"code": "HN10"}},
+        actress_repo=actress_repo,
         history_repo=HistoryRepository(AppDatabase(str(tmp_path / "test.db"))),
     )
 

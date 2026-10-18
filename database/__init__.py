@@ -8,6 +8,7 @@ from .actress_repo import ActressModel, ActressRepository
 from .history_repo import HistoryRepository, RenameBatchModel, RenameItemModel
 from .clip_repo import CastMember, ClipRecordModel, ClipRecorder, ClipRepository, path_key
 from .migration import LegacyDataMigrator, MigrationSummary
+from .seed import SEED_ACTRESSES, SEED_ENTRY_COUNT, ensure_seed_actresses
 
 __all__ = [
     "AppDatabase",
@@ -26,4 +27,7 @@ __all__ = [
     "path_key",
     "LegacyDataMigrator",
     "MigrationSummary",
+    "SEED_ACTRESSES",
+    "SEED_ENTRY_COUNT",
+    "ensure_seed_actresses",
 ]

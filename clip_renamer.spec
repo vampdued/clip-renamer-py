@@ -17,7 +17,6 @@ app_name = 'ClipRenamer'
 # Post-ui-redesign: UI lives under ui/ + design_system/; the legacy root
 # re-export shims and ui/theme files are retired.
 raw_datas = [
-    ('heroine_codes.json', '.'),
     ('settings.json', '.'),
     ('app_icon.png', '.'),
     ('app.ico', '.'),

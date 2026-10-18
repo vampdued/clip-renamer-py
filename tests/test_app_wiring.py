@@ -49,39 +49,8 @@ def test_clip_records_table_is_live_in_the_application_database(renamer_app):
     assert renamer_app.clip_recorder is not None
 
 
-def test_codebook_is_found_beside_the_application_when_not_yet_imported(renamer_app, tmp_path):
-    # No Codebook in the fresh Data Directory: the app falls back to a legacy path
-    # rather than throwing the sample data away.
-    assert os.path.isabs(renamer_app.codebook_path)
-
-
-def test_legacy_codebook_is_imported_when_the_data_directory_is_empty(tmp_path, monkeypatch):
-    """A Codebook left beside the app must repopulate a fresh database on its own."""
-    import json
-
-    from data_directory import DataDirectory
-    from rename_app import ClipRenamerApp
-
-    legacy = tmp_path / "legacy"
-    legacy.mkdir()
-    (legacy / "heroine_codes.json").write_text(
-        json.dumps({"Rashmika Mandanna": {"code": "HN26", "aliases": ["Rashmika"]}}),
-        encoding="utf-8",
-    )
-    monkeypatch.chdir(legacy)
-
-    window = ClipRenamerApp(data_dir=DataDirectory(tmp_path / "data"))
-    try:
-        assert window.actress_repo.count() >= 1
-        assert "Rashmika Mandanna" in window.heroine_data
-    finally:
-        window.close()
-
-
-def test_picking_an_actress_writes_the_codebook_into_the_data_directory(tmp_path, monkeypatch):
-    """Choosing a TMDB person must save where the app's data lives, not in the cwd."""
-    import json
-
+def test_picking_an_actress_writes_to_the_database_not_a_json_file(tmp_path, monkeypatch):
+    """Choosing a TMDB person must persist in SQLite; no JSON file may appear."""
     from data_directory import DataDirectory
     from rename_app import ClipRenamerApp
 
@@ -94,11 +63,12 @@ def test_picking_an_actress_writes_the_codebook_into_the_data_directory(tmp_path
         window._on_person_chosen({"name": "New Actress", "tmdb_id": 12345})
 
         assert "New Actress" in window.heroine_data
-        target = os.path.normcase(os.path.abspath(window.codebook_path))
-        assert target.startswith(os.path.normcase(str(DataDirectory(tmp_path / "data").root)))
-        with open(window.codebook_path, encoding="utf-8") as fh:
-            assert "New Actress" in json.load(fh)
-        # Nothing may be left behind in the directory the app happened to start in.
+        row = window.actress_repo.find_by_name("New Actress")
+        assert row is not None
+        assert row.code == "TMDB12345"
+        assert row.tmdb_id == 12345
+        # No JSON codebook anywhere: not in the data dir, not in the cwd.
+        assert not (tmp_path / "data" / "heroine_codes.json").exists()
         assert not (working / "heroine_codes.json").exists()
     finally:
         window.close()
@@ -112,7 +82,6 @@ def test_picking_an_alias_spelling_keeps_one_person_and_her_data(tmp_path, monke
     not trip the unique-TMDB-id constraint, and must keep her biography,
     photo, and favourite flag.
     """
-    import json
 
     from data_directory import DataDirectory
     from rename_app import ClipRenamerApp
@@ -123,13 +92,11 @@ def test_picking_an_alias_spelling_keeps_one_person_and_her_data(tmp_path, monke
 
     window = ClipRenamerApp(data_dir=DataDirectory(tmp_path / "data"))
     try:
-        window.heroine_data["Tripti Dimri"] = {
-            "code": "HN16",
-            "aliases": ["td", "Triptii Dimri"],
-            "tmdb_id": 2100209,
-        }
-        window.actress_repo.apply_codebook_entry("Tripti Dimri", window.heroine_data["Tripti Dimri"])
+        seeded = window.actress_repo.count()
+        # Tripti Dimri ships in the curated seed; enrich her row the way a
+        # TMDB import would, so the merge must preserve it.
         enriched = window.actress_repo.find_by_name("Tripti Dimri")
+        assert enriched is not None
         enriched.biography = "Bio text"
         enriched.local_photo = str(tmp_path / "photo.jpg")
         enriched.is_favorite = True
@@ -144,7 +111,7 @@ def test_picking_an_alias_spelling_keeps_one_person_and_her_data(tmp_path, monke
             }
         )
 
-        assert window.actress_repo.count() == 1  # no duplicate row
+        assert window.actress_repo.count() == seeded  # no duplicate row
         row = window.actress_repo.find_by_name("Tripti Dimri")
         assert row.canonical_name == "Tripti Dimri"
         assert row.code == "TMDB2100209"  # the usual lazy upgrade
@@ -154,22 +121,19 @@ def test_picking_an_alias_spelling_keeps_one_person_and_her_data(tmp_path, monke
         assert row.is_favorite is True
         assert "Triptii Dimri" in row.aliases
 
-        assert list(window.heroine_data) == ["Tripti Dimri"]  # one entry, canonical key
-        with open(window.codebook_path, encoding="utf-8") as fh:
-            saved = json.load(fh)
-        assert list(saved) == ["Tripti Dimri"]
-        assert saved["Tripti Dimri"]["code"] == "TMDB2100209"
+        assert window.heroine_data["Tripti Dimri"]["code"] == "TMDB2100209"
     finally:
         window.close()
 
 
-def test_the_actress_manager_is_pointed_at_the_window_codebook(renamer_app, monkeypatch):
+def test_the_actress_manager_receives_the_window_working_set(renamer_app, monkeypatch):
     import rename_app as rename_app_module
 
     captured = {}
 
     class RecordingDialog:
         def __init__(self, heroine_data, parent=None, **kwargs):
+            captured["heroine_data"] = heroine_data
             captured.update(kwargs)
 
         def exec(self):
@@ -179,7 +143,9 @@ def test_the_actress_manager_is_pointed_at_the_window_codebook(renamer_app, monk
 
     renamer_app.show_manage_actresses_dialog()
 
-    assert captured["filename"] == renamer_app.codebook_path
+    assert captured["heroine_data"] == renamer_app.heroine_data
+    assert captured["actress_repo"] is renamer_app.actress_repo
+    assert "filename" not in captured  # no flat-file target anymore
 
 
 # --- Backend tool state is resolved before it is trusted -------------------

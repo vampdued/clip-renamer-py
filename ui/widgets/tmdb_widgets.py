@@ -5,12 +5,12 @@
 photo thumbnails, searching in this order:
 
   1. the local TMDB cache (instant, offline — actresses the user picked before),
-  2. the legacy ``heroine_codes.json`` codebook (names + aliases),
+  2. the actress database (names + aliases),
   3. TMDB live search (debounced ~400ms, background thread, needs token).
 
 Enter/click picks the highlighted person: the text segment is replaced
 with her name and ``person_chosen`` is emitted with her record so the
-app can upsert the codebook and enrich the local cache.
+app can upsert the actress database and enrich the local cache.
 Comma-separated multi-name input keeps working — search applies to the
 segment under the cursor.
 """

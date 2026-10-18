@@ -10,17 +10,24 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 app = QApplication.instance() or QApplication([])
 
+from database.actress_repo import ActressModel, ActressRepository
+from database.connection import AppDatabase
 from design_system import DSTableWidget
 from rename_engine import RenameEngine, VideoFile
 from ui.controllers import ClipTableController, MediaProbeQueue
 
 
 @pytest.fixture
-def table_controller():
+def table_controller(tmp_path):
+    db = AppDatabase(str(tmp_path / "actresses.db"))
+    repo = ActressRepository(db)
+    repo.upsert(ActressModel(canonical_name="Samantha", code="HN1"))
+    repo.upsert(ActressModel(canonical_name="Rashmika", code="HN2"))
     table = DSTableWidget()
-    engine = RenameEngine(heroine_data={"Samantha": {"code": "HN1"}, "Rashmika": {"code": "HN2"}})
+    engine = RenameEngine(actress_repo=repo)
     controller = ClipTableController(table=table, rename_engine=engine)
-    return controller
+    yield controller
+    db.close()
 
 
 def test_table_controller_add_and_get(table_controller):

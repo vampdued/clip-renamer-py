@@ -13,13 +13,11 @@ Resolution order per name (the filename path's long-standing semantics):
   3. difflib fuzzy over the codebook's names + aliases (0.75 cutoff)
 
 The codebook lookups run against a built-once index (alias table + fuzzy
-corpus) instead of rebuilding the difflib corpus per name. The index is
-rebuilt when the codebook object is replaced, when its size changes, or
-when :meth:`invalidate` is called after an in-place mutation — callers
-that mutate the Codebook must call ``invalidate()`` (or go through
-:attr:`rename_engine.RenameEngine.heroine_data`, whose setter does it).
-The TMDB cache is consulted live on every lookup so newly enriched
-persons resolve immediately.
+corpus) instead of rebuilding the difflib corpus per name. The codebook is
+derived from the actress repository and the index rebuilds when the
+repository's row count changes, or when :meth:`invalidate` is called after
+a same-count mutation the staleness check cannot see. The TMDB cache is
+consulted live on every lookup so newly enriched persons resolve immediately.
 """
 
 from __future__ import annotations
@@ -73,49 +71,38 @@ class _CodebookIndex:
 class ActressResolver:
     """Deep module owning performer name -> Actress Code resolution.
 
-    ``codebook`` is the legacy ``heroine_codes.json``-shaped dict
-    (``{canonical_name: {"code": ..., "aliases": [...], ...}}``). When it
-    is None and ``actress_repo`` is given, the codebook is derived from
-    the repository via ``as_codebook_dict()`` and re-derived whenever
-    the repository's row count changes. ``tmdb_cache`` is anything with
-    ``find_by_name`` (``TmdbCache`` or ``TmdbClient``); it is consulted
-    live, never indexed.
+    The codebook is the DB→dict projection of the actress repository
+    (``ActressRepository.as_codebook_dict()``): ``{canonical_name:
+    {"code": ..., "aliases": [...], ...}}``. It is derived once, then
+    re-derived whenever the repository's row count changes. ``tmdb_cache``
+    is anything with ``find_by_name`` (``TmdbCache`` or ``TmdbClient``);
+    it is consulted live, never indexed.
     """
 
     def __init__(
         self,
-        codebook: Optional[Dict[str, Dict[str, Any]]] = None,
         tmdb_cache: Any = None,
         actress_repo: Any = None,
     ) -> None:
-        self._codebook = codebook
         self._tmdb_cache = tmdb_cache
         self._actress_repo = actress_repo
         self._lock = threading.RLock()
         self._index: Optional[_CodebookIndex] = None
-        self._index_key: Any = None
+        self._index_count: Any = _UNSET
         self._repo_codebook: Optional[Dict[str, Dict[str, Any]]] = None
         self._repo_codebook_count: Any = _UNSET
 
     # -- configuration ---------------------------------------------------
 
-    def set_codebook(self, codebook: Optional[Dict[str, Dict[str, Any]]]) -> None:
-        """Replace the codebook; the index rebuilds lazily on next use."""
-        with self._lock:
-            self._codebook = codebook
-            self._index = None
-            self._index_key = None
-
     def invalidate(self) -> None:
-        """Forget the built index and any repo-derived codebook snapshot.
+        """Forget the built index and the repo-derived codebook snapshot.
 
-        Call after in-place mutations of the codebook or the actress
-        repository that the staleness check cannot see (same object,
-        same row count, changed values).
+        Call after repository mutations the row-count staleness check
+        cannot see (same count, changed values).
         """
         with self._lock:
             self._index = None
-            self._index_key = None
+            self._index_count = _UNSET
             self._repo_codebook = None
             self._repo_codebook_count = _UNSET
 
@@ -213,9 +200,7 @@ class ActressResolver:
             return None
 
     def _effective_codebook(self) -> tuple:
-        """The codebook dict plus the repo row count for staleness."""
-        if self._codebook is not None:
-            return self._codebook, self._repo_count()
+        """The repo-derived codebook dict plus the row count for staleness."""
         repo = self._actress_repo
         if repo is None:
             return {}, None
@@ -232,10 +217,9 @@ class ActressResolver:
     def _ensure_index(self) -> tuple:
         with self._lock:
             codebook, repo_count = self._effective_codebook()
-            key = (id(codebook), len(codebook), repo_count)
-            if self._index is None or self._index_key != key:
+            if self._index is None or self._index_count != repo_count:
                 self._index = self._build_index(codebook)
-                self._index_key = key
+                self._index_count = repo_count
             return codebook, self._index
 
     @staticmethod

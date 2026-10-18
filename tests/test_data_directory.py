@@ -12,7 +12,6 @@ from data_directory import (
     APP_DIR_NAME,
     DATABASE_NAME,
     ENV_OVERRIDE,
-    HEROINE_CODES_NAME,
     PORTABLE_MARKER,
     SETTINGS_NAME,
     TMDB_CACHE_NAME,
@@ -246,11 +245,6 @@ def test_module_exposes_the_expected_artefact_names():
         assert name in data_directory.LEGACY_ARTEFACTS
 
 
-def test_codebook_is_imported_rather_than_moved():
-    """The Codebook is imported into SQLite, and the file is left where the user put it."""
-    assert HEROINE_CODES_NAME not in data_directory.LEGACY_ARTEFACTS
-
-
 # --- locate ----------------------------------------------------------------
 
 
@@ -271,15 +265,15 @@ def test_locate_falls_back_to_a_legacy_copy(tmp_path):
     target = DataDirectory(tmp_path / "data")
     legacy = tmp_path / "legacy"
     legacy.mkdir()
-    (legacy / HEROINE_CODES_NAME).write_text("{}", encoding="utf-8")
+    (legacy / SETTINGS_NAME).write_text("{}", encoding="utf-8")
 
-    found = data_directory.locate(HEROINE_CODES_NAME, target, [legacy])
+    found = data_directory.locate(SETTINGS_NAME, target, [legacy])
 
-    assert found == legacy / HEROINE_CODES_NAME
+    assert found == legacy / SETTINGS_NAME
 
 
 def test_locate_returns_none_when_absent_everywhere(tmp_path):
-    assert data_directory.locate(HEROINE_CODES_NAME, DataDirectory(tmp_path / "data"), [tmp_path]) is None
+    assert data_directory.locate(SETTINGS_NAME, DataDirectory(tmp_path / "data"), [tmp_path]) is None
 
 
 # --- Entry-point argument handling ----------------------------------------

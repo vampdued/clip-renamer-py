@@ -1,7 +1,5 @@
 import sys
 import os
-import json
-import copy
 import subprocess
 import re
 import logging
@@ -90,7 +88,6 @@ from template_engine import FACTORY_PRESETS
 from data_directory import (
     ARG_FLAG,
     DATABASE_NAME,
-    HEROINE_CODES_NAME,
     HISTORY_JSON_NAME,
     LOG_NAME,
     SETTINGS_NAME,
@@ -101,7 +98,6 @@ from data_directory import (
     get_data_directory,
     is_ephemeral,
     legacy_search_dirs,
-    locate,
     migrate_legacy_data,
     resolve_data_dir,
     set_data_directory,
@@ -222,28 +218,22 @@ class ClipRenamerApp(QMainWindow):
         self.tmdb_cache_path = str(self.data_dir.file(TMDB_CACHE_NAME))
         self.tmdb_photo_dir = str(self.data_dir.file(TMDB_PHOTOS_DIRNAME))
         self.history_file = str(self.data_dir.file(HISTORY_JSON_NAME))
-        # The Codebook is imported into SQLite rather than moved, so it may still
-        # live beside the application on a legacy install.
-        self._legacy_dirs = legacy_search_dirs()
-        self.codebook_path = str(
-            locate(HEROINE_CODES_NAME, self.data_dir, self._legacy_dirs) or self.data_dir.file(HEROINE_CODES_NAME)
-        )
 
         # Database & Data Access Layer
         self.db = get_database(self.database_path)
         self.actress_repo = ActressRepository(self.db)
         self.history_repo = HistoryRepository(self.db)
         self.clip_repo = ClipRepository(self.db)
-        # Transparent auto-migration of legacy flat files into SQLite if DB is unpopulated
+        # Transparent auto-migration of the legacy history file into SQLite
+        # (plus first-run actress seeding) when the database is unpopulated.
         LegacyDataMigrator(
             self.db,
-            heroine_json_path=self.codebook_path,
             history_json_path=self.history_file,
             tmdb_cache_path=self.tmdb_cache_path,
         ).run_auto_migration_if_needed()
 
         self.rename_history: List[Dict[str, Any]] = self.load_history()
-        self.heroine_data: Dict[str, Dict[str, Any]] = self.load_heroine_codes()
+        self.heroine_data: Dict[str, Dict[str, Any]] = self._heroine_data_from_repo()
         self.heroine_names: List[str] = sorted(list(self.heroine_data.keys()))
         # TMDB deep client: encapsulates credentials, proxy, SQLite cache, and photo storage.
         self.tmdb_client = tmdb.TmdbClient(
@@ -253,7 +243,7 @@ class ClipRenamerApp(QMainWindow):
         )
         self.tmdb_cache = self.tmdb_client.cache
         self.rename_engine = RenameEngine(
-            self.heroine_data, self.tmdb_cache, actress_repo=self.actress_repo, history_repo=self.history_repo
+            tmdb_cache=self.tmdb_cache, actress_repo=self.actress_repo, history_repo=self.history_repo
         )
         # Projects each clip's resolved identity into a durable Clip Record.
         self.clip_recorder = ClipRecorder(self.clip_repo, self.actress_repo, tmdb_cache=self.tmdb_cache)
@@ -1218,16 +1208,15 @@ class ClipRenamerApp(QMainWindow):
         self.table_controller.add_video(video)
         self._update_empty_state()
 
-    def load_heroine_codes(self, filename: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
-        if hasattr(self, "actress_repo") and self.actress_repo and self.actress_repo.count() > 0:
+    def _heroine_data_from_repo(self) -> Dict[str, Dict[str, Any]]:
+        """The in-memory Codebook working set, projected from the actress repository.
+
+        The actress database is the single source of truth; this dict is a
+        read snapshot the UI (completers, inspector, dialogs) consumes.
+        """
+        if hasattr(self, "actress_repo") and self.actress_repo:
             return self.actress_repo.as_codebook_dict()
-        path = filename or getattr(self, "codebook_path", None) or HEROINE_CODES_NAME
-        try:
-            with open(path, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-            return {k: v for k, v in data.items() if isinstance(v, dict) and 'code' in v}
-        except (FileNotFoundError, json.JSONDecodeError):
-            return {}
+        return {}
 
     def load_history(self) -> List[Dict[str, Any]]:
         """History lives in a single store: the SQLite HistoryRepository.
@@ -1244,14 +1233,14 @@ class ClipRenamerApp(QMainWindow):
             self.heroine_data,
             self,
             tmdb_cache=getattr(self, "tmdb_cache", None),
-            filename=self.codebook_path,
             actress_repo=getattr(self, "actress_repo", None),
         )
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            # The dialog owns persistence.  Assign only after its atomic write
-            # succeeded, so Cancel (and a failed Save) cannot touch the parent.
-            self.heroine_data = copy.deepcopy(dialog.heroine_data)
-            self.rename_engine.heroine_data = self.heroine_data
+            # The dialog owns persistence (SQLite only). Rebuild the working
+            # set from the repository so Cancel (and a failed Save) cannot
+            # touch the parent.
+            self.heroine_data = self._heroine_data_from_repo()
+            self.rename_engine.resolver.invalidate()
             self.heroine_names = sorted(list(self.heroine_data.keys()))
             self.table_controller.refresh_heroine_completer_widgets(self.heroine_names, self.heroine_data)
             self.inspector_panel.set_heroine_data(self.heroine_data, self.heroine_names)
@@ -1262,18 +1251,8 @@ class ClipRenamerApp(QMainWindow):
                 if tid:
                     self._enrich_tmdb_cache(name, int(tid), "")
 
-            # Sync to actress_repo
-            if hasattr(self, "actress_repo") and self.actress_repo:
-                existing_models = {m.canonical_name: m for m in self.actress_repo.get_all()}
-                for old_name in set(existing_models.keys()) - set(self.heroine_data.keys()):
-                    self.actress_repo.delete(old_name)
-                for name, d in self.heroine_data.items():
-                    # The Codebook omits database-only fields (biography, birthday,
-                    # popularity, favourite, tags): merge so saving cannot clear them.
-                    self.actress_repo.apply_codebook_entry(name, d)
             # The actress data changed: drop the resolver's built index so the
-            # Clip Record projection re-reads the repository. (The engine's
-            # resolver follows heroine_data through its property setter.)
+            # Clip Record projection re-reads the repository.
             self.clip_recorder.invalidate()
 
     def show_tmdb_token_dialog(self):
@@ -1293,7 +1272,7 @@ class ClipRenamerApp(QMainWindow):
 
     @Slot(dict)
     def _on_person_chosen(self, person: Dict[str, Any]):
-        """Upsert heroine_codes.json when a TMDB/cached actress is picked."""
+        """Record a picked TMDB/cached actress in the actress database."""
         name = (person.get("name") or "").strip()
         tid = person.get("tmdb_id")
         if not name or not tid:
@@ -1325,17 +1304,6 @@ class ClipRenamerApp(QMainWindow):
                     continue  # a canonical name is not an alias of itself
                 if all(str(x).casefold() != a.casefold() for x in entry.setdefault("aliases", [])):
                     entry["aliases"].append(a)
-        try:
-            # The Data Directory owns the Codebook: a bare filename here would
-            # write beside whatever directory the app happened to start in.
-            target = self.codebook_path
-            temp_path = f"{target}.tmp"
-            with open(temp_path, "w", encoding="utf-8") as f:
-                json.dump(self.heroine_data, f, indent=2, ensure_ascii=False)
-            os.replace(temp_path, target)
-        except OSError as e:
-            self.logger.warning("Could not save the Codebook to %s: %s", self.codebook_path, e)
-
         if hasattr(self, "actress_repo") and self.actress_repo:
             # Merge-safe: keeps biography/photo/favourites the entry does not carry.
             self.actress_repo.apply_codebook_entry(
@@ -1348,8 +1316,8 @@ class ClipRenamerApp(QMainWindow):
                 },
             )
 
-        # The Codebook was mutated in place: drop the resolvers' built indexes
-        # so both the filename path and the Clip Record projection see it.
+        # The repository changed: drop the resolvers' built indexes so both
+        # the filename path and the Clip Record projection see it.
         self.rename_engine.resolver.invalidate()
         self.clip_recorder.invalidate()
 
@@ -1936,21 +1904,6 @@ class ClipRenamerApp(QMainWindow):
         super().closeEvent(event)
 
 
-def _ensure_sample_codebook(data_dir: DataDirectory) -> None:
-    """Write the two-entry sample Codebook when no Codebook exists anywhere yet."""
-    if locate(HEROINE_CODES_NAME, data_dir, legacy_search_dirs()) is not None:
-        return
-    dummy_heroine_data = {
-        "Sample Heroine A": {"code": "SHA", "aliases": ["SHA Alias 1", "HeroineA"]},
-        "Another Heroine B": {"code": "AHB", "aliases": ["B Alias", "HeroineB"]},
-    }
-    try:
-        with open(data_dir.file(HEROINE_CODES_NAME), 'w', encoding='utf-8') as f:
-            json.dump(dummy_heroine_data, f, indent=2, ensure_ascii=False)
-    except Exception as e:
-        print(f"Could not create dummy heroine_codes.json: {e}")
-
-
 def _qt_argv(argv: List[str]) -> List[str]:
     """Strip application-level options that Qt would not understand."""
     cleaned = [argv[0]] if argv else ["clip-renamer"]
@@ -2003,8 +1956,6 @@ def main(argv: Optional[List[str]] = None) -> int:
                 data_dir.root,
                 ", ".join(sorted(path.name for path in moved)),
             )
-    _ensure_sample_codebook(data_dir)
-
     program = sys.argv[0] if sys.argv else "clip-renamer"
     app = QApplication(_qt_argv([program] + args))
     app.setWindowIcon(get_app_icon())

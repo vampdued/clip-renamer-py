@@ -247,7 +247,7 @@ class ClipRecorder:
         self.clip_repo = clip_repo
         self.actress_repo = actress_repo
         self._clock = clock or _now
-        self._resolver = ActressResolver(codebook=None, tmdb_cache=tmdb_cache, actress_repo=actress_repo)
+        self._resolver = ActressResolver(tmdb_cache=tmdb_cache, actress_repo=actress_repo)
 
     def record(
         self,

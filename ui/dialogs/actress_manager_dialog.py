@@ -13,10 +13,8 @@ from __future__ import annotations
 
 import copy
 import datetime
-import json
 import logging
 import os
-import tempfile
 from typing import Any, Dict, List, Optional, Set
 
 from PySide6.QtCore import QSize, Qt, QTimer
@@ -350,7 +348,6 @@ class ManageActressesDialog(QDialog):
         heroine_data: Dict[str, Dict[str, Any]],
         parent: Optional[QWidget] = None,
         tmdb_cache: Any = None,
-        filename: Optional[str] = None,
         actress_repo: Any = None,
     ):
         super().__init__(parent)
@@ -358,9 +355,6 @@ class ManageActressesDialog(QDialog):
         self.setMinimumSize(920, 600)
         self.resize(1060, 680)
 
-        # Saving targets the Data Directory unless the caller names a path
-        # explicitly; a bare filename would silently land in the working directory.
-        self.filename = filename or tmdb.default_codebook_path()
         self.tmdb_cache = tmdb_cache
         self.actress_repo = actress_repo or (getattr(parent, "actress_repo", None) if parent else None)
         self.tmdb_client = getattr(parent, "tmdb_client", None) or tmdb.get_default_client()
@@ -1238,7 +1232,7 @@ class ManageActressesDialog(QDialog):
         super().reject()
 
     def accept(self) -> None:
-        """Commit staged changes atomically to heroine_codes.json and database, then accept."""
+        """Commit staged changes to the actress database, then accept."""
         if self.heroine_data == self._original_data:
             super().accept()
             return
@@ -1246,46 +1240,22 @@ class ManageActressesDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Save Changes?",
-            "Save all added, updated, and deleted actresses to the codebook and database?",
+            "Save all added, updated, and deleted actresses to the database?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.Yes,
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
 
-        directory = os.path.dirname(os.path.abspath(self.filename)) or os.getcwd()
-        temp_name = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=directory,
-                prefix=".heroine_codes.",
-                suffix=".tmp",
-                delete=False,
-            ) as stream:
-                temp_name = stream.name
-                json.dump(self.heroine_data, stream, indent=2, ensure_ascii=False)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temp_name, self.filename)
-        except (OSError, TypeError, ValueError) as exc:
-            if temp_name:
-                try:
-                    os.unlink(temp_name)
-                except OSError:
-                    pass
-            QMessageBox.critical(self, "Save Error", f"Could not save '{self.filename}': {exc}")
-            return
-
-        # Sync to SQLite database if repository is available
+        # The actress database is the single source of truth; there is no
+        # flat-file codebook anymore.
         if self.actress_repo is not None:
             try:
                 existing_models = {m.canonical_name: m for m in self.actress_repo.get_all()}
                 # Remove deleted
                 for old_name in set(existing_models.keys()) - set(self.heroine_data.keys()):
                     self.actress_repo.delete(old_name)
-                # Upsert all current; the Codebook omits database-only fields
+                # Upsert all current; the staged dict omits database-only fields
                 # (biography, birthday, popularity), so merge instead of replace.
                 for name, d in self.heroine_data.items():
                     self.actress_repo.apply_codebook_entry(name, d)

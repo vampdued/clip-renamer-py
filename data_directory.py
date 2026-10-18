@@ -36,7 +36,6 @@ logger = logging.getLogger(__name__)
 
 DATABASE_NAME = "clip_renamer.db"
 TMDB_CACHE_NAME = "tmdb_cache.db"
-HEROINE_CODES_NAME = "heroine_codes.json"
 HISTORY_JSON_NAME = "rename_history.json"
 SETTINGS_NAME = "settings.json"
 LOG_NAME = "app.log"
@@ -45,10 +44,6 @@ TMDB_PHOTOS_DIRNAME = "tmdb_photos"
 
 #: Relative names a legacy install may have left beside the executable or in
 #: the working directory. Moved into the Data Directory once, on first start.
-#:
-#: ``heroine_codes.json`` is deliberately *absent*: the Codebook is imported into
-#: SQLite by ``LegacyDataMigrator`` (which leaves a ``.bak`` rather than moving
-#: anything), so the file is left where the user put it.
 LEGACY_ARTEFACTS: tuple[str, ...] = (
     DATABASE_NAME,
     f"{DATABASE_NAME}-wal",
@@ -251,9 +246,7 @@ def locate(
 ) -> Optional[Path]:
     """Resolve a named artefact, preferring the Data Directory over any legacy copy.
 
-    Used for artefacts that are read rather than moved — chiefly the Actress
-    Codebook, which ``LegacyDataMigrator`` imports while leaving the original
-    file in place.
+    Used for artefacts that are read rather than moved.
     """
     candidate = target.file(name)
     if candidate.exists():

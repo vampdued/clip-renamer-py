@@ -12,7 +12,6 @@ Consolidates:
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import re
@@ -182,20 +181,18 @@ class UndoResult:
 # ---------------------------------------------------------------- Logic Helpers ---
 
 
-def match_heroines(
-    input_names: List[str], heroine_data: Dict[str, Dict[str, Any]], tmdb_cache: Any = None
-) -> List[str]:
+def match_heroines(input_names: List[str], actress_repo: Any = None, tmdb_cache: Any = None) -> List[str]:
     """Matches a list of names to heroine codes, with fuzzy matching.
 
     Resolution order per name:
       1. tmdb_cache (cache-first so identified actresses resolve offline)
-      2. Legacy heroine_data: exact -> alias -> fuzzy (difflib 0.75 cutoff)
+      2. Actress repository: exact -> alias -> fuzzy (difflib 0.75 cutoff)
       3. No match -> omitted here; format_filename falls back to HN0
 
     Delegates to :class:`actress_resolver.ActressResolver`, the single
     rulebook shared with the Clip Record projection.
     """
-    return ActressResolver(codebook=heroine_data, tmdb_cache=tmdb_cache).codes_for(input_names)
+    return ActressResolver(tmdb_cache=tmdb_cache, actress_repo=actress_repo).codes_for(input_names)
 
 
 def sanitize_token(
@@ -312,17 +309,6 @@ def save_nfo(video_data: Dict[str, Any], output_path: str) -> None:
     tree.write(nfo_filename, encoding="utf-8", xml_declaration=True)
 
 
-def load_heroine_codes(filename: str) -> Dict[str, Dict[str, Any]]:
-    """Loads heroine codes from a JSON file."""
-    try:
-        with open(filename, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-        return {k: v for k, v in data.items() if isinstance(v, dict) and 'code' in v}
-    except (FileNotFoundError, json.JSONDecodeError, IOError) as e:
-        logger.warning(f"Could not load heroine codes file {filename}: {e}")
-        return {}
-
-
 # ---------------------------------------------------------------- RenameEngine ---
 
 
@@ -331,7 +317,6 @@ class RenameEngine:
 
     def __init__(
         self,
-        heroine_data: Optional[Dict[str, Dict[str, Any]]] = None,
         tmdb_cache: Any = None,
         actress_repo: Any = None,
         history_repo: Any = None,
@@ -339,29 +324,10 @@ class RenameEngine:
         self.actress_repo = actress_repo
         self.history_repo = history_repo
         self.tmdb_cache = tmdb_cache
-        self.resolver: Optional[ActressResolver] = None
-        if heroine_data is not None:
-            self.heroine_data = heroine_data
-        elif self.actress_repo is not None:
-            self.heroine_data = self.actress_repo.as_codebook_dict()
-        else:
-            self.heroine_data = {}
         self.resolver = ActressResolver(
-            codebook=self._heroine_data,
             tmdb_cache=self.tmdb_cache,
             actress_repo=self.actress_repo,
         )
-
-    @property
-    def heroine_data(self) -> Dict[str, Dict[str, Any]]:
-        """The Codebook. Assigning a new dict re-points the resolver's index."""
-        return self._heroine_data
-
-    @heroine_data.setter
-    def heroine_data(self, value: Optional[Dict[str, Dict[str, Any]]]) -> None:
-        self._heroine_data = value if value is not None else {}
-        if self.__dict__.get("resolver") is not None:
-            self.resolver.set_codebook(self._heroine_data)
 
     def format_filename(
         self,

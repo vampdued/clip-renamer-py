@@ -58,8 +58,7 @@ def test_calculate_age():
 
 
 def test_manage_actresses_drawer_and_favorites(sample_hub_data, tmp_path):
-    target_json = str(tmp_path / "heroines.json")
-    dlg = ManageActressesDialog(sample_hub_data, filename=target_json)
+    dlg = ManageActressesDialog(sample_hub_data)
 
     assert dlg.table.rowCount() == 3
 
@@ -86,8 +85,7 @@ def test_manage_actresses_drawer_and_favorites(sample_hub_data, tmp_path):
 
 
 def test_manage_actresses_filter_pills(sample_hub_data, tmp_path):
-    target_json = str(tmp_path / "heroines.json")
-    dlg = ManageActressesDialog(sample_hub_data, filename=target_json)
+    dlg = ManageActressesDialog(sample_hub_data)
 
     # 1. Default (All)
     assert dlg.table.rowCount() == 3
@@ -147,8 +145,7 @@ def test_autocomplete_favorites_prioritization(sample_hub_data):
 
 def test_hub_defers_and_caches_portraits(sample_hub_data, tmp_path):
     """Opening/filtering must never decode photos synchronously; icons are cached per row."""
-    target_json = str(tmp_path / "heroines.json")
-    dlg = ManageActressesDialog(sample_hub_data, filename=target_json)
+    dlg = ManageActressesDialog(sample_hub_data)
 
     # 1. Construction queues deferred portrait work instead of decoding it inline
     assert dlg._pending_icons
@@ -167,8 +164,7 @@ def test_hub_defers_and_caches_portraits(sample_hub_data, tmp_path):
 
 
 def test_hub_closing_cancels_pending_portrait_work(sample_hub_data, tmp_path):
-    target_json = str(tmp_path / "heroines.json")
-    dlg = ManageActressesDialog(sample_hub_data, filename=target_json)
+    dlg = ManageActressesDialog(sample_hub_data)
     assert dlg._pending_icons
 
     stale_generation = dlg._populate_generation
@@ -181,8 +177,7 @@ def test_hub_closing_cancels_pending_portrait_work(sample_hub_data, tmp_path):
 
 def test_hub_add_tag_button_not_clipped(sample_hub_data, tmp_path):
     """Regression: the Add Tag button was pinned at 80px and clipped its label."""
-    target_json = str(tmp_path / "heroines.json")
-    dlg = ManageActressesDialog(sample_hub_data, filename=target_json)
+    dlg = ManageActressesDialog(sample_hub_data)
 
     btn = dlg.drawer_add_tag_btn
     assert btn.maximumWidth() != 80

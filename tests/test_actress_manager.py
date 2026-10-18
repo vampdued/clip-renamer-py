@@ -1,6 +1,5 @@
 """Unit tests for redesigned actress management and TMDB import dialogs."""
 
-import json
 import os
 import sys
 
@@ -117,11 +116,7 @@ def test_tmdb_import_dialog_selection_logic(sample_heroines):
 
 
 def test_manage_actresses_dialog_populate_and_filter(sample_heroines, tmp_path):
-    target_json = str(tmp_path / "heroines.json")
-    with open(target_json, "w") as f:
-        json.dump(sample_heroines, f)
-
-    dlg = ManageActressesDialog(sample_heroines, filename=target_json)
+    dlg = ManageActressesDialog(sample_heroines)
     assert dlg.table.rowCount() == 3
 
     # Filter by name
@@ -140,8 +135,7 @@ def test_manage_actresses_dialog_populate_and_filter(sample_heroines, tmp_path):
 
 
 def test_manage_actresses_dialog_next_code(sample_heroines, tmp_path):
-    target_json = str(tmp_path / "heroines.json")
-    dlg = ManageActressesDialog(sample_heroines, filename=target_json)
+    dlg = ManageActressesDialog(sample_heroines)
     # Highest HN is HN2 -> next should be HN3
     assert dlg.get_next_hn_code() == "HN3"
 
@@ -175,28 +169,33 @@ def test_manage_actresses_edit_aliases_dialog():
     assert data["aliases"] == ["dp", "deepika", "queen"]
 
 
-def test_manage_actresses_dialog_atomic_save(sample_heroines, tmp_path, monkeypatch):
-    target_json = str(tmp_path / "heroines.json")
-    with open(target_json, "w") as f:
-        json.dump(sample_heroines, f)
-
-    dlg = ManageActressesDialog(sample_heroines, filename=target_json)
-
-    # Modify data: add new entry
-    dlg.heroine_data["New Actress"] = {"code": "HN99", "aliases": ["new"]}
-
-    # Mock QMessageBox.question to simulate user clicking Yes
+def test_manage_actresses_dialog_save_writes_database_only(sample_heroines, tmp_path, monkeypatch):
+    """Accepting the dialog persists to SQLite; no JSON file is created anywhere."""
     from PySide6.QtWidgets import QMessageBox
 
-    monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes)
+    from database.actress_repo import ActressRepository
+    from database.connection import AppDatabase
 
-    dlg.accept()
+    db = AppDatabase(str(tmp_path / "actresses.db"))
+    try:
+        repo = ActressRepository(db)
+        dlg = ManageActressesDialog(sample_heroines, actress_repo=repo)
 
-    # Verify file on disk was atomically updated
-    with open(target_json, "r", encoding="utf-8") as f:
-        saved = json.load(f)
-    assert "New Actress" in saved
-    assert saved["New Actress"]["code"] == "HN99"
+        # Modify data: add new entry
+        dlg.heroine_data["New Actress"] = {"code": "HN99", "aliases": ["new"]}
+
+        # Mock QMessageBox.question to simulate user clicking Yes
+        monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes)
+
+        dlg.accept()
+
+        # Verify the database was updated and no JSON file appeared
+        row = repo.find_by_name("New Actress")
+        assert row is not None
+        assert row.code == "HN99"
+        assert list(tmp_path.glob("*.json")) == []
+    finally:
+        db.close()
 
 
 def test_manage_actresses_save_keeps_database_only_fields(tmp_path, monkeypatch):
@@ -230,11 +229,8 @@ def test_manage_actresses_save_keeps_database_only_fields(tmp_path, monkeypatch)
         )
 
         heroine_data = {"Samantha Ruth Prabhu": {"code": "HN19", "aliases": ["samantha"], "tmdb_id": 225312}}
-        target_json = str(tmp_path / "heroines.json")
-        with open(target_json, "w") as f:
-            json.dump(heroine_data, f)
 
-        dlg = ManageActressesDialog(heroine_data, filename=target_json, actress_repo=repo)
+        dlg = ManageActressesDialog(heroine_data, actress_repo=repo)
         # Mark the data dirty so accept() takes the save path.
         dlg.heroine_data["Samantha Ruth Prabhu"]["aliases"] = ["samantha", "srp"]
         monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes)

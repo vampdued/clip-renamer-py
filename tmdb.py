@@ -169,17 +169,12 @@ def _clear_token() -> None:
 
 
 from settings_store import get_settings_store
-from data_directory import HEROINE_CODES_NAME, SETTINGS_NAME, get_data_directory
+from data_directory import SETTINGS_NAME, get_data_directory
 
 
 def default_settings_path() -> str:
     """The settings file inside the Data Directory."""
     return str(get_data_directory().file(SETTINGS_NAME))
-
-
-def default_codebook_path() -> str:
-    """The Actress Codebook inside the Data Directory (never relative to the cwd)."""
-    return str(get_data_directory().file(HEROINE_CODES_NAME))
 
 
 def _get_proxy_url(settings_path: Optional[str] = None) -> Optional[str]:
@@ -582,19 +577,8 @@ def find_alias_expansions(
     if not q or len(q) < 2:
         return []
 
-    db = existing_heroines
-    if db is None:
-        code_file = default_codebook_path()
-        if os.path.exists(code_file):
-            try:
-                with open(code_file, "r", encoding="utf-8") as f:
-                    raw_data = json.load(f)
-                    if isinstance(raw_data, dict):
-                        db = raw_data
-            except Exception:
-                db = {}
-        else:
-            db = {}
+    # No flat-file fallback: callers pass the in-memory actress data.
+    db = existing_heroines or {}
 
     matched: List[str] = []
     for name, data in db.items():

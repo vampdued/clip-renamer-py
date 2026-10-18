@@ -390,7 +390,7 @@ class ActressRepository:
 
     def as_codebook_dict(self) -> Dict[str, Dict[str, Any]]:
         """
-        Legacy adapter: returns dictionary representation matching heroine_codes.json format.
+        DB->dict projection of the actress table for the UI working set.
         Key is canonical_name, value is dict of attributes.
         """
         all_actresses = self.get_all(order_by="canonical_name")

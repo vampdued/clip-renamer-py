@@ -2,7 +2,6 @@
 
 import json
 import os
-import sqlite3
 import sys
 import tempfile
 import pytest
@@ -281,53 +280,11 @@ def test_history_undo_batch_file_rollback(temp_db):
 
 
 def test_legacy_data_migrator_with_mock_files(temp_db):
-    """Test importing legacy heroine_codes.json and rename_history.json into AppDatabase."""
+    """Test the legacy rename_history.json import plus first-run actress seeding."""
     with tempfile.TemporaryDirectory() as tmpdir:
-        heroine_path = os.path.join(tmpdir, "heroine_codes.json")
         history_path = os.path.join(tmpdir, "rename_history.json")
-        tmdb_path = os.path.join(tmpdir, "tmdb_cache.db")
 
-        # 1. Create mock heroine_codes.json
-        heroine_data = {
-            "Rashmika Mandanna": {
-                "code": "HN10",
-                "aliases": ["rashmika", "mandanna"],
-                "tmdb_id": 99999,
-                "profile_path": "/rash.jpg",
-                "known_for": "Pushpa, Animal",
-            }
-        }
-        with open(heroine_path, "w", encoding="utf-8") as f:
-            json.dump(heroine_data, f)
-
-        # 2. Create mock tmdb_cache.db
-        cache_conn = sqlite3.connect(tmdb_path)
-        cache_conn.execute("""
-            CREATE TABLE tmdb_person (
-                tmdb_id INTEGER PRIMARY KEY,
-                name TEXT NOT NULL,
-                aliases TEXT NOT NULL DEFAULT '[]',
-                profile_path TEXT,
-                local_photo TEXT,
-                known_for TEXT,
-                biography TEXT,
-                birthday TEXT,
-                place_of_birth TEXT,
-                popularity REAL,
-                fetched_at TEXT NOT NULL
-            )
-        """)
-        cache_conn.execute(
-            """
-            INSERT INTO tmdb_person (
-                tmdb_id, name, biography, birthday, place_of_birth, popularity, fetched_at
-            ) VALUES (99999, 'Rashmika Mandanna', 'Acclaimed actress', '1996-04-05', 'Virajpet', 85.5, '2026-01-01')
-            """
-        )
-        cache_conn.commit()
-        cache_conn.close()
-
-        # 3. Create mock rename_history.json
+        # 1. Create mock rename_history.json
         history_data = [
             {
                 "timestamp": "2025-11-01T10:00:00",
@@ -349,41 +306,34 @@ def test_legacy_data_migrator_with_mock_files(temp_db):
         # Run migrator
         migrator = LegacyDataMigrator(
             db=temp_db,
-            heroine_json_path=heroine_path,
             history_json_path=history_path,
-            tmdb_cache_path=tmdb_path,
         )
 
         summary = migrator.run_auto_migration_if_needed()
-        assert summary.actresses_imported == 1
+        assert summary.actresses_imported == 113  # curated seed, not a JSON import
         assert summary.batches_imported == 1
         assert summary.items_imported == 1
-        assert summary.heroine_backup_created is True
         assert summary.history_backup_created is True
 
-        # Check .bak files exist
-        assert os.path.exists(heroine_path + ".bak")
+        # Check the history .bak file exists
         assert os.path.exists(history_path + ".bak")
 
-        # Verify data in database
+        # Verify seeded actress data in database
         actress_repo = ActressRepository(temp_db)
-        rash = actress_repo.find_by_name("Rashmika Mandanna")
-        assert rash is not None
-        assert rash.code == "HN10"
-        assert rash.tmdb_id == 99999
-        # Enriched from tmdb_cache.db
-        assert rash.birthday == "1996-04-05"
-        assert rash.biography == "Acclaimed actress"
-        assert rash.place_of_birth == "Virajpet"
+        assert actress_repo.count() == 113
+        aditi = actress_repo.find_by_name("Aditi Rao Hydari")
+        assert aditi is not None
+        assert aditi.code == "TMDB88797"
+        assert aditi.tmdb_id == 88797
 
         history_repo = HistoryRepository(temp_db)
         batches = history_repo.get_all_batches()
         assert len(batches) == 1
         assert batches[0].items[0].src_path == "C:\\cuts\\song.mkv"
 
-        # Idempotency check: running again shouldn't re-import
+        # Idempotency check: running again shouldn't re-import or re-seed
         summary2 = migrator.run_auto_migration_if_needed()
         assert summary2.actresses_imported == 0
         assert summary2.batches_imported == 0
-        assert actress_repo.count() == 1
+        assert actress_repo.count() == 113
         assert history_repo.count() == 1
