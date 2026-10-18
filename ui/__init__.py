@@ -35,11 +35,13 @@ from ui.widgets import (
 from ui.controllers import (
     ClipTableController,
     MediaProbeQueue,
+    MovieEnrichment,
 )
 
 __all__ = [
     "ClipTableController",
     "MediaProbeQueue",
+    "MovieEnrichment",
     "ClipInspectorPanel",
     "ClipEdit",
     "display_value",

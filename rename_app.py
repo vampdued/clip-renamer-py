@@ -11,14 +11,11 @@ from typing import List, Dict, Any, Optional
 from PySide6.QtCore import (
     Qt,
     Slot,
-    Signal,
     QTimer,
     QByteArray,
     QThreadPool,
     qVersion,
     QEvent,
-    QObject,
-    QRunnable,
     QUrl,
 )
 from PySide6.QtGui import (
@@ -56,11 +53,13 @@ from ui import (
     EmptyDropZoneOverlay,
     ManageActressesDialog,
     MediaProbeQueue,
+    MovieEnrichment,
     RenameHistoryDialog,
     RenamePlanDialog,
     RenameSummaryDialog,
     TemplateBuilderDialog,
 )
+from ui.seq_worker import SeqSignals, start_seq_job
 from design_system import DSTableWidget, DSButton, DSSearchInput, DSMenu, ThemeManager
 from design_system.icons import get_icon
 from design_system.tokens import active_tokens
@@ -625,6 +624,14 @@ class ClipRenamerApp(QMainWindow):
 
         self.table_controller.add_files_requested.connect(self.select_files)
 
+        # Cast Bridge choreography lives in the MovieEnrichment coordinator;
+        # the window only wires its signals.
+        self.movie_enrichment = MovieEnrichment(
+            tmdb_client=self.tmdb_client,
+            table_controller=self.table_controller,
+            parent=self,
+        )
+
         # Empty Drop Zone Overlay
         self.empty_drop_zone = EmptyDropZoneOverlay(
             parent=self.table_controller.viewport, on_add_clicked=self.select_files
@@ -649,9 +656,14 @@ class ClipRenamerApp(QMainWindow):
         self.inspector_panel.copyPreviewRequested.connect(self._on_preview_copied)
         self.inspector_panel.editsApplied.connect(self.apply_unified_edits)
         self.inspector_panel.formChanged.connect(self.update_preview_from_form)
-        self.inspector_panel.movieSearchRequested.connect(self._on_tmdb_movie_search)
+        self.inspector_panel.movieSearchRequested.connect(self.movie_enrichment.search_movie)
         self.inspector_panel.movieTmdbLinkRequested.connect(self._on_tmdb_movie_link)
-        self.inspector_panel.movie_popup.movie_chosen.connect(self._apply_matched_movie)
+        self.inspector_panel.movie_popup.movie_chosen.connect(self.movie_enrichment.apply_movie)
+        self.movie_enrichment.statusMessage.connect(self.statusBar().showMessage)
+        self.movie_enrichment.candidatesReady.connect(self.inspector_panel.show_movie_candidates)
+        self.movie_enrichment.movieIdentityReady.connect(self._on_movie_identity)
+        self.movie_enrichment.movieCastReady.connect(self.inspector_panel.set_movie_cast)
+        self.movie_enrichment.previewRefreshRequested.connect(self.update_preview_from_form)
 
         # Global action buttons
         self.rename_btn = QPushButton(" Rename Selected Files")
@@ -1351,127 +1363,18 @@ class ClipRenamerApp(QMainWindow):
         client = getattr(self, "tmdb_client", None)
         if not client or not client.has_token():
             return
-        import threading
+        signals = SeqSignals(self)
+        signals.failed.connect(lambda _seq, err: logger.warning("TMDB cache enrich failed for %s: %s", name, err))
+        start_seq_job(
+            0,
+            lambda: client.enrich_person(int(tid), known_for=known_for, strict=False),
+            signals,
+        )
 
-        def work():
-            try:
-                client.enrich_person(int(tid), known_for=known_for, strict=False)
-            except Exception as e:
-                print(f"TMDB cache enrich failed for {name}: {e}")
-
-        threading.Thread(target=work, daemon=True).start()
-
-    @Slot(str)
-    def _on_tmdb_movie_search(self, query: str):
-        """Searches TMDB for a movie or TV title, showing candidates or auto-applying."""
-        query = query.strip()
-        if not query:
-            return
-
-        # 1. Check local cache first
-        cached = self.tmdb_cache.find_movie_by_title(query)
-        if cached and cached.get("cast"):
-            self._apply_matched_movie(cached)
-            self.statusBar().showMessage(f"Loaded '{cached['title']}' from local cache.", 3000)
-            return
-
-        # 2. Check token / proxy
-        if not self.tmdb_client.has_token():
-            cached_hits = self.tmdb_cache.search_cached_movies(query)
-            if cached_hits:
-                self.inspector_panel.show_movie_candidates(cached_hits)
-            else:
-                self.statusBar().showMessage(
-                    "TMDB token not configured — add it in Settings → TMDB API Token.",
-                    4000,
-                )
-            return
-
-        self.statusBar().showMessage(f"Searching TMDB for '{query}'…", 2000)
-
-        class _MovieSearchSignals(QObject):
-            done = Signal(list)
-            failed = Signal(str)
-
-        signals = _MovieSearchSignals(self)
-
-        def on_done(results):
-            if not results:
-                self.statusBar().showMessage(f"No TMDB matches found for '{query}'.", 3500)
-            elif len(results) == 1:
-                self._apply_matched_movie(results[0])
-            else:
-                self.inspector_panel.show_movie_candidates(results)
-
-        def on_failed(err):
-            self.statusBar().showMessage(f"TMDB search failed: {err}", 4000)
-
-        signals.done.connect(on_done)
-        signals.failed.connect(on_failed)
-
-        class _SearchJob(QRunnable):
-            def run(self_job):
-                try:
-                    res = self.tmdb_client.search_media(query)
-                    signals.done.emit(res)
-                except Exception as exc:
-                    signals.failed.emit(str(exc))
-
-        QThreadPool.globalInstance().start(_SearchJob())
-
-    @Slot(dict)
-    def _apply_matched_movie(self, movie_data: Dict[str, Any]):
-        title = movie_data.get("title", "")
-        year = str(movie_data.get("year", ""))
-        tmdb_id = movie_data.get("id")
-        media_type = movie_data.get("media_type", "movie")
-        url = movie_data.get("url") or (f"https://www.themoviedb.org/{media_type}/{tmdb_id}" if tmdb_id else "")
-
-        # Update inspector fields
+    @Slot(str, str, str)
+    def _on_movie_identity(self, title: str, year: str, url: str) -> None:
         self.inspector_panel.set_movie_identity(title, year)
         self.inspector_panel.set_movie_link(url)
-
-        # Bulk or single table update
-        selected_videos = self.table_controller.selected_videos()
-        if selected_videos:
-            for v in selected_videos:
-                if title:
-                    v.movie_name = title
-                if year:
-                    v.year = year
-                self.table_controller.update_preview_for_video(v)
-            self.table_controller.sync_all_rows()
-            self.table_controller.clips_mutated.emit(self.table_controller.clips)
-
-        self.update_preview_from_form()
-
-        # Fetch credits if not already present
-        cast = movie_data.get("cast")
-        if cast:
-            self.inspector_panel.set_movie_cast(cast)
-        elif tmdb_id and self.tmdb_client.has_token():
-
-            class _CreditSignals(QObject):
-                done = Signal(list)
-
-            c_signals = _CreditSignals(self)
-
-            def on_credits_done(credits_list):
-                movie_data["cast"] = credits_list
-                self.tmdb_cache.save_movie(movie_data)
-                self.inspector_panel.set_movie_cast(credits_list)
-
-            c_signals.done.connect(on_credits_done)
-
-            class _CreditsJob(QRunnable):
-                def run(self_job):
-                    try:
-                        c_list = self.tmdb_client.get_media_credits(tmdb_id, media_type=media_type)
-                        c_signals.done.emit(c_list)
-                    except Exception:
-                        c_signals.done.emit([])
-
-            QThreadPool.globalInstance().start(_CreditsJob())
 
     @Slot(str)
     def _on_tmdb_movie_link(self, url: str):
