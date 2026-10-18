@@ -23,11 +23,16 @@ New tools:
 | `templates.detail` | 5 | read: full preset definitions |
 | `settings.read` | 5 | read: current settings (read-only, forever) |
 | `plans.saved` | 5 | read: saved plan files in the data dir |
+| `clips.list` | 6 | read: clip records + integer revisions (the token-acquisition path for `clip.edit`) |
 | `clip.edit` | 6 | **mutation** (confirm + revision-checked) |
 | `codebook.edit` | 6 | **mutation** (confirm + revision-checked) |
 | `template.edit` / `template.add` | 6 | **mutation** (confirm + revision-checked) |
 
-CLI mirrors each (`clip list-instances`, `clip clip-edit --src … --set title=… --yes`, …).
+CLI: `clips-list [--path-filter …] [--limit N] [--offset N]`,
+`clip edit (--src … | --record-id …) --set title=… --expected-revision N --yes`,
+`codebook edit (--id … | --name …) --set code=… --expected-revision N --yes`,
+`template add --name … --pattern … --yes`,
+`template edit --name … --pattern … --expected-revision … --yes`.
 
 ## Instance model (Phase 1)
 
@@ -319,6 +324,139 @@ must spend on the matching Phase 6 edit — acquired here, in Phase 5.
   agent-editable data, so there is no staleness to guard against.
 - The existing `codebook_lookup` (and every clip-record read path via
   `ClipRecordModel.to_dict()`) now returns `revision` per item.
+
+## Data edit tools (Phase 6)
+
+Five new tools, each a control-plane op + MCP tool + CLI verb, each accepting
+`instance_id?`. `clips.list` is read-only; the other four are mutations gated
+exactly like the existing ones.
+
+| Tool | Edits | Token | Inverse op for undo |
+|---|---|---|---|
+| `clips.list` | nothing (read) | returns integer `revision` + stable `record_id` per record; path-substring filter, limit/offset paging | — |
+| `clip.edit` | clip record fields by `src` path XOR `record_id` | `expected_revision: int` from `clips.list` | previous field values |
+| `codebook.edit` | codebook entry (name/aliases/code) by `entry_id` XOR `name` | `expected_revision: int` from `codebook_lookup` | previous entry values |
+| `template.edit` | a custom preset's pattern | `expected_revision`: per-preset SHA-256 from `templates.detail` | previous pattern |
+| `template.add` | creates a custom preset (no revision — creation, not an edit) | — | preset name (undo removes exactly the preset this call created) |
+
+Field mapping for `clip.edit`: `title` → `movie_title`, `year` → `year`,
+`cast` → the cast assignment (a list of performer names/codes resolved through
+the ActressResolver — the same rulebook as the GUI's recorder; unresolvable
+entries keep a visible gap, never silently dropped; full
+`{code, name, tmdb_person_id}` dicts pass through verbatim, which is the form
+the undo inverse carries), `manual_name` → `filename` (the manually-assigned
+display name; the on-disk path stays the record's identity and is never
+editable here).
+
+### Confirmation model
+
+Every edit requires `confirm:true` (MCP) / `--yes` (CLI) via the existing
+`_require_writable` gate — the same gate as `execute`/`undo`/`codebook_add`.
+`--read-only` disables all five at the op layer (`ReadOnlyError` even when
+confirmed). Missing confirmation is `ConfirmationRequiredError`.
+
+### Staleness contract
+
+- **Compare-then-write in the repo method (single choke point).** DB-backed
+  edits run one statement — `UPDATE … WHERE <identity> AND revision = ?` with
+  `revision = revision + 1` evaluated at write time — so two racing writers can
+  never both succeed and neither silently clobbers the other
+  (`ClipRepository.update_checked`, `ActressRepository.update_checked`).
+  Templates are file-backed, so their choke point is the single
+  `_checked_template_write` function: load, constant-time SHA-256 compare,
+  mutate only `custom_naming_presets`, atomic save. (Residual race documented
+  in code: the SHA check catches every change the caller *observed* via
+  `templates.detail`.)
+- **Refuse on mismatch, echo current values.** A stale token raises
+  `revision_mismatch` carrying `current_revision` + `current_values` so the
+  agent can re-read and retry. No last-writer-wins, ever.
+- **Tokens are never coerced.** A non-integer `expected_revision` for
+  clips/codebook, or a non-64-hex SHA for templates, is a clean `usage` error.
+- **Staged-edit conflict.** If the target GUI holds staged (unsaved) edits on
+  the row, the DB still updates and the feed still fires; the GUI applies the
+  Phase 4 rule (stale badge + "reload row" toast), never overwriting in-memory
+  edits. The ops emit the affected shape Phase 4's dispatch reads:
+  `{"paths": [...]}` for clips, `{"codebook_ids": [...]}` for codebook,
+  `{"templates": [...]}` for templates.
+
+### No-delete rule (op layer, structural)
+
+There is deliberately no `clip.delete` / `codebook.delete` / `template.delete`
+tool, and the edit tools cannot be bent into one:
+
+- `clip.edit`: no delete flag exists; the path identity is not editable; a call
+  that would leave the record with no title, year, cast, or manual name at all
+  is rejected as a content wipe. (Clearing a single field is a legitimate edit.)
+- `codebook.edit`: emptying the required `name`/`code` is rejected — an entry
+  without a name or code is a removal, not an edit. (Emptying `aliases` is
+  allowed: aliases are optional.)
+- `template.edit`: an empty pattern is rejected (a preset with an empty pattern
+  is a deleted preset); factory presets are immutable.
+- `template.add`: fails cleanly when the name already exists (factory or
+  custom) — no silent overwrite, ever.
+
+### Inverse-op row shape (Phase 7 consumes this)
+
+Every data edit also writes one `kind="data_edit"` row to the history store
+(schema **v6**, `data_edit_history` table) — the capture side of undo. The row
+is load-bearing, not observability: if the capture write fails, the edit is
+rolled back rather than left un-undoable.
+
+| Column | Meaning |
+|---|---|
+| `id` | the stable undo id Phase 7's `undo` addresses |
+| `kind` | always `'data_edit'` |
+| `operation` | `clip.edit` / `codebook.edit` / `template.edit` / `template.add` |
+| `target` | stable identity: clip `path_key`, `codebook:<entry id>`, `template:<name>` |
+| `revision_type` | `'int'` (clips, codebook) / `'sha256'` (templates) |
+| `revision_before` | token before the edit (`NULL` for `template.add`) |
+| `revision_after` | token immediately after the edit |
+| `inverse_json` | previous values — applying them restores prior state |
+| `forward_json` | values the edit applied (audit display) |
+| `is_undone` / `undone_at` | mirrors `rename_batches`, for the History dialog |
+
+Inverse payloads: `clip.edit` → `{"fields": {name: previous}}` (cast as member
+dicts, applicable verbatim); `codebook.edit` → `{"fields": {...}}`;
+`template.edit` → `{"pattern": previous}`; `template.add` → `{"name": name}`
+(undo removes exactly the added preset — the only sanctioned preset removal;
+there is no public delete tool). Phase 7's out-of-order contract: undoing a
+row applies its inverse with `expected_revision = revision_after`; a mismatch
+means a later edit landed first and must be undone first — undo is a stack per
+record, not a time machine.
+
+### Phase 7 contract notes
+
+Two capture-side details Phase 7's `undo` must honor — they are **not**
+encoded in the rows themselves:
+
+- **Reconstruct column writes from `inverse_fields`.** The `inverse_json`
+  for `clip.edit` / `codebook.edit` stores the agent-facing *field* names
+  (`{"fields": {...}}`). The per-column variant (`inverse_columns`, e.g.
+  `title`→`movie_title`, `cast`→JSON-encoded `cast_json`) exists only in the
+  op-layer locals and is **not persisted** — capture-failure rollback is the
+  only consumer that ever sees it. Phase 7's undo must re-map
+  `inverse["fields"]` through `_CLIP_EDIT_FIELDS` (and the codebook
+  equivalent): `cast`/`aliases` get `json.dumps`ed, everything else writes
+  direct — the mirror of how the forward write was built. The undo write is
+  itself revision-checked with `expected_revision = revision_after`, so the
+  out-of-order contract above still holds: undo is a stack per record.
+- **`template.add` undo re-checks the SHA before removing.** The inverse for
+  `template.add` is just `{"name": name}`; `_remove_custom_template` removes
+  the preset with **no revision check, by design** (it is the only sanctioned
+  preset removal: capture-failure rollback and undo). Phase 7's undo for
+  `template.add` must therefore compute the preset's *current* SHA itself and
+  compare it against the captured `revision_after` before calling
+  `_remove_custom_template` — a mismatch means the preset was edited after
+  creation (there will be a `template.edit` row to undo first, per the
+  stack rule), and removing it anyway would silently delete the user's
+  newer pattern.
+
+### Settings
+
+No `settings.edit` exists and none may be added. The template ops are the only
+agent settings-writing path, and a defensive diff inside the choke point
+asserts `custom_naming_presets` is the *only* settings key they change — the
+path cannot be abused to write settings.
 
 ## Safety model
 

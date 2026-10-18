@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Union
 
 from .connection import AppDatabase
+from .revisions import StaleRevisionError
 
 logger = logging.getLogger(__name__)
 
@@ -373,6 +374,53 @@ class ActressRepository:
             model.tags = [str(tag) for tag in data.get("tags") or []]
 
         return self.upsert(model)
+
+    #: Fields Phase 6's ``codebook.edit`` may write. The control-plane op
+    #: maps the agent-facing names (name/code/aliases) onto these columns;
+    #: the allowlist here is defense in depth — no other column (biography,
+    #: birthday, favourite flag, tags, …) can be smuggled through the
+    #: checked path.
+    _EDITABLE_COLUMNS = frozenset({"canonical_name", "code", "aliases_json"})
+
+    def update_checked(
+        self,
+        actress_id: int,
+        expected_revision: int,
+        updates: Dict[str, Any],
+    ) -> ActressModel:
+        """Compare-then-write: the single choke point for revision-checked codebook edits.
+
+        Applies ``updates`` (keys from :attr:`_EDITABLE_COLUMNS`) in ONE
+        statement — ``UPDATE ... WHERE id = ? AND revision = ?`` — so the
+        compare and the write are atomic and the revision bump
+        (``revision = revision + 1``) is evaluated at write time. Returns the
+        post-write model. On a revision mismatch raises
+        :class:`StaleRevisionError` carrying the CURRENT entry for a retry.
+        Callers must have resolved the entry first (missing id -> the re-read
+        finds nothing and the error carries ``current=None``).
+        """
+        unknown = set(updates) - self._EDITABLE_COLUMNS
+        if unknown:
+            raise ValueError(f"codebook.edit cannot write columns: {sorted(unknown)}")
+        if not updates:
+            raise ValueError("codebook.edit with no fields to change")
+        if not isinstance(expected_revision, int) or isinstance(expected_revision, bool):
+            raise ValueError(f"expected_revision must be an integer, got {expected_revision!r}")
+
+        set_clause = ", ".join(f"{col} = ?" for col in updates)
+        values = [updates[col] for col in updates]
+        now = time.strftime("%Y-%m-%dT%H:%M:%S")
+        with self.db.transaction() as conn:
+            cur = conn.execute(
+                f"UPDATE actresses SET {set_clause}, updated_at = ?, revision = revision + 1"
+                " WHERE id = ? AND revision = ?",
+                (*values, now, actress_id, expected_revision),
+            )
+            if cur.rowcount == 0:
+                row = conn.execute("SELECT * FROM actresses WHERE id = ?", (actress_id,)).fetchone()
+                raise StaleRevisionError(self._row_to_model(row) if row else None)
+            row = conn.execute("SELECT * FROM actresses WHERE id = ?", (actress_id,)).fetchone()
+        return self._row_to_model(row)
 
     def delete(self, identifier: Union[int, str]) -> bool:
         """Deletes an actress by primary key ID or canonical name."""

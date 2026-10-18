@@ -32,6 +32,7 @@ def test_database_initialization_and_pragmas(temp_db):
     assert "rename_batches" in tables
     assert "rename_items" in tables
     assert "clip_records" in tables
+    assert "data_edit_history" in tables  # Phase 6 undo capture
 
     # Check foreign keys pragma
     fk_row = temp_db.fetchone("PRAGMA foreign_keys")
@@ -44,12 +45,13 @@ def test_database_initialization_and_pragmas(temp_db):
     # Check migration ledger
     mig_rows = temp_db.fetchall("SELECT version, name FROM schema_migrations ORDER BY version")
     # Versions are spread across feature branches; the ledger applies by name.
-    assert [row["version"] for row in mig_rows] == [1, 2, 3, 4, 5, 7]
+    assert [row["version"] for row in mig_rows] == [1, 2, 3, 4, 5, 6, 7]
     assert mig_rows[0]["name"] == "initial_schema"
     assert mig_rows[1]["name"] == "clip_records"
     assert mig_rows[3]["name"] == "activity_events_phase2_columns"
     assert mig_rows[4]["name"] == "revision_columns"
-    assert mig_rows[5]["name"] == "rename_item_undo_state"
+    assert mig_rows[5]["name"] == "data_edit_undo_capture"
+    assert mig_rows[6]["name"] == "rename_item_undo_state"
 
 
 def test_database_transaction_rollback(temp_db):

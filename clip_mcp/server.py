@@ -26,7 +26,10 @@ from control_plane import (
     ControlPlaneError,
     build_control_plane,
     load_plan,
+    op_clip_edit,
+    op_clips_list,
     op_codebook_add,
+    op_codebook_edit,
     op_codebook_lookup,
     op_enrich_movie,
     op_execute,
@@ -38,6 +41,8 @@ from control_plane import (
     op_probe,
     op_resolve_actress,
     op_settings_read,
+    op_template_add,
+    op_template_edit,
     op_templates,
     op_templates_detail,
     op_tmdb_cache,
@@ -332,6 +337,159 @@ def tool_plans_saved(
     return _call(cp, op_plans_saved, instance_id=instance_id)
 
 
+def tool_clips_list(
+    cp: ControlPlane,
+    path_filter: Optional[str] = None,
+    limit: int = 100,
+    offset: int = 0,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Clip Records with their integer revisions — the token-acquisition path for clip.edit.
+
+    Filterable by path substring, pageable (limit/offset). Read-only: never
+    requires confirmation. ``instance_id`` targets another live instance's
+    data dir (default: this process's startup data dir).
+    """
+    return _call(
+        cp,
+        op_clips_list,
+        path_filter=path_filter,
+        limit=limit,
+        offset=offset,
+        instance_id=instance_id,
+    )
+
+
+def tool_clip_edit(
+    cp: ControlPlane,
+    src: Optional[str] = None,
+    record_id: Optional[int] = None,
+    expected_revision: Optional[int] = None,
+    title: Optional[str] = None,
+    year: Optional[str] = None,
+    cast: Optional[List[str]] = None,
+    manual_name: Optional[str] = None,
+    confirm: bool = False,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Edit a clip record's fields (title/year/cast codes/manual name), revision-checked.
+
+    Address by ``src`` path XOR ``record_id`` (from clips.list).
+    ``expected_revision`` is the integer token from clips.list — a mismatch
+    refuses with the current values echoed (no last-writer-wins). Omitted
+    fields are left unchanged; ``cast`` is a list of performer names/codes
+    resolved through the shared rulebook. Requires confirm=true.
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    fields: Dict[str, Any] = {}
+    if title is not None:
+        fields["title"] = title
+    if year is not None:
+        fields["year"] = year
+    if cast is not None:
+        fields["cast"] = cast
+    if manual_name is not None:
+        fields["manual_name"] = manual_name
+    return _call(
+        cp,
+        op_clip_edit,
+        src=src,
+        record_id=record_id,
+        expected_revision=expected_revision,
+        fields=fields,
+        confirmed=confirm,
+        instance_id=instance_id,
+    )
+
+
+def tool_codebook_edit(
+    cp: ControlPlane,
+    entry_id: Optional[int] = None,
+    name: Optional[str] = None,
+    expected_revision: Optional[int] = None,
+    new_name: Optional[str] = None,
+    code: Optional[str] = None,
+    aliases: Optional[List[str]] = None,
+    confirm: bool = False,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Edit an existing codebook entry (name/aliases/code), revision-checked.
+
+    Address by ``entry_id`` XOR ``name`` (from codebook_lookup).
+    ``expected_revision`` is the integer token from codebook_lookup — a
+    mismatch refuses with the current values echoed. Emptying ``new_name`` /
+    ``code`` is rejected (that is a delete, and deletes are blocked in v1).
+    Requires confirm=true. ``instance_id`` targets another live instance's
+    data dir (default: this process's startup data dir).
+    """
+    fields: Dict[str, Any] = {}
+    if new_name is not None:
+        fields["name"] = new_name
+    if code is not None:
+        fields["code"] = code
+    if aliases is not None:
+        fields["aliases"] = aliases
+    return _call(
+        cp,
+        op_codebook_edit,
+        entry_id=entry_id,
+        name=name,
+        expected_revision=expected_revision,
+        fields=fields,
+        confirmed=confirm,
+        instance_id=instance_id,
+    )
+
+
+def tool_template_edit(
+    cp: ControlPlane,
+    name: str,
+    expected_revision: Optional[str] = None,
+    pattern: Optional[str] = None,
+    confirm: bool = False,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Edit a custom template preset's pattern, SHA-256 revision-checked.
+
+    ``expected_revision`` is the per-preset SHA-256 from templates.detail — a
+    mismatch refuses with the current definition echoed. Factory presets are
+    immutable; an empty pattern is rejected (delete-shaped). Requires
+    confirm=true. ``instance_id`` targets another live instance's data dir
+    (default: this process's startup data dir).
+    """
+    return _call(
+        cp,
+        op_template_edit,
+        name=name,
+        expected_revision=expected_revision,
+        pattern=pattern,
+        confirmed=confirm,
+        instance_id=instance_id,
+    )
+
+
+def tool_template_add(
+    cp: ControlPlane,
+    name: str,
+    pattern: Optional[str] = None,
+    confirm: bool = False,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Add a custom template preset. Refuses when the name already exists (no
+    silent overwrite). Requires confirm=true. ``instance_id`` targets another
+    live instance's data dir (default: this process's startup data dir).
+    """
+    return _call(
+        cp,
+        op_template_add,
+        name=name,
+        pattern=pattern,
+        confirmed=confirm,
+        instance_id=instance_id,
+    )
+
+
 def tool_codebook_add(
     cp: ControlPlane,
     name: str,
@@ -403,6 +561,32 @@ _TOOL_SPECS = [
     ),
     ("codebook_lookup", tool_codebook_lookup, "Look up Actress Codebook entries by name prefix." + _TARGETING_TAIL),
     ("codebook_add", tool_codebook_add, "Add an Actress Codebook entry. Requires confirm=true." + _TARGETING_TAIL),
+    (
+        "clips.list",
+        tool_clips_list,
+        "Clip Records with integer revisions — the token-acquisition path for clip.edit. "
+        "Read-only, filterable, pageable." + _TARGETING_TAIL,
+    ),
+    (
+        "clip.edit",
+        tool_clip_edit,
+        "Edit a clip record (title/year/cast/manual_name), revision-checked. Requires confirm=true." + _TARGETING_TAIL,
+    ),
+    (
+        "codebook.edit",
+        tool_codebook_edit,
+        "Edit a codebook entry (name/aliases/code), revision-checked. Requires confirm=true." + _TARGETING_TAIL,
+    ),
+    (
+        "template.edit",
+        tool_template_edit,
+        "Edit a custom template preset's pattern, SHA-256 revision-checked. Requires confirm=true." + _TARGETING_TAIL,
+    ),
+    (
+        "template.add",
+        tool_template_add,
+        "Add a custom template preset (refuses duplicates). Requires confirm=true." + _TARGETING_TAIL,
+    ),
     ("undo", tool_undo, "Roll back a rename batch by stable id. Requires confirm=true." + _TARGETING_TAIL),
 ]
 
@@ -482,7 +666,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     parser = argparse.ArgumentParser(description="Clip Renamer MCP server (stdio transport).")
     parser.add_argument("--data-dir", default=None, help="Data Directory (default: the app's real one).")
-    parser.add_argument("--read-only", action="store_true", help="Disable execute/undo/codebook_add entirely.")
+    parser.add_argument(
+        "--read-only",
+        action="store_true",
+        help="Disable all state-changing operations (execute/undo/codebook_add and the Phase 6 edit tools) entirely.",
+    )
     args = parser.parse_args(argv)
 
     cp = build_control_plane(data_dir=args.data_dir, read_only=args.read_only, actor=ACTOR_MCP)

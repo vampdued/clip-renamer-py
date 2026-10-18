@@ -2,8 +2,9 @@
 
 Covers the load-bearing revision work Phase 6's staleness guard depends on:
 
-- Schema migration v4 -> v5 on a real v4 DB: old rows get revision=1,
-  reopening is idempotent (ledger-driven, 0 migrations applied).
+- Schema migration v4 -> latest (v6 as of Phase 6) on a real v4 DB: old
+  rows get revision=1, reopening is idempotent (ledger-driven, 0 migrations
+  applied).
 - Every writer bumps: repo upserts, the GUI codebook-save path
   (``apply_codebook_entry``), ``toggle_favorite``, the plane's
   ``op_codebook_add``, and clip-record writes via ``ClipRecorder`` — plus a
@@ -133,15 +134,19 @@ def _applied_versions(conn) -> list:
     return [r[0] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version")]
 
 
-def test_migration_v4_to_v5_backfills_revision_1(tmp_path):
+# NOTE: the migration chain now runs to v7 (v6 data-edit undo capture from
+# the live-GUI lineage, v7 per-item undo state from the main lineage), so the
+# "latest" assertions below cover the full chain. The v5 revision backfill is
+# still verified as part of the v4 -> latest migration.
+def test_migration_v4_to_latest_backfills_revision_1(tmp_path):
     path = str(tmp_path / "v4.db")
     _build_v4_database(path)
     assert _applied_versions(sqlite3.connect(path)) == [1, 2, 3, 4]
 
     db = AppDatabase(path)
     try:
-        # v5 applies on reopen (alongside the main lineage's v7).
-        assert _applied_versions(db.connection) == [1, 2, 3, 4, 5, 7]
+        # v5 applies on reopen (alongside v6 and the main lineage's v7).
+        assert _applied_versions(db.connection) == [1, 2, 3, 4, 5, 6, 7]
         row = db.fetchone("SELECT revision FROM actresses WHERE canonical_name = 'Old Actress'")
         assert row["revision"] == 1
         row = db.fetchone("SELECT revision FROM clip_records WHERE path_key = '/tmp/old.mp4'")
@@ -152,14 +157,14 @@ def test_migration_v4_to_v5_backfills_revision_1(tmp_path):
         db.close()
 
 
-def test_migration_v5_is_idempotent_on_reopen(tmp_path):
+def test_migration_v6_is_idempotent_on_reopen(tmp_path):
     path = str(tmp_path / "v4b.db")
     _build_v4_database(path)
     first = AppDatabase(path)
     first.close()
     second = AppDatabase(path)
     try:
-        assert _applied_versions(second.connection) == [1, 2, 3, 4, 5, 7]
+        assert _applied_versions(second.connection) == [1, 2, 3, 4, 5, 6, 7]
         assert MigrationEngine.apply_all(second.connection) == 0
     finally:
         second.close()

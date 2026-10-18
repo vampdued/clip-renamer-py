@@ -285,6 +285,11 @@ def test_stdio_wire_lists_all_tools(tmp_path):
                 "templates.detail",
                 "settings.read",
                 "plans.saved",
+                "clips.list",
+                "clip.edit",
+                "codebook.edit",
+                "template.edit",
+                "template.add",
             ]
         )
         # The injected Context must not leak into the tool schema.
@@ -301,6 +306,15 @@ def test_stdio_wire_lists_all_tools(tmp_path):
         # The Phase 5 read tools carry the same optional instance_id knob.
         for tool_name in ("tmdb.cache", "templates.detail", "settings.read", "plans.saved"):
             assert "instance_id" in schemas[tool_name], tool_name
+        # The Phase 6 edit tools: confirm-gated, instance-targetable.
+        for tool_name in ("clip.edit", "codebook.edit", "template.edit", "template.add"):
+            assert schemas[tool_name]["confirm"], tool_name
+            assert "instance_id" in schemas[tool_name], tool_name
+        assert "instance_id" in schemas["clips.list"]
+        # The revision token is a first-class wire parameter on the edits.
+        assert "expected_revision" in schemas["clip.edit"]
+        assert "expected_revision" in schemas["codebook.edit"]
+        assert "expected_revision" in schemas["template.edit"]
         # gui.snapshot takes the same optional instance_id targeting knob.
         assert "instance_id" in schemas["gui.snapshot"]
     finally:

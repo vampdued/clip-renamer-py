@@ -32,10 +32,12 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import hmac
 import json
 import logging
 import os
 import re
+import sqlite3
 import uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -53,9 +55,11 @@ from data_directory import (
 )
 from database.activity_repo import ActivityRepository
 from database.actress_repo import ActressModel, ActressRepository
+from database.clip_repo import CastMember, ClipRepository, path_key
 from database.connection import get_database
-from database.history_repo import HistoryRepository
+from database.history_repo import DataEditModel, HistoryRepository
 from database.migration import LegacyDataMigrator
+from database.revisions import StaleRevisionError
 from media_utils import MediaInspector
 from rename_engine import RenameEngine, RenameOptions, RenamePlan, RenamePlanItem, VideoFile
 from settings_store import SettingsStore
@@ -133,6 +137,35 @@ class NotFoundError(ControlPlaneError):
     code = "not_found"
 
 
+class RevisionMismatchError(ControlPlaneError):
+    """The record changed since the agent read it: refuse, echo current values.
+
+    Carries ``current_revision`` and ``current_values`` so the agent can
+    re-read and retry — no last-writer-wins, ever. ``current_revision`` is
+    None (and ``current_values`` empty) when the target vanished between the
+    read and the write.
+    """
+
+    code = "revision_mismatch"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        current_revision: Optional[Any] = None,
+        current_values: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        super().__init__(message)
+        self.current_revision = current_revision
+        self.current_values = current_values if current_values is not None else {}
+
+    def to_dict(self) -> Dict[str, Any]:
+        d = super().to_dict()
+        d["current_revision"] = self.current_revision
+        d["current_values"] = self.current_values
+        return d
+
+
 # ---------------------------------------------------------------------------
 # Context
 # ---------------------------------------------------------------------------
@@ -145,6 +178,7 @@ class ControlPlane:
     data_dir: DataDirectory
     db: Any = None
     actress_repo: Any = None
+    clip_repo: Any = None
     history_repo: Any = None
     activity_repo: Any = None
     tmdb_client: Any = None
@@ -181,6 +215,7 @@ def build_control_plane(
     database_path = str(dd.file(DATABASE_NAME))
     db = get_database(database_path)
     actress_repo = ActressRepository(db)
+    clip_repo = ClipRepository(db)
     history_repo = HistoryRepository(db)
     activity_repo = ActivityRepository(db)
 
@@ -205,6 +240,7 @@ def build_control_plane(
         data_dir=dd,
         db=db,
         actress_repo=actress_repo,
+        clip_repo=clip_repo,
         history_repo=history_repo,
         activity_repo=activity_repo,
         tmdb_client=tmdb_client,
@@ -951,6 +987,18 @@ def op_history(
         }
 
 
+def _actress_entry_dict(model: ActressModel) -> Dict[str, Any]:
+    """Agent-facing codebook entry: the model dict plus the primary key.
+
+    The ``id`` is added here — not on ``ActressModel.to_dict()`` — because
+    the GUI's Actress Manager dirty-checks its working set against the repo
+    shape, and an extra key synced into it would permanently trip the
+    "staged edits" guard. Agents need the id as the ``entry_id`` addressing
+    token for Phase 6's ``codebook.edit`` (alongside the ``revision`` token).
+    """
+    return {**model.to_dict(), "id": model.id}
+
+
 def op_codebook_lookup(
     cp: ControlPlane,
     query: str,
@@ -958,6 +1006,9 @@ def op_codebook_lookup(
     instance_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Look up Actress Codebook entries by name prefix. Read-only.
+
+    Each entry carries its integer ``revision`` (the staleness token for
+    ``codebook.edit``) and its ``id`` (the ``entry_id`` addressing token).
 
     ``instance_id`` targets another live instance's data dir (default: this
     process's startup data dir).
@@ -974,7 +1025,7 @@ def op_codebook_lookup(
             if m is None or m.id in seen:
                 continue
             seen.add(m.id)
-            entries.append(m.to_dict())
+            entries.append(_actress_entry_dict(m))
         return {"query": query, "entries": entries}
 
 
@@ -1024,7 +1075,7 @@ def op_codebook_add(
             {"name": name, "code": code, "tmdb_id": tmdb_id},
             affected={"codebook_ids": [model.id]} if model.id is not None else {},
         )
-        return {"added": model.to_dict()}
+        return {"added": _actress_entry_dict(model)}
 
 
 # ---------------------------------------------------------------------------
@@ -1164,3 +1215,781 @@ def op_plans_saved(cp: ControlPlane, instance_id: Optional[str] = None) -> Dict[
                     }
                 )
         return {"plans": entries, "count": len(entries)}
+
+
+# ---------------------------------------------------------------------------
+# Phase 6 data edit tools + undo capture
+# ---------------------------------------------------------------------------
+
+
+#: SHA-256 hex staleness tokens (templates): 64 lowercase hex chars.
+_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _require_int_revision(value: Any, what: str) -> int:
+    """Validate an integer staleness token (clips, codebook). Never coerced:
+    a tampered non-integer token is a clean usage error, not a crash."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ControlPlaneError(
+            f"{what}: expected_revision must be an integer revision token (from "
+            f"clips.list / codebook_lookup), got {value!r}.",
+            code="usage",
+        )
+    return value
+
+
+def _require_sha_revision(value: Any, what: str) -> str:
+    """Validate a SHA-256 staleness token (templates)."""
+    if not isinstance(value, str) or not _SHA_RE.match(value):
+        raise ControlPlaneError(
+            f"{what}: expected_revision must be the 64-char SHA-256 revision from templates.detail, got {value!r}.",
+            code="usage",
+        )
+    return value.lower()
+
+
+def _revision_mismatch(
+    what: str,
+    expected: Any,
+    *,
+    current_revision: Optional[Any],
+    current_values: Dict[str, Any],
+) -> RevisionMismatchError:
+    """Build the agent-facing mismatch error, echoing current values for retry."""
+    if current_revision is None:
+        return RevisionMismatchError(
+            f"{what}: the target no longer exists — it was removed between your read and this edit.",
+            current_revision=None,
+            current_values={},
+        )
+    return RevisionMismatchError(
+        f"{what}: expected_revision {expected!r} did not match the current revision "
+        f"{current_revision!r} — the record changed since you read it. Re-read for the "
+        "current values and retry; never blindly overwrite.",
+        current_revision=current_revision,
+        current_values=current_values,
+    )
+
+
+def _stale_to_mismatch(what: str, expected: Any, exc: StaleRevisionError) -> RevisionMismatchError:
+    """Translate the repo layer's StaleRevisionError into the agent-facing error."""
+    current = exc.current
+    if current is None:
+        return _revision_mismatch(what, expected, current_revision=None, current_values={})
+    values = current.to_dict() if hasattr(current, "to_dict") else {}
+    return _revision_mismatch(what, expected, current_revision=values.get("revision"), current_values=values)
+
+
+def _capture_data_edit(
+    plane: ControlPlane,
+    *,
+    operation: str,
+    target: str,
+    revision_type: str,
+    revision_before: Optional[str],
+    revision_after: str,
+    inverse: Dict[str, Any],
+    forward: Dict[str, Any],
+    summary: str,
+    undo_restore: Optional[Callable[[], None]] = None,
+) -> DataEditModel:
+    """Record the inverse payload for one data edit (Phase 7's undo consumes it).
+
+    Load-bearing, not observability: when the capture write fails, the edit is
+    rolled back via ``undo_restore`` (the previous values, re-applied through
+    the same revision-checked path) rather than left un-undoable. If the
+    rollback itself fails, the error says so explicitly — the edit is applied
+    but has no undo record, which must then be resolved by hand.
+    """
+    model = DataEditModel(
+        operation=operation,
+        target=target,
+        revision_type=revision_type,
+        revision_before=revision_before,
+        revision_after=revision_after,
+        inverse=inverse,
+        forward=forward,
+        summary=summary,
+        actor=plane.actor,
+    )
+    try:
+        return plane.history_repo.record_data_edit(model)
+    except Exception as exc:
+        note = f"undo-capture failed ({exc})"
+        if undo_restore is not None:
+            try:
+                undo_restore()
+            except Exception as rb_exc:
+                raise ControlPlaneError(
+                    f"{operation}: {note}; automatic rollback ALSO failed ({rb_exc}) — "
+                    "the edit is applied but has no undo record; resolve it by hand.",
+                    code="operational",
+                ) from None
+            raise ControlPlaneError(
+                f"{operation}: {note}; the edit was rolled back, so no un-undoable state remains.",
+                code="operational",
+            ) from None
+        raise ControlPlaneError(f"{operation}: {note}.", code="operational") from None
+
+
+# ---------------------------------------------------------------------------
+# clips.list — read-only prerequisite for clip.edit
+# ---------------------------------------------------------------------------
+
+
+def op_clips_list(
+    cp: ControlPlane,
+    path_filter: Optional[str] = None,
+    limit: int = 100,
+    offset: int = 0,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Agent-facing Clip Record read: the token-acquisition path for ``clip.edit``.
+
+    Returns clip records with their integer ``revision`` — the staleness token
+    a ``clip.edit`` call must spend — plus each record's stable ``record_id``.
+    Filterable by path substring, pageable via limit/offset. Read-only: never
+    requires confirmation and never writes. ``instance_id`` targets another
+    live instance's data dir (default: this process's startup data dir).
+    """
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        raise ControlPlaneError(f"clips.list: limit must be an integer, got {limit!r}.", code="usage")
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise ControlPlaneError(f"clips.list: offset must be a non-negative integer, got {offset!r}.", code="usage")
+    limit = max(1, min(limit, 1000))
+    needle = (path_filter or "").strip() or None
+    with targeted_plane(cp, instance_id) as plane:
+        records = plane.clip_repo.list_records(path_substring=needle, limit=limit, offset=offset)
+        total = plane.clip_repo.count_records(path_substring=needle)
+        return {
+            "clips": [r.to_dict() for r in records],
+            "count": len(records),
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+
+
+# ---------------------------------------------------------------------------
+# clip.edit
+# ---------------------------------------------------------------------------
+
+
+#: Agent-facing ``clip.edit`` field names -> ``clip_records`` columns.
+#:
+#: - ``title``       -> ``movie_title``: the clip's title.
+#: - ``year``        -> ``year``: release year.
+#: - ``cast``        -> ``cast_json``: performer names (or codes); each entry is
+#:                      resolved through the ActressResolver — the same rulebook
+#:                      as the GUI's recorder — into {code, name,
+#:                      tmdb_person_id}. Unresolvable entries keep a visible gap
+#:                      (empty code), never silently dropped. Full
+#:                      {code, name, tmdb_person_id} dicts pass through
+#:                      verbatim (the undo inverse's form).
+#: - ``manual_name`` -> ``filename``: the manually-assigned display name for the
+#:                      clip. The on-disk path stays the record's identity and
+#:                      is never editable here.
+_CLIP_EDIT_FIELDS = {
+    "title": "movie_title",
+    "year": "year",
+    "cast": "cast_json",
+    "manual_name": "filename",
+}
+
+
+def _resolve_cast_member(plane: ControlPlane, raw: Any) -> CastMember:
+    """Resolve one cast entry through the shared rulebook (mirrors ClipRecorder).
+
+    Entries are performer names/codes (strings) — or full
+    ``{code, name, tmdb_person_id}`` dicts, which are taken verbatim. The dict
+    form is what the undo-capture inverse carries, so Phase 7's undo restores
+    the exact previous cast instead of re-resolving names.
+    """
+    if isinstance(raw, dict):
+        return CastMember(
+            code=str(raw.get("code") or ""),
+            name=str(raw.get("name") or ""),
+            tmdb_person_id=raw.get("tmdb_person_id"),
+        )
+    text = str(raw or "").strip()
+    if not text:
+        raise ControlPlaneError(
+            "clip.edit: cast entries must be non-empty strings (performer names or codes).",
+            code="usage",
+        )
+    hit = plane.engine.resolver.resolve(text)
+    if hit.code is not None:
+        return CastMember(code=hit.code, name=hit.canonical_name, tmdb_person_id=hit.tmdb_person_id)
+    # Visible gap, like the recorder: never silently drop the performer.
+    return CastMember(code="", name=text, tmdb_person_id=None)
+
+
+def op_clip_edit(
+    cp: ControlPlane,
+    *,
+    src: Optional[str] = None,
+    record_id: Optional[int] = None,
+    expected_revision: Optional[int] = None,
+    fields: Optional[Dict[str, Any]] = None,
+    confirmed: bool = False,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Edit a clip record's fields (title/year/cast codes/manual name), revision-checked.
+
+    Address the record by ``src`` path XOR ``record_id`` (the stable id from
+    ``clips.list``). ``expected_revision`` is the integer token from
+    ``clips.list``; a mismatch refuses with the current values echoed.
+    ``fields`` maps agent-facing names (``title``, ``year``, ``cast``,
+    ``manual_name``) to new values — ``cast`` is a list of performer
+    names/codes. Destructive: requires ``confirmed=True``.
+
+    No-delete enforcement (structural): there is no delete flag, the path
+    identity is not editable, and a call that would leave the record with no
+    title, year, cast, or manual name at all is rejected as a content wipe.
+    Every edit also records a ``data_edit_history`` row (``kind="data_edit"``,
+    schema v6) carrying the inverse payload (Phase 7's undo), and an activity
+    event with ``affected={"paths": [...]}`` so the GUI's Phase 4 dispatch
+    refreshes the clip table — with the stale badge + reload toast when the
+    row has staged edits, never stomping the user's in-memory edits.
+    ``instance_id`` targets another live instance's data dir; the activity
+    event is recorded against the *target* instance's feed.
+    """
+    with targeted_plane(cp, instance_id) as plane:
+        _require_writable(plane, confirmed, "clip.edit")
+        if (src is None) == (record_id is None):
+            raise ControlPlaneError(
+                "clip.edit: address the record with exactly one of 'src' or 'record_id'.",
+                code="usage",
+            )
+        fields = dict(fields or {})
+        unknown = set(fields) - set(_CLIP_EDIT_FIELDS)
+        if unknown:
+            raise ControlPlaneError(
+                f"clip.edit: unknown field(s) {sorted(unknown)}; editable: {sorted(_CLIP_EDIT_FIELDS)}.",
+                code="usage",
+            )
+        if not fields:
+            raise ControlPlaneError("clip.edit: no fields supplied — nothing to change.", code="usage")
+        rev = _require_int_revision(expected_revision, "clip.edit")
+
+        repo = plane.clip_repo
+        if src is not None:
+            if not str(src).strip():
+                raise ControlPlaneError("clip.edit: 'src' must be a non-empty path.", code="usage")
+            current = repo.get(str(src))
+            identity = f"src {str(src)!r}"
+        else:
+            if isinstance(record_id, bool) or not isinstance(record_id, int):
+                raise ControlPlaneError(
+                    f"clip.edit: 'record_id' must be an integer (from clips.list), got {record_id!r}.",
+                    code="usage",
+                )
+            current = repo.get_by_record_id(record_id)
+            identity = f"record_id {record_id}"
+        if current is None:
+            raise NotFoundError(f"clip.edit: no clip record for {identity}. List records with 'clips.list' first.")
+
+        # Validate + translate to columns; capture previous values for the inverse.
+        column_updates: Dict[str, Any] = {}
+        inverse_columns: Dict[str, Any] = {}
+        inverse_fields: Dict[str, Any] = {}
+        forward_fields: Dict[str, Any] = {}
+        for name, value in fields.items():
+            column = _CLIP_EDIT_FIELDS[name]
+            if name == "cast":
+                if not isinstance(value, (list, tuple)):
+                    raise ControlPlaneError(
+                        f"clip.edit: 'cast' must be a list of performer names/codes, got {value!r}.",
+                        code="usage",
+                    )
+                members = [_resolve_cast_member(plane, entry) for entry in value]
+                column_updates[column] = json.dumps([m.to_dict() for m in members], ensure_ascii=False)
+                inverse_columns[column] = json.dumps([m.to_dict() for m in current.cast], ensure_ascii=False)
+                inverse_fields[name] = [m.to_dict() for m in current.cast]
+                forward_fields[name] = [m.to_dict() for m in members]
+            else:
+                if not isinstance(value, str):
+                    raise ControlPlaneError(f"clip.edit: {name!r} must be a string, got {value!r}.", code="usage")
+                column_updates[column] = value
+                inverse_columns[column] = getattr(current, column)
+                inverse_fields[name] = getattr(current, column)
+                forward_fields[name] = value
+
+        # No-delete: a call that would leave the record with no descriptive
+        # content at all is a content wipe — rejected, not executed.
+        post = {
+            "title": fields.get("title", current.movie_title),
+            "year": fields.get("year", current.year),
+            "cast": fields.get("cast", [m.to_dict() for m in current.cast]),
+            "manual_name": fields.get("manual_name", current.filename),
+        }
+        if all(v == "" or v == [] or v == () for v in post.values()):
+            raise ControlPlaneError(
+                "clip.edit: refusing to wipe every editable field — that is a delete, "
+                "and deletes are blocked in v1. Edit fields individually instead.",
+                code="usage",
+            )
+
+        try:
+            updated = repo.update_checked(current.path, rev, column_updates)
+        except StaleRevisionError as exc:
+            raise _stale_to_mismatch("clip.edit", rev, exc) from None
+
+        summary = f"Edited clip '{current.filename or current.path}' ({', '.join(sorted(fields))})"
+        edit_row = _capture_data_edit(
+            plane,
+            operation="clip.edit",
+            target=path_key(current.path),
+            revision_type="int",
+            revision_before=str(current.revision),
+            revision_after=str(updated.revision),
+            inverse={"fields": inverse_fields},
+            forward={"fields": forward_fields},
+            summary=summary,
+            undo_restore=lambda: repo.update_checked(current.path, updated.revision, inverse_columns),
+        )
+        _record_activity(
+            plane,
+            "clip.edit",
+            summary,
+            {
+                "fields": sorted(fields),
+                "revision_before": current.revision,
+                "revision_after": updated.revision,
+                "data_edit_id": edit_row.id,
+            },
+            affected={"paths": [current.path]},
+        )
+        return {
+            "edited": updated.to_dict(),
+            "changed": sorted(fields),
+            "revision": updated.revision,
+            "revision_before": current.revision,
+            "data_edit_id": edit_row.id,
+        }
+
+
+# ---------------------------------------------------------------------------
+# codebook.edit
+# ---------------------------------------------------------------------------
+
+
+#: Agent-facing ``codebook.edit`` field names -> ``actresses`` columns.
+_CODEBOOK_EDIT_FIELDS = {
+    "name": "canonical_name",
+    "code": "code",
+    "aliases": "aliases_json",
+}
+
+
+def op_codebook_edit(
+    cp: ControlPlane,
+    *,
+    entry_id: Optional[int] = None,
+    name: Optional[str] = None,
+    expected_revision: Optional[int] = None,
+    fields: Optional[Dict[str, Any]] = None,
+    confirmed: bool = False,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Edit an existing codebook entry (name/aliases/code), revision-checked.
+
+    Address the entry by ``entry_id`` XOR ``name`` (canonical name or alias,
+    as in ``codebook_lookup``). ``expected_revision`` is the integer token from
+    ``codebook_lookup``; a mismatch refuses with the current values echoed.
+    Destructive: requires ``confirmed=True``.
+
+    No-delete enforcement (structural): emptying the required ``name``/``code``
+    fields is rejected — a codebook entry without a name or code is not an
+    edit, it is a removal, and there is deliberately no ``codebook.delete``
+    tool. The checked write goes through
+    :meth:`ActressRepository.update_checked`; the resolver index is
+    invalidated afterwards, like ``op_codebook_add``. Emits
+    ``affected={"codebook_ids": [...]}`` for the Phase 4 dispatch, and a
+    ``data_edit_history`` row (``kind="data_edit"``, schema v6) — inverse:
+    the previous entry values — for Phase 7's undo.
+    ``instance_id`` targets another live instance's data dir; the activity
+    event is recorded against the *target* instance's feed.
+    """
+    with targeted_plane(cp, instance_id) as plane:
+        _require_writable(plane, confirmed, "codebook.edit")
+        if (entry_id is None) == (name is None):
+            raise ControlPlaneError(
+                "codebook.edit: address the entry with exactly one of 'entry_id' or 'name'.",
+                code="usage",
+            )
+        fields = dict(fields or {})
+        unknown = set(fields) - set(_CODEBOOK_EDIT_FIELDS)
+        if unknown:
+            raise ControlPlaneError(
+                f"codebook.edit: unknown field(s) {sorted(unknown)}; editable: {sorted(_CODEBOOK_EDIT_FIELDS)}.",
+                code="usage",
+            )
+        if not fields:
+            raise ControlPlaneError("codebook.edit: no fields supplied — nothing to change.", code="usage")
+        rev = _require_int_revision(expected_revision, "codebook.edit")
+
+        repo = plane.actress_repo
+        if entry_id is not None:
+            if isinstance(entry_id, bool) or not isinstance(entry_id, int):
+                raise ControlPlaneError(
+                    f"codebook.edit: 'entry_id' must be an integer (from codebook_lookup), got {entry_id!r}.",
+                    code="usage",
+                )
+            current = repo.get_by_id(entry_id)
+            identity = f"entry_id {entry_id}"
+        else:
+            if not str(name).strip():
+                raise ControlPlaneError("codebook.edit: 'name' must be a non-empty string.", code="usage")
+            current = repo.find_by_name(str(name).strip())
+            identity = f"name {str(name).strip()!r}"
+        if current is None:
+            raise NotFoundError(
+                f"codebook.edit: no codebook entry for {identity}. Look it up with 'codebook_lookup' first."
+            )
+
+        column_updates: Dict[str, Any] = {}
+        inverse_columns: Dict[str, Any] = {}
+        inverse_fields: Dict[str, Any] = {}
+        forward_fields: Dict[str, Any] = {}
+        for fname, value in fields.items():
+            column = _CODEBOOK_EDIT_FIELDS[fname]
+            if fname == "aliases":
+                if not isinstance(value, (list, tuple)) or any(not isinstance(a, str) or not a.strip() for a in value):
+                    raise ControlPlaneError(
+                        "codebook.edit: 'aliases' must be a list of non-empty strings.",
+                        code="usage",
+                    )
+                cleaned = [a.strip() for a in value]
+                column_updates[column] = json.dumps(cleaned, ensure_ascii=False)
+                inverse_columns[column] = json.dumps(current.aliases, ensure_ascii=False)
+                inverse_fields[fname] = list(current.aliases)
+                forward_fields[fname] = cleaned
+            elif fname == "name":
+                # No-delete: an entry with an empty name is a removal.
+                if not isinstance(value, str) or not value.strip():
+                    raise ControlPlaneError(
+                        "codebook.edit: refusing to empty the entry's name — that is a delete, "
+                        "and deletes are blocked in v1.",
+                        code="usage",
+                    )
+                new_name = value.strip()
+                if new_name.lower() != current.canonical_name.lower():
+                    clash = repo.find_by_name(new_name)
+                    if clash is not None and clash.id != current.id:
+                        raise ControlPlaneError(
+                            f"codebook.edit: an entry named {new_name!r} already exists "
+                            f"(entry_id {clash.id}); rename rejected.",
+                            code="usage",
+                        )
+                column_updates[column] = new_name
+                inverse_columns[column] = current.canonical_name
+                inverse_fields[fname] = current.canonical_name
+                forward_fields[fname] = new_name
+            else:  # code
+                # No-delete: an entry with an empty code is a removal.
+                if not isinstance(value, str) or not value.strip():
+                    raise ControlPlaneError(
+                        "codebook.edit: refusing to empty the entry's code — that is a delete, "
+                        "and deletes are blocked in v1.",
+                        code="usage",
+                    )
+                code = value.strip().upper()
+                if not _CODE_RE.match(code):
+                    raise ControlPlaneError(
+                        f"Invalid actress code {code!r}: expected HN<number> or TMDB<number> (e.g. HN42, TMDB53975).",
+                        code="usage",
+                    )
+                column_updates[column] = code
+                inverse_columns[column] = current.code
+                inverse_fields[fname] = current.code
+                forward_fields[fname] = code
+
+        try:
+            updated = repo.update_checked(current.id, rev, column_updates)
+        except StaleRevisionError as exc:
+            raise _stale_to_mismatch("codebook.edit", rev, exc) from None
+        except sqlite3.IntegrityError as exc:  # backstop behind the rename pre-check
+            raise ControlPlaneError(f"codebook.edit: rename rejected ({exc}).", code="usage") from None
+
+        # The resolver derives its index from the repo; invalidate so this
+        # process (and its next calls) see the edit immediately.
+        try:
+            plane.engine.resolver.invalidate()
+        except Exception as exc:
+            logger.warning("Could not invalidate resolver index: %s", exc)
+
+        summary = f"Edited codebook entry '{current.canonical_name}' ({', '.join(sorted(fields))})"
+        edit_row = _capture_data_edit(
+            plane,
+            operation="codebook.edit",
+            target=f"codebook:{current.id}",
+            revision_type="int",
+            revision_before=str(current.revision),
+            revision_after=str(updated.revision),
+            inverse={"fields": inverse_fields},
+            forward={"fields": forward_fields},
+            summary=summary,
+            undo_restore=lambda: repo.update_checked(current.id, updated.revision, inverse_columns),
+        )
+        _record_activity(
+            plane,
+            "codebook.edit",
+            summary,
+            {
+                "entry_id": current.id,
+                "fields": sorted(fields),
+                "revision_before": current.revision,
+                "revision_after": updated.revision,
+                "data_edit_id": edit_row.id,
+            },
+            affected={"codebook_ids": [current.id]},
+        )
+        return {
+            "edited": _actress_entry_dict(updated),
+            "changed": sorted(fields),
+            "revision": updated.revision,
+            "revision_before": current.revision,
+            "data_edit_id": edit_row.id,
+        }
+
+
+# ---------------------------------------------------------------------------
+# template.edit / template.add
+# ---------------------------------------------------------------------------
+
+
+def _template_revision(name: str, pattern: str) -> str:
+    """The staleness token for one preset: SHA-256 of its canonical content."""
+    return _json_revision({"name": name, "pattern": pattern})
+
+
+def _checked_template_write(
+    plane: ControlPlane,
+    *,
+    name: str,
+    expected_revision: Optional[str],
+    new_pattern: Any,
+    must_not_exist: bool,
+) -> tuple:
+    """Single choke point for ALL agent template writes (add + edit).
+
+    Templates live in the settings JSON (``custom_naming_presets``), so the
+    compare-and-write cannot be one SQL statement like the DB-backed edits —
+    but every agent write funnels through this function: load, check the
+    SHA-256 revision (constant-time compare), mutate ONLY
+    ``custom_naming_presets``, save atomically (``SettingsStore`` does
+    tmp -> os.replace). A defensive diff asserts no other settings key
+    changed — this path can never be abused to write settings.
+
+    Residual race (documented, not hidden): two writers between the load and
+    the atomic save can interleave; the SHA check catches every change the
+    caller *observed* via ``templates.detail``, which is the staleness
+    contract's promise. The GUI's template dialog is the other writer.
+
+    Returns ``(preset_dict, revision_before_or_None, old_pattern_or_None)``.
+    """
+    clean_name = (name or "").strip()
+    if not clean_name:
+        raise ControlPlaneError("template: preset name must be a non-empty string.", code="usage")
+    store = SettingsStore(plane.settings_path)
+    cfg = store.load()
+    before_settings = cfg.to_dict()
+    presets = dict(cfg.custom_naming_presets or {})
+    revision_before: Optional[str] = None
+
+    if must_not_exist:
+        # template.add: no silent overwrite — factory or custom, a taken name
+        # is a taken name.
+        if clean_name in FACTORY_PRESETS or clean_name in presets:
+            raise ControlPlaneError(
+                f"template.add: a preset named {clean_name!r} already exists — "
+                "refusing to overwrite. Edit it with template.edit instead.",
+                code="usage",
+            )
+    else:
+        if clean_name in FACTORY_PRESETS:
+            raise ControlPlaneError(
+                f"template.edit: {clean_name!r} is a factory preset and is immutable.",
+                code="usage",
+            )
+        if clean_name not in presets:
+            raise NotFoundError(
+                f"template.edit: unknown custom preset {clean_name!r}. Create it with template.add first."
+            )
+        current_pattern = presets[clean_name]
+        revision_before = _template_revision(clean_name, current_pattern)
+        if not hmac.compare_digest(revision_before, expected_revision or ""):
+            raise RevisionMismatchError(
+                f"template.edit: expected_revision {expected_revision!r} did not match the "
+                f"current revision {revision_before!r} — the preset changed since you read it. "
+                "Re-read templates.detail and retry; never blindly overwrite.",
+                current_revision=revision_before,
+                current_values={
+                    "name": clean_name,
+                    "pattern": current_pattern,
+                    "revision": revision_before,
+                    "source": "custom",
+                },
+            )
+
+    if not isinstance(new_pattern, str) or not new_pattern.strip():
+        # No-delete: a preset with an empty pattern is a deleted preset.
+        raise ControlPlaneError(
+            "template: refusing to store an empty pattern — that is a delete, and deletes are blocked in v1.",
+            code="usage",
+        )
+    old_pattern = presets.get(clean_name)
+    presets[clean_name] = new_pattern
+    cfg.custom_naming_presets = presets
+    # Settings-abuse guard: custom_naming_presets is the ONLY key this path
+    # may change. Anything else means a bug is reaching past its scope.
+    after_settings = cfg.to_dict()
+    if {k: v for k, v in after_settings.items() if k != "custom_naming_presets"} != {
+        k: v for k, v in before_settings.items() if k != "custom_naming_presets"
+    }:
+        # Defensive; unreachable via this code path (only the presets dict is
+        # reassigned above), but the guard is the point: settings stay
+        # GUI-only, and this function proves it on every write.
+        raise ControlPlaneError(
+            "template: internal guard tripped — the write touched settings beyond "
+            "custom_naming_presets; refusing to save.",
+            code="operational",
+        )
+    if not store.save(cfg):
+        raise ControlPlaneError("template: the settings write failed.", code="operational")
+    revision_after = _template_revision(clean_name, new_pattern)
+    preset = {
+        "name": clean_name,
+        "pattern": new_pattern,
+        "revision": revision_after,
+        "source": "custom",
+    }
+    return preset, revision_before, old_pattern
+
+
+def _remove_custom_template(plane: ControlPlane, name: str) -> None:
+    """Remove one custom preset. NOT a public tool — the only sanctioned preset
+    removal: the capture-failure rollback for ``template.add``, and Phase 7's
+    undo of a ``template.add`` (restoring the pre-add state). Factory presets
+    are never touched."""
+    store = SettingsStore(plane.settings_path)
+    cfg = store.load()
+    presets = dict(cfg.custom_naming_presets or {})
+    presets.pop(name, None)
+    cfg.custom_naming_presets = presets
+    if not store.save(cfg):
+        raise ControlPlaneError(f"template: could not remove preset {name!r}.", code="operational")
+
+
+def op_template_edit(
+    cp: ControlPlane,
+    *,
+    name: str,
+    expected_revision: Optional[str] = None,
+    pattern: Optional[str] = None,
+    confirmed: bool = False,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Edit a custom template preset's pattern, SHA-256 revision-checked.
+
+    ``expected_revision`` is the per-preset SHA-256 from ``templates.detail``;
+    a mismatch refuses with the current definition echoed. Factory presets are
+    immutable; unknown names are a clean not_found; an empty pattern is
+    rejected as delete-shaped. Destructive: requires ``confirmed=True``.
+    Emits ``affected={"templates": [name]}`` for the Phase 4 dispatch, and a
+    ``data_edit_history`` row (``kind="data_edit"``, schema v6) — inverse:
+    the previous pattern — for Phase 7's undo.
+    ``instance_id`` targets another live instance's data dir; the activity
+    event is recorded against the *target* instance's feed.
+    """
+    with targeted_plane(cp, instance_id) as plane:
+        _require_writable(plane, confirmed, "template.edit")
+        sha = _require_sha_revision(expected_revision, "template.edit")
+        preset, revision_before, old_pattern = _checked_template_write(
+            plane, name=name, expected_revision=sha, new_pattern=pattern, must_not_exist=False
+        )
+        summary = f"Edited template preset {preset['name']!r}"
+        edit_row = _capture_data_edit(
+            plane,
+            operation="template.edit",
+            target=f"template:{preset['name']}",
+            revision_type="sha256",
+            revision_before=revision_before,
+            revision_after=preset["revision"],
+            inverse={"pattern": old_pattern},
+            forward={"pattern": pattern},
+            summary=summary,
+            undo_restore=lambda: _checked_template_write(
+                plane,
+                name=preset["name"],
+                expected_revision=preset["revision"],
+                new_pattern=old_pattern,
+                must_not_exist=False,
+            ),
+        )
+        _record_activity(
+            plane,
+            "template.edit",
+            summary,
+            {
+                "name": preset["name"],
+                "revision_before": revision_before,
+                "revision_after": preset["revision"],
+                "data_edit_id": edit_row.id,
+            },
+            affected={"templates": [preset["name"]]},
+        )
+        return {
+            "edited": preset,
+            "revision": preset["revision"],
+            "revision_before": revision_before,
+            "data_edit_id": edit_row.id,
+        }
+
+
+def op_template_add(
+    cp: ControlPlane,
+    *,
+    name: str,
+    pattern: Optional[str] = None,
+    confirmed: bool = False,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Add a custom template preset. No revision needed — creation, not an edit.
+
+    Fails cleanly when the name already exists (factory or custom): no silent
+    overwrite, ever. Destructive: requires ``confirmed=True``. Emits
+    ``affected={"templates": [name]}`` for the Phase 4 dispatch, and a
+    ``data_edit_history`` row (``kind="data_edit"``, schema v6) — inverse: the
+    preset name (Phase 7's undo removes exactly the preset this call created)
+    — for Phase 7's undo.
+    ``instance_id`` targets another live instance's data dir; the activity
+    event is recorded against the *target* instance's feed.
+    """
+    with targeted_plane(cp, instance_id) as plane:
+        _require_writable(plane, confirmed, "template.add")
+        preset, _, _ = _checked_template_write(
+            plane, name=name, expected_revision=None, new_pattern=pattern, must_not_exist=True
+        )
+        summary = f"Added template preset {preset['name']!r}"
+        edit_row = _capture_data_edit(
+            plane,
+            operation="template.add",
+            target=f"template:{preset['name']}",
+            revision_type="sha256",
+            revision_before=None,
+            revision_after=preset["revision"],
+            inverse={"name": preset["name"]},
+            forward={"name": preset["name"], "pattern": pattern},
+            summary=summary,
+            undo_restore=lambda: _remove_custom_template(plane, preset["name"]),
+        )
+        _record_activity(
+            plane,
+            "template.add",
+            summary,
+            {"name": preset["name"], "revision": preset["revision"], "data_edit_id": edit_row.id},
+            affected={"templates": [preset["name"]]},
+        )
+        return {"added": preset, "revision": preset["revision"], "data_edit_id": edit_row.id}

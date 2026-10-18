@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from .connection import AppDatabase
+from .revisions import StaleRevisionError
 from actress_resolver import ActressResolver
 
 logger = logging.getLogger(__name__)
@@ -85,9 +86,13 @@ class ClipRecordModel:
     #: Staleness token for Phase 6 revision-checked edits. 1 at creation,
     #: incremented by :meth:`ClipRepository.upsert` on every update.
     revision: int = 1
+    #: Stable record id (the SQLite rowid): the addressing token for
+    #: Phase 6's ``clip.edit`` ``record_id`` parameter, alongside the path.
+    record_id: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
+            "record_id": self.record_id,
             "path": self.path,
             "original_path": self.original_path,
             "filename": self.filename,
@@ -124,7 +129,17 @@ class ClipRepository:
             cast_data = json.loads(row["cast_json"] or "[]")
         except (TypeError, ValueError):
             cast_data = []
+        # record_id is selected as `rowid AS record_id` by this repo's own
+        # queries; tolerate its absence so raw `SELECT *` rows keep working.
+        record_id = None
+        try:
+            keys = row.keys()
+        except AttributeError:
+            keys = ()
+        if "record_id" in keys:
+            record_id = row["record_id"]
         return ClipRecordModel(
+            record_id=record_id,
             path=row["path"],
             original_path=row["original_path"],
             filename=row["filename"],
@@ -151,17 +166,111 @@ class ClipRepository:
 
     def get(self, path: str) -> Optional[ClipRecordModel]:
         """Retrieve the Clip Record for a file path, or None."""
-        row = self.db.fetchone("SELECT * FROM clip_records WHERE path_key = ?", (path_key(path),))
+        row = self.db.fetchone("SELECT rowid AS record_id, * FROM clip_records WHERE path_key = ?", (path_key(path),))
+        return self._row_to_model(row) if row else None
+
+    def get_by_record_id(self, record_id: int) -> Optional[ClipRecordModel]:
+        """Retrieve a Clip Record by its stable record id (the rowid), or None."""
+        row = self.db.fetchone("SELECT rowid AS record_id, * FROM clip_records WHERE rowid = ?", (record_id,))
         return self._row_to_model(row) if row else None
 
     def get_all(self, limit: Optional[int] = None) -> List[ClipRecordModel]:
         """Retrieve every Clip Record, most recently updated first."""
-        sql = "SELECT * FROM clip_records ORDER BY updated_at DESC, movie_title ASC"
+        sql = "SELECT rowid AS record_id, * FROM clip_records ORDER BY updated_at DESC, movie_title ASC"
         if limit is not None:
             rows = self.db.fetchall(f"{sql} LIMIT ?", (limit,))
         else:
             rows = self.db.fetchall(sql)
         return [self._row_to_model(row) for row in rows]
+
+    #: Columns Phase 6's ``clip.edit`` may write, keyed by column name. The
+    #: control-plane op maps the agent-facing field names onto these; the
+    #: allowlist here is defense in depth — no other column can be smuggled
+    #: through the checked path.
+    _EDITABLE_COLUMNS = frozenset({"movie_title", "year", "filename", "cast_json"})
+
+    def list_records(
+        self,
+        path_substring: Optional[str] = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> List[ClipRecordModel]:
+        """Clip Records for Phase 6's ``clips.list``: path-substring filterable, pageable.
+
+        Ordered most-recently-updated first (same as :meth:`get_all`).
+        """
+        where, params = self._path_filter_clause(path_substring)
+        rows = self.db.fetchall(
+            f"SELECT rowid AS record_id, * FROM clip_records{where}"
+            " ORDER BY updated_at DESC, movie_title ASC LIMIT ? OFFSET ?",
+            (*params, max(1, limit), max(0, offset)),
+        )
+        return [self._row_to_model(row) for row in rows]
+
+    def count_records(self, path_substring: Optional[str] = None) -> int:
+        """Total Clip Records matching the ``list_records`` filter (for paging)."""
+        where, params = self._path_filter_clause(path_substring)
+        row = self.db.fetchone(f"SELECT COUNT(*) FROM clip_records{where}", params)
+        return int(row[0]) if row else 0
+
+    @staticmethod
+    def _path_filter_clause(path_substring: Optional[str]) -> tuple[str, tuple]:
+        if not path_substring:
+            return "", ()
+        # Escape LIKE wildcards so the filter is a plain substring match.
+        escaped = path_substring.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        return " WHERE path LIKE ? ESCAPE '\\'", (f"%{escaped}%",)
+
+    def update_checked(
+        self,
+        path: str,
+        expected_revision: int,
+        updates: Dict[str, Any],
+    ) -> ClipRecordModel:
+        """Compare-then-write: the single choke point for revision-checked clip edits.
+
+        Applies ``updates`` (column names from :attr:`_EDITABLE_COLUMNS`) in
+        ONE statement — ``UPDATE ... WHERE path_key = ? AND revision = ?`` —
+        so the compare and the write are atomic: two racing writers can never
+        both succeed, and neither can silently clobber the other. The revision
+        bump (``revision = revision + 1``) is evaluated at write time.
+
+        Returns the post-write model (new revision included). On a revision
+        mismatch raises :class:`StaleRevisionError` carrying the CURRENT
+        record, so the caller can echo it back for a retry. Callers must have
+        resolved the record first (missing path -> the re-read finds nothing
+        and the error carries ``current=None``).
+        """
+        unknown = set(updates) - self._EDITABLE_COLUMNS
+        if unknown:
+            raise ValueError(f"clip.edit cannot write columns: {sorted(unknown)}")
+        if not updates:
+            raise ValueError("clip.edit with no fields to change")
+        if not isinstance(expected_revision, int) or isinstance(expected_revision, bool):
+            raise ValueError(f"expected_revision must be an integer, got {expected_revision!r}")
+
+        set_clause = ", ".join(f"{col} = ?" for col in updates)
+        values = [updates[col] for col in updates]
+        now = _now()
+        with self.db.transaction() as conn:
+            cur = conn.execute(
+                f"UPDATE clip_records SET {set_clause}, updated_at = ?, revision = revision + 1"
+                " WHERE path_key = ? AND revision = ?",
+                (*values, now, path_key(path), expected_revision),
+            )
+            if cur.rowcount == 0:
+                row = conn.execute(
+                    "SELECT rowid AS record_id, * FROM clip_records WHERE path_key = ?",
+                    (path_key(path),),
+                ).fetchone()
+                raise StaleRevisionError(self._row_to_model(row) if row else None)
+            row = conn.execute(
+                "SELECT rowid AS record_id, * FROM clip_records WHERE path_key = ?",
+                (path_key(path),),
+            ).fetchone()
+        # The transaction is committed here; the re-read above ran inside it,
+        # so the returned model is exactly what was written.
+        return self._row_to_model(row)
 
     def upsert(self, record: ClipRecordModel) -> ClipRecordModel:
         """Insert or replace a Clip Record in place, keyed by its normalised path.
@@ -209,7 +318,7 @@ class ClipRepository:
                     last_seen_at = excluded.last_seen_at,
                     updated_at = excluded.updated_at,
                     revision = clip_records.revision + 1
-                RETURNING revision
+                RETURNING rowid AS record_id, revision
                 """,
                 (
                     key,
@@ -232,13 +341,18 @@ class ClipRepository:
                 ),
             )
             bumped = cur.fetchone()
-            record.revision = int(bumped[0]) if bumped else 1
+            if bumped:
+                record.record_id = int(bumped[0])
+                record.revision = int(bumped[1])
+            else:
+                record.revision = 1
         return record
 
     def stale_since(self, cutoff: str) -> List[ClipRecordModel]:
         """Clip Records last seen at or before ``cutoff`` (an ISO timestamp)."""
         rows = self.db.fetchall(
-            "SELECT * FROM clip_records WHERE last_seen_at <= ? ORDER BY last_seen_at ASC", (cutoff,)
+            "SELECT rowid AS record_id, * FROM clip_records WHERE last_seen_at <= ? ORDER BY last_seen_at ASC",
+            (cutoff,),
         )
         return [self._row_to_model(row) for row in rows]
 
