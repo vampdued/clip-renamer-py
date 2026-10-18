@@ -53,7 +53,6 @@ from database.actress_repo import ActressModel, ActressRepository
 from database.connection import get_database
 from database.history_repo import HistoryRepository
 from database.migration import LegacyDataMigrator
-from database.seed import ensure_seed_actresses
 from media_utils import MediaInspector
 from rename_engine import RenameEngine, RenameOptions, RenamePlan, RenamePlanItem, VideoFile
 from settings_store import SettingsStore
@@ -172,8 +171,7 @@ def build_control_plane(
     activity_repo = ActivityRepository(db)
 
     # First-run actress seeding, exactly as the GUI does on startup.
-    # Idempotent: a no-op when rows exist.
-    ensure_seed_actresses(db)
+    # (LegacyDataMigrator seeds idempotently; no separate call needed.)
     LegacyDataMigrator(db, tmdb_cache_path=str(dd.file(TMDB_CACHE_NAME))).run_auto_migration_if_needed()
 
     tmdb_client = TmdbClient(
@@ -541,7 +539,7 @@ def op_execute(
     confirmed: bool = False,
     on_progress: Optional[Callable[[int, int, str], None]] = None,
 ) -> Dict[str, Any]:
-    """Execute a plan dict verbatim. Destructive: requires confirmed=True.
+    """Execute a Rename Plan verbatim. Destructive: requires confirmed=True.
 
     ``on_progress`` receives ``(current, total, filename)`` per renamed file;
     the engine already supports it, so this is a pure passthrough. A throwing
@@ -560,20 +558,11 @@ def op_execute(
         except Exception as exc:
             logger.warning("on_progress callback failed (batch continues): %s", exc)
 
-    # Highest batch id before we run: the batch this execute records (if any)
-    # is the first id above it. Never trust "the latest batch" alone — the
-    # history write may have failed, or another writer may have interleaved.
-    max_id_before = 0
-    if cp.history_repo is not None:
-        latest_before = cp.history_repo.get_all_batches(limit=1, chronological=False)
-        if latest_before and latest_before[0].id:
-            max_id_before = latest_before[0].id
+    # The batch id comes straight from execute_plan (the recorded model's id),
+    # so it addresses exactly this batch even if another writer interleaves.
+    # None when nothing was renamed or the history write failed.
     result = cp.engine.execute_plan(rename_plan, options, on_progress=_guarded_progress if on_progress else None)
-    batch_id: Optional[int] = None
-    if result.renamed > 0 and cp.history_repo is not None:
-        fresh = cp.history_repo.get_all_batches(limit=10, chronological=False)
-        new_ids = sorted(b.id for b in fresh if b.id and b.id > max_id_before)
-        batch_id = new_ids[0] if new_ids else None
+    batch_id: Optional[int] = result.batch_id
     summary = f"Renamed {result.renamed} file(s)"
     if result.skipped:
         summary += f", skipped {result.skipped}"

@@ -107,3 +107,41 @@ def test_poll_pattern_rebuild_semantics(cp, tmp_path):
     # A GUI rebuild would now re-read history from the repo:
     batches = cp.history_repo.get_all_batches(limit=1, chronological=False)
     assert batches[0].id == new_events[0].details["batch_id"]
+
+
+def test_gui_poll_rebuilds_history_on_execute_and_undo(tmp_path):
+    """The live view: the running GUI picks up CLI/MCP mutations via the feed.
+
+    Execute rebuilds the history cache and toasts; undo does the same
+    (regression: undo events used to toast but leave the cached history stale).
+    """
+    from control_plane import build_control_plane, op_execute, op_plan, op_undo, ACTOR_MCP
+    from data_directory import DataDirectory
+    from rename_app import ClipRenamerApp
+
+    dd = DataDirectory(root=tmp_path / "data")
+    cp = build_control_plane(data_dir=str(dd.root), actor=ACTOR_MCP)
+    try:
+        gui = ClipRenamerApp(data_dir=dd)
+        assert gui.rename_history == []
+
+        clips = make_clips(tmp_path)
+        plan = op_plan(cp, [clips], movie="Test Movie", year="2022")
+        res = op_execute(cp, plan, confirmed=True)
+
+        gui._poll_activity_events()
+        assert len(gui.rename_history) == 1
+        assert "[mcp] Renamed 1 file(s)" in gui.statusBar().currentMessage()
+
+        # Polling again with no new events changes nothing.
+        gui._poll_activity_events()
+        assert len(gui.rename_history) == 1
+
+        op_undo(cp, batch_id=res["batch_id"], confirmed=True)
+        gui._poll_activity_events()
+        assert len(gui.rename_history) == 1
+        assert gui.rename_history[0]["is_undone"] is True
+        assert "[mcp] Undid batch #1" in gui.statusBar().currentMessage()
+    finally:
+        cp.db.close()
+        gui.db.close()

@@ -130,7 +130,7 @@ PATH for real data; degrades gracefully with warnings otherwise.
 ```
 
 Single rulebook (TMDB cache → codebook → fuzzy ≥ 0.75). Unresolved names
-come back with the fallback code so the agent can ask the human or add them
+come back with `"code": null` so the agent can ask the human or add them
 via `codebook_add`.
 
 ### `enrich_movie` — TMDB movie lookup (free, safe)

@@ -91,6 +91,26 @@ def test_execute_yes_renames_and_records_batch(workdir, capsys):
     assert os.path.exists(payload["operations"][0]["dst"])
 
 
+def test_execute_progress_emits_json_lines_on_stderr(workdir, capsys):
+    """--progress streams {"progress": {...}} JSON lines on stderr, never tracebacks."""
+    clips, data = workdir
+    make_clip(clips)
+    _, plan, _ = run_cli(["--data-dir", str(data), "plan", str(clips)], capsys)
+    code, payload, err = run_cli(
+        ["--data-dir", str(data), "execute", "--plan-id", plan["plan_id"], "--yes", "--progress"],
+        capsys,
+    )
+    assert code == 0
+    assert payload["renamed"] == 1
+    lines = [json.loads(line) for line in err.splitlines() if line.strip()]
+    assert len(lines) == 1, err  # one line per renamed file
+    progress = lines[0]["progress"]
+    assert progress["current"] == 1
+    assert progress["total"] == 1
+    assert progress["file"] == "Show.S01E01.1080p.mp4"
+    assert "Traceback" not in err
+
+
 def test_read_only_blocks_even_with_yes(workdir, capsys):
     clips, data = workdir
     src = make_clip(clips)

@@ -1256,7 +1256,7 @@ class ClipRenamerApp(QMainWindow):
         # Caches are always refreshed (so dialogs opened later see fresh
         # data); open dialogs additionally get the new data pushed live.
         try:
-            if any(ev.operation == "execute" for ev in events):
+            if any(ev.operation in ("execute", "undo") for ev in events):
                 self.rename_history = self.load_history()
                 if self._history_dialog is not None:
                     self._history_dialog.refresh(self.rename_history)

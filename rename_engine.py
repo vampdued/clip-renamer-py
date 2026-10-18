@@ -168,6 +168,9 @@ class RenameBatchResult:
     errors: List[str] = field(default_factory=list)
     operations: List[Dict[str, Any]] = field(default_factory=list)
     cancelled: bool = False
+    # Stable id of the recorded history batch, when one was written.
+    # Lets callers address the batch for undo without re-querying.
+    batch_id: Optional[int] = None
 
 
 @dataclass
@@ -577,6 +580,9 @@ class RenameEngine:
                         items=items,
                     )
                     self.history_repo.record_batch(batch_model)
+                    # Surface the recorded id so callers can address this exact
+                    # batch (e.g. for undo) even if another writer interleaves.
+                    result.batch_id = batch_model.id
                 except Exception as e:
                     logger.warning("Could not record batch to history_repo: %s", e)
 

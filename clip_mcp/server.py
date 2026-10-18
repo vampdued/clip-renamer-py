@@ -190,8 +190,10 @@ def create_server(cp: ControlPlane) -> MCPServer:
         functools.update_wrapper(bound, fn)
         server.tool(name=tool_name, description=description)(bound)
 
-    # execute is registered async so per-file progress flows through the MCP
-    # Context. The logic is the same _execute_core the sync tool uses.
+    # execute is registered async so per-file progress truly streams: the
+    # blocking core runs in an executor thread while progress reports are
+    # scheduled back onto the event loop thread-safely. Same _execute_core
+    # the sync tool uses — no logic fork.
     async def execute(
         plan_id: Optional[str] = None,
         plan_file: Optional[str] = None,
@@ -202,9 +204,22 @@ def create_server(cp: ControlPlane) -> MCPServer:
 
         def _on_progress(current: int, total: int, filename: str) -> None:
             if ctx is not None:
-                loop.create_task(ctx.report_progress(float(current), float(total), filename))
+                # Runs on the executor thread: schedule thread-safely so each
+                # file's progress reaches the client as it happens.
+                asyncio.run_coroutine_threadsafe(ctx.report_progress(float(current), float(total), filename), loop)
 
-        return _call(_execute_core, cp, plan_id, plan_file, confirm, _on_progress if ctx is not None else None)
+        return await loop.run_in_executor(
+            None,
+            functools.partial(
+                _call,
+                _execute_core,
+                cp,
+                plan_id,
+                plan_file,
+                confirm,
+                _on_progress if ctx is not None else None,
+            ),
+        )
 
     server.tool(
         name="execute",
