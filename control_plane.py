@@ -58,6 +58,7 @@ from database.migration import LegacyDataMigrator
 from media_utils import MediaInspector
 from rename_engine import RenameEngine, RenameOptions, RenamePlan, RenamePlanItem, VideoFile
 from settings_store import SettingsStore
+from snapshot_transport import DEFAULT_TIMEOUT_MS, SnapshotError, fetch_snapshot
 from template_engine import FACTORY_PRESETS
 from tmdb import TmdbClient
 
@@ -316,6 +317,78 @@ def op_instances_list(cp: ControlPlane) -> Dict[str, Any]:
     reaped as a side effect of listing.
     """
     return {"instances": instance_registry.list_instances()}
+
+
+def _resolve_snapshot_entry(cp: ControlPlane, instance_id: Optional[str]) -> Dict[str, Any]:
+    """The registry entry holding the target's snapshot endpoint.
+
+    Deliberately resolved via ``instance_registry`` directly — NOT via
+    ``targeted_plane``. The snapshot needs no data-dir access at all, and
+    building a plane would open the target GUI's live SQLite file (lock
+    contention with the GUI's 1s feed poll, plus first-run actress seeding
+    would *write* to it) — both violations of the snapshot's read-only
+    contract. Targeting semantics match the other ops: an explicit id wins,
+    then the plane's already-resolved ``instance_id`` (CLI ``--instance-id``),
+    else the live instance registered for this process's data dir.
+    """
+    effective = instance_id or cp.instance_id
+    if effective:
+        entry = instance_registry.get_instance(effective)
+        if entry is None:
+            raise NotFoundError(
+                f"Unknown or stale instance_id {effective!r}: the GUI may have exited. "
+                "Run 'instances.list' (CLI: list-instances) for the live set."
+            )
+        return entry
+    mine = os.path.abspath(str(cp.data_dir.root))
+    matches = [entry for entry in instance_registry.list_instances() if os.path.abspath(entry["data_dir"]) == mine]
+    if not matches:
+        raise NotFoundError(
+            "No live GUI instance is registered for this data dir: the GUI may "
+            "not be running, or it predates the Phase 3 snapshot listener. "
+            "Run 'instances.list' (CLI: list-instances) for the live set."
+        )
+    if len(matches) > 1:
+        ids = ", ".join(m["instance_id"] for m in matches)
+        raise ControlPlaneError(
+            f"Multiple live GUI instances share this data dir; pass instance_id explicitly. Live ids: {ids}.",
+            code="ambiguous",
+        )
+    # list_instances() returns the summary shape; re-read the full entry for
+    # the snapshot endpoint (already verified live above, so this cannot reap).
+    full = instance_registry.get_instance(matches[0]["instance_id"])
+    if full is None:  # pragma: no cover — reaped between the two reads
+        raise NotFoundError(
+            "The GUI instance exited between listing and reading; "
+            "run 'instances.list' (CLI: list-instances) for the live set."
+        )
+    return full
+
+
+def op_gui_snapshot(cp: ControlPlane, instance_id: Optional[str] = None) -> Dict[str, Any]:
+    """Read-only live in-memory GUI state: selection, dialogs, staged edits, probe queue.
+
+    Observation only — the loopback listener serves a pre-built dict and this
+    op never writes: not the DB (no data-dir access happens at all), not the
+    GUI state, not the registry. An unreachable GUI (no listener, timeout,
+    bad token) surfaces as a clean ``not_found`` error, never a traceback and
+    never a hang past the timeout. ``instance_id`` targets another live
+    instance (default: the live GUI on this process's data dir).
+    """
+    entry = _resolve_snapshot_entry(cp, instance_id)
+    port = entry.get("snapshot_port")
+    token = entry.get("snapshot_token")
+    if not port or not token:
+        raise NotFoundError(
+            f"Instance {entry.get('instance_id')!r} has no snapshot listener: "
+            "its GUI predates the Phase 3 listener or the listener failed to bind."
+        )
+    try:
+        return fetch_snapshot("127.0.0.1", int(port), str(token), timeout_ms=DEFAULT_TIMEOUT_MS)
+    except SnapshotError as exc:
+        raise NotFoundError(
+            f"GUI snapshot unreachable for instance {entry.get('instance_id')!r}: {exc.message}"
+        ) from None
 
 
 # ---------------------------------------------------------------------------

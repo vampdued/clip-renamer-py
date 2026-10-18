@@ -48,8 +48,9 @@ so two GUIs on two data dirs and an MCP on a third all see the same registry):
 ```
 
 `instance_id` is `<pid>-<started_at seconds>` — unique per process launch and
-filename-safe. `snapshot_port`/`snapshot_token` are reserved for the Phase 3
-loopback snapshot listener and are `null` until then.
+filename-safe. `snapshot_port`/`snapshot_token` are the Phase 3 loopback
+snapshot listener's endpoint (populated on GUI startup; `null` when the
+listener could not bind).
 
 **Lifecycle:** written on GUI startup (`rename_app.main` →
 `_register_gui_instance`), removed on clean shutdown via
@@ -147,6 +148,76 @@ SQLite connection in the app is `TmdbCache` (`tmdb.py`), which had WAL + a
 `PRAGMA busy_timeout = 30000;` next to its WAL pragma. `instance_registry`
 reads JSON files only (no SQLite). All targeted planes close their handles
 after the call (`targeted_plane`).
+
+## Read-only live GUI snapshot (Phase 3)
+
+New read tool `gui.snapshot(instance_id?)` (op `op_gui_snapshot`, CLI
+`clip gui-snapshot [--instance-id …]`) returning the GUI's live in-memory
+state:
+
+```json
+{
+  "selection": ["<src paths currently selected>"],
+  "open_dialogs": ["history", "actress_manager"],
+  "staged_edits": {"<src>": {"field": "value"}},
+  "probe_queue": {"pending": 3, "active": "file…"},
+  "focused_table": "clips"
+}
+```
+
+`staged_edits` are the inspector form's typed-but-unapplied values, keyed by
+clip src path (in bulk mode blank fields keep each clip's own value, so
+blanks are not reported). `probe_queue.active` is the first active filepath
+(sorted) or `null`; `focused_table` is `"clips"` when the clip table (or a
+child widget) holds keyboard focus, else `null`.
+
+**Transport design (locked, §3.3):** loopback TCP, not a sidecar file. On GUI
+startup `rename_app.main()` starts a `SnapshotServer`
+(`snapshot_transport.py` — stdlib only: `socket`, `threading`, `secrets`,
+`hmac`; **no Qt**, so it imports cleanly in headless MCP/CLI processes),
+which binds `127.0.0.1:0` on a daemon thread and records the ephemeral
+`snapshot_port` + per-launch `snapshot_token` in the registry entry.
+`QApplication.aboutToQuit` closes the listener (socket close unblocks
+`accept()` immediately; the thread is a daemon and the join is time-bounded —
+it can never wedge GUI shutdown) and removes the registry entry.
+
+The GUI main thread publishes ONE dict on `window._latest_snapshot`
+(reference swap, atomic in CPython) — rebuilt on selection change, inspector
+`formChanged`, dialog open/close, and probe-queue progress/drain. The
+listener thread only reads that reference and serializes it; it never
+touches the DB, the registry, or any widget.
+
+**Client:** `fetch_snapshot("127.0.0.1", port, token, timeout_ms=500)` —
+sends the token as one line, reads one JSON line back. The whole call is
+bounded by the 500ms timeout; refused/timed-out/bad-token/undecodable all
+raise `SnapshotError` and surface as a clean `{"error": {"code":
+"not_found", …}}` envelope (CLI exit 2) — no traceback, no hang past the
+timeout.
+
+**Token trust boundary:** the token is a per-launch
+`secrets.token_urlsafe(32)` value, compared with `hmac.compare_digest`,
+stored only in the registry file — the same trust boundary as the data dir
+itself (local, single-user machine). The listener binds `127.0.0.1` only and
+is unreachable off-machine. A wrong token gets a `bad_token` error and the
+connection is closed.
+
+**Purity guarantee:** no code path in the snapshot pipeline mutates
+anything — not the DB, not the GUI state, and not the registry beyond the
+registry's own documented reaping: `get_instance()`/`list_instances()` delete
+stale dead-PID registry files (a Phase 1 side effect), so a snapshot read
+against a stale id may delete that stale file. Concretely:
+`op_gui_snapshot` resolves the target via `instance_registry` directly and
+deliberately does NOT use `targeted_plane` — building a plane would open
+the target GUI's live SQLite file (lock contention with the GUI's 1s feed
+poll, and first-run actress seeding would *write* to it). The listener
+serves a pre-built dict; the client performs zero writes. Covered by
+`tests/test_gui_snapshot.py`: a 100× snapshot-purity test (DB content hash
+and registry file bytes identical before/after), a 100× live-window variant,
+and timeout/unreachable/wrong-token tests.
+
+**Observation only:** there is no code path by which `gui.snapshot` (or the
+listener) clicks, focuses, types, or otherwise drives the UI — the listener
+is strictly request → JSON-response.
 
 ## Safety model
 

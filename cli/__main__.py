@@ -22,6 +22,7 @@ from control_plane import (
     op_codebook_lookup,
     op_enrich_movie,
     op_execute,
+    op_gui_snapshot,
     op_history,
     op_instances_list,
     op_plan,
@@ -33,7 +34,7 @@ from control_plane import (
 )
 
 #: Error codes that mean "you asked wrong / you may not", not "something broke".
-REFUSAL_CODES = {"usage", "confirmation_required", "read_only", "not_found", "invalid_plan"}
+REFUSAL_CODES = {"usage", "confirmation_required", "read_only", "not_found", "invalid_plan", "ambiguous"}
 
 
 def emit(result: Dict[str, Any], pretty: bool) -> None:
@@ -144,6 +145,12 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[globals_p],
     )
 
+    sub.add_parser(
+        "gui-snapshot",
+        help="Read-only live GUI state: selection, open dialogs, staged edits, probe queue.",
+        parents=[globals_p],
+    )
+
     sub.add_parser("templates", help="List naming template presets.", parents=[globals_p])
 
     cb = sub.add_parser("codebook", help="Actress Codebook lookup and management.", parents=[globals_p])
@@ -195,6 +202,8 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
         return op_history(cp, limit=args.limit)
     if args.command == "list-instances":
         return op_instances_list(cp)
+    if args.command == "gui-snapshot":
+        return op_gui_snapshot(cp, instance_id=getattr(args, "instance_id", None))
     if args.command == "templates":
         return op_templates(cp)
     if args.command == "codebook":
@@ -222,8 +231,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         cp = build_control_plane(data_dir=data_dir, read_only=read_only, actor=ACTOR_CLI)
         # Resolve once per invocation: every command runs against the target
         # instance's data dir, and any re-rooted plane is closed afterwards.
-        with targeted_plane(cp, instance_id) as plane:
-            result = run_command(plane, args)
+        # gui-snapshot is exempt: the op resolves the instance itself through
+        # the registry and performs zero data-dir access, so wrapping it in
+        # targeted_plane would open (and first-run-seed) the target GUI's
+        # live SQLite file — lock contention plus a write on a read-only path.
+        if args.command == "gui-snapshot":
+            result = run_command(cp, args)
+        else:
+            with targeted_plane(cp, instance_id) as plane:
+                result = run_command(plane, args)
     except ControlPlaneError as exc:
         return emit_error(exc, pretty=pretty)
     except Exception as exc:  # never leak a traceback to an AI consumer; JSON instead

@@ -114,6 +114,11 @@ class MediaProbeQueue(QObject):
         with self._lock:
             return len(self._queue)
 
+    def active_filepaths(self) -> List[str]:
+        """Filepaths currently being probed (a snapshot read; never mutates)."""
+        with self._lock:
+            return sorted(self._active_tokens.keys())
+
     def enqueue_batch(
         self,
         filepaths: List[str],

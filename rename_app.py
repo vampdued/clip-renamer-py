@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
 
 # Presentation layer (modular ui package)
 from ui import (
+    ClipEdit,
     ClipInspectorPanel,
     ClipTableController,
     CommandToolBar,
@@ -95,6 +96,7 @@ from media_utils import (
 from settings_store import SettingsStore
 from template_engine import FACTORY_PRESETS
 from instance_registry import register_instance, unregister_instance
+from snapshot_transport import LOOPBACK_HOST, SnapshotServer
 from data_directory import (
     ARG_FLAG,
     DATABASE_NAME,
@@ -276,6 +278,13 @@ class ClipRenamerApp(QMainWindow):
         self._activity_poll_warned: bool = False
         # Set by main() after _register_gui_instance; None in tests/headless.
         self.gui_instance_id: Optional[str] = None
+        # Phase 3 live snapshot: the GUI main thread publishes ONE dict here
+        # (reference swap, atomic in CPython); the loopback listener thread
+        # only ever reads it. Never mutated in place after publication.
+        self._latest_snapshot: Dict[str, Any] = {}
+        # The loopback SnapshotServer, started by start_snapshot_listener()
+        # (called from main(), not here, so tests stay listener-free).
+        self._snapshot_server: Optional[SnapshotServer] = None
         self._history_dialog = None
         self._actress_dialog = None
         # TMDB deep client: encapsulates credentials, proxy, SQLite cache, and photo storage.
@@ -311,6 +320,9 @@ class ClipRenamerApp(QMainWindow):
         self.probe_queue.probe_completed.connect(self._on_async_probe_complete)
         self.probe_queue.progress_updated.connect(self._on_probe_progress_updated)
         self.probe_queue.queue_drained.connect(self._on_probe_queue_drained)
+        # Phase 3: keep the published live snapshot current as probing proceeds.
+        self.probe_queue.progress_updated.connect(self._refresh_snapshot)
+        self.probe_queue.queue_drained.connect(self._refresh_snapshot)
         # Background processing aggregation & tool availability flags
         self._pending_probe_jobs: int = 0
         self._batch_background_errors: List[str] = []
@@ -370,6 +382,9 @@ class ClipRenamerApp(QMainWindow):
         self._activity_timer = QTimer(self)
         self._activity_timer.timeout.connect(self._poll_activity_events)
         self._activity_timer.start(1000)
+        # Phase 3: publish the first live-GUI snapshot; the refresh triggers
+        # below keep it current for the rest of the session.
+        self._refresh_snapshot()
 
     def _apply_initial_geometry(self):
         """Sizes the main window to fit comfortably on the current display."""
@@ -733,6 +748,8 @@ class ClipRenamerApp(QMainWindow):
         self.inspector_panel.copyPreviewRequested.connect(self._on_preview_copied)
         self.inspector_panel.editsApplied.connect(self.apply_unified_edits)
         self.inspector_panel.formChanged.connect(self.update_preview_from_form)
+        # Phase 3: typed-but-unapplied form values are the snapshot's staged edits.
+        self.inspector_panel.formChanged.connect(self._refresh_snapshot)
         self.inspector_panel.movieSearchRequested.connect(self.movie_enrichment.search_movie)
         self.inspector_panel.movieTmdbLinkRequested.connect(self._on_tmdb_movie_link)
         self.inspector_panel.movie_popup.movie_chosen.connect(self.movie_enrichment.apply_movie)
@@ -1004,6 +1021,8 @@ class ClipRenamerApp(QMainWindow):
         # Keep the Undo/Redo actions (labels, enabled state) in step with the stack.
         self.undo_stack.set_changed_callback(self._refresh_undo_redo_actions)
         self._refresh_undo_redo_actions()
+        # Phase 3: selection changes republish the live GUI snapshot.
+        self.table_controller.selection_changed.connect(self._refresh_snapshot)
         self.rename_btn.clicked.connect(self.rename_files)
         self.preview_all_btn.clicked.connect(self.preview_all)
         self.history_btn.clicked.connect(self.show_history_window)
@@ -1687,6 +1706,147 @@ class ClipRenamerApp(QMainWindow):
         except Exception as exc:
             self.logger.warning("Activity feed refresh failed: %s", exc)
 
+    # ------------------------------------------------------------------
+    # Phase 3 — read-only live GUI snapshot (build plan §3.3)
+    # ------------------------------------------------------------------
+    # The GUI main thread publishes ONE dict on self._latest_snapshot
+    # (reference swap, atomic in CPython); the loopback listener thread only
+    # reads it. Every method below is a pure read: no DB writes, no registry
+    # writes, no widget mutation. Observation only — there is deliberately no
+    # code path here that can click, focus, or type.
+
+    def _refresh_snapshot(self, *args: Any) -> None:
+        """Republish the live snapshot. Best-effort: never raises, never mutates.
+
+        Connected to selection/form/probe-queue signals (extra signal args are
+        ignored) and called explicitly on dialog open/close.
+        """
+        try:
+            self._latest_snapshot = self._build_snapshot()
+        except Exception as exc:
+            # The listener keeps serving the last good snapshot; a failed
+            # rebuild must never disturb the GUI.
+            self.logger.warning("Could not rebuild GUI snapshot: %s", exc)
+
+    def _build_snapshot(self) -> Dict[str, Any]:
+        """Read current in-memory GUI state into a fresh JSON-able dict."""
+        selection: List[str] = []
+        controller = getattr(self, "table_controller", None)
+        if controller is not None:
+            try:
+                selection = [v.filepath for v in (controller.selected_videos() or []) if getattr(v, "filepath", None)]
+            except Exception:
+                selection = []
+
+        open_dialogs: List[str] = []
+        if getattr(self, "_history_dialog", None) is not None:
+            open_dialogs.append("history")
+        if getattr(self, "_actress_dialog", None) is not None:
+            open_dialogs.append("actress_manager")
+
+        pending = 0
+        active: Optional[str] = None
+        queue = getattr(self, "probe_queue", None)
+        if queue is not None:
+            try:
+                pending = int(queue.pending_count() or 0)
+            except Exception:
+                pending = 0
+            try:
+                active_paths = sorted(queue.active_filepaths())
+                active = active_paths[0] if active_paths else None
+            except Exception:
+                active = None
+
+        focused_table: Optional[str] = None
+        try:
+            widget = QApplication.focusWidget()
+            table = getattr(controller, "table", None)
+            while widget is not None and table is not None:
+                if widget is table:
+                    focused_table = "clips"
+                    break
+                widget = widget.parent()
+        except Exception:
+            focused_table = None
+
+        return {
+            "selection": selection,
+            "open_dialogs": open_dialogs,
+            "staged_edits": self._snapshot_staged_edits(),
+            "probe_queue": {"pending": pending, "active": active},
+            "focused_table": focused_table,
+        }
+
+    def _snapshot_staged_edits(self) -> Dict[str, Dict[str, Any]]:
+        """Typed-but-unapplied inspector form values, keyed by clip src path.
+
+        After ``bind()`` the form mirrors the clip, so only user-typed
+        differences show up here. In bulk mode blank fields keep each clip's
+        own value (the apply rule), so blanks are not reported as staged.
+        """
+        panel = getattr(self, "inspector_panel", None)
+        if panel is None or getattr(panel, "mode", "empty") == "empty":
+            return {}
+        try:
+            edit = panel.collect()
+        except Exception:
+            return {}
+        bulk = bool(getattr(panel, "is_bulk", False))
+        staged: Dict[str, Dict[str, Any]] = {}
+        for clip in panel.bound_clips:
+            own = ClipEdit.from_clip(clip)
+            diff: Dict[str, Any] = {}
+            for name in ("movie", "year", "source", "heroines", "scene_tag"):
+                new_value = getattr(edit, name)
+                if bulk and not new_value:
+                    continue
+                if new_value != getattr(own, name):
+                    diff[name] = new_value
+            if diff:
+                path = getattr(clip, "filepath", "") or ""
+                if not path:
+                    continue  # filepath-less clips must not collapse onto one "" key
+                staged[path] = diff
+        return staged
+
+    def start_snapshot_listener(self) -> None:
+        """Bind the loopback snapshot listener (best-effort; never breaks startup).
+
+        Called from ``main()`` before instance registration so the port and
+        token land in the registry entry. Idempotent.
+        """
+        if self._snapshot_server is not None:
+            return
+        try:
+            server = SnapshotServer(get_snapshot=lambda: self._latest_snapshot)
+            server.start()
+            self._snapshot_server = server
+            self.logger.info("GUI snapshot listener on %s:%d", LOOPBACK_HOST, server.port)
+        except Exception as exc:
+            self.logger.warning("Could not start GUI snapshot listener: %s", exc)
+            self._snapshot_server = None
+
+    def stop_snapshot_listener(self) -> None:
+        """Close the listener. Wired to ``QApplication.aboutToQuit``.
+
+        The accept thread is a daemon and the socket close unblocks it
+        immediately, so this can never wedge GUI shutdown.
+        """
+        server, self._snapshot_server = self._snapshot_server, None
+        if server is not None:
+            try:
+                server.stop()
+            except Exception as exc:
+                self.logger.warning("Could not stop GUI snapshot listener: %s", exc)
+
+    def snapshot_endpoint(self) -> tuple:
+        """``(port, token)`` of the live listener, or ``(None, None)``."""
+        server = self._snapshot_server
+        if server is None:
+            return (None, None)
+        return (server.port, server.token)
+
     def show_manage_actresses_dialog(self):
         dialog = ManageActressesDialog(
             self.heroine_data,
@@ -1695,10 +1855,12 @@ class ClipRenamerApp(QMainWindow):
             actress_repo=getattr(self, "actress_repo", None),
         )
         self._actress_dialog = dialog
+        self._refresh_snapshot()
         try:
             accepted = dialog.exec() == QDialog.DialogCode.Accepted
         finally:
             self._actress_dialog = None
+            self._refresh_snapshot()
         if accepted:
             # The dialog owns persistence (SQLite only). Rebuild the working
             # set from the repository so Cancel (and a failed Save) cannot
@@ -2416,10 +2578,12 @@ class ClipRenamerApp(QMainWindow):
             self,
         )
         self._history_dialog = dialog
+        self._refresh_snapshot()
         try:
             dialog.exec()
         finally:
             self._history_dialog = None
+            self._refresh_snapshot()
             # Rebuild the cached list — the dialog (or an external actor)
             # may have changed what the repository holds.
             self.rename_history = self.load_history()
@@ -2976,14 +3140,31 @@ def _argv_label() -> str:
     return "gui"
 
 
-def _register_gui_instance(app, data_dir: DataDirectory) -> Optional[str]:
+def _register_gui_instance(
+    app,
+    data_dir: DataDirectory,
+    window=None,
+    *,
+    snapshot_port: Optional[int] = None,
+    snapshot_token: Optional[str] = None,
+) -> Optional[str]:
     """Register this GUI process in the shared instance registry.
 
     Best-effort by design: a registry failure must never stop the GUI from
     starting. Returns the instance_id, or None when registration failed.
+    ``snapshot_port``/``snapshot_token`` are the Phase 3 loopback listener's
+    endpoint; None when the listener could not bind. When ``window`` is
+    given, its snapshot listener is also closed on ``aboutToQuit`` (the
+    thread is a daemon and the socket close unblocks it, so shutdown can
+    never wedge).
     """
     try:
-        instance_id = register_instance(data_dir=data_dir.root, argv_label=_argv_label())
+        instance_id = register_instance(
+            data_dir=data_dir.root,
+            argv_label=_argv_label(),
+            snapshot_port=snapshot_port,
+            snapshot_token=snapshot_token,
+        )
     except Exception as exc:
         logger.warning("Could not register GUI instance: %s", exc)
         return None
@@ -2991,6 +3172,8 @@ def _register_gui_instance(app, data_dir: DataDirectory) -> Optional[str]:
         # Clean shutdown removes the entry; a hard kill leaves it for the
         # reaper (PID-liveness check on the next list).
         app.aboutToQuit.connect(lambda: unregister_instance(instance_id))
+        if window is not None:
+            app.aboutToQuit.connect(window.stop_snapshot_listener)
     except Exception as exc:
         logger.warning("Could not hook GUI instance unregistration: %s", exc)
     return instance_id
@@ -3031,9 +3214,17 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     main_window = ClipRenamerApp(data_dir=data_dir)
     main_window.show()
+    # Phase 3: start the loopback snapshot listener BEFORE registering, so
+    # its port/token land in the registry entry agents read. aboutToQuit
+    # closes the listener (daemon thread + socket close: it can never wedge
+    # GUI shutdown) and removes the registry entry.
+    main_window.start_snapshot_listener()
+    snapshot_port, snapshot_token = main_window.snapshot_endpoint()
     # The feed stamps this instance_id on every gui.* row the user writes,
     # so Phase 4's rescan can filter out this instance's own events.
-    main_window.gui_instance_id = _register_gui_instance(app, data_dir)
+    main_window.gui_instance_id = _register_gui_instance(
+        app, data_dir, main_window, snapshot_port=snapshot_port, snapshot_token=snapshot_token
+    )
     return app.exec()
 
 

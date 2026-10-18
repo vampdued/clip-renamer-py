@@ -30,6 +30,7 @@ from control_plane import (
     op_codebook_lookup,
     op_enrich_movie,
     op_execute,
+    op_gui_snapshot,
     op_history,
     op_instances_list,
     op_plan,
@@ -233,6 +234,19 @@ def tool_instances_list(cp: ControlPlane) -> str:
     return _call(cp, op_instances_list)
 
 
+def tool_gui_snapshot(
+    cp: ControlPlane,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Read-only live in-memory GUI state: selection, open dialogs, staged edits, probe queue.
+
+    Observation only — never drives the UI and never writes anything. Unreachable
+    GUIs surface as a clean not_found error. ``instance_id`` targets another live
+    instance's GUI (default: the live GUI on this process's data dir).
+    """
+    return _call(cp, op_gui_snapshot, instance_id=instance_id)
+
+
 def tool_templates(
     cp: ControlPlane,
     instance_id: Optional[str] = None,
@@ -300,6 +314,12 @@ _TOOL_SPECS = [
     ("enrich_movie", tool_enrich_movie, "TMDB movie lookup, cache-first then network." + _TARGETING_TAIL),
     ("history", tool_history, "List recorded rename batches, most recent first." + _TARGETING_TAIL),
     ("instances.list", tool_instances_list, "List live GUI instances (pid, data dir, liveness)."),
+    (
+        "gui.snapshot",
+        tool_gui_snapshot,
+        "Read-only live GUI state: selection, open dialogs, staged edits, probe queue. "
+        "Observation only, never drives the UI." + _TARGETING_TAIL,
+    ),
     ("templates", tool_templates, "List naming template presets." + _TARGETING_TAIL),
     ("codebook_lookup", tool_codebook_lookup, "Look up Actress Codebook entries by name prefix." + _TARGETING_TAIL),
     ("codebook_add", tool_codebook_add, "Add an Actress Codebook entry. Requires confirm=true." + _TARGETING_TAIL),

@@ -259,6 +259,7 @@ def test_stdio_wire_lists_all_tools(tmp_path):
                 "codebook_lookup",
                 "codebook_add",
                 "instances.list",
+                "gui.snapshot",
             ]
         )
         # The injected Context must not leak into the tool schema.
@@ -272,6 +273,8 @@ def test_stdio_wire_lists_all_tools(tmp_path):
         for tool_name, props in schemas.items():
             assert "cp" not in props, f"internal cp leaked into {tool_name}"
         assert set(schemas["execute"]) == {"plan_id", "plan_file", "confirm", "instance_id"}
+        # gui.snapshot takes the same optional instance_id targeting knob.
+        assert "instance_id" in schemas["gui.snapshot"]
     finally:
         proc.kill()
         proc.wait(timeout=10)
