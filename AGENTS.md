@@ -18,6 +18,7 @@ Keep business logic headless and decoupled from Qt GUI:
 - `tmdb.py`: `TmdbClient` managing OS keyring tokens, Cloudflare Worker proxy, SQLite `tmdb_cache.db`, photo downloads, and `enrich_person()`.
 - `actress_resolver.py`: `ActressResolver` — the single rulebook for performer name -> Actress Code (TMDB cache first, then codebook exact/alias, then difflib fuzzy 0.75) with a built-once, invalidatable index; serves both `RenameEngine.match_heroines` and `ClipRecorder._resolve_cast`.
 - `settings_store.py`: `SettingsStore` managing typed `AppConfig`, atomic write-replace (`.tmp` -> `os.replace`), corrupt file recovery (`.bak`), and unknown-key preservation.
+- `data_directory.py`: `DataDirectory` — resolves and owns the single directory for every durable artefact (databases, settings, thumbnails, logs); legacy artefact collection and portable-mode detection.
 - `database/`: `AppDatabase` (SQLite WAL mode, transactions, versioned migrations via `MigrationEngine`), `ActressRepository` (CRUD, alias lookup, prefix search, tags, favorites; the single source of truth for actress data, seeded from `database/seed.py` on empty tables), `HistoryRepository` (batch recording, item linking, undo state), and `LegacyDataMigrator` (first-run actress seeding on empty tables; no flat-file migration remains).
 - `ui/`: Presentation layer package:
   - `ui/controllers/`: Application controllers decoupling table operations (`clip_table_controller.py`: semantic natural sorting, cluster selection, column visibility menus), Cast Bridge choreography (`movie_enrichment.py`: cache-first search, candidate/auto-apply, credits, bulk clip updates), and background probing (`probe_queue.py`).
@@ -30,7 +31,7 @@ Keep business logic headless and decoupled from Qt GUI:
 
 ## Architectural References
 - **Terminology & Domain Models:** Consult [`GLOSSARY.md`](GLOSSARY.md) for domain concepts (*Movie Enrichment*, *Cast Bridge*, *Quick-Add Cast Chips*, *Semantic Natural Sorting*, *Cluster Selection*, *Radius Role-Map*, *Junction Hairline*).
-- **Architecture Decisions:** Consult [`docs/adr/`](docs/adr/) for ADR records (ADR 0001 through 0005).
+- **Architecture Decisions:** Consult [`docs/adr/`](docs/adr/) for ADR records (ADR 0001 through 0006).
 - **Canonical UI Modules:** All UI code lives under `ui/` (`ui/dialogs/`, `ui/widgets/`, `ui/controllers/`, `ui/inspector_panel.py`) plus `design_system/`; the legacy root re-export shims were retired in Stage 5 of the UI redesign — import canonical modules directly.
 
 ## Preserved Files

@@ -51,7 +51,7 @@ Asynchronous technical inspection of video streams via `ffprobe`/`ffmpeg`.
   _Avoid_: history entry, metadata row, media item.
 - **Clip Cast Assignment:** The performers belonging to one specific trimmed clip, held as Actress Codes. A clip's assignment is a subset of the cast of the Movie it was taken from; it is never inferred wholesale from that cast.
   _Avoid_: cast list, actress tags, cast array.
-- **Data Directory:** The single directory owning every durable artefact — Clip Records, the Codebook, the Movie Enrichment cache, settings, thumbnails, and logs — so no component depends on the working directory. It is either the per-user default location or, in **Portable Mode**, a directory the user chooses to keep beside the application.
+- **Data Directory:** The single directory owning every durable artefact — Clip Records, the actress database (the Codebook, seeded from `database/seed.py`), the Movie Enrichment cache, settings, thumbnails, and logs — so no component depends on the working directory. It is either the per-user default location or, in **Portable Mode**, a directory the user chooses to keep beside the application.
   _Avoid_: data folder, app data path, config dir.
 - **Portable Mode:** A Data Directory chosen by the user to travel with the application, so the whole installation can be moved or carried as one unit. Credentials are not part of it.
   _Avoid_: portable install, green build.
