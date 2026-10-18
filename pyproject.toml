@@ -2,7 +2,6 @@
 name = "clip-renamer"
 version = "0.10.0"
 description = "Modern media clip renamer with TMDB integration, media inspection, and custom naming templates."
-readme = "README_PACKAGED.md"
 requires-python = ">=3.10"
 dependencies = [
     "PySide6",

@@ -8,7 +8,7 @@ Run all Python scripts, tools, and test suites with `uv run`:
 - Run fast unit tests: `uv run pytest tests/test_rename_engine.py tests/test_template_engine.py tests/test_database.py`
 - Run controller tests: `uv run pytest tests/test_controllers.py`
 - Launch application: `uv run rename_app.py`
-- Build executable: `powershell ./build.ps1`
+- Build executable: no packaged-exe script right now (`build.ps1` removed 2026-10-18); a uv-based build is a future Windows-machine job
 
 ## Architecture Map (Deep Headless Modules & UI Packages)
 Keep business logic headless and decoupled from Qt GUI:

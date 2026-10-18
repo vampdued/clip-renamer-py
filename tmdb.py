@@ -287,7 +287,7 @@ def _get_session() -> Any:
 
 def _http_get(url: str, **kwargs) -> Any:
     if requests is None:
-        raise TmdbError("The 'requests' package is not installed (pip install -r requirements.txt).")
+        raise TmdbError("The 'requests' package is not installed (uv sync (or: pip install requests)).")
     if _ORIGINAL_REQUESTS_GET is not None and requests.get != _ORIGINAL_REQUESTS_GET:
         return requests.get(url, **kwargs)
     session = _get_session()
@@ -306,7 +306,7 @@ def _headers(token: Optional[str] = None) -> Dict[str, str]:
 
 def _request_json(url: str, token: str, params: Dict[str, Any], timeout: Optional[float] = None) -> Dict[str, Any]:
     if requests is None:
-        raise TmdbError("The 'requests' package is not installed (pip install -r requirements.txt).")
+        raise TmdbError("The 'requests' package is not installed (uv sync (or: pip install requests)).")
     try:
         resp = _http_get(url, headers=_headers(token), params=params, timeout=timeout or _REQUEST_TIMEOUT)
     except requests.RequestException:
