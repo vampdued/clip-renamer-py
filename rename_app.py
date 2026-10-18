@@ -88,7 +88,6 @@ from template_engine import FACTORY_PRESETS
 from data_directory import (
     ARG_FLAG,
     DATABASE_NAME,
-    HISTORY_JSON_NAME,
     LOG_NAME,
     SETTINGS_NAME,
     THUMBNAILS_DIRNAME,
@@ -217,18 +216,15 @@ class ClipRenamerApp(QMainWindow):
         self.database_path = str(self.data_dir.file(DATABASE_NAME))
         self.tmdb_cache_path = str(self.data_dir.file(TMDB_CACHE_NAME))
         self.tmdb_photo_dir = str(self.data_dir.file(TMDB_PHOTOS_DIRNAME))
-        self.history_file = str(self.data_dir.file(HISTORY_JSON_NAME))
 
         # Database & Data Access Layer
         self.db = get_database(self.database_path)
         self.actress_repo = ActressRepository(self.db)
         self.history_repo = HistoryRepository(self.db)
         self.clip_repo = ClipRepository(self.db)
-        # Transparent auto-migration of the legacy history file into SQLite
-        # (plus first-run actress seeding) when the database is unpopulated.
+        # First-run actress seeding when the database is unpopulated.
         LegacyDataMigrator(
             self.db,
-            history_json_path=self.history_file,
             tmdb_cache_path=self.tmdb_cache_path,
         ).run_auto_migration_if_needed()
 
@@ -852,7 +848,6 @@ class ClipRenamerApp(QMainWindow):
             f"Log File: {log_path}<br><br>"
             f"Settings File: {os.path.abspath(self.settings_path)}<br>"
             f"History: SQLite ({self.history_repo.count()} batch(es))<br>"
-            f"Legacy History JSON: {os.path.abspath(self.history_file)} (imported once at startup)"
         )
         QMessageBox.information(self, "About Clip Renamer", text)
 

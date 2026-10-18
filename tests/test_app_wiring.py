@@ -31,7 +31,6 @@ def test_no_durable_path_is_relative_to_the_working_directory(renamer_app):
         "tmdb_cache_path",
         "settings_path",
         "log_path",
-        "history_file",
         "thumbnail_cache_dir",
     ):
         value = getattr(renamer_app, attribute)

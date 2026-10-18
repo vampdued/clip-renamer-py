@@ -1,6 +1,5 @@
 """tests/test_database.py — Unit and integration tests for SQLite persistence and Repository layer."""
 
-import json
 import os
 import sys
 import tempfile
@@ -279,61 +278,22 @@ def test_history_undo_batch_file_rollback(temp_db):
         assert repo.get_batch(saved.id).is_undone is True
 
 
-def test_legacy_data_migrator_with_mock_files(temp_db):
-    """Test the legacy rename_history.json import plus first-run actress seeding."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        history_path = os.path.join(tmpdir, "rename_history.json")
+def test_legacy_data_migrator_seeds_actresses(temp_db):
+    """Test first-run actress seeding (no legacy JSON import anymore)."""
+    migrator = LegacyDataMigrator(db=temp_db)
 
-        # 1. Create mock rename_history.json
-        history_data = [
-            {
-                "timestamp": "2025-11-01T10:00:00",
-                "renames": [
-                    {
-                        "src": "C:\\cuts\\song.mkv",
-                        "dst": "C:\\cuts\\Pushpa.2021.HN10.song.mkv",
-                        "original_name": "song.mkv",
-                        "new_name": "Pushpa.2021.HN10.song.mkv",
-                    }
-                ],
-                "safety_adjustments": 0,
-                "path_too_long_skips": 0,
-            }
-        ]
-        with open(history_path, "w", encoding="utf-8") as f:
-            json.dump(history_data, f)
+    summary = migrator.run_auto_migration_if_needed()
+    assert summary.actresses_imported == 113  # curated seed
 
-        # Run migrator
-        migrator = LegacyDataMigrator(
-            db=temp_db,
-            history_json_path=history_path,
-        )
+    # Verify seeded actress data in database
+    actress_repo = ActressRepository(temp_db)
+    assert actress_repo.count() == 113
+    aditi = actress_repo.find_by_name("Aditi Rao Hydari")
+    assert aditi is not None
+    assert aditi.code == "TMDB88797"
+    assert aditi.tmdb_id == 88797
 
-        summary = migrator.run_auto_migration_if_needed()
-        assert summary.actresses_imported == 113  # curated seed, not a JSON import
-        assert summary.batches_imported == 1
-        assert summary.items_imported == 1
-        assert summary.history_backup_created is True
-
-        # Check the history .bak file exists
-        assert os.path.exists(history_path + ".bak")
-
-        # Verify seeded actress data in database
-        actress_repo = ActressRepository(temp_db)
-        assert actress_repo.count() == 113
-        aditi = actress_repo.find_by_name("Aditi Rao Hydari")
-        assert aditi is not None
-        assert aditi.code == "TMDB88797"
-        assert aditi.tmdb_id == 88797
-
-        history_repo = HistoryRepository(temp_db)
-        batches = history_repo.get_all_batches()
-        assert len(batches) == 1
-        assert batches[0].items[0].src_path == "C:\\cuts\\song.mkv"
-
-        # Idempotency check: running again shouldn't re-import or re-seed
-        summary2 = migrator.run_auto_migration_if_needed()
-        assert summary2.actresses_imported == 0
-        assert summary2.batches_imported == 0
-        assert actress_repo.count() == 113
-        assert history_repo.count() == 1
+    # Idempotency check: running again shouldn't re-seed
+    summary2 = migrator.run_auto_migration_if_needed()
+    assert summary2.actresses_imported == 0
+    assert actress_repo.count() == 113
