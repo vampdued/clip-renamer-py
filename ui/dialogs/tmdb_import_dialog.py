@@ -239,6 +239,7 @@ class _SearchWorker(QRunnable):
         indian_preference: bool,
         existing_heroines: Optional[Dict[str, Dict[str, Any]]],
         signals: _SearchJobSignals,
+        tmdb_client=None,
     ):
         super().__init__()
         self.queries = queries
@@ -247,6 +248,7 @@ class _SearchWorker(QRunnable):
         self.indian_preference = indian_preference
         self.existing_heroines = existing_heroines
         self.signals = signals
+        self.tmdb_client = tmdb_client or tmdb.get_default_client()
 
     def run(self) -> None:
         all_results: List[Dict[str, Any]] = []
@@ -261,7 +263,7 @@ class _SearchWorker(QRunnable):
                 return
 
             try:
-                hits = tmdb.search_or_lookup_person(
+                hits = self.tmdb_client.search_or_lookup(
                     q,
                     token=self.token,
                     female_only=self.female_only,
@@ -288,7 +290,7 @@ class _SearchWorker(QRunnable):
                 thumb = None
                 profile = hit.get("profile_path")
                 if profile:
-                    thumb = tmdb.download_photo(profile, tmdb.thumbnail_dir(), tmdb_id=tid)
+                    thumb = self.tmdb_client.download_photo(profile, tmdb_id=tid, is_thumb=True)
                 hit["thumb"] = thumb
 
                 all_results.append(hit)
@@ -317,12 +319,14 @@ class _ImportWorker(QRunnable):
         token: str,
         tmdb_cache: Any,
         signals: _ImportJobSignals,
+        tmdb_client=None,
     ):
         super().__init__()
         self.selected_people = selected_people
         self.token = token
         self.tmdb_cache = tmdb_cache
         self.signals = signals
+        self.tmdb_client = tmdb_client or tmdb.get_default_client()
 
     def run(self) -> None:
         imported: List[Dict[str, Any]] = []
@@ -339,7 +343,7 @@ class _ImportWorker(QRunnable):
 
             try:
                 # Enrich person record & photo via deep TMDB client
-                record = tmdb.enrich_person(
+                record = self.tmdb_client.enrich_person(
                     tid,
                     known_for=person.get("known_for"),
                     details=person.get("raw_details"),
@@ -383,6 +387,7 @@ class TmdbImportDialog(DSDialog):
         parent: Optional[QWidget] = None,
         tmdb_cache: Any = None,
         existing_heroines: Optional[Dict[str, Dict[str, Any]]] = None,
+        tmdb_client=None,
     ):
         super().__init__(
             title="Add Actresses from TMDB",
@@ -395,6 +400,7 @@ class TmdbImportDialog(DSDialog):
 
         self.tmdb_cache = tmdb_cache
         self.existing_heroines = existing_heroines or {}
+        self.tmdb_client = tmdb_client or tmdb.get_default_client()
         self.thread_pool = QThreadPool.globalInstance()
 
         self._results_data: List[Dict[str, Any]] = []
@@ -555,7 +561,7 @@ class TmdbImportDialog(DSDialog):
             self._set_status("Please enter a name, link, or ID to search.", "warn")
             return
 
-        token = tmdb.get_token()
+        token = self.tmdb_client.get_token()
         if not token:
             reply = QMessageBox.question(
                 self,
@@ -588,6 +594,7 @@ class TmdbImportDialog(DSDialog):
             indian_preference=self.indian_preference_check.isChecked(),
             existing_heroines=self.existing_heroines,
             signals=signals,
+            tmdb_client=self.tmdb_client,
         )
         self.thread_pool.start(worker)
 
@@ -647,7 +654,7 @@ class TmdbImportDialog(DSDialog):
         if not selected_people:
             return
 
-        token = tmdb.get_token()
+        token = self.tmdb_client.get_token()
         if not token:
             QMessageBox.warning(self, "Token Missing", "TMDB API Token is required.")
             return
@@ -668,6 +675,7 @@ class TmdbImportDialog(DSDialog):
             token=token,
             tmdb_cache=self.tmdb_cache,
             signals=signals,
+            tmdb_client=self.tmdb_client,
         )
         self.thread_pool.start(worker)
 

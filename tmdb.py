@@ -101,12 +101,14 @@ def _read_token_strict() -> Optional[str]:
         raise TmdbError("Could not read the TMDB token from the OS keyring.") from None
 
 
-def get_token() -> Optional[str]:
+def _get_token() -> Optional[str]:
     """Read the TMDB Read Access Token from the OS keyring.
 
     Never raises: no backend / no keyring / any error simply means
     "no token", so the app keeps working offline on the local cache.
-    Only ``set_token`` raises, because a failed *save* must be visible.
+    Only ``_set_token`` raises, because a failed *save* must be visible.
+
+    Private: reach it through ``TmdbClient.get_token``.
     """
     if keyring is None:
         return None
@@ -116,8 +118,11 @@ def get_token() -> Optional[str]:
         return None
 
 
-def set_token(token: str) -> None:
-    """Store the TMDB Read Access Token in the OS keyring."""
+def _set_token(token: str) -> None:
+    """Store the TMDB Read Access Token in the OS keyring.
+
+    Private: reach it through ``TmdbClient.set_token``.
+    """
     value = (token or "").strip()
     if not value:
         raise TmdbError("TMDB token cannot be empty.")
@@ -135,11 +140,13 @@ def set_token(token: str) -> None:
         raise TmdbError("Token was saved but could not be verified in the OS keyring.")
 
 
-def clear_token() -> None:
+def _clear_token() -> None:
     """Remove the token and verify that the keyring no longer returns one.
 
     Deleting an already-empty keyring is treated as success.  A backend error
     is only ignored when the follow-up read confirms that no token remains.
+
+    Private: reach it through ``TmdbClient.clear_token``.
     """
     if keyring is None:
         return
@@ -175,20 +182,29 @@ def default_codebook_path() -> str:
     return str(get_data_directory().file(HEROINE_CODES_NAME))
 
 
-def get_proxy_url(settings_path: Optional[str] = None) -> Optional[str]:
-    """Read configured Cloudflare Worker proxy URL from settings file."""
+def _get_proxy_url(settings_path: Optional[str] = None) -> Optional[str]:
+    """Read configured Cloudflare Worker proxy URL from a settings file.
+
+    Private: reach it through ``TmdbClient.get_proxy_url``.
+    """
     val = get_settings_store(settings_path or default_settings_path()).get("tmdb_proxy_url")
     return (val or "").strip().rstrip("/") or None
 
 
-def set_proxy_url(url: Optional[str], settings_path: str = "settings.json") -> None:
-    """Save Cloudflare Worker proxy URL to settings file."""
+def _set_proxy_url(url: Optional[str], settings_path: str) -> None:
+    """Save Cloudflare Worker proxy URL to the given settings file.
+
+    Private: reach it through ``TmdbClient.set_proxy_url``.
+    """
     cleaned = (url or "").strip().rstrip("/") or None
     get_settings_store(settings_path).set("tmdb_proxy_url", cleaned)
 
 
-def verify_worker(url: str, timeout: Optional[float] = None) -> Dict[str, Any]:
-    """Check health and connectivity of a Cloudflare Worker proxy endpoint."""
+def _verify_worker(url: str, timeout: Optional[float] = None) -> Dict[str, Any]:
+    """Check health and connectivity of a Cloudflare Worker proxy endpoint.
+
+    Private: reach it through ``TmdbClient.verify_worker``.
+    """
     cleaned = (url or "").strip().rstrip("/")
     if not cleaned:
         raise TmdbError("Worker URL cannot be empty.")
@@ -207,39 +223,35 @@ def verify_worker(url: str, timeout: Optional[float] = None) -> Dict[str, Any]:
         raise TmdbError(f"Invalid response from Worker: {exc}") from None
 
 
-def has_token() -> bool:
-    return bool(get_token() or get_proxy_url())
-
-
 # ------------------------------------------------------------- API urls ---
 
 
-def search_url() -> str:
-    proxy = get_proxy_url()
-    if proxy:
-        return f"{proxy}/api/search"
+def _search_url(proxy_url: Optional[str] = None) -> str:
+    """Person-search endpoint. Private: reach it through ``TmdbClient.search_url``."""
+    if proxy_url:
+        return f"{proxy_url}/api/search"
     return f"{API_BASE}/search/person"
 
 
-def authentication_url() -> str:
+def _authentication_url() -> str:
     """TMDB endpoint used to validate a v4 Read Access Token."""
     return f"{API_BASE}/authentication"
 
 
-def details_url(tmdb_id: int) -> str:
-    proxy = get_proxy_url()
-    if proxy:
-        return f"{proxy}/api/person/{int(tmdb_id)}"
+def _details_url(tmdb_id: int, proxy_url: Optional[str] = None) -> str:
+    """Person-details endpoint. Private: reach it through ``TmdbClient.details_url``."""
+    if proxy_url:
+        return f"{proxy_url}/api/person/{int(tmdb_id)}"
     return f"{API_BASE}/person/{int(tmdb_id)}"
 
 
-def photo_url(profile_path: Optional[str]) -> Optional[str]:
+def _photo_url(profile_path: Optional[str], proxy_url: Optional[str] = None) -> Optional[str]:
+    """Profile-photo URL. Private: reach it through ``TmdbClient.photo_url``."""
     if not profile_path:
         return None
-    proxy = get_proxy_url()
-    if proxy:
+    if proxy_url:
         clean_path = profile_path.lstrip("/")
-        return f"{proxy}/image/w185/{clean_path}"
+        return f"{proxy_url}/image/w185/{clean_path}"
     return f"{IMAGE_BASE}{profile_path}"
 
 
@@ -311,64 +323,69 @@ def _request_json(url: str, token: str, params: Dict[str, Any], timeout: Optiona
         raise TmdbError("TMDB returned an invalid response.") from None
 
 
-def verify_token(token: str, timeout: Optional[float] = None) -> Dict[str, Any]:
+def _verify_token(token: str, timeout: Optional[float] = None) -> Dict[str, Any]:
     """Validate a TMDB v4 Read Access Token without storing it.
 
     TMDB's authenticated ``/3/authentication`` endpoint accepts the token in
     the Bearer header.  The returned payload is intentionally passed through
     for callers that need it, but the token itself is never logged or echoed.
+
+    Private: reach it through ``TmdbClient.verify_token``.
     """
     value = (token or "").strip()
     if not value:
         raise TmdbError("TMDB token cannot be empty.")
     bounded_timeout = _REQUEST_TIMEOUT if timeout is None else max(0.1, min(float(timeout), float(_REQUEST_TIMEOUT)))
-    return _request_json(authentication_url(), value, {}, bounded_timeout)
+    return _request_json(_authentication_url(), value, {}, bounded_timeout)
 
 
-# A descriptive alias for UI and integration callers.
-check_token = verify_token
+def _search_person(
+    query: str, token: Optional[str] = None, page: int = 1, proxy_url: Optional[str] = None
+) -> List[Dict[str, Any]]:
+    """Search TMDB people. Returns the raw ``results`` list (may be empty).
 
-
-def search_person(query: str, token: Optional[str] = None, page: int = 1) -> List[Dict[str, Any]]:
-    """Search TMDB people. Returns the raw ``results`` list (may be empty)."""
-    token = token or get_token()
-    proxy = get_proxy_url()
-    if not token and not proxy:
+    Private: credentials and proxy are resolved once by ``TmdbClient`` —
+    reach it through ``TmdbClient.search_person``.
+    """
+    if not token and not proxy_url:
         raise TmdbError("TMDB token or Worker URL not set — add it in Settings → TMDB API Token.")
     data = _request_json(
-        search_url(), token or "", {"query": query, "q": query, "page": page, "include_adult": "false"}
+        _search_url(proxy_url), token or "", {"query": query, "q": query, "page": page, "include_adult": "false"}
     )
     return data.get("results", []) or []
 
 
-def get_person_details(tmdb_id: int, token: Optional[str] = None) -> Dict[str, Any]:
-    """Full person record from TMDB (biography, aliases, birthday, …)."""
-    token = token or get_token()
-    proxy = get_proxy_url()
-    if not token and not proxy:
+def _get_person_details(tmdb_id: int, token: Optional[str] = None, proxy_url: Optional[str] = None) -> Dict[str, Any]:
+    """Full person record from TMDB (biography, aliases, birthday, …).
+
+    Private: reach it through ``TmdbClient.get_person_details``.
+    """
+    if not token and not proxy_url:
         raise TmdbError("TMDB token or Worker URL not set — add it in Settings → TMDB API Token.")
-    return _request_json(details_url(tmdb_id), token or "", {})
+    return _request_json(_details_url(tmdb_id, proxy_url), token or "", {})
 
 
-def search_media(
+def _search_media(
     query: str,
     token: Optional[str] = None,
     media_type: str = "all",  # "all", "movie", "tv"
     page: int = 1,
+    proxy_url: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Search TMDB movies and/or TV series. Returns normalized list of candidate media dicts."""
-    token = token or get_token()
-    proxy = get_proxy_url()
-    if not token and not proxy:
+    """Search TMDB movies and/or TV series. Returns normalized list of candidate media dicts.
+
+    Private: reach it through ``TmdbClient.search_media``.
+    """
+    if not token and not proxy_url:
         raise TmdbError("TMDB token or Worker URL not set — add it in Settings → TMDB API Token.")
 
     # Determine endpoint
     if media_type == "movie":
-        url = f"{proxy}/api/search/movie" if proxy else f"{API_BASE}/search/movie"
+        url = f"{proxy_url}/api/search/movie" if proxy_url else f"{API_BASE}/search/movie"
     elif media_type == "tv":
-        url = f"{proxy}/api/search/tv" if proxy else f"{API_BASE}/search/tv"
+        url = f"{proxy_url}/api/search/tv" if proxy_url else f"{API_BASE}/search/tv"
     else:
-        url = f"{proxy}/api/search/multi" if proxy else f"{API_BASE}/search/multi"
+        url = f"{proxy_url}/api/search/multi" if proxy_url else f"{API_BASE}/search/multi"
 
     data = _request_json(
         url,
@@ -402,23 +419,28 @@ def search_media(
     return results
 
 
-def get_media_credits(
+def _get_media_credits(
     tmdb_id: int,
     media_type: str = "movie",
     token: Optional[str] = None,
     female_only: bool = True,
     limit: int = 8,
+    proxy_url: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Fetches cast members for a movie or TV show.
     Returns female performers ordered by billing order, with fallback to all cast if no gender tagged.
+
+    Private: reach it through ``TmdbClient.get_media_credits``.
     """
-    token = token or get_token()
-    proxy = get_proxy_url()
-    if not token and not proxy:
+    if not token and not proxy_url:
         raise TmdbError("TMDB token or Worker URL not set — add it in Settings → TMDB API Token.")
 
     endpoint = "tv" if media_type == "tv" else "movie"
-    url = f"{proxy}/api/{endpoint}/{int(tmdb_id)}/credits" if proxy else f"{API_BASE}/{endpoint}/{int(tmdb_id)}/credits"
+    url = (
+        f"{proxy_url}/api/{endpoint}/{int(tmdb_id)}/credits"
+        if proxy_url
+        else f"{API_BASE}/{endpoint}/{int(tmdb_id)}/credits"
+    )
     data = _request_json(url, token or "", {})
     cast = data.get("cast", []) or []
 
@@ -602,9 +624,10 @@ def find_alias_expansions(
     return matched
 
 
-def search_or_lookup_person(
+def _search_or_lookup_person(
     query: str,
     token: Optional[str] = None,
+    proxy_url: Optional[str] = None,
     female_only: bool = True,
     indian_preference: bool = False,
     existing_heroines: Optional[Dict[str, Dict[str, Any]]] = None,
@@ -614,20 +637,21 @@ def search_or_lookup_person(
     When ``indian_preference`` is True, resolves single-name mononyms against local
     heroine aliases (e.g. 'samantha' -> 'Samantha Ruth Prabhu'), queries TMDB across
     multiple pages, and boosts Indian cinema candidates to the top.
+
+    Private: credentials and proxy are resolved once by ``TmdbClient`` —
+    reach it through ``TmdbClient.search_or_lookup``.
     """
     parsed = parse_search_query(query)
     if parsed["type"] == "empty":
         return []
 
-    token = token or get_token()
-    proxy = get_proxy_url()
-    if not token and not proxy:
+    if not token and not proxy_url:
         raise TmdbError("TMDB token or Worker URL not set — add it in Settings → TMDB API Token.")
 
     if parsed["type"] == "id":
         tid = parsed["value"]
         try:
-            details = get_person_details(tid, token)
+            details = _get_person_details(tid, token, proxy_url)
         except Exception:
             return []
         gender = details.get("gender", 0)
@@ -670,7 +694,7 @@ def search_or_lookup_person(
             pages = [1, 2] if (indian_preference and q_text == name_query) else [1]
             for pg in pages:
                 try:
-                    page_results = search_person(q_text, token, page=pg)
+                    page_results = _search_person(q_text, token, pg, proxy_url)
                 except Exception:
                     page_results = []
                 if not page_results:
@@ -737,15 +761,20 @@ def search_or_lookup_person(
 # ---------------------------------------------------------------- photo ---
 
 
-def download_photo(
-    profile_path: Optional[str], photo_dir: Optional[str] = None, tmdb_id: Optional[int] = None
+def _download_photo(
+    profile_path: Optional[str],
+    photo_dir: Optional[str] = None,
+    tmdb_id: Optional[int] = None,
+    proxy_url: Optional[str] = None,
 ) -> Optional[str]:
     """Download a profile photo; returns the local path, or None on failure.
 
     Never raises — a missing photo must not break identification.
+
+    Private: reach it through ``TmdbClient.download_photo``.
     """
     photo_dir = photo_dir or default_photo_dir()
-    url = photo_url(profile_path)
+    url = _photo_url(profile_path, proxy_url)
     if not url or requests is None:
         return None
     try:
@@ -1081,55 +1110,51 @@ class TmdbClient:
                 self.cache = None
 
     # -- credentials & proxy --
+    def _get_token(self) -> Optional[str]:
+        """Best-effort keyring read used by lookups; never raises."""
+        return _get_token()
+
     def get_token(self) -> Optional[str]:
-        return get_token()
+        return self._get_token()
 
     def set_token(self, token: str) -> None:
-        set_token(token)
+        _set_token(token)
 
     def clear_token(self) -> None:
-        clear_token()
+        _clear_token()
 
     def get_proxy_url(self) -> Optional[str]:
         if self._explicit_proxy_url is not None:
             return self._explicit_proxy_url
-        return get_proxy_url(self.settings_path)
+        return _get_proxy_url(self.settings_path)
 
     def set_proxy_url(self, url: Optional[str]) -> None:
         cleaned = (url or "").strip().rstrip("/")
         self._explicit_proxy_url = cleaned or None
-        set_proxy_url(cleaned, settings_path=self.settings_path)
+        _set_proxy_url(cleaned, settings_path=self.settings_path)
 
     def has_token(self) -> bool:
-        return bool(self.get_token() or self.get_proxy_url())
+        return bool(self._get_token() or self.get_proxy_url())
 
     def verify_token(self, token: str, timeout: Optional[float] = None) -> Dict[str, Any]:
-        return verify_token(token, timeout=timeout)
+        return _verify_token(token, timeout=timeout)
 
     def verify_worker(self, url: str, timeout: Optional[float] = None) -> Dict[str, Any]:
-        return verify_worker(url, timeout=timeout)
+        return _verify_worker(url, timeout=timeout)
 
     # -- endpoints & URLs --
     def search_url(self) -> str:
-        proxy = self.get_proxy_url()
-        if proxy:
-            return f"{proxy}/api/search"
-        return f"{API_BASE}/search/person"
+        return _search_url(self.get_proxy_url())
 
     def details_url(self, tmdb_id: int) -> str:
-        proxy = self.get_proxy_url()
-        if proxy:
-            return f"{proxy}/api/person/{int(tmdb_id)}"
-        return f"{API_BASE}/person/{int(tmdb_id)}"
+        return _details_url(tmdb_id, self.get_proxy_url())
 
     def photo_url(self, profile_path: Optional[str]) -> Optional[str]:
-        if not profile_path:
-            return None
-        proxy = self.get_proxy_url()
-        if proxy:
-            clean_path = profile_path.lstrip("/")
-            return f"{proxy}/image/w185/{clean_path}"
-        return f"{IMAGE_BASE}{profile_path}"
+        return _photo_url(profile_path, self.get_proxy_url())
+
+    def thumbnail_dir(self) -> str:
+        """The photo-thumbnail store owned by this client's photo directory."""
+        return os.path.join(self.photo_dir, THUMB_DIRNAME)
 
     def download_photo(
         self,
@@ -1138,26 +1163,17 @@ class TmdbClient:
         tmdb_id: Optional[int] = None,
         is_thumb: bool = False,
     ) -> Optional[str]:
-        target_dir = photo_dir or (os.path.join(self.photo_dir, ".thumbs") if is_thumb else self.photo_dir)
-        return download_photo(profile_path, photo_dir=target_dir, tmdb_id=tmdb_id)
+        target_dir = photo_dir or (self.thumbnail_dir() if is_thumb else self.photo_dir)
+        return _download_photo(profile_path, photo_dir=target_dir, tmdb_id=tmdb_id, proxy_url=self.get_proxy_url())
 
     # -- network lookups --
     def search_person(self, query: str, token: Optional[str] = None, page: int = 1) -> List[Dict[str, Any]]:
-        tok = token or self.get_token()
-        proxy = self.get_proxy_url()
-        if not tok and not proxy:
-            raise TmdbError("TMDB token or Worker URL not set — add it in Settings → TMDB API Token.")
-        data = _request_json(
-            self.search_url(), tok or "", {"query": query, "q": query, "page": page, "include_adult": "false"}
-        )
-        return data.get("results", []) or []
+        tok = token or self._get_token()
+        return _search_person(query, tok, page, self.get_proxy_url())
 
     def get_person_details(self, tmdb_id: int, token: Optional[str] = None) -> Dict[str, Any]:
-        tok = token or self.get_token()
-        proxy = self.get_proxy_url()
-        if not tok and not proxy:
-            raise TmdbError("TMDB token or Worker URL not set — add it in Settings → TMDB API Token.")
-        return _request_json(self.details_url(tmdb_id), tok or "", {})
+        tok = token or self._get_token()
+        return _get_person_details(tmdb_id, tok, self.get_proxy_url())
 
     def search_or_lookup(
         self,
@@ -1167,9 +1183,10 @@ class TmdbClient:
         indian_preference: bool = False,
         existing_heroines: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
-        return search_or_lookup_person(
+        return _search_or_lookup_person(
             query=query,
-            token=token or self.get_token(),
+            token=token or self._get_token(),
+            proxy_url=self.get_proxy_url(),
             female_only=female_only,
             indian_preference=indian_preference,
             existing_heroines=existing_heroines,
@@ -1203,11 +1220,12 @@ class TmdbClient:
         media_type: str = "all",
         page: int = 1,
     ) -> List[Dict[str, Any]]:
-        return search_media(
+        return _search_media(
             query=query,
-            token=self.get_token(),
+            token=self._get_token(),
             media_type=media_type,
             page=page,
+            proxy_url=self.get_proxy_url(),
         )
 
     def get_media_credits(
@@ -1217,12 +1235,13 @@ class TmdbClient:
         female_only: bool = True,
         limit: int = 8,
     ) -> List[Dict[str, Any]]:
-        return get_media_credits(
+        return _get_media_credits(
             tmdb_id=tmdb_id,
             media_type=media_type,
-            token=self.get_token(),
+            token=self._get_token(),
             female_only=female_only,
             limit=limit,
+            proxy_url=self.get_proxy_url(),
         )
 
     def save_movie(self, movie: Dict[str, Any]) -> None:
@@ -1314,28 +1333,21 @@ class TmdbClient:
 _DEFAULT_CLIENT: Optional[TmdbClient] = None
 
 
-def get_default_client() -> TmdbClient:
+def get_default_client(data_dir=None) -> TmdbClient:
+    """Process-wide fallback client. Prefer passing an explicit client.
+
+    When ``data_dir`` (a ``DataDirectory``) is supplied, the client is built
+    against it — one cache per logical store.  With no argument the previous
+    behavior is kept: paths resolve from the process-global data directory.
+    """
     global _DEFAULT_CLIENT
     if _DEFAULT_CLIENT is None:
-        _DEFAULT_CLIENT = TmdbClient()
+        if data_dir is not None:
+            _DEFAULT_CLIENT = TmdbClient(
+                db_path=str(data_dir.file(CACHE_DB)),
+                photo_dir=str(data_dir.file(PHOTO_DIR)),
+                settings_path=str(data_dir.file(SETTINGS_NAME)),
+            )
+        else:
+            _DEFAULT_CLIENT = TmdbClient()
     return _DEFAULT_CLIENT
-
-
-def enrich_person(
-    tmdb_id: int,
-    known_for: Optional[str] = None,
-    local_photo: Optional[str] = None,
-    force_refresh: bool = False,
-    strict: bool = False,
-    details: Optional[Dict[str, Any]] = None,
-    client: Optional[TmdbClient] = None,
-) -> Optional[Dict[str, Any]]:
-    c = client if client is not None else get_default_client()
-    return c.enrich_person(
-        tmdb_id=tmdb_id,
-        known_for=known_for,
-        local_photo=local_photo,
-        force_refresh=force_refresh,
-        strict=strict,
-        details=details,
-    )

@@ -181,6 +181,7 @@ class ClipInspectorPanel(QWidget):
         heroine_data: Optional[Dict[str, Any]] = None,
         tmdb_cache=None,
         parent: Optional[QWidget] = None,
+        tmdb_client=None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("SidebarWidget")
@@ -189,6 +190,7 @@ class ClipInspectorPanel(QWidget):
         self._raw_preview_text = ""
         self._movie_tmdb_url = ""
         self._tmdb_cache = tmdb_cache
+        self._tmdb_client = tmdb_client
         self._clips: List[Any] = []
         self._focus_clip: Optional[Any] = None
         self.mode = "empty"
@@ -318,7 +320,9 @@ class ClipInspectorPanel(QWidget):
         yr_src_layout.addWidget(self.source_edit, 1)
         unified_form_layout.addRow("Year:", yr_src_layout)
 
-        self.heroines_edit = TmdbHeroineEdit(heroine_names, heroine_data, tmdb_cache, self)
+        self.heroines_edit = TmdbHeroineEdit(
+            heroine_names, heroine_data, tmdb_cache, self, tmdb_client=self._tmdb_client
+        )
         self.heroines_edit.person_chosen.connect(self.personChosen.emit)
         self.heroines_edit.textChanged.connect(self._on_heroines_text_changed)
         unified_form_layout.addRow("Heroines:", self.heroines_edit)

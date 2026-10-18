@@ -638,6 +638,7 @@ class ClipRenamerApp(QMainWindow):
             heroine_data=self.heroine_data,
             tmdb_cache=self.tmdb_cache,
             parent=self,
+            tmdb_client=self.tmdb_client,
         )
         self.sidebar_widget = self.inspector_panel
 

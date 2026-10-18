@@ -41,17 +41,18 @@ class _TokenCheckWorker(QObject):
 
     finished = Signal(str, str)  # (kind, message)
 
-    def __init__(self, token: str, proxy_url: str, timeout: float):
+    def __init__(self, token: str, proxy_url: str, timeout: float, tmdb_client=None):
         super().__init__()
         self._token = token
         self._proxy_url = proxy_url
         self._timeout = timeout
+        self._client = tmdb_client or tmdb.get_default_client()
 
     @Slot()
     def run(self) -> None:
         if self._proxy_url:
             try:
-                data = tmdb.verify_worker(self._proxy_url, timeout=self._timeout)
+                data = self._client.verify_worker(self._proxy_url, timeout=self._timeout)
                 token_ok = data.get("token_configured")
                 if token_ok:
                     self.finished.emit("success", "Worker connected! TMDB Token active at the edge.")
@@ -70,7 +71,7 @@ class _TokenCheckWorker(QObject):
             return
 
         try:
-            tmdb.verify_token(self._token, timeout=self._timeout)
+            self._client.verify_token(self._token, timeout=self._timeout)
             self.finished.emit("success", "Connection successful — token accepted by TMDB.")
         except tmdb.TmdbAuthError:
             self.finished.emit("auth", "Authentication failed — TMDB rejected this token.")
@@ -90,6 +91,7 @@ class TmdbTokenDialog(DSDialog):
             icon_name="link",
             parent=parent,
         )
+        self._client = getattr(parent, "tmdb_client", None) or tmdb.get_default_client()
 
         self._saved_token: Optional[str] = None
         self._saved_proxy: Optional[str] = None
@@ -166,12 +168,12 @@ class TmdbTokenDialog(DSDialog):
         self.token_input = self.token_edit
 
     def _load_saved_token(self) -> None:
-        saved = tmdb.get_token()
+        saved = self._client.get_token()
         self._saved_token = saved.strip() if saved else None
         if self._saved_token:
             self.token_edit.setText(self._saved_token)
 
-        saved_proxy = tmdb.get_proxy_url()
+        saved_proxy = self._client.get_proxy_url()
         self._saved_proxy = saved_proxy.strip() if saved_proxy else None
         if self._saved_proxy:
             self.proxy_edit.setText(self._saved_proxy)
@@ -210,14 +212,14 @@ class TmdbTokenDialog(DSDialog):
             self._set_status("Enter a TMDB Token or Cloudflare Worker URL first.", "error")
             return
 
-        # Save proxy URL to settings.json
-        tmdb.set_proxy_url(proxy_val or None)
+        # Save proxy URL to the Data Directory settings via the client
+        self._client.set_proxy_url(proxy_val or None)
         self._saved_proxy = proxy_val or None
 
         # Save token if entered
         if tok_val:
             try:
-                tmdb.set_token(tok_val)
+                self._client.set_token(tok_val)
                 self._saved_token = tok_val
             except tmdb.TmdbError:
                 self._set_status("Could not save or verify token in OS keyring.", "error")
@@ -228,10 +230,10 @@ class TmdbTokenDialog(DSDialog):
     @Slot()
     def _clear_token(self) -> None:
         try:
-            tmdb.clear_token()
+            self._client.clear_token()
         except Exception:
             pass
-        tmdb.set_proxy_url(None)
+        self._client.set_proxy_url(None)
         self._saved_token = None
         self._saved_proxy = None
         self.token_edit.clear()
@@ -254,7 +256,7 @@ class TmdbTokenDialog(DSDialog):
         self._set_status("Checking connection…", "neutral")
 
         thread = QThread(self)
-        worker = _TokenCheckWorker(tok_val, proxy_val, _CHECK_TIMEOUT)
+        worker = _TokenCheckWorker(tok_val, proxy_val, _CHECK_TIMEOUT, tmdb_client=self._client)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
         worker.finished.connect(lambda kind, msg, gen=generation: self._check_finished(gen, kind, msg))

@@ -71,7 +71,9 @@ def _create_avatar_icon(name: str, width: int = 32, height: int = 42) -> QIcon:
     return QIcon(pix)
 
 
-def _load_portrait_icon(data: Dict[str, Any], tmdb_cache=None, width: int = 36, height: int = 46) -> QIcon:
+def _load_portrait_icon(
+    data: Dict[str, Any], tmdb_cache=None, width: int = 36, height: int = 46, tmdb_client=None
+) -> QIcon:
     """Attempt to load a local portrait or thumbnail for the actress table."""
     tid = data.get("tmdb_id")
     local_photo = data.get("local_photo")
@@ -82,8 +84,10 @@ def _load_portrait_icon(data: Dict[str, Any], tmdb_cache=None, width: int = 36, 
     if tid:
         # Prefer pre-scaled thumbnails for the table: they decode faster and keep
         # the open/filter path cheap even with cold file caches.
-        candidates.append(os.path.join(tmdb.thumbnail_dir(), f"tmdb_{tid}.jpg"))
-        candidates.append(os.path.join(tmdb.default_photo_dir(), f"tmdb_{tid}.jpg"))
+        thumb_dir = tmdb_client.thumbnail_dir() if tmdb_client else tmdb.thumbnail_dir()
+        photo_dir = tmdb_client.photo_dir if tmdb_client else tmdb.default_photo_dir()
+        candidates.append(os.path.join(thumb_dir, f"tmdb_{tid}.jpg"))
+        candidates.append(os.path.join(photo_dir, f"tmdb_{tid}.jpg"))
 
     if not candidates and tmdb_cache and tid:
         try:
@@ -122,7 +126,9 @@ def _load_portrait_icon(data: Dict[str, Any], tmdb_cache=None, width: int = 36, 
     return _create_avatar_icon(data.get("name", ""), width, height)
 
 
-def _load_large_portrait_pixmap(data: Dict[str, Any], tmdb_cache=None, width: int = 160, height: int = 220) -> QPixmap:
+def _load_large_portrait_pixmap(
+    data: Dict[str, Any], tmdb_cache=None, width: int = 160, height: int = 220, tmdb_client=None
+) -> QPixmap:
     """Load high-res portrait for the detail drawer with rounded corners."""
     tid = data.get("tmdb_id")
     local_photo = data.get("local_photo")
@@ -131,7 +137,8 @@ def _load_large_portrait_pixmap(data: Dict[str, Any], tmdb_cache=None, width: in
     if local_photo and os.path.exists(local_photo):
         candidates.append(local_photo)
     if tid:
-        candidates.append(os.path.join(tmdb.PHOTO_DIR, f"tmdb_{tid}.jpg"))
+        photo_dir = tmdb_client.photo_dir if tmdb_client else tmdb.default_photo_dir()
+        candidates.append(os.path.join(photo_dir, f"tmdb_{tid}.jpg"))
 
     if not candidates and tmdb_cache and tid:
         try:
@@ -713,7 +720,9 @@ class ManageActressesDialog(QDialog):
         if pix is None:
             if len(self._drawer_pix_cache) > 256:
                 self._drawer_pix_cache.clear()
-            pix = _load_large_portrait_pixmap(data, self.tmdb_cache, width=130, height=180)
+            pix = _load_large_portrait_pixmap(
+                data, self.tmdb_cache, width=130, height=180, tmdb_client=self.tmdb_client
+            )
             self._drawer_pix_cache[cache_key] = pix
         self.drawer_photo_label.setPixmap(pix)
 
@@ -953,7 +962,7 @@ class ManageActressesDialog(QDialog):
         for row, cache_key, data in batch:
             icon = self._icon_cache.get(cache_key)
             if icon is None:
-                icon = _load_portrait_icon(data, tmdb_cache=self.tmdb_cache)
+                icon = _load_portrait_icon(data, tmdb_cache=self.tmdb_cache, tmdb_client=self.tmdb_client)
                 self._icon_cache[cache_key] = icon
             item = table.item(row, 0)
             if item is not None:
@@ -1051,6 +1060,7 @@ class ManageActressesDialog(QDialog):
             parent=self,
             tmdb_cache=self.tmdb_cache,
             existing_heroines=self.heroine_data,
+            tmdb_client=self.tmdb_client,
         )
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return

@@ -313,7 +313,7 @@ def test_is_indian_person():
     assert not tmdb.is_indian_person(hollywood_person)
 
 
-def test_search_or_lookup_person_indian_preference(monkeypatch):
+def test_search_or_lookup_person_indian_preference(monkeypatch, tmp_path):
     library = {
         "Samantha Ruth Prabhu": {
             "code": "HN19",
@@ -323,7 +323,8 @@ def test_search_or_lookup_person_indian_preference(monkeypatch):
 
     # Mock search_person to return Hollywood Samantha for query "samantha"
     # and Samantha Ruth Prabhu for query "Samantha Ruth Prabhu"
-    def fake_search(query, token=None, page=1):
+    # Mock the private search primitive; the single public seam is TmdbClient.
+    def fake_search(query, token=None, page=1, proxy_url=None):
         if "ruth prabhu" in query.lower():
             return [
                 {
@@ -346,11 +347,16 @@ def test_search_or_lookup_person_indian_preference(monkeypatch):
             ]
         return []
 
-    monkeypatch.setattr(tmdb, "search_person", fake_search)
-    monkeypatch.setattr(tmdb, "get_token", lambda: "fake_token")
+    monkeypatch.setattr(tmdb, "_search_person", fake_search)
+    monkeypatch.setattr(tmdb, "_get_token", lambda: "fake_token")
+
+    client = tmdb.TmdbClient(
+        db_path=str(tmp_path / "indian_pref.db"),
+        settings_path=str(tmp_path / "settings.json"),
+    )
 
     # With Indian preference: Samantha Ruth Prabhu should be boosted to #1 despite lower popularity
-    results = tmdb.search_or_lookup_person(
+    results = client.search_or_lookup(
         "samantha",
         indian_preference=True,
         existing_heroines=library,
@@ -362,13 +368,14 @@ def test_search_or_lookup_person_indian_preference(monkeypatch):
     assert results[1]["is_indian"] is False
 
     # Without Indian preference: only query "samantha" runs, Hollywood Samantha is returned
-    results_no_pref = tmdb.search_or_lookup_person(
+    results_no_pref = client.search_or_lookup(
         "samantha",
         indian_preference=False,
         existing_heroines=library,
     )
     assert len(results_no_pref) == 1
     assert results_no_pref[0]["name"] == "Samantha Sloyan"
+    client.close()
 
 
 def test_actress_card_indian_badge():

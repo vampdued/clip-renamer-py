@@ -50,18 +50,19 @@ class _JobSignals(QObject):
 class _TmdbSearchJob(QRunnable):
     """Background TMDB person search + thumbnail prefetch."""
 
-    def __init__(self, seq: int, query: str, token: str, signals: _JobSignals):
+    def __init__(self, seq: int, query: str, token: str, signals: _JobSignals, tmdb_client=None):
         super().__init__()
         self._seq = seq
         self._query = query
         self._token = token
         self._signals = signals
+        self._client = tmdb_client or tmdb.get_default_client()
 
     def run(self):  # runs on a worker thread
         results: List[Dict[str, Any]] = []
         request_failed = False
         try:
-            raw = tmdb.search_person(self._query, self._token)
+            raw = self._client.search_person(self._query, self._token)
         except Exception:
             raw = []
             request_failed = True
@@ -70,7 +71,7 @@ class _TmdbSearchJob(QRunnable):
                 tid = int(person.get("id"))
             except (TypeError, ValueError):
                 continue
-            thumb = tmdb.download_photo(person.get("profile_path"), tmdb.thumbnail_dir(), tmdb_id=tid)
+            thumb = self._client.download_photo(person.get("profile_path"), tmdb_id=tid, is_thumb=True)
             results.append(
                 {
                     "name": person.get("name") or "",
@@ -116,11 +117,13 @@ class TmdbHeroineEdit(QLineEdit):
         tmdb_cache=None,
         parent=None,
         female_only: bool = True,
+        tmdb_client=None,
     ):
         super().__init__(parent)
         self.heroine_names = heroine_names or []
         self.heroine_data = heroine_data or {}
         self.tmdb_cache = tmdb_cache
+        self.tmdb_client = tmdb_client or tmdb.get_default_client()
         self.female_only = female_only
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
@@ -195,10 +198,10 @@ class TmdbHeroineEdit(QLineEdit):
         self._active_query = seg
         items = self._local_items(seg)
         self._show_items(items)
-        token = tmdb.get_token()
+        token = self.tmdb_client.get_token()
         if token:
             self.search_state.emit("searching")
-            job = _TmdbSearchJob(query_seq, seg, token, self._signals)
+            job = _TmdbSearchJob(query_seq, seg, token, self._signals, tmdb_client=self.tmdb_client)
             self._pool.start(job)
         elif not items:
             self.search_state.emit("no-token")
