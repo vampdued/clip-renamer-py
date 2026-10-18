@@ -279,6 +279,47 @@ stale badge + one-click reload round-trip, codebook/template surface
 refresh with open/closed/staged dialogs, and malformed-shape toast-only
 cases.
 
+## New read tools (Phase 5)
+
+Four new read-only tools, each with a control-plane op, an MCP tool, and a
+CLI verb. All accept `instance_id?` and never require confirmation:
+
+| Tool | Reads | Revision token |
+|---|---|---|
+| `tmdb.cache` | cached TMDB actress/movie entries (what the resolver hits) | none — cache-only, not agent-editable |
+| `templates.detail` | full preset definitions (name, pattern, factory/custom) | SHA-256 per preset + whole-set |
+| `settings.read` | current settings — READ ONLY (no `settings.edit` will ever exist) | SHA-256 of canonical content |
+| `plans.saved` | saved plan files in the data dir | SHA-256 per file (contents never parsed) |
+
+CLI: `tmdb-cache [--query …] [--limit N]`, `templates-detail`,
+`settings-read`, `plans-saved`.
+
+### The revision model (Phase 6's staleness guard depends on this)
+
+Every read tool that surfaces **editable** data returns the token an agent
+must spend on the matching Phase 6 edit — acquired here, in Phase 5.
+
+- **DB tables** (`actresses` codebook entries, `clip_records`): an explicit
+  integer `revision` column, added by schema migration **v5**
+  (`revision INTEGER NOT NULL DEFAULT 1`). It starts at 1 on creation and
+  is incremented on **every** update path. The bump lives in exactly one
+  place per table — `ActressRepository.upsert` and `ClipRepository.upsert`
+  (explicit repo code with `revision = revision + 1` evaluated at write
+  time, fed back via `RETURNING`; chosen over DB triggers because triggers
+  are invisible to tests). Audited writers: GUI codebook saves
+  (`apply_codebook_entry`), `toggle_favorite` (funnelled through `upsert`),
+  the TMDB import worker, the migrator seeder, `op_codebook_add`, and
+  `ClipRecorder.record` (the GUI's clip-record writer). Old rows backfill
+  to revision 1 via the column default.
+- **JSON/file-backed editable data** (templates, settings, saved plans):
+  revision = **SHA-256 hex of the canonical content** — never a bare
+  `updated_at` timestamp, which sub-second tool calls can collide on.
+  Stable for identical content; any byte of change yields a new hash.
+- **TMDB cache**: no revision. It is a read-through cache, not
+  agent-editable data, so there is no staleness to guard against.
+- The existing `codebook_lookup` (and every clip-record read path via
+  `ClipRecordModel.to_dict()`) now returns `revision` per item.
+
 ## Safety model
 
 1. Read tools always run; mutations need `confirm:true`/`--yes`; `--read-only`

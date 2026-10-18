@@ -26,9 +26,13 @@ from control_plane import (
     op_history,
     op_instances_list,
     op_plan,
+    op_plans_saved,
     op_probe,
     op_resolve_actress,
+    op_settings_read,
     op_templates,
+    op_templates_detail,
+    op_tmdb_cache,
     op_undo,
     targeted_plane,
 )
@@ -153,6 +157,32 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("templates", help="List naming template presets.", parents=[globals_p])
 
+    tc = sub.add_parser(
+        "tmdb-cache",
+        help="Cached TMDB actress/movie entries — what the resolver would hit.",
+        parents=[globals_p],
+    )
+    tc.add_argument("--query", default=None, help="Filter people by name/alias prefix, movies by title substring.")
+    tc.add_argument("--limit", type=int, default=100, help="Max entries per section (default: 100).")
+
+    sub.add_parser(
+        "templates-detail",
+        help="Full naming-preset definitions with per-preset and whole-set revisions.",
+        parents=[globals_p],
+    )
+
+    sub.add_parser(
+        "settings-read",
+        help="Current settings, read-only, with a SHA-256 revision.",
+        parents=[globals_p],
+    )
+
+    sub.add_parser(
+        "plans-saved",
+        help="Saved plan files in the data dir, each with a SHA-256 revision.",
+        parents=[globals_p],
+    )
+
     cb = sub.add_parser("codebook", help="Actress Codebook lookup and management.", parents=[globals_p])
     cbsub = cb.add_subparsers(dest="codebook_command", required=True, metavar="<lookup|add>")
     lk = cbsub.add_parser("lookup", help="Look up codebook entries by name prefix.", parents=[globals_p])
@@ -206,6 +236,14 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
         return op_gui_snapshot(cp, instance_id=getattr(args, "instance_id", None))
     if args.command == "templates":
         return op_templates(cp)
+    if args.command == "tmdb-cache":
+        return op_tmdb_cache(cp, query=args.query, limit=args.limit)
+    if args.command == "templates-detail":
+        return op_templates_detail(cp)
+    if args.command == "settings-read":
+        return op_settings_read(cp)
+    if args.command == "plans-saved":
+        return op_plans_saved(cp)
     if args.command == "codebook":
         if args.codebook_command == "lookup":
             return op_codebook_lookup(cp, query=args.query, limit=args.limit)

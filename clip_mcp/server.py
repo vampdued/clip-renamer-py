@@ -34,9 +34,13 @@ from control_plane import (
     op_history,
     op_instances_list,
     op_plan,
+    op_plans_saved,
     op_probe,
     op_resolve_actress,
+    op_settings_read,
     op_templates,
+    op_templates_detail,
+    op_tmdb_cache,
     op_undo,
     targeted_plane,
 )
@@ -267,10 +271,65 @@ def tool_codebook_lookup(
 ) -> str:
     """Look up Actress Codebook entries by name prefix.
 
+    Each entry carries its integer ``revision`` — the staleness token for
+    Phase 6's revision-checked ``codebook.edit``.
+
     ``instance_id`` targets another live instance's data dir (default: this
     process's startup data dir).
     """
     return _call(cp, op_codebook_lookup, query, limit=limit, instance_id=instance_id)
+
+
+def tool_tmdb_cache(
+    cp: ControlPlane,
+    query: Optional[str] = None,
+    limit: int = 100,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Cached TMDB actress/movie entries — what the resolver would hit. Read-only.
+
+    The TMDB cache is not agent-editable, so entries carry no revision token.
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_tmdb_cache, query=query, limit=limit, instance_id=instance_id)
+
+
+def tool_templates_detail(
+    cp: ControlPlane,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Full naming-preset definitions: name, pattern, factory/custom, revision. Read-only.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_templates_detail, instance_id=instance_id)
+
+
+def tool_settings_read(
+    cp: ControlPlane,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Current settings — READ ONLY (no settings.edit will ever exist).
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_settings_read, instance_id=instance_id)
+
+
+def tool_plans_saved(
+    cp: ControlPlane,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Saved plan files in the data dir's plan store, each with a SHA-256 revision. Read-only.
+
+    Contents are never parsed or validated here — that is plan-load's job.
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_plans_saved, instance_id=instance_id)
 
 
 def tool_codebook_add(
@@ -321,6 +380,27 @@ _TOOL_SPECS = [
         "Observation only, never drives the UI." + _TARGETING_TAIL,
     ),
     ("templates", tool_templates, "List naming template presets." + _TARGETING_TAIL),
+    (
+        "tmdb.cache",
+        tool_tmdb_cache,
+        "Cached TMDB actress/movie entries — what the resolver would hit. Read-only, no revisions "
+        "(cache-only, not agent-editable)." + _TARGETING_TAIL,
+    ),
+    (
+        "templates.detail",
+        tool_templates_detail,
+        "Full naming-preset definitions with per-preset and whole-set SHA-256 revisions." + _TARGETING_TAIL,
+    ),
+    (
+        "settings.read",
+        tool_settings_read,
+        "Current settings, read-only (no settings.edit will ever exist), with a SHA-256 revision." + _TARGETING_TAIL,
+    ),
+    (
+        "plans.saved",
+        tool_plans_saved,
+        "Saved plan files in the data dir, each with a SHA-256 revision. Contents never parsed." + _TARGETING_TAIL,
+    ),
     ("codebook_lookup", tool_codebook_lookup, "Look up Actress Codebook entries by name prefix." + _TARGETING_TAIL),
     ("codebook_add", tool_codebook_add, "Add an Actress Codebook entry. Requires confirm=true." + _TARGETING_TAIL),
     ("undo", tool_undo, "Roll back a rename batch by stable id. Requires confirm=true." + _TARGETING_TAIL),

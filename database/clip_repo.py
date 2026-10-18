@@ -82,6 +82,9 @@ class ClipRecordModel:
     renamed_at: Optional[str] = None
     last_seen_at: str = ""
     updated_at: str = ""
+    #: Staleness token for Phase 6 revision-checked edits. 1 at creation,
+    #: incremented by :meth:`ClipRepository.upsert` on every update.
+    revision: int = 1
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -101,6 +104,7 @@ class ClipRecordModel:
             "renamed_at": self.renamed_at,
             "last_seen_at": self.last_seen_at,
             "updated_at": self.updated_at,
+            "revision": self.revision,
         }
 
     @property
@@ -137,6 +141,7 @@ class ClipRepository:
             renamed_at=row["renamed_at"],
             last_seen_at=row["last_seen_at"],
             updated_at=row["updated_at"],
+            revision=int(row["revision"]) if row["revision"] is not None else 1,
         )
 
     def count(self) -> int:
@@ -159,7 +164,17 @@ class ClipRepository:
         return [self._row_to_model(row) for row in rows]
 
     def upsert(self, record: ClipRecordModel) -> ClipRecordModel:
-        """Insert or replace a Clip Record in place, keyed by its normalised path."""
+        """Insert or replace a Clip Record in place, keyed by its normalised path.
+
+        The revision bump lives here and ONLY here (explicit repo code, not a
+        DB trigger — triggers are invisible to tests): the INSERT side leaves
+        ``revision`` to its column default (1); the ``ON CONFLICT DO UPDATE``
+        side runs ``revision = clip_records.revision + 1`` evaluated at write
+        time, so two concurrent writers can never lose a bump. Every writer
+        funnels through this method — :meth:`ClipRecorder.record` is the only
+        caller (the GUI's recorder and the Phase 6 ``clip.edit`` op both use
+        it). ``RETURNING`` feeds the post-write revision back into the model.
+        """
         key = path_key(record.path)
         cast_json = json.dumps([member.to_dict() for member in record.cast], ensure_ascii=False)
         now = _now()
@@ -169,7 +184,7 @@ class ClipRepository:
             record.updated_at = now
 
         with self.db.transaction() as conn:
-            conn.execute(
+            cur = conn.execute(
                 """
                 INSERT INTO clip_records (
                     path_key, path, original_path, filename, movie_title, year,
@@ -192,7 +207,9 @@ class ClipRepository:
                     cast_json = excluded.cast_json,
                     renamed_at = excluded.renamed_at,
                     last_seen_at = excluded.last_seen_at,
-                    updated_at = excluded.updated_at
+                    updated_at = excluded.updated_at,
+                    revision = clip_records.revision + 1
+                RETURNING revision
                 """,
                 (
                     key,
@@ -214,6 +231,8 @@ class ClipRepository:
                     record.updated_at,
                 ),
             )
+            bumped = cur.fetchone()
+            record.revision = int(bumped[0]) if bumped else 1
         return record
 
     def stale_since(self, cutoff: str) -> List[ClipRecordModel]:

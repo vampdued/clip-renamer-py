@@ -17,9 +17,13 @@ from clip_mcp.server import (
     tool_execute,
     tool_history,
     tool_plan,
+    tool_plans_saved,
     tool_probe,
     tool_resolve_actress,
+    tool_settings_read,
     tool_templates,
+    tool_templates_detail,
+    tool_tmdb_cache,
     tool_undo,
 )
 from control_plane import ACTOR_MCP, build_control_plane
@@ -140,8 +144,13 @@ def test_tool_codebook_add_confirm_and_validation(cp):
     assert loads_json(out)["error"]["code"] == "usage"
     out = tool_codebook_add(cp, name="MCP Person", code="HN998", confirm=True)
     assert loads_json(out)["added"]["code"] == "HN998"
+    # New entries start at revision 1.
+    assert loads_json(out)["added"]["revision"] == 1
     out = tool_codebook_lookup(cp, "MCP Person")
-    assert any(e["code"] == "HN998" for e in loads_json(out)["entries"])
+    entries = loads_json(out)["entries"]
+    assert any(e["code"] == "HN998" for e in entries)
+    # Phase 5: every codebook_lookup entry carries the staleness token.
+    assert all(isinstance(e["revision"], int) and e["revision"] >= 1 for e in entries)
 
 
 def test_read_tools(clips, cp, monkeypatch):
@@ -155,6 +164,18 @@ def test_read_tools(clips, cp, monkeypatch):
     assert "batches" in loads_json(tool_history(cp))
     assert "presets" in loads_json(tool_templates(cp))
     assert "entries" in loads_json(tool_codebook_lookup(cp, "Pooja"))
+    # Phase 5 read tools: tmdb.cache, templates.detail, settings.read, plans.saved.
+    tmdb = loads_json(tool_tmdb_cache(cp))
+    assert set(tmdb) >= {"people", "movies", "returned"}
+    assert all("revision" not in p for p in tmdb["people"])  # cache-only: no revision
+    detail = loads_json(tool_templates_detail(cp))
+    assert detail["active"]
+    assert all({"name", "pattern", "source", "revision"} <= set(p) for p in detail["presets"])
+    assert len(detail["revision"]) == 64  # whole-set SHA-256
+    settings = loads_json(tool_settings_read(cp))
+    assert "settings" in settings and len(settings["revision"]) == 64
+    plans = loads_json(tool_plans_saved(cp))
+    assert plans["count"] == 0 and plans["plans"] == []
     # enrich_movie with no token and empty cache: JSON error, never a traceback.
     out = loads_json(tool_enrich_movie(cp, "Some Nonexistent Film XYZ"))
     assert "error" in out
@@ -260,6 +281,10 @@ def test_stdio_wire_lists_all_tools(tmp_path):
                 "codebook_add",
                 "instances.list",
                 "gui.snapshot",
+                "tmdb.cache",
+                "templates.detail",
+                "settings.read",
+                "plans.saved",
             ]
         )
         # The injected Context must not leak into the tool schema.
@@ -273,6 +298,9 @@ def test_stdio_wire_lists_all_tools(tmp_path):
         for tool_name, props in schemas.items():
             assert "cp" not in props, f"internal cp leaked into {tool_name}"
         assert set(schemas["execute"]) == {"plan_id", "plan_file", "confirm", "instance_id"}
+        # The Phase 5 read tools carry the same optional instance_id knob.
+        for tool_name in ("tmdb.cache", "templates.detail", "settings.read", "plans.saved"):
+            assert "instance_id" in schemas[tool_name], tool_name
         # gui.snapshot takes the same optional instance_id targeting knob.
         assert "instance_id" in schemas["gui.snapshot"]
     finally:

@@ -31,6 +31,7 @@ Safety model (enforced here, so both frontends inherit it):
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -1024,3 +1025,142 @@ def op_codebook_add(
             affected={"codebook_ids": [model.id]} if model.id is not None else {},
         )
         return {"added": model.to_dict()}
+
+
+# ---------------------------------------------------------------------------
+# Phase 5 read tools + revision helpers
+# ---------------------------------------------------------------------------
+
+
+def _json_revision(obj: Any) -> str:
+    """SHA-256 hex of the canonical JSON encoding of ``obj``.
+
+    The staleness token for JSON/file-backed editable data (templates,
+    settings, saved plans): stable for identical content, different for any
+    change — and immune to the sub-second collisions a bare ``updated_at``
+    timestamp suffers under rapid tool calls. Agents acquire it here in
+    Phase 5 and spend it in Phase 6's revision-checked edits.
+    """
+    canonical = json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def op_tmdb_cache(
+    cp: ControlPlane,
+    query: Optional[str] = None,
+    limit: int = 100,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Cached TMDB actress/movie entries — what the resolver would hit. Read-only.
+
+    People (``tmdb_person``) and movies (``tmdb_movie``) from the TMDB cache
+    SQLite file. ``query`` prefix-filters people by name/alias and
+    substring-filters movies by title; without it the whole cache is listed
+    (capped at ``limit`` per section). The TMDB cache is a read-through cache,
+    not agent-editable data, so entries carry NO revision token — document why:
+    agents can never write it, so there is no staleness to guard against.
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    query = (query or "").strip()
+    limit = max(1, limit)
+    with targeted_plane(cp, instance_id) as plane:
+        cache = plane.tmdb_client.cache
+        if query:
+            people = cache.search_prefix(query, limit=limit)
+            movies = cache.search_cached_movies(query, limit=limit)
+        else:
+            people = cache.all_records()[:limit]
+            movies = cache.all_movies()[:limit]
+        return {
+            "query": query or None,
+            "limit": limit,
+            "people": people,
+            "movies": movies,
+            # Counts of RETURNED entries (limit-sliced), not cache totals.
+            "returned": {"people": len(people), "movies": len(movies)},
+        }
+
+
+def op_templates_detail(cp: ControlPlane, instance_id: Optional[str] = None) -> Dict[str, Any]:
+    """Full naming-preset definitions: name, pattern, factory/custom, revision. Read-only.
+
+    The existing ``templates`` tool lists presets; this one returns each
+    preset's full definition plus a revision per preset (SHA-256 of its
+    canonical ``{"name", "pattern"}``) and one whole-set revision — the
+    staleness token Phase 6's ``template.edit`` will check. Stable for
+    identical content: same presets, same hashes.
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    with targeted_plane(cp, instance_id) as plane:
+        presets = _all_presets(plane)
+        factory = set(FACTORY_PRESETS)
+        entries = []
+        for name in sorted(presets):
+            pattern = presets[name]
+            entries.append(
+                {
+                    "name": name,
+                    "pattern": pattern,
+                    "source": "factory" if name in factory else "custom",
+                    "revision": _json_revision({"name": name, "pattern": pattern}),
+                }
+            )
+        whole = {name: presets[name] for name in sorted(presets)}
+        return {
+            "active": _active_preset_name(plane),
+            "presets": entries,
+            "revision": _json_revision(whole),
+        }
+
+
+def op_settings_read(cp: ControlPlane, instance_id: Optional[str] = None) -> Dict[str, Any]:
+    """Current settings — READ ONLY. No ``settings.edit`` will ever exist.
+
+    Goes through the existing :class:`SettingsStore` (no new settings
+    machinery); a corrupt file falls back to defaults exactly like the GUI.
+    ``revision`` is the SHA-256 of the canonical settings content. Per the
+    locked decisions, settings stay GUI-only — this tool exists so agents can
+    read what the GUI currently does (active preset, collision strategy…).
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    with targeted_plane(cp, instance_id) as plane:
+        data = SettingsStore(plane.settings_path).load().to_dict()
+        return {"settings": data, "revision": _json_revision(data)}
+
+
+def op_plans_saved(cp: ControlPlane, instance_id: Optional[str] = None) -> Dict[str, Any]:
+    """Saved plan files in the data dir's plan store. Read-only.
+
+    Lists each ``*.json`` plan file with its size, mtime, and SHA-256
+    ``revision`` (the staleness token for the plan's content). Plan contents
+    are NEVER parsed or validated here — that is plan-load's job.
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    with targeted_plane(cp, instance_id) as plane:
+        entries = []
+        if plane.plans_dir.is_dir():
+            paths = sorted(
+                plane.plans_dir.glob("*.json"),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+            for path in paths:
+                try:
+                    raw = path.read_bytes()
+                    stat = path.stat()
+                except OSError:
+                    continue
+                entries.append(
+                    {
+                        "plan_id": path.stem,
+                        "filename": path.name,
+                        "size_bytes": stat.st_size,
+                        "modified_at": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
+                        "revision": hashlib.sha256(raw).hexdigest(),
+                    }
+                )
+        return {"plans": entries, "count": len(entries)}

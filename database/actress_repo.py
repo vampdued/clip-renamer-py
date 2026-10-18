@@ -34,6 +34,11 @@ class ActressModel:
     tags: List[str] = field(default_factory=list)
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
+    #: Staleness token for Phase 6 revision-checked edits. 1 at creation,
+    #: incremented by :meth:`ActressRepository.upsert` on every update.
+    #: JSON-backed data (templates/settings/plans) uses a SHA-256 content
+    #: hash instead; see ``control_plane`` revision helpers.
+    revision: int = 1
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert model to dictionary for legacy compatibility."""
@@ -52,6 +57,7 @@ class ActressModel:
             "popularity": self.popularity,
             "is_favorite": self.is_favorite,
             "tags": list(self.tags),
+            "revision": self.revision,
         }
 
 
@@ -94,6 +100,7 @@ class ActressRepository:
             tags=tags,
             created_at=row["created_at"],
             updated_at=row["updated_at"],
+            revision=int(row["revision"]) if row["revision"] is not None else 1,
         )
 
     def count(self) -> int:
@@ -198,7 +205,16 @@ class ActressRepository:
         return [self._row_to_model(r) for r in rows]
 
     def upsert(self, model: ActressModel) -> ActressModel:
-        """Insert or update an actress record."""
+        """Insert or update an actress record.
+
+        The revision bump lives here and ONLY here (explicit repo code, not a
+        DB trigger — triggers are invisible to tests): inserts get revision 1
+        via the column default; updates run ``revision = revision + 1`` in the
+        same statement, so two concurrent writers can never lose a bump. Every
+        writer funnels through this method — :meth:`apply_codebook_entry`,
+        :meth:`toggle_favorite`, the GUI dialogs, ``op_codebook_add``, the
+        TMDB import worker, and the migrator seeder.
+        """
         now = time.strftime("%Y-%m-%dT%H:%M:%S")
         aliases_json = json.dumps(model.aliases or [], ensure_ascii=False)
         tags_json = json.dumps(model.tags or [], ensure_ascii=False)
@@ -231,8 +247,10 @@ class ActressRepository:
                         popularity = ?,
                         is_favorite = ?,
                         tags_json = ?,
-                        updated_at = ?
+                        updated_at = ?,
+                        revision = revision + 1
                     WHERE id = ?
+                    RETURNING revision
                     """,
                     (
                         model.code,
@@ -255,6 +273,8 @@ class ActressRepository:
                 model.id = actress_id
                 model.created_at = created_at
                 model.updated_at = now
+                bumped = cur.fetchone()
+                model.revision = int(bumped[0]) if bumped else 1
             else:
                 cur.execute(
                     """
@@ -287,6 +307,7 @@ class ActressRepository:
                 model.id = cur.lastrowid
                 model.created_at = now
                 model.updated_at = now
+                model.revision = 1  # column DEFAULT; explicit here for the returned model
 
         return model
 
@@ -364,29 +385,20 @@ class ActressRepository:
             return cur.rowcount > 0
 
     def toggle_favorite(self, identifier: Union[int, str]) -> bool:
-        """Toggles the favorite flag of an actress, returning the new state."""
-        with self.db.transaction() as conn:
-            cur = conn.cursor()
-            if isinstance(identifier, int):
-                cur.execute("SELECT id, is_favorite FROM actresses WHERE id = ?", (identifier,))
-            else:
-                cur.execute(
-                    "SELECT id, is_favorite FROM actresses WHERE canonical_name = ? COLLATE NOCASE", (identifier,)
-                )
-            row = cur.fetchone()
-            if not row:
-                return False
+        """Toggles the favorite flag of an actress, returning the new state.
 
-            new_val = 0 if row["is_favorite"] else 1
-            cur.execute(
-                "UPDATE actresses SET is_favorite = ?, updated_at = ? WHERE id = ?",
-                (
-                    new_val,
-                    time.strftime("%Y-%m-%dT%H:%M:%S"),
-                    row["id"],
-                ),
-            )
-            return bool(new_val)
+        Implemented via :meth:`upsert` — not a direct UPDATE — so the
+        revision bump stays in exactly one place (this is a writer too).
+        """
+        if isinstance(identifier, int):
+            model = self.get_by_id(identifier)
+        else:
+            model = self.find_by_name(identifier)
+        if model is None:
+            return False
+        model.is_favorite = not model.is_favorite
+        self.upsert(model)
+        return model.is_favorite
 
     def as_codebook_dict(self) -> Dict[str, Dict[str, Any]]:
         """

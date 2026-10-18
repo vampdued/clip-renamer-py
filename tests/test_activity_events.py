@@ -55,15 +55,16 @@ def test_migration_v4_adds_phase2_columns(tmp_path):
         db.close()
 
 
-def test_migration_v3_to_v4_upgrade_preserves_rows(tmp_path):
-    """The real-user upgrade path: a v3 database opens cleanly as v4.
+def test_migration_v3_to_v5_upgrade_preserves_rows(tmp_path):
+    """The real-user upgrade path: a v3 database opens cleanly as v5.
 
     Applies migrations 1-3 ONLY through the real MigrationEngine entries,
     writes activity rows under the v3 schema, then reopens via AppDatabase
     (which runs MigrationEngine.apply_all on init — the actual production
     path). The v4 step must add instance_id/affected_json with benign
-    defaults and keep every pre-existing row; a second reopen must be a
-    no-op (idempotent).
+    defaults, the v5 step must add revision columns defaulting to 1, and
+    every pre-existing row must survive; a second reopen must be a no-op
+    (idempotent).
     """
     import sqlite3
     import time
@@ -102,8 +103,9 @@ def test_migration_v3_to_v4_upgrade_preserves_rows(tmp_path):
     db = AppDatabase(db_path)
     try:
         versions = [r[0] for r in db.fetchall("SELECT version FROM schema_migrations ORDER BY version")]
-        # v4 lands alongside the main lineage's v7 (rename_item_undo_state).
-        assert versions == [1, 2, 3, 4, 7]
+        # v4 lands alongside v5 (revision columns) and the main lineage's
+        # v7 (rename_item_undo_state).
+        assert versions == [1, 2, 3, 4, 5, 7]
         rows = db.fetchall("SELECT summary, instance_id, affected_json FROM activity_events ORDER BY id")
         assert [r["summary"] for r in rows] == [f"old row {i}" for i in range(3)]
         assert all(r["instance_id"] is None for r in rows)
@@ -115,7 +117,7 @@ def test_migration_v3_to_v4_upgrade_preserves_rows(tmp_path):
     db = AppDatabase(db_path)
     try:
         versions = [r[0] for r in db.fetchall("SELECT version FROM schema_migrations ORDER BY version")]
-        assert versions == [1, 2, 3, 4, 7]
+        assert versions == [1, 2, 3, 4, 5, 7]
         rows = db.fetchall("SELECT summary, instance_id, affected_json FROM activity_events ORDER BY id")
         assert len(rows) == 3
         assert all(r["instance_id"] is None and r["affected_json"] == "{}" for r in rows)

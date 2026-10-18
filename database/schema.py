@@ -151,6 +151,27 @@ def _migration_v4(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_V4)
 
 
+# Schema v5 — Revision columns (Phase 5 staleness tokens for Phase 6 edits).
+# Every editable table carries an explicit integer ``revision``:
+#   - DB tables (actresses, clip_records): ``revision INTEGER NOT NULL DEFAULT 1``,
+#     starting at 1 on creation, incremented on every update path by the repo
+#     layer (see ``ActressRepository.upsert`` / ``ClipRepository.upsert``).
+#   - JSON/file-backed editable data (templates, settings, saved plans):
+#     revision = SHA-256 hex of the canonical content — never a bare
+#     ``updated_at`` timestamp, which sub-second tool calls can collide on.
+# Existing rows get revision 1 via the NOT NULL DEFAULT (SQLite backfills the
+# default into pre-existing rows when adding such a column).
+# The TMDB cache is NOT agent-editable (cache-only), so it carries no revision.
+SCHEMA_V5 = """
+ALTER TABLE actresses ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE clip_records ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+"""
+
+
+def _migration_v5(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA_V5)
+
+
 # Schema v7 — Per-item undo state: a batch may be undone one item at a time.
 # `rename_items.undo_state` ('applied' | 'undone') records each file move
 # independently; `rename_batches.is_undone` becomes a rollup that seals a batch
@@ -180,6 +201,7 @@ MIGRATIONS: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (2, "clip_records", _migration_v2),
     (3, "activity_events", _migration_v3),
     (4, "activity_events_phase2_columns", _migration_v4),
+    (5, "revision_columns", _migration_v5),
     (7, "rename_item_undo_state", _migration_v7),
 ]
 

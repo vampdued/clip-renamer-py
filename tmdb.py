@@ -1384,6 +1384,12 @@ class TmdbCache:
             cur = self._conn.execute("SELECT * FROM tmdb_person ORDER BY name COLLATE NOCASE")
             return [self._row_to_record(r) for r in cur.fetchall()]
 
+    def all_movies(self) -> List[Dict[str, Any]]:
+        """Every cached movie/tv record, by title. Read side of ``tmdb.cache``."""
+        with self._lock:
+            cur = self._conn.execute("SELECT * FROM tmdb_movie ORDER BY title COLLATE NOCASE")
+            return [self._row_to_movie_record(r) for r in cur.fetchall()]
+
     # -- writes -----------------------------------------------------
     def save(self, person: Dict[str, Any]) -> None:
         """Insert or replace the full person record."""
@@ -1437,6 +1443,17 @@ class TmdbCache:
                 pass
 
     # -- movie writes & reads ----------------------------------------
+
+    @staticmethod
+    def _row_to_movie_record(row: sqlite3.Row) -> Dict[str, Any]:
+        rec = dict(row)
+        rec["id"] = rec["tmdb_id"]
+        try:
+            rec["cast"] = json.loads(rec.get("cast_json") or "[]")
+        except ValueError:
+            rec["cast"] = []
+        return rec
+
     def save_movie(self, movie: Dict[str, Any]) -> None:
         """Insert or replace a movie/tv record and its cast list."""
         with self._lock:
@@ -1468,13 +1485,7 @@ class TmdbCache:
             row = cur.fetchone()
             if not row:
                 return None
-            rec = dict(row)
-            rec["id"] = rec["tmdb_id"]
-            try:
-                rec["cast"] = json.loads(rec.get("cast_json") or "[]")
-            except ValueError:
-                rec["cast"] = []
-            return rec
+            return self._row_to_movie_record(row)
 
     def find_movie_by_title(self, title: str, year: Optional[str] = None) -> Optional[Dict[str, Any]]:
         want = (title or "").strip().lower()
@@ -1494,13 +1505,7 @@ class TmdbCache:
             row = cur.fetchone()
             if not row:
                 return None
-            rec = dict(row)
-            rec["id"] = rec["tmdb_id"]
-            try:
-                rec["cast"] = json.loads(rec.get("cast_json") or "[]")
-            except ValueError:
-                rec["cast"] = []
-            return rec
+            return self._row_to_movie_record(row)
 
     def search_cached_movies(self, prefix: str, limit: int = 8) -> List[Dict[str, Any]]:
         p = (prefix or "").strip().lower()
@@ -1513,13 +1518,7 @@ class TmdbCache:
             )
             results = []
             for row in cur.fetchall():
-                rec = dict(row)
-                rec["id"] = rec["tmdb_id"]
-                try:
-                    rec["cast"] = json.loads(rec.get("cast_json") or "[]")
-                except ValueError:
-                    rec["cast"] = []
-                results.append(rec)
+                results.append(self._row_to_movie_record(row))
             return results
 
 
