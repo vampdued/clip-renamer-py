@@ -257,7 +257,7 @@ class ClipRenamerApp(QMainWindow):
             self.heroine_data, self.tmdb_cache, actress_repo=self.actress_repo, history_repo=self.history_repo
         )
         # Projects each clip's resolved identity into a durable Clip Record.
-        self.clip_recorder = ClipRecorder(self.clip_repo, self.actress_repo)
+        self.clip_recorder = ClipRecorder(self.clip_repo, self.actress_repo, tmdb_cache=self.tmdb_cache)
         self.last_selected_dir = os.path.expanduser("~")
         self.processing_cancelled = False
         self.thumbnail_cache_dir = str(self.data_dir.file(THUMBNAILS_DIRNAME))
@@ -1265,6 +1265,10 @@ class ClipRenamerApp(QMainWindow):
                     # The Codebook omits database-only fields (biography, birthday,
                     # popularity, favourite, tags): merge so saving cannot clear them.
                     self.actress_repo.apply_codebook_entry(name, d)
+            # The actress data changed: drop the resolver's built index so the
+            # Clip Record projection re-reads the repository. (The engine's
+            # resolver follows heroine_data through its property setter.)
+            self.clip_recorder.invalidate()
 
     def show_tmdb_token_dialog(self):
         from ui.dialogs.tmdb_token_dialog import TmdbTokenDialog
@@ -1337,6 +1341,11 @@ class ClipRenamerApp(QMainWindow):
                     "aliases": list(entry.get("aliases") or []),
                 },
             )
+
+        # The Codebook was mutated in place: drop the resolvers' built indexes
+        # so both the filename path and the Clip Record projection see it.
+        self.rename_engine.resolver.invalidate()
+        self.clip_recorder.invalidate()
 
         self.heroine_names = sorted(self.heroine_data.keys())
         self.inspector_panel.set_heroine_data(self.heroine_data, self.heroine_names)

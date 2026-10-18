@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from .connection import AppDatabase
+from actress_resolver import ActressResolver
 
 logger = logging.getLogger(__name__)
 
@@ -242,12 +243,11 @@ class ClipRecorder:
     duck-typed, so any object carrying the documented attributes will do.
     """
 
-    def __init__(self, clip_repo: ClipRepository, actress_repo: Any = None, clock=None) -> None:
+    def __init__(self, clip_repo: ClipRepository, actress_repo: Any = None, tmdb_cache: Any = None, clock=None) -> None:
         self.clip_repo = clip_repo
         self.actress_repo = actress_repo
         self._clock = clock or _now
-        self._name_table: Optional[Dict[str, Dict[str, Any]]] = None
-        self._name_table_size = -1
+        self._resolver = ActressResolver(codebook=None, tmdb_cache=tmdb_cache, actress_repo=actress_repo)
 
     def record(
         self,
@@ -301,45 +301,27 @@ class ClipRecorder:
         return self.clip_repo.upsert(record)
 
     def invalidate(self) -> None:
-        """Forget the cached name lookup, e.g. after the Codebook changes."""
-        self._name_table = None
-        self._name_table_size = -1
+        """Forget cached resolution state, e.g. after the Codebook changes."""
+        self._resolver.invalidate()
 
     def _resolve_cast(self, names: List[str]) -> List[CastMember]:
-        """Map performer names onto Actress Codes and TMDB person ids."""
-        table = self._name_lookup()
+        """Map performer names onto Actress Codes and TMDB person ids.
+
+        Resolves through the shared :class:`ActressResolver` — the same
+        rulebook as the filename path — so the cast assignment agrees
+        with the codes in the filename. A name that resolves to nothing
+        keeps a visible gap (empty code) rather than being dropped.
+        """
         members: List[CastMember] = []
         for raw in names:
             clean = str(raw or "").strip()
             if not clean:
                 continue
-            hit = table.get(clean.lower())
-            if hit:
-                members.append(CastMember(code=hit["code"], name=hit["canonical_name"], tmdb_person_id=hit["tmdb_id"]))
+            hit = self._resolver.resolve(clean)
+            if hit.code is not None:
+                members.append(CastMember(code=hit.code, name=hit.canonical_name, tmdb_person_id=hit.tmdb_person_id))
             else:
                 # Keep the performer, leave the code empty: a gap should be visible
                 # rather than silently dropped from the clip's cast assignment.
                 members.append(CastMember(code="", name=clean, tmdb_person_id=None))
         return members
-
-    def _name_lookup(self) -> Dict[str, Dict[str, Any]]:
-        if self.actress_repo is None:
-            return {}
-        size = self.actress_repo.count()
-        if self._name_table is not None and size == self._name_table_size:
-            return self._name_table
-
-        table: Dict[str, Dict[str, Any]] = {}
-        for actress in self.actress_repo.get_all():
-            entry = {
-                "code": actress.code,
-                "canonical_name": actress.canonical_name,
-                "tmdb_id": actress.tmdb_id,
-            }
-            table[actress.canonical_name.lower()] = entry
-            for alias in actress.aliases or []:
-                table.setdefault(str(alias).strip().lower(), entry)
-
-        self._name_table = table
-        self._name_table_size = size
-        return table

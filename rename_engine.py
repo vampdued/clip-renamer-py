@@ -20,8 +20,9 @@ import shutil
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime
-from difflib import get_close_matches
 from typing import Any, Callable, Dict, List, Optional, Set
+
+from actress_resolver import ActressResolver
 
 logger = logging.getLogger("rename_engine")
 
@@ -191,58 +192,11 @@ def match_heroines(
       1. tmdb_cache (cache-first so identified actresses resolve offline)
       2. Legacy heroine_data: exact -> alias -> fuzzy (difflib 0.75 cutoff)
       3. No match -> omitted here; format_filename falls back to HN0
+
+    Delegates to :class:`actress_resolver.ActressResolver`, the single
+    rulebook shared with the Clip Record projection.
     """
-    matched_codes: List[str] = []
-    if not heroine_data and tmdb_cache is None:
-        return [name[:3].upper().replace(" ", "") for name in input_names if name.strip()][:3]
-
-    for name in input_names:
-        name_lower = name.lower().strip()
-        if not name_lower:
-            continue
-
-        found_code: Optional[str] = None
-        # (1) TMDB cache first
-        if tmdb_cache is not None:
-            try:
-                hit = tmdb_cache.find_by_name(name)
-            except Exception:
-                hit = None
-            if hit and hit.get("tmdb_id"):
-                found_code = "TMDB%d" % int(hit["tmdb_id"])
-
-        # (2) Legacy codebook: exact -> alias
-        if not found_code and heroine_data:
-            if name in heroine_data and 'code' in heroine_data[name]:
-                found_code = heroine_data[name]['code']
-            else:
-                for full_n, data in heroine_data.items():
-                    if name_lower == full_n.lower() or name_lower in [a.lower() for a in data.get('aliases', [])]:
-                        found_code = data['code']
-                        break
-
-        # (3) Fuzzy match
-        if not found_code and heroine_data:
-            all_names_aliases_for_fuzzy = []
-            name_to_code_map_fuzzy = {}
-            for f_name, h_data in heroine_data.items():
-                f_name_l = f_name.lower()
-                all_names_aliases_for_fuzzy.append(f_name_l)
-                name_to_code_map_fuzzy[f_name_l] = h_data['code']
-                for alias in h_data.get('aliases', []):
-                    alias_l = alias.lower()
-                    if alias_l not in name_to_code_map_fuzzy:
-                        all_names_aliases_for_fuzzy.append(alias_l)
-                        name_to_code_map_fuzzy[alias_l] = h_data['code']
-
-            close_matches = get_close_matches(name_lower, list(set(all_names_aliases_for_fuzzy)), n=1, cutoff=0.75)
-            if close_matches:
-                found_code = name_to_code_map_fuzzy.get(close_matches[0])
-
-        if found_code and found_code not in matched_codes:
-            matched_codes.append(found_code)
-
-    return sorted(list(set(matched_codes)))
+    return ActressResolver(codebook=heroine_data, tmdb_cache=tmdb_cache).codes_for(input_names)
 
 
 def sanitize_token(
@@ -407,13 +361,30 @@ class RenameEngine:
     ):
         self.actress_repo = actress_repo
         self.history_repo = history_repo
+        self.tmdb_cache = tmdb_cache
+        self.resolver: Optional[ActressResolver] = None
         if heroine_data is not None:
             self.heroine_data = heroine_data
         elif self.actress_repo is not None:
             self.heroine_data = self.actress_repo.as_codebook_dict()
         else:
             self.heroine_data = {}
-        self.tmdb_cache = tmdb_cache
+        self.resolver = ActressResolver(
+            codebook=self._heroine_data,
+            tmdb_cache=self.tmdb_cache,
+            actress_repo=self.actress_repo,
+        )
+
+    @property
+    def heroine_data(self) -> Dict[str, Dict[str, Any]]:
+        """The Codebook. Assigning a new dict re-points the resolver's index."""
+        return self._heroine_data
+
+    @heroine_data.setter
+    def heroine_data(self, value: Optional[Dict[str, Dict[str, Any]]]) -> None:
+        self._heroine_data = value if value is not None else {}
+        if self.__dict__.get("resolver") is not None:
+            self.resolver.set_codebook(self._heroine_data)
 
     def format_filename(
         self,
@@ -457,7 +428,7 @@ class RenameEngine:
 
     def match_heroines(self, input_names: List[str]) -> List[str]:
         """Matches heroine names using configured codebook and TMDB cache."""
-        return match_heroines(input_names, self.heroine_data, self.tmdb_cache)
+        return self.resolver.codes_for(input_names)
 
     def plan_batch(self, files: List[VideoFile], options: Optional[RenameOptions] = None) -> RenamePlan:
         """Constructs a dry-run rename plan across candidate files."""
