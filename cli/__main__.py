@@ -51,6 +51,7 @@ REFUSAL_CODES = {
     "invalid_plan",
     "ambiguous",
     "revision_mismatch",
+    "already_undone",
 }
 
 
@@ -155,8 +156,16 @@ def build_parser() -> argparse.ArgumentParser:
     mex.add_argument("--plan-file", default=None, help="Path to a plan JSON file.")
     ex.add_argument("--progress", action="store_true", help="Emit per-file progress as JSON lines on stderr.")
 
-    un = sub.add_parser("undo", help="Roll back a batch by id. Requires --yes.", parents=[globals_p])
-    un.add_argument("--batch-id", type=int, required=True, help="Stable batch id from 'history'.")
+    un = sub.add_parser("undo", help="Roll back a batch or data edit by id. Requires --yes.", parents=[globals_p])
+    un.add_argument("--batch-id", type=int, required=True, help="Stable id: a rename batch id or a data-edit id.")
+    un.add_argument(
+        "--kind",
+        choices=("batch", "data_edit"),
+        default=None,
+        help="Disambiguate the id: 'batch' for rename batches, 'data_edit' for data-edit ids "
+        "(from the edit tools' data_edit_id). Omit to auto-route; an id present in both "
+        "tables refuses as ambiguous until you pass --kind.",
+    )
 
     pr = sub.add_parser("probe", help="Inspect media files (resolution, duration, HDR class).", parents=[globals_p])
     pr.add_argument("files", nargs="+", help="Video files and/or directories.")
@@ -301,7 +310,7 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
         on_progress = emit_progress if getattr(args, "progress", False) else None
         return op_execute(cp, plan, confirmed=args.yes, on_progress=on_progress)
     if args.command == "undo":
-        return op_undo(cp, batch_id=args.batch_id, confirmed=args.yes)
+        return op_undo(cp, batch_id=args.batch_id, confirmed=args.yes, kind=args.kind)
     if args.command == "probe":
         return op_probe(cp, files=args.files, recursive=args.recursive)
     if args.command == "resolve-actress":

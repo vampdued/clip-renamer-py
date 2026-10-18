@@ -174,13 +174,20 @@ def tool_undo(
     batch_id: int,
     confirm: bool = False,
     instance_id: Optional[str] = None,
+    kind: Optional[str] = None,
 ) -> str:
-    """Roll back a rename batch by stable id. Requires confirm=true.
+    """Roll back a rename batch OR a captured data edit by stable id. Requires confirm=true.
+
+    ``kind`` disambiguates the two id spaces: ``"batch"`` addresses rename
+    batches, ``"data_edit"`` addresses data-edit ids (from the edit tools'
+    ``data_edit_id``). Omit it and the id routes automatically — unless it
+    exists in both tables, in which case the call refuses as ``ambiguous``
+    and you must pass ``kind``.
 
     ``instance_id`` targets another live instance's data dir (default: this
     process's startup data dir).
     """
-    return _call(cp, op_undo, batch_id, confirmed=confirm, instance_id=instance_id)
+    return _call(cp, op_undo, batch_id, confirmed=confirm, instance_id=instance_id, kind=kind)
 
 
 def tool_probe(
@@ -587,7 +594,12 @@ _TOOL_SPECS = [
         tool_template_add,
         "Add a custom template preset (refuses duplicates). Requires confirm=true." + _TARGETING_TAIL,
     ),
-    ("undo", tool_undo, "Roll back a rename batch by stable id. Requires confirm=true." + _TARGETING_TAIL),
+    (
+        "undo",
+        tool_undo,
+        "Roll back a rename batch or a captured data edit by stable id. Requires confirm=true. "
+        "Optional kind='batch'|'data_edit' disambiguates the two id spaces." + _TARGETING_TAIL,
+    ),
 ]
 
 

@@ -97,6 +97,7 @@ from settings_store import SettingsStore
 from template_engine import FACTORY_PRESETS
 from instance_registry import register_instance, unregister_instance
 from snapshot_transport import LOOPBACK_HOST, SnapshotServer
+from control_plane import ControlPlane, op_undo_data_edit
 from data_directory import (
     ARG_FLAG,
     DATABASE_NAME,
@@ -1686,10 +1687,13 @@ class ClipRenamerApp(QMainWindow):
         # Caches are always refreshed (so dialogs opened later see fresh
         # data); open dialogs additionally get the new data pushed live.
         try:
-            if any(ev.operation in ("execute", "undo") for ev in events):
+            if any(
+                ev.operation in ("execute", "undo", "clip.edit", "codebook.edit", "template.edit", "template.add")
+                for ev in events
+            ):
                 self.rename_history = self.load_history()
                 if self._history_dialog is not None:
-                    self._history_dialog.refresh(self.rename_history)
+                    self._history_dialog.refresh(self.rename_history, self._load_data_edit_dicts())
             # External rename batches join the session stack so Ctrl+Z covers
             # them too; an external undo drops the matching command instead.
             for ev in events:
@@ -2890,6 +2894,7 @@ class ClipRenamerApp(QMainWindow):
             self.undo_history_entry,
             self.reapply_history_entry,
             self,
+            data_edits=self._load_data_edit_dicts(),
         )
         self._history_dialog = dialog
         self._refresh_snapshot()
@@ -2902,8 +2907,22 @@ class ClipRenamerApp(QMainWindow):
             # may have changed what the repository holds.
             self.rename_history = self.load_history()
 
-    @Slot(int)
-    def undo_history_entry(self, batch_id: int):
+    def _load_data_edit_dicts(self) -> List[Dict[str, Any]]:
+        """Data-edit rows for the History dialog (Phase 7), most recent first."""
+        if getattr(self, "history_repo", None) is None:
+            return []
+        try:
+            return [m.to_dict() for m in self.history_repo.list_data_edits()]
+        except Exception as exc:
+            self.logger.warning("Could not load data edits for history dialog: %s", exc)
+            return []
+
+    @Slot(int, str)
+    def undo_history_entry(self, undo_id: int, kind: str):
+        if kind == "data_edit":
+            self._undo_data_edit_entry(undo_id)
+            return
+        batch_id = undo_id
         known_ids = {entry.get("id") for entry in self.rename_history}
         if batch_id not in known_ids:
             return
@@ -3242,6 +3261,57 @@ class ClipRenamerApp(QMainWindow):
             )
         elif missing and not relinked and not removed:
             self.statusBar().showMessage(f"{len(missing)} clip(s) are still missing.", 6000)
+
+
+    def _undo_data_edit_entry(self, edit_id: int) -> None:
+        """Undo one captured data edit from the History dialog (Phase 7).
+
+        Routes through the control plane's data-edit undo — the same
+        revision-checked inverse path the MCP/CLI ``undo`` uses — reusing this
+        window's repo handles (no second DB connection). The dialog already
+        asked for confirmation, so confirmed=True; the activity event is
+        stamped with this GUI's instance_id so the 1s poll treats it as
+        own-instance (no self-rescan) while other GUIs on the same data dir
+        pick it up via the Phase 4 dispatch.
+        """
+        edit = self.history_repo.get_data_edit(edit_id)
+        if edit is None:
+            QMessageBox.warning(self, "Undo Data Edit", f"Unknown data edit #{edit_id}.")
+            return
+        plane = ControlPlane(
+            data_dir=self.data_dir,
+            db=self.db,
+            actress_repo=self.actress_repo,
+            clip_repo=self.clip_repo,
+            history_repo=self.history_repo,
+            activity_repo=self.activity_repo,
+            tmdb_client=self.tmdb_client,
+            engine=self.rename_engine,
+            settings_path=str(self.data_dir.file(SETTINGS_NAME)),
+            read_only=False,
+            actor="user",
+            instance_id=getattr(self, "gui_instance_id", None),
+        )
+        try:
+            result = op_undo_data_edit(plane, edit_id, confirmed=True)
+        except Exception as exc:
+            QMessageBox.warning(self, "Undo Data Edit", f"Could not undo data edit #{edit_id}:\n{exc}")
+            return
+        # Immediate refresh of the affected surface — the same per-key
+        # treatment the Phase 4 dispatcher applies to remote events.
+        try:
+            operation = result.get("operation")
+            if operation == "clip.edit":
+                self._rescan_clip_paths([edit.target])
+            elif operation == "codebook.edit":
+                self._reload_codebook_cache()
+                self._push_codebook_to_dialog()
+            elif operation in ("template.edit", "template.add"):
+                self._reload_template_presets()
+        except Exception as exc:
+            self.logger.warning("Data-edit undo refresh failed: %s", exc)
+        self.rename_history = self.load_history()
+        self.statusBar().showMessage(f"Undid data edit #{edit_id} ({result.get('operation')}).", 5000)
 
     def _apply_project_recipe(self, recipe: Dict[str, Any]) -> None:
         preset = str(recipe.get("template_preset") or "")

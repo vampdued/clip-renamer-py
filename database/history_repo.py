@@ -3,7 +3,7 @@
 Also owns the Phase 6 data-edit undo capture: every agent data edit
 (``clip.edit`` / ``codebook.edit`` / ``template.edit`` / ``template.add``)
 records one :class:`DataEditModel` row here carrying the inverse payload.
-Phase 7 will wire ``op_undo`` to consume these rows. See ``schema.py`` v6
+Phase 7 wired ``op_undo`` to consume these rows. See ``schema.py`` v6
 for the row-shape contract.
 """
 
@@ -614,3 +614,20 @@ class HistoryRepository:
                 (now, edit_id),
             )
             return cur.rowcount > 0
+
+    def newer_data_edit_for(self, target: str, revision_after: str) -> Optional[DataEditModel]:
+        """The newest non-undone data edit that moved ``target`` OFF ``revision_after``.
+
+        Phase 7's out-of-order error names this id: it is the edit that must
+        be undone first (its ``revision_before`` is the failed edit's
+        ``revision_after`` — undo is a stack per record). None when the
+        record changed outside the undoable edit stack (e.g. a direct GUI
+        edit), in which case the caller says so explicitly.
+        """
+        row = self.db.fetchone(
+            "SELECT * FROM data_edit_history"
+            " WHERE target = ? AND revision_before = ? AND is_undone = 0"
+            " ORDER BY id DESC LIMIT 1",
+            (target, revision_after),
+        )
+        return self._data_edit_row_to_model(row) if row else None

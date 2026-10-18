@@ -137,6 +137,12 @@ class NotFoundError(ControlPlaneError):
     code = "not_found"
 
 
+class AlreadyUndoneError(ControlPlaneError):
+    """A data edit already undone: the undo is refused, never double-applied."""
+
+    code = "already_undone"
+
+
 class RevisionMismatchError(ControlPlaneError):
     """The record changed since the agent read it: refuse, echo current values.
 
@@ -815,41 +821,440 @@ def op_execute(
         }
 
 
+# ---------------------------------------------------------------------------
+# Undo (Phase 7: rename batches + data edits behind one id)
+# ---------------------------------------------------------------------------
+
+#: Undo kinds: ``"batch"`` addresses ``rename_batches``, ``"data_edit"``
+#: addresses ``data_edit_history``. The two tables have independent id
+#: sequences, so routing is an explicit kind discriminator, never positional
+#: priority — see :func:`op_undo`.
+_UNDO_KINDS = ("batch", "data_edit")
+
+
 def op_undo(
     cp: ControlPlane,
     batch_id: int,
     confirmed: bool = False,
     instance_id: Optional[str] = None,
+    kind: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Roll back a batch by stable id. Destructive: requires confirmed=True.
+    """Roll back by stable id: a rename batch OR a captured data edit (Phase 7).
+
+    ID routing — explicit, never positional. ``kind="batch"`` addresses
+    ``rename_batches``; ``kind="data_edit"`` addresses ``data_edit_history``.
+    The two tables have INDEPENDENT id sequences, so one integer can
+    legitimately exist in both. When ``kind`` is omitted the id is looked up
+    in both tables: exactly one hit routes there; hits in both raise an
+    ``ambiguous`` error telling the caller to pass ``kind`` (a rename batch
+    is never silently mistaken for a data edit or vice versa); no hit is a
+    clean ``not_found``. The MCP ``undo`` tool and the CLI ``undo`` verb
+    inherit this routing unchanged.
 
     ``instance_id`` targets another live instance's data dir; the activity
-    event is recorded against the *target* instance's feed.
+    event is recorded against the *target* instance's feed. Destructive:
+    requires confirmed=True.
     """
     with targeted_plane(cp, instance_id) as plane:
         _require_writable(plane, confirmed, "undo")
-        result = plane.engine.undo_batch(batch_id)
-        # Reversed moves: the undo puts dst back to src, so the GUI's
-        # Phase 4 rescan can swap the row's path reference before re-probing.
-        affected: Dict[str, Any] = {"moves": []}
-        try:
-            batch = plane.history_repo.get_batch(batch_id)
-            if batch is not None:
-                affected["moves"] = [
-                    {"old": item.dst_path, "new": item.src_path}
-                    for item in batch.items
-                    if item.status in ("renamed", "success")
-                ]
-        except Exception as exc:  # affected is observability, not the undo
-            logger.warning("Could not load undo batch items for activity event: %s", exc)
-        _record_activity(
-            plane,
-            "undo",
-            f"Undid batch #{batch_id} ({result.success_count} file(s) restored)",
-            {"batch_id": batch_id, "success_count": result.success_count, "issues": result.issues},
-            affected=affected,
+        if kind is not None and kind not in _UNDO_KINDS:
+            raise ControlPlaneError(
+                f"undo: kind must be one of {list(_UNDO_KINDS)}, got {kind!r}.",
+                code="usage",
+            )
+        batch = plane.history_repo.get_batch(batch_id) if kind in (None, "batch") else None
+        edit = plane.history_repo.get_data_edit(batch_id) if kind in (None, "data_edit") else None
+        if batch is not None and edit is not None:
+            # The id spaces overlap by design; positional priority (batches
+            # first) would silently misroute a colliding data edit as a batch
+            # undo — or hide it entirely. Refuse and let the caller disambiguate.
+            raise ControlPlaneError(
+                f"undo: id {batch_id} is ambiguous — it addresses both rename batch #{batch_id} "
+                f"and data edit #{batch_id}; pass kind='batch' or kind='data_edit' (CLI: --kind).",
+                code="ambiguous",
+            )
+        if edit is not None:
+            return _undo_data_edit(plane, edit)
+        if batch is not None:
+            return _undo_rename_batch(plane, batch_id)
+        if kind == "batch":
+            raise NotFoundError(f"undo: no rename batch with id {batch_id}. List batches with 'history' first.")
+        if kind == "data_edit":
+            raise NotFoundError(
+                f"undo: no data edit with id {batch_id}. Data-edit ids come from the edit tools' "
+                "'data_edit_id' (every clip/codebook/template edit returns one)."
+            )
+        raise NotFoundError(
+            f"undo: unknown id {batch_id} — no rename batch and no data edit with that id. "
+            "List batches with 'history'; data-edit ids come from the edit tools' 'data_edit_id'."
         )
-        return {"batch_id": batch_id, "success_count": result.success_count, "issues": result.issues}
+
+
+def _undo_rename_batch(plane: ControlPlane, batch_id: int) -> Dict[str, Any]:
+    """The pre-Phase-7 path: roll back a rename batch's file moves."""
+    result = plane.engine.undo_batch(batch_id)
+    # Reversed moves: the undo puts dst back to src, so the GUI's
+    # Phase 4 rescan can swap the row's path reference before re-probing.
+    affected: Dict[str, Any] = {"moves": []}
+    try:
+        batch = plane.history_repo.get_batch(batch_id)
+        if batch is not None:
+            affected["moves"] = [
+                {"old": item.dst_path, "new": item.src_path}
+                for item in batch.items
+                if item.status in ("renamed", "success")
+            ]
+    except Exception as exc:  # affected is observability, not the undo
+        logger.warning("Could not load undo batch items for activity event: %s", exc)
+    _record_activity(
+        plane,
+        "undo",
+        f"Undid batch #{batch_id} ({result.success_count} file(s) restored)",
+        {"batch_id": batch_id, "success_count": result.success_count, "issues": result.issues},
+        affected=affected,
+    )
+    return {"batch_id": batch_id, "success_count": result.success_count, "issues": result.issues}
+
+
+def op_undo_data_edit(
+    cp: ControlPlane,
+    edit_id: int,
+    confirmed: bool = False,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Undo one captured data edit by its stable id. Destructive: confirmed=True.
+
+    The direct entry point for the GUI History dialog: the dialog's rows are
+    kind-tagged, so it never needs :func:`op_undo`'s ambiguous-id routing.
+    """
+    with targeted_plane(cp, instance_id) as plane:
+        _require_writable(plane, confirmed, "undo")
+        edit = plane.history_repo.get_data_edit(edit_id)
+        if edit is None:
+            raise NotFoundError(
+                f"undo: no data edit with id {edit_id}. Data-edit ids come from the edit tools' "
+                "'data_edit_id' (every clip/codebook/template edit returns one)."
+            )
+        return _undo_data_edit(plane, edit)
+
+
+# ---------------------------------------------------------------------------
+# Phase 7: data-edit inverse application
+# ---------------------------------------------------------------------------
+#
+# Undoing edit E (revision_before=B, revision_after=A) applies E's inverse
+# with expected_revision=A — and the write lands the record back at B,
+# values AND token. That is what makes undo a stack per record: after the
+# newer edit is undone, the older edit's expected token matches again.
+# - clip.edit / codebook.edit: the undo write goes through the new
+#   ``undo_checked`` repo path (explicit restore token, not revision+1).
+# - template.edit: the SHA-256 token is content-derived, so restoring the old
+#   pattern restores the old token naturally through _checked_template_write.
+# - template.add: the current preset SHA is compared against revision_after
+#   BEFORE _remove_custom_template (which has no revision check by design).
+
+
+def _undo_data_edit(plane: ControlPlane, edit: DataEditModel) -> Dict[str, Any]:
+    """Apply one captured data edit's inverse through the revision-checked path."""
+    if edit.is_undone:
+        raise AlreadyUndoneError(
+            f"undo: data edit #{edit.id} ({edit.operation} on {edit.target}) was already undone — no double-apply."
+        )
+    handler = {
+        "clip.edit": _undo_clip_edit,
+        "codebook.edit": _undo_codebook_edit,
+        "template.edit": _undo_template_edit,
+        "template.add": _undo_template_add,
+    }.get(edit.operation)
+    if handler is None:
+        raise ControlPlaneError(
+            f"undo: data edit #{edit.id} has unknown operation {edit.operation!r} — cannot apply inverse.",
+            code="operational",
+        )
+    return handler(plane, edit)
+
+
+def _undo_int_token(raw: Any, edit: DataEditModel, which: str) -> int:
+    """Parse an int revision token off a data_edit_history row; corrupt rows are a clean error."""
+    try:
+        return int(str(raw))
+    except (TypeError, ValueError):
+        raise ControlPlaneError(
+            f"undo: data edit #{edit.id} has a corrupt {which} token {raw!r} — cannot apply inverse.",
+            code="operational",
+        ) from None
+
+
+def _undo_out_of_order(plane: ControlPlane, edit: DataEditModel, current: Any) -> RevisionMismatchError:
+    """The stack-order refusal: the edit is not the top of the record's edit stack.
+
+    Expected = the edit's revision_after; found = the record's current
+    revision. Names the newer data-edit id the caller must undo first (via
+    ``newer_data_edit_for``), or says explicitly that the record changed
+    outside the undoable edit stack.
+    """
+    if current is None:
+        return RevisionMismatchError(
+            f"undo: data edit #{edit.id} ({edit.operation}) cannot be undone — its target no longer exists.",
+            current_revision=None,
+            current_values={},
+        )
+    current_rev = getattr(current, "revision", None)
+    newer = plane.history_repo.newer_data_edit_for(edit.target, str(edit.revision_after))
+    if newer is not None:
+        hint = (
+            f" Undo data edit #{newer.id} ({newer.operation}) first — undo is a stack per record, not a time machine."
+        )
+    else:
+        hint = (
+            " No newer undoable data edit found: the record changed outside the edit "
+            "stack (e.g. a direct GUI edit) — re-read and resolve it by hand."
+        )
+    values = current.to_dict() if hasattr(current, "to_dict") else {}
+    return RevisionMismatchError(
+        f"undo: data edit #{edit.id} ({edit.operation}) is not the top of the record's edit stack: "
+        f"its inverse expects revision {str(edit.revision_after)!r}, but the record is at {current_rev!r}." + hint,
+        current_revision=values.get("revision", current_rev),
+        current_values=values,
+    )
+
+
+def _undo_inverse_fields(edit: DataEditModel, field_map: Dict[str, str], what: str) -> Dict[str, Any]:
+    """Re-map an inverse's agent-facing field names onto columns (the contract note).
+
+    ``inverse_columns`` was never persisted — capture-failure rollback is its
+    only consumer — so the undo reconstructs the column writes here, the
+    mirror of how the forward write was built: ``cast``/``aliases`` get
+    ``json.dumps``ed, everything else writes direct.
+    """
+    inverse = edit.inverse or {}
+    fields = inverse.get("fields")
+    if not isinstance(fields, dict) or not fields:
+        raise ControlPlaneError(
+            f"undo: data edit #{edit.id} ({what}) has no usable inverse payload.",
+            code="operational",
+        )
+    column_updates: Dict[str, Any] = {}
+    for fname, previous in fields.items():
+        column = field_map.get(fname)
+        if column is None:
+            raise ControlPlaneError(
+                f"undo: data edit #{edit.id} inverse references unknown {what} field {fname!r}.",
+                code="operational",
+            )
+        if fname in ("cast", "aliases"):
+            if not isinstance(previous, list):
+                raise ControlPlaneError(
+                    f"undo: data edit #{edit.id} inverse field {fname!r} is not a list.",
+                    code="operational",
+                )
+            column_updates[column] = json.dumps(previous, ensure_ascii=False)
+        else:
+            column_updates[column] = previous
+    return column_updates
+
+
+def _undo_clip_edit(plane: ControlPlane, edit: DataEditModel) -> Dict[str, Any]:
+    column_updates = _undo_inverse_fields(edit, _CLIP_EDIT_FIELDS, "clip.edit")
+    expected = _undo_int_token(edit.revision_after, edit, "revision_after")
+    restore = _undo_int_token(edit.revision_before, edit, "revision_before")
+    try:
+        # edit.target is the clip's path_key; undo_checked normalises again
+        # (path_key is idempotent), same as the forward update_checked path.
+        updated = plane.clip_repo.undo_checked(edit.target, expected, column_updates, restore)
+    except StaleRevisionError as exc:
+        raise _undo_out_of_order(plane, edit, exc.current) from None
+    plane.history_repo.mark_data_edit_undone(edit.id)
+    _record_activity(
+        plane,
+        "undo",
+        f"Undid data edit #{edit.id} ({edit.summary})",
+        {
+            "data_edit_id": edit.id,
+            "operation": "clip.edit",
+            "target": edit.target,
+            "revision": updated.revision,
+        },
+        affected={"paths": [updated.path]},
+    )
+    return {
+        "data_edit_id": edit.id,
+        "kind": "data_edit",
+        "operation": "clip.edit",
+        "target": edit.target,
+        "undone": True,
+        "revision": updated.revision,
+    }
+
+
+def _undo_codebook_edit(plane: ControlPlane, edit: DataEditModel) -> Dict[str, Any]:
+    column_updates = _undo_inverse_fields(edit, _CODEBOOK_EDIT_FIELDS, "codebook.edit")
+    kind, _, raw_id = edit.target.partition(":")
+    entry_id: Optional[int] = None
+    if kind == "codebook" and raw_id:
+        try:
+            entry_id = int(raw_id)
+        except ValueError:
+            entry_id = None
+    if entry_id is None:
+        raise ControlPlaneError(
+            f"undo: data edit #{edit.id} has a corrupt target {edit.target!r} — cannot apply inverse.",
+            code="operational",
+        )
+    expected = _undo_int_token(edit.revision_after, edit, "revision_after")
+    restore = _undo_int_token(edit.revision_before, edit, "revision_before")
+    try:
+        updated = plane.actress_repo.undo_checked(entry_id, expected, column_updates, restore)
+    except StaleRevisionError as exc:
+        raise _undo_out_of_order(plane, edit, exc.current) from None
+    # The resolver derives its index from the repo; invalidate so this
+    # process sees the restored entry immediately (mirrors op_codebook_edit).
+    try:
+        plane.engine.resolver.invalidate()
+    except Exception as exc:
+        logger.warning("Could not invalidate resolver index: %s", exc)
+    plane.history_repo.mark_data_edit_undone(edit.id)
+    _record_activity(
+        plane,
+        "undo",
+        f"Undid data edit #{edit.id} ({edit.summary})",
+        {
+            "data_edit_id": edit.id,
+            "operation": "codebook.edit",
+            "target": edit.target,
+            "revision": updated.revision,
+        },
+        affected={"codebook_ids": [entry_id]},
+    )
+    return {
+        "data_edit_id": edit.id,
+        "kind": "data_edit",
+        "operation": "codebook.edit",
+        "target": edit.target,
+        "undone": True,
+        "revision": updated.revision,
+    }
+
+
+def _undo_template_name(edit: DataEditModel) -> str:
+    kind, _, name = edit.target.partition(":")
+    if kind != "template" or not name:
+        raise ControlPlaneError(
+            f"undo: data edit #{edit.id} has a corrupt target {edit.target!r} — cannot apply inverse.",
+            code="operational",
+        )
+    return name
+
+
+def _undo_template_stack_hint(plane: ControlPlane, edit: DataEditModel) -> str:
+    """The 'undo #N first' hint shared by the template out-of-order refusals."""
+    newer = plane.history_repo.newer_data_edit_for(edit.target, str(edit.revision_after))
+    if newer is not None:
+        return (
+            f" Undo data edit #{newer.id} ({newer.operation}) first — undo is a stack per record, not a time machine."
+        )
+    return (
+        " No newer undoable data edit found: the preset changed outside the edit "
+        "stack (e.g. a direct GUI edit) — re-read and resolve it by hand."
+    )
+
+
+def _undo_template_edit(plane: ControlPlane, edit: DataEditModel) -> Dict[str, Any]:
+    name = _undo_template_name(edit)
+    old_pattern = (edit.inverse or {}).get("pattern")
+    if not isinstance(old_pattern, str) or not old_pattern.strip():
+        raise ControlPlaneError(
+            f"undo: data edit #{edit.id} (template.edit) has no usable inverse pattern.",
+            code="operational",
+        )
+    try:
+        # The SHA-256 token is content-derived: restoring the old pattern
+        # restores the old token naturally, through the same checked choke
+        # point as the forward edit (expected = revision_after).
+        preset, _, _ = _checked_template_write(
+            plane,
+            name=name,
+            expected_revision=str(edit.revision_after),
+            new_pattern=old_pattern,
+            must_not_exist=False,
+        )
+    except RevisionMismatchError as exc:
+        hint = _undo_template_stack_hint(plane, edit)
+        raise RevisionMismatchError(
+            f"undo: data edit #{edit.id} (template.edit) is not the top of the preset's edit stack: "
+            f"its inverse expects revision {str(edit.revision_after)!r}, "
+            f"but the preset is at {exc.current_revision!r}." + hint,
+            current_revision=exc.current_revision,
+            current_values=exc.current_values,
+        ) from None
+    plane.history_repo.mark_data_edit_undone(edit.id)
+    _record_activity(
+        plane,
+        "undo",
+        f"Undid data edit #{edit.id} ({edit.summary})",
+        {
+            "data_edit_id": edit.id,
+            "operation": "template.edit",
+            "target": edit.target,
+            "revision": preset["revision"],
+        },
+        affected={"templates": [name]},
+    )
+    return {
+        "data_edit_id": edit.id,
+        "kind": "data_edit",
+        "operation": "template.edit",
+        "target": edit.target,
+        "undone": True,
+        "revision": preset["revision"],
+    }
+
+
+def _undo_template_add(plane: ControlPlane, edit: DataEditModel) -> Dict[str, Any]:
+    inverse = edit.inverse or {}
+    raw_name = inverse.get("name")
+    name = raw_name if isinstance(raw_name, str) and raw_name.strip() else _undo_template_name(edit)
+    presets = _all_presets(plane)
+    pattern = presets.get(name)
+    if pattern is None or name in FACTORY_PRESETS:
+        raise NotFoundError(
+            f"undo: data edit #{edit.id} (template.add) — preset {name!r} no longer exists; nothing to remove."
+        )
+    # _remove_custom_template has no revision check by design, so the undo
+    # computes the CURRENT preset SHA itself and compares it against the
+    # captured revision_after first: a mismatch means the preset was edited
+    # after creation (there is a template.edit row to undo first, per the
+    # stack rule) and removing it anyway would silently delete newer content.
+    current_sha = _template_revision(name, pattern)
+    if not hmac.compare_digest(current_sha, str(edit.revision_after)):
+        hint = _undo_template_stack_hint(plane, edit)
+        raise RevisionMismatchError(
+            f"undo: data edit #{edit.id} (template.add) cannot remove preset {name!r}: "
+            "its current content does not match the captured post-add revision." + hint,
+            current_revision=current_sha,
+            current_values={
+                "name": name,
+                "pattern": pattern,
+                "revision": current_sha,
+                "source": "custom",
+            },
+        )
+    _remove_custom_template(plane, name)
+    plane.history_repo.mark_data_edit_undone(edit.id)
+    _record_activity(
+        plane,
+        "undo",
+        f"Undid data edit #{edit.id} ({edit.summary})",
+        {"data_edit_id": edit.id, "operation": "template.add", "target": edit.target},
+        affected={"templates": [name]},
+    )
+    return {
+        "data_edit_id": edit.id,
+        "kind": "data_edit",
+        "operation": "template.add",
+        "target": edit.target,
+        "undone": True,
+    }
 
 
 # ---------------------------------------------------------------------------

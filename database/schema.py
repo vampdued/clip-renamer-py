@@ -172,8 +172,8 @@ def _migration_v5(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_V5)
 
 
-# Schema v6 — Data-edit undo capture (Phase 6 capture side; Phase 7 wires
-# op_undo to consume these rows).
+# Schema v6 — Data-edit undo capture (Phase 6 capture side; Phase 7's
+# op_undo consumes these rows).
 #
 # Every agent data edit (clip.edit / codebook.edit / template.edit /
 # template.add) records one row here carrying the INVERSE payload — the

@@ -422,6 +422,50 @@ class ActressRepository:
             row = conn.execute("SELECT * FROM actresses WHERE id = ?", (actress_id,)).fetchone()
         return self._row_to_model(row)
 
+    def undo_checked(
+        self,
+        actress_id: int,
+        expected_revision: int,
+        updates: Dict[str, Any],
+        restore_revision: int,
+    ) -> ActressModel:
+        """Compare-then-write for Phase 7's undo: the inverse path.
+
+        Like :meth:`update_checked` — one atomic statement, ``UPDATE ... WHERE
+        id = ? AND revision = ?`` — but restores an EXPLICIT revision token
+        instead of bumping: undoing edit E (``revision_before`` = B,
+        ``revision_after`` = A) applies E's inverse with ``expected_revision``
+        = A and lands the entry back at B — values and token. That is what
+        makes undo a stack per record: after the newer edit is undone, the
+        older edit's expected token matches again, so it can be undone next.
+
+        Returns the post-write model. On a revision mismatch raises
+        :class:`StaleRevisionError` carrying the CURRENT entry — the caller
+        turns it into the out-of-order error naming the newer edit id.
+        """
+        unknown = set(updates) - self._EDITABLE_COLUMNS
+        if unknown:
+            raise ValueError(f"codebook undo cannot write columns: {sorted(unknown)}")
+        if not updates:
+            raise ValueError("codebook undo with no fields to change")
+        for label, token in (("expected_revision", expected_revision), ("restore_revision", restore_revision)):
+            if not isinstance(token, int) or isinstance(token, bool):
+                raise ValueError(f"{label} must be an integer, got {token!r}")
+
+        set_clause = ", ".join(f"{col} = ?" for col in updates)
+        values = [updates[col] for col in updates]
+        now = time.strftime("%Y-%m-%dT%H:%M:%S")
+        with self.db.transaction() as conn:
+            cur = conn.execute(
+                f"UPDATE actresses SET {set_clause}, updated_at = ?, revision = ? WHERE id = ? AND revision = ?",
+                (*values, now, restore_revision, actress_id, expected_revision),
+            )
+            if cur.rowcount == 0:
+                row = conn.execute("SELECT * FROM actresses WHERE id = ?", (actress_id,)).fetchone()
+                raise StaleRevisionError(self._row_to_model(row) if row else None)
+            row = conn.execute("SELECT * FROM actresses WHERE id = ?", (actress_id,)).fetchone()
+        return self._row_to_model(row)
+
     def delete(self, identifier: Union[int, str]) -> bool:
         """Deletes an actress by primary key ID or canonical name."""
         with self.db.transaction() as conn:

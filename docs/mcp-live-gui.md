@@ -9,9 +9,9 @@ the build plan lives at `~/workspace/handoffs/mcp-live-gui-build-plan.md`.
 
 ## Tool inventory
 
-Existing tools (unchanged): `plan`, `execute`, `undo`, `probe`,
+Existing tools (unchanged): `plan`, `execute`, `probe`,
 `resolve_actress`, `enrich_movie`, `history`, `templates`, `codebook_lookup`,
-`codebook_add`.
+`codebook_add`. `undo` is extended in Phase 7 (rename batches + data edits).
 
 New tools:
 
@@ -457,6 +457,92 @@ No `settings.edit` exists and none may be added. The template ops are the only
 agent settings-writing path, and a defensive diff inside the choke point
 asserts `custom_naming_presets` is the *only* settings key they change — the
 path cannot be abused to write settings.
+
+## Undo extension (Phase 7)
+
+`op_undo` now undoes rename batches **and** captured data edits, consuming the
+`data_edit_history` rows Phase 6 writes. The MCP `undo` tool and the CLI `undo`
+verb inherit the behavior unchanged.
+
+### ID routing (the explicit decision)
+
+`rename_batches` and `data_edit_history` have **independent id sequences** —
+id 1 can legitimately exist in both tables. Routing is therefore an explicit
+`kind` discriminator, never positional priority:
+
+- `kind="batch"` → `rename_batches`; `kind="data_edit"` → `data_edit_history`
+  (MCP: optional `kind` param; CLI: `--kind batch|data_edit`).
+- `kind` omitted: the id is looked up in **both** tables. Exactly one hit
+  routes there; hits in **both** raise `ambiguous` ("pass kind=...") — a
+  rename batch is never silently mistaken for a data edit or vice versa; no
+  hit is a clean `not_found`.
+- The GUI History dialog always passes `kind` explicitly (its rows are
+  kind-tagged), so GUI undo can never hit the ambiguity error.
+
+Rejected as positional priority because it would misroute: with "batches
+first", a data edit whose id collides with a batch id would be unreachable
+(or, worse, the wrong thing would be undone).
+
+### Out-of-order contract (undo is a stack per record)
+
+Undoing edit E (`revision_before`=B, `revision_after`=A) applies E's inverse
+with `expected_revision` = A, and the write lands the record back at **B —
+values and token**:
+
+- `clip.edit` / `codebook.edit`: the new `undo_checked` repo path (one atomic
+  `UPDATE ... WHERE <key> AND revision = ?`, but setting an explicit revision
+  instead of `revision + 1`). `update_checked` stays the single choke point
+  for *forward* edits; the undo write is a distinct operation with distinct
+  semantics, documented at the call site.
+- `template.edit`: the SHA-256 token is content-derived, so restoring the old
+  pattern through `_checked_template_write` restores the old token naturally.
+- `template.add`: the preset's **current** SHA is computed and compared
+  against the captured `revision_after` *before* `_remove_custom_template`
+  (which has no revision check by design). Mismatch → refuse: the preset was
+  edited after creation and removing it would silently delete newer content.
+
+Consequence: after undoing the newer edit, the older edit's expected token
+matches again, so it can be undone next. Record A edited rev 1→2 (id 10) then
+rev 2→3 (id 11): `undo(10)` fails the revision check (expected 2, found 3)
+with an error naming id 11 ("undo data edit #11 first — undo is a stack per
+record, not a time machine"); `undo(11)` then `undo(10)` both succeed. The
+newer id comes from `HistoryRepository.newer_data_edit_for` (the non-undone
+row whose `revision_before` is the failed edit's `revision_after`); when the
+record changed outside the edit stack (e.g. a direct GUI edit), the error
+says so explicitly instead of naming an id.
+
+Inverse reconstruction (per the Phase 6 contract notes): `inverse_columns`
+was never persisted, so the undo re-maps `inverse["fields"]` through
+`_CLIP_EDIT_FIELDS` / `_CODEBOOK_EDIT_FIELDS` — `cast`/`aliases` get
+`json.dumps`ed, everything else writes direct, mirroring the forward build.
+`template.edit` inverse is `{"pattern": old}` through the SHA-checked choke
+point; `template.add` inverse is `{"name": name}`.
+
+### Bookkeeping
+
+- Double-undo is refused with `already_undone` (no double-apply); `is_undone`
+  / `undone_at` are set on the `data_edit_history` row on success.
+- Every data-edit undo emits an `activity_events` row (actor = the undoing
+  actor) with the Phase 4 dispatcher's affected keys — `{"paths": [...]}` for
+  clip edits, `{"codebook_ids": [...]}` for codebook edits, `{"templates":
+  [...]}` for template edits/adds — so the GUI live-refreshes the affected
+  surface. Operation is `"undo"`, like batch undo.
+- Undo itself is confirm-gated (`confirm:true` / `--yes`) and refused in
+  `--read-only`, like all mutations.
+
+### GUI History dialog
+
+Data edits appear as their own rows — actor-tagged, with
+operation/target/summary — below the rename batches (each section newest
+first). The selection model stays id-based: every row carries `(kind,
+undo_id)` in `UserRole`, never a list index. Selecting a non-undone data-edit
+row enables the Undo button; the details pane shows operation, target, actor,
+summary, and the applied forward values. The undo callback now receives
+`(undo_id, kind)`; the window's `_undo_data_edit_entry` routes data edits
+through `op_undo_data_edit` on a plane built from the window's own repo
+handles (confirmed=True — the dialog already asked), then refreshes the
+affected surface with the same per-key treatment as the Phase 4 dispatcher.
+An open dialog also refreshes when data-edit ops land in the feed.
 
 ## Safety model
 

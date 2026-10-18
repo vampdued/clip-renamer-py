@@ -1,7 +1,17 @@
-"""history_dialog.py — Interactive rename history browser and batch rollback dialog."""
+"""history_dialog.py — Interactive rename history browser and batch rollback dialog.
+
+The dialog lists rename batches (with per-item undo state and re-apply of the
+undone part) AND captured data edits (the ``data_edit`` rows the edit tools
+record) as their own rows — actor-tagged, with operation/target/summary —
+undoable from here too. The selection model stays id-based: each row carries
+``(kind, undo_id)`` in ``UserRole``, never a list index, so undo can never
+address the wrong row. Batch undo/re-apply callbacks stay batch-only: undo
+receives ``(undo_id, kind)``; re-apply receives the batch id.
+"""
 
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -22,20 +32,26 @@ from PySide6.QtWidgets import (
 from design_system import DSButton, DSDialog
 from design_system.tokens import active_tokens
 
+#: Row kinds carried in the selection model (column 0's UserRole).
+KIND_BATCH = "batch"
+KIND_DATA_EDIT = "data_edit"
+
 
 class RenameHistoryDialog(DSDialog):
-    """Browses previous batch operations with detailed diffs and rollback capabilities."""
+    """Browses previous batch operations and data edits, with rollback capabilities."""
 
     def __init__(
         self,
         history_data: List[Dict[str, Any]],
-        undo_callback: Callable[[int], Any],  # receives the batch id, not a list index
-        reapply_callback: Optional[Callable[[int], Any]] = None,
+        undo_callback: Callable[[int, str], Any],  # receives (undo_id, kind), never a list index
+        reapply_callback: Optional[Callable[[int], Any]] = None,  # batches only: receives the batch id
         parent: Optional[QWidget] = None,
+        data_edits: Optional[List[Dict[str, Any]]] = None,
     ) -> None:
+        self.data_edits: List[Dict[str, Any]] = list(data_edits or [])
         super().__init__(
             title="Rename History & Undo",
-            subtitle=f"{len(history_data)} batch(es) recorded",
+            subtitle=f"{len(history_data)} batch(es), {len(self.data_edits)} data edit(s) recorded",
             icon_name="history",
             parent=parent,
         )
@@ -50,18 +66,18 @@ class RenameHistoryDialog(DSDialog):
         summary_container = QWidget()
         summary_layout = QVBoxLayout(summary_container)
         summary_layout.setContentsMargins(0, 0, 0, 0)
-        summary_title = QLabel("Rename Batches")
+        summary_title = QLabel("History")
         summary_title.setProperty("class", "section-title")
         summary_layout.addWidget(summary_title)
         self.summary_table = QTableWidget()
         self.summary_table.setColumnCount(3)
-        self.summary_table.setHorizontalHeaderLabels(["Date & Time", "# Files", "State"])
+        self.summary_table.setHorizontalHeaderLabels(["Date & Time", "Kind", "Summary"])
         self.summary_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.summary_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.summary_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.summary_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.summary_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.summary_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        self.summary_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.summary_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.summary_table.verticalHeader().setVisible(False)
         summary_layout.addWidget(self.summary_table)
         splitter.addWidget(summary_container)
@@ -69,7 +85,7 @@ class RenameHistoryDialog(DSDialog):
         details_container = QWidget()
         details_layout = QVBoxLayout(details_container)
         details_layout.setContentsMargins(0, 0, 0, 0)
-        details_title = QLabel("Batch Details")
+        details_title = QLabel("Details")
         details_title.setProperty("class", "section-title")
         details_layout.addWidget(details_title)
         self.details_text = QTextEdit()
@@ -88,9 +104,7 @@ class RenameHistoryDialog(DSDialog):
         )
         self.reapply_button.setEnabled(False)
         self.footer_layout.insertWidget(0, self.reapply_button)
-        self.undo_button = DSButton(
-            "Undo Selected Batch", variant="danger", icon_name="undo", callback=self.on_undo_clicked
-        )
+        self.undo_button = DSButton("Undo Selected", variant="danger", icon_name="undo", callback=self.on_undo_clicked)
         self.undo_button.setEnabled(False)
         self.footer_layout.insertWidget(1, self.undo_button)
         self.add_action_button("Close", callback=self.reject)
@@ -101,60 +115,16 @@ class RenameHistoryDialog(DSDialog):
         if self.summary_table.rowCount() > 0:
             self.summary_table.selectRow(0)
 
-    def populate_summary_table(self) -> None:
-        self.summary_table.setRowCount(0)
-        # Entries arrive chronological (oldest first); display newest first.
-        # The selection model is batch-id based: each row carries its stable
-        # batch id, never a list index, so undo can never address the wrong batch.
-        for entry in reversed(self.history_data):
-            batch_id = entry.get("id")
-            try:
-                ts_obj = datetime.fromisoformat(entry["timestamp"])
-                ts_str = ts_obj.strftime("%Y-%m-%d %H:%M:%S")
-            except (ValueError, TypeError):
-                ts_str = entry.get("timestamp", "Invalid Date")
+    @staticmethod
+    def _format_ts(raw: Any) -> str:
+        try:
+            return datetime.fromisoformat(raw).strftime("%Y-%m-%d %H:%M:%S")
+        except (ValueError, TypeError):
+            return str(raw) if raw else "Invalid Date"
 
-            num_files = len(entry.get("renames", []))
-
-            row_pos = self.summary_table.rowCount()
-            self.summary_table.insertRow(row_pos)
-
-            ts_item = QTableWidgetItem(ts_str)
-            ts_item.setData(Qt.ItemDataRole.UserRole, batch_id)
-            self.summary_table.setItem(row_pos, 0, ts_item)
-            self.summary_table.setItem(row_pos, 1, QTableWidgetItem(str(num_files)))
-            self.summary_table.setItem(row_pos, 2, QTableWidgetItem(self._state_text(entry)))
-
-    def refresh(self, history_data: List[Dict[str, Any]]) -> None:
-        """Reload with fresh history data (e.g. after an external mutation).
-
-        Read-only view: safe to call while the dialog is open. The selection is
-        preserved by batch id so the action buttons keep addressing it.
-        """
-        current = None
-        if self.summary_table.rowCount():
-            item = self.summary_table.item(self.summary_table.currentRow(), 0)
-            if item is not None:
-                current = item.data(Qt.ItemDataRole.UserRole)
-        self.history_data = history_data
-        self.populate_summary_table()
-        if current is not None:
-            self._select_batch_id(current)
-
-    def _select_batch_id(self, batch_id: Any) -> None:
-        for row in range(self.summary_table.rowCount()):
-            item = self.summary_table.item(row, 0)
-            if item is not None and item.data(Qt.ItemDataRole.UserRole) == batch_id:
-                self.summary_table.selectRow(row)
-                return
-
-    def _entry_for_batch_id(self, batch_id: Any) -> Optional[Dict[str, Any]]:
-        if not isinstance(batch_id, int):
-            return None
-        for entry in self.history_data:
-            if entry.get("id") == batch_id:
-                return entry
-        return None
+    # ------------------------------------------------------------------
+    # Batch state helpers (per-item undo state)
+    # ------------------------------------------------------------------
 
     @staticmethod
     def _counts(entry: Dict[str, Any]) -> Tuple[int, int]:
@@ -174,31 +144,101 @@ class RenameHistoryDialog(DSDialog):
             return "Undone"
         return "Applied"
 
-    def _set_actions_for(self, entry: Optional[Dict[str, Any]]) -> None:
-        applied, undone = self._counts(entry) if entry is not None else (0, 0)
-        self.undo_button.setEnabled(applied > 0)
-        self.reapply_button.setEnabled(undone > 0 and self.reapply_callback is not None)
+    # ------------------------------------------------------------------
+    # Table population / selection model
+    # ------------------------------------------------------------------
 
-    @Slot()
-    def on_history_select(self) -> None:
-        selected_items = self.summary_table.selectedItems()
-        if not selected_items:
-            self.details_text.clear()
-            self._set_actions_for(None)
-            return
+    def _add_row(self, ts: str, kind_label: str, summary: str, kind: str, undo_id: Any) -> None:
+        row_pos = self.summary_table.rowCount()
+        self.summary_table.insertRow(row_pos)
+        ts_item = QTableWidgetItem(ts)
+        ts_item.setData(Qt.ItemDataRole.UserRole, (kind, undo_id))
+        self.summary_table.setItem(row_pos, 0, ts_item)
+        self.summary_table.setItem(row_pos, 1, QTableWidgetItem(kind_label))
+        self.summary_table.setItem(row_pos, 2, QTableWidgetItem(summary))
 
-        history_index_item = self.summary_table.item(self.summary_table.currentRow(), 0)
-        if not history_index_item:
-            return
+    def populate_summary_table(self) -> None:
+        self.summary_table.setRowCount(0)
+        # Entries arrive chronological (oldest first); display newest first.
+        # The selection model is id-based: each row carries (kind, undo_id),
+        # never a list index, so undo can never address the wrong row.
+        for entry in reversed(self.history_data):
+            batch_id = entry.get("id")
+            num_files = len(entry.get("renames", []))
+            summary = f"{num_files} file(s)"
+            state = self._state_text(entry)
+            if state != "Applied":
+                summary += f" — {state}"
+            self._add_row(
+                self._format_ts(entry.get("timestamp")),
+                "Rename batch",
+                summary,
+                KIND_BATCH,
+                batch_id,
+            )
+        for edit in reversed(self.data_edits):
+            edit_id = edit.get("id")
+            summary = f"{edit.get('actor', '?')}: {edit.get('operation', '?')} → {edit.get('target', '?')}"
+            if edit.get("is_undone"):
+                summary += " — undone"
+            self._add_row(
+                self._format_ts(edit.get("created_at")),
+                "Data edit",
+                summary,
+                KIND_DATA_EDIT,
+                edit_id,
+            )
 
-        batch_id = history_index_item.data(Qt.ItemDataRole.UserRole)
-        entry = self._entry_for_batch_id(batch_id)
-        if entry is None:
-            danger = active_tokens().ACCENT_DANGER
-            self.details_text.setHtml(f"<font color='{danger}'>Error: Invalid batch.</font>")
-            self._set_actions_for(None)
-            return
+    def refresh(
+        self,
+        history_data: List[Dict[str, Any]],
+        data_edits: Optional[List[Dict[str, Any]]] = None,
+    ) -> None:
+        """Reload with fresh history data (e.g. after an external mutation).
 
+        Read-only view: safe to call while the dialog is open. The selection
+        is preserved by (kind, id) so the action buttons keep addressing it.
+        """
+        current = self._selection_key()
+        self.history_data = history_data
+        self.data_edits = list(data_edits or [])
+        self.populate_summary_table()
+        if current[0] is not None:
+            self._select_key(*current)
+
+    def _select_key(self, kind: str, undo_id: Any) -> None:
+        for row in range(self.summary_table.rowCount()):
+            item = self.summary_table.item(row, 0)
+            if item is not None and item.data(Qt.ItemDataRole.UserRole) == (kind, undo_id):
+                self.summary_table.selectRow(row)
+                return
+
+    def _entry_for(self, kind: Any, undo_id: Any) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
+        """Return (kind, entry) for a selection-model key; (None, None) when unknown."""
+        if kind == KIND_BATCH and isinstance(undo_id, int):
+            for entry in self.history_data:
+                if entry.get("id") == undo_id:
+                    return kind, entry
+        elif kind == KIND_DATA_EDIT and isinstance(undo_id, int):
+            for edit in self.data_edits:
+                if edit.get("id") == undo_id:
+                    return kind, edit
+        return None, None
+
+    def _selection_key(self) -> Tuple[Optional[str], Any]:
+        item = self.summary_table.item(self.summary_table.currentRow(), 0)
+        if item is None:
+            return None, None
+        key = item.data(Qt.ItemDataRole.UserRole)
+        if not isinstance(key, tuple) or len(key) != 2:
+            return None, None
+        return key[0], key[1]
+
+    # ------------------------------------------------------------------
+    # Details panes
+    # ------------------------------------------------------------------
+
+    def _batch_details_html(self, entry: Dict[str, Any]) -> str:
         details_lines = [f"<b>Timestamp:</b> {entry.get('timestamp', 'N/A')}<br>"]
         for op in entry.get("renames", []):
             suffix = " <i>(undone)</i>" if op.get("undo_state") == "undone" else ""
@@ -214,9 +254,62 @@ class RenameHistoryDialog(DSDialog):
             details_lines.append(
                 f"<br><i>{undone} of {applied + undone} file(s) are undone; the rest are still renamed.</i>"
             )
+        return "".join(details_lines)
 
-        self._set_actions_for(entry)
-        self.details_text.setHtml("".join(details_lines))
+    def _data_edit_details_html(self, edit: Dict[str, Any]) -> str:
+        lines = [
+            f"<b>Data edit #{edit.get('id')}</b><br>",
+            f"<b>Operation:</b> {edit.get('operation', 'N/A')}<br>",
+            f"<b>Target:</b> <code>{edit.get('target', 'N/A')}</code><br>",
+            f"<b>Actor:</b> {edit.get('actor', 'N/A')}<br>",
+            f"<b>Summary:</b> {edit.get('summary', '')}<br>",
+        ]
+        forward = edit.get("forward")
+        if isinstance(forward, dict) and forward:
+            lines.append(f"<b>Applied:</b> <code>{json.dumps(forward, ensure_ascii=False)}</code><br>")
+        if edit.get("is_undone"):
+            lines.append("<br><i>This data edit has already been undone.</i>")
+        return "".join(lines)
+
+    def _set_actions_for(self, kind: Optional[str], entry: Optional[Dict[str, Any]]) -> None:
+        if entry is None or kind is None:
+            self.undo_button.setEnabled(False)
+            self.reapply_button.setEnabled(False)
+            return
+        if kind == KIND_BATCH:
+            applied, undone = self._counts(entry)
+            self.undo_button.setEnabled(applied > 0)
+            self.reapply_button.setEnabled(undone > 0 and self.reapply_callback is not None)
+        else:  # data edits have no re-apply; undo is all-or-nothing per edit
+            self.undo_button.setEnabled(not entry.get("is_undone"))
+            self.reapply_button.setEnabled(False)
+
+    # ------------------------------------------------------------------
+    # Slots
+    # ------------------------------------------------------------------
+
+    @Slot()
+    def on_history_select(self) -> None:
+        selected_items = self.summary_table.selectedItems()
+        if not selected_items:
+            self.details_text.clear()
+            self._set_actions_for(None, None)
+            return
+
+        kind, undo_id = self._selection_key()
+        found_kind, entry = self._entry_for(kind, undo_id)
+        if entry is None or found_kind is None:
+            danger = active_tokens().ACCENT_DANGER
+            self.details_text.setHtml(f"<font color='{danger}'>Error: Invalid history entry.</font>")
+            self._set_actions_for(None, None)
+            return
+
+        if found_kind == KIND_BATCH:
+            self.details_text.setHtml(self._batch_details_html(entry))
+        else:
+            self.details_text.setHtml(self._data_edit_details_html(entry))
+
+        self._set_actions_for(found_kind, entry)
 
     @Slot()
     def on_undo_clicked(self) -> None:
@@ -224,37 +317,41 @@ class RenameHistoryDialog(DSDialog):
         if not selected_items:
             return
 
-        history_index_item = self.summary_table.item(self.summary_table.currentRow(), 0)
-        batch_id = history_index_item.data(Qt.ItemDataRole.UserRole)
-        if self._entry_for_batch_id(batch_id) is None:
+        kind, undo_id = self._selection_key()
+        found_kind, entry = self._entry_for(kind, undo_id)
+        if entry is None or found_kind is None:
             return
 
+        if found_kind == KIND_DATA_EDIT:
+            noun = f"data edit #{undo_id} ({entry.get('operation', '?')})"
+        else:
+            noun = f"batch #{undo_id}"
         reply = QMessageBox.question(
             self,
             "Confirm Undo",
-            "Are you sure you want to undo this batch?",
+            f"Are you sure you want to undo this {noun}?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         if reply == QMessageBox.StandardButton.Yes:
-            self.undo_callback(batch_id)
+            self.undo_callback(undo_id, found_kind)
             self.accept()
 
     @Slot()
     def on_reapply_clicked(self) -> None:
         """Re-applies the undone part of the selected batch (confirm-gated).
 
-        The files may have changed since the undo, so this is deliberately a
-        separate, explicit action rather than a silent redo.
+        Batches only — data edits carry no forward replay. The files may
+        have changed since the undo, so this is deliberately a separate,
+        explicit action rather than a silent redo.
         """
         selected_items = self.summary_table.selectedItems()
         if not selected_items or self.reapply_callback is None:
             return
 
-        history_index_item = self.summary_table.item(self.summary_table.currentRow(), 0)
-        batch_id = history_index_item.data(Qt.ItemDataRole.UserRole)
-        entry = self._entry_for_batch_id(batch_id)
-        if entry is None:
+        kind, undo_id = self._selection_key()
+        found_kind, entry = self._entry_for(kind, undo_id)
+        if entry is None or found_kind != KIND_BATCH:
             return
         _, undone = self._counts(entry)
 
@@ -266,5 +363,5 @@ class RenameHistoryDialog(DSDialog):
             QMessageBox.StandardButton.No,
         )
         if reply == QMessageBox.StandardButton.Yes:
-            self.reapply_callback(batch_id)
+            self.reapply_callback(undo_id)
             self.accept()
