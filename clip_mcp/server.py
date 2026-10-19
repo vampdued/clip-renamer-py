@@ -36,6 +36,7 @@ from control_plane import (
     op_templates,
     op_undo,
 )
+from version import __version__
 
 
 def _ok(result: Dict[str, Any]) -> str:
@@ -73,8 +74,9 @@ def tool_plan(
     movie: Optional[str] = None,
     year: Optional[str] = None,
     recursive: bool = False,
+    generate_nfo: bool = False,
 ) -> str:
-    """Dry-run: build a Rename Plan as JSON. Never changes files."""
+    """Dry-run: build a Rename Plan as JSON. Saves the plan; never changes media files."""
     return _call(
         op_plan,
         cp,
@@ -82,6 +84,7 @@ def tool_plan(
         template=template,
         template_pattern=template_pattern,
         collision=collision,
+        generate_nfo=generate_nfo,
         probe=probe,
         heroines=heroines,
         scene=scene,
@@ -169,7 +172,11 @@ def tool_codebook_add(
 
 
 _TOOL_SPECS = [
-    ("plan", tool_plan, "Dry-run: build a Rename Plan as JSON. Never changes files."),
+    (
+        "plan",
+        tool_plan,
+        "Dry-run: build a Rename Plan as JSON. Saves the plan; never changes media files.",
+    ),
     ("probe", tool_probe, "Inspect media files: resolution, duration, HDR class."),
     ("resolve_actress", tool_resolve_actress, "Resolve performer names to Actress Codes."),
     ("enrich_movie", tool_enrich_movie, "TMDB movie lookup, cache-first then network."),
@@ -181,9 +188,22 @@ _TOOL_SPECS = [
 ]
 
 
+_SERVER_INSTRUCTIONS = (
+    "Clip Renamer MCP server. Plan first, show the plan to the human, and call execute only "
+    "after explicit approval of that exact plan. execute, undo, and codebook_add require "
+    "confirm=true. This server works on folders on disk, not the GUI's open project. "
+    "See docs/mcp-usage-guide.md for the full workflow."
+)
+
+
 def create_server(cp: ControlPlane) -> MCPServer:
     """Create the MCP server with every tool bound to one ControlPlane."""
-    server = MCPServer("clip-renamer")
+    server = MCPServer(
+        "clip-renamer",
+        description="Headless Clip Renamer control plane: plan, execute, and undo media renames.",
+        instructions=_SERVER_INSTRUCTIONS,
+        version=__version__,
+    )
 
     for tool_name, fn, description in _TOOL_SPECS:
         bound = functools.partial(fn, cp)

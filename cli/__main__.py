@@ -80,13 +80,17 @@ def build_parser() -> argparse.ArgumentParser:
         description="Headless control plane for Clip Renamer: plan, execute, undo, "
         "probe, resolve, enrich, and inspect — all as JSON. Shares the GUI's "
         "Data Directory by default.",
-        epilog="Safety: 'plan' never changes files. 'execute', 'undo' and "
+        epilog="Safety: 'plan' never changes media files. 'execute', 'undo' and "
         "'codebook add' require --yes (and are disabled entirely by --read-only).",
     )
 
     sub = p.add_subparsers(dest="command", required=True, metavar="<command>")
 
-    pl = sub.add_parser("plan", help="Dry-run: build a Rename Plan as JSON (never touches files).", parents=[globals_p])
+    pl = sub.add_parser(
+        "plan",
+        help="Dry-run: build a Rename Plan as JSON (never changes media files; saves the plan).",
+        parents=[globals_p],
+    )
     pl.add_argument("files", nargs="+", help="Video files and/or directories.")
     pl.add_argument("--template", default=None, help="Naming preset name (default: the active preset).")
     pl.add_argument("--template-pattern", default=None, help="Ad-hoc template pattern (overrides --template).")

@@ -35,7 +35,7 @@ def make_clip(clips, name="Show.S01E01.1080p.mp4"):
     return str(p)
 
 
-def test_plan_builds_json_and_touches_nothing(workdir, capsys):
+def test_plan_builds_json_and_leaves_media_untouched(workdir, capsys):
     clips, data = workdir
     src = make_clip(clips)
     code, payload, _ = run_cli(
