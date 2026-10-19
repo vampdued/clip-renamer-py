@@ -41,6 +41,7 @@ SETTINGS_NAME = "settings.json"
 LOG_NAME = "app.log"
 THUMBNAILS_DIRNAME = "thumbnails"
 TMDB_PHOTOS_DIRNAME = "tmdb_photos"
+PROJECTS_DIRNAME = "projects"
 
 #: Relative names a legacy install may have left beside the executable or in
 #: the working directory. Moved into the Data Directory once, on first start.

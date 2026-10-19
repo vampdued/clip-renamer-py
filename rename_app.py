@@ -4,7 +4,7 @@ import subprocess
 import re
 import logging
 from logging.handlers import RotatingFileHandler
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 
 from PySide6.QtCore import (
     Qt,
@@ -18,6 +18,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QAction,
+    QColor,
     QKeySequence,
     QIcon,
     QDragEnterEvent,
@@ -90,6 +91,7 @@ from data_directory import (
     ARG_FLAG,
     DATABASE_NAME,
     LOG_NAME,
+    PROJECTS_DIRNAME,
     SETTINGS_NAME,
     THUMBNAILS_DIRNAME,
     TMDB_CACHE_NAME,
@@ -102,6 +104,18 @@ from data_directory import (
     resolve_data_dir,
     set_data_directory,
 )
+from project_store import (
+    PROJECT_SUFFIX,
+    ProjectData,
+    ProjectError,
+    build_rename_map,
+    clip_from_dict,
+    clip_to_dict,
+    push_recent,
+    resolve_existing_path,
+)
+from ui.controllers.project_session import ProjectLockedError, ProjectSession
+from ui.dialogs.relink_dialog import RelinkDialog
 
 # Supported video extensions
 VIDEO_EXTS = {'.mp4', '.mkv', '.avi', '.mov', '.webm'}
@@ -287,6 +301,20 @@ class ClipRenamerApp(QMainWindow):
         self.logger.info('Application startup sequence initiated.')
         self.logger.info('Data Directory: %s', self.data_dir.root)
 
+        # Project session: the active .crproj file, its lock, and debounced autosave.
+        # The window binds a snapshot provider and marks dirty on working-set edits.
+        self.project_session = ProjectSession(
+            self.data_dir.file(PROJECTS_DIRNAME),
+            app_version=__version__,
+            parent=self,
+        )
+        self.project_session.bind_snapshot(self._collect_project_data)
+        self.recent_projects: List[str] = []
+        self.last_project_path: str = ""
+        self._loading_project: bool = False
+        self._closing: bool = False
+        self._project_restored: bool = False
+
         self.load_settings()  # Load theme first (may set theme & density)
         self.create_widgets()
         self.create_actions()
@@ -299,6 +327,8 @@ class ClipRenamerApp(QMainWindow):
         QTimer.singleShot(0, self.restore_ui_state)
         # Perform backend tool detection once startup UI is ready
         QTimer.singleShot(0, self.detect_backend_tools_once)
+        # Reopen the project this session last used (scratch fallback).
+        QTimer.singleShot(0, self._restore_last_project)
         # Live activity feed: surface CLI/MCP mutations about once a second.
         self._activity_timer = QTimer(self)
         self._activity_timer.timeout.connect(self._poll_activity_events)
@@ -406,6 +436,8 @@ class ClipRenamerApp(QMainWindow):
         self.generate_nfo = cfg.generate_nfo
         self.active_template_preset = getattr(cfg, "active_template_preset", "Canonical (Default)")
         self.custom_naming_presets = dict(getattr(cfg, "custom_naming_presets", {}) or {})
+        self.recent_projects = [str(p) for p in (getattr(cfg, "recent_projects", None) or [])]
+        self.last_project_path = str(getattr(cfg, "last_project", "") or "")
         self.all_naming_presets = {**FACTORY_PRESETS, **self.custom_naming_presets}
         if self.active_template_preset not in self.all_naming_presets:
             self.active_template_preset = "Canonical (Default)"
@@ -463,6 +495,8 @@ class ClipRenamerApp(QMainWindow):
             sidebar_visible=sidebar_vis,
             column_widths=col_widths,
             visible_columns=visible_cols,
+            recent_projects=list(getattr(self, "recent_projects", [])),
+            last_project=getattr(self, "last_project_path", ""),
             auto_save=True,
         )
 
@@ -619,6 +653,10 @@ class ClipRenamerApp(QMainWindow):
         self.table_controller.clips_removed.connect(self.probe_queue.cancel_filepaths)
         self.table_controller.clips_mutated.connect(lambda _: self._update_empty_state())
         self.table_controller.clips_mutated.connect(lambda _: self.update_selection_counter())
+        # Project autosave: any working-set mutation schedules a debounced save.
+        self.table_controller.clips_mutated.connect(self._on_project_mutation)
+        self.table_controller.clip_updated.connect(self._on_project_mutation)
+        self.search_edit.searchChanged.connect(self._on_project_mutation)
 
         if getattr(self, '_saved_visible_cols', None):
             self.table_controller.set_visible_columns(self._saved_visible_cols)
@@ -732,6 +770,20 @@ class ClipRenamerApp(QMainWindow):
         self.select_files_action.setShortcut("Ctrl+O")
         self.select_files_action.triggered.connect(self.select_files)
 
+        # Project file actions (ADR-0007). Ctrl+O stays "Select Files".
+        self.new_project_action = QAction("&New Project", self)
+        self.new_project_action.setShortcut("Ctrl+N")
+        self.new_project_action.triggered.connect(self.new_project)
+        self.open_project_action = QAction("&Open Project...", self)
+        self.open_project_action.setShortcut("Ctrl+Shift+O")
+        self.open_project_action.triggered.connect(self.open_project_dialog)
+        self.save_project_action = QAction("&Save Project", self)
+        self.save_project_action.setShortcut("Ctrl+S")
+        self.save_project_action.triggered.connect(self.save_project)
+        self.save_project_as_action = QAction("Save Project &As...", self)
+        self.save_project_as_action.setShortcut("Ctrl+Shift+S")
+        self.save_project_as_action.triggered.connect(self.save_project_as_dialog)
+
         self.preview_all_action = QAction("Preview &All New Names")
         self.preview_all_action.triggered.connect(self.preview_all)
         self.dry_run_action = QAction("Dry-Run Rename Plan", self)
@@ -804,6 +856,14 @@ class ClipRenamerApp(QMainWindow):
         file_menu = DSMenu("&File", self)
         menubar.addMenu(file_menu)
         file_menu.addAction(self.select_files_action)
+        file_menu.addSeparator()
+        file_menu.addAction(self.new_project_action)
+        file_menu.addAction(self.open_project_action)
+        self.recent_projects_menu = DSMenu("Recent &Projects", file_menu)
+        file_menu.addMenu(self.recent_projects_menu)
+        file_menu.addAction(self.save_project_action)
+        file_menu.addAction(self.save_project_as_action)
+        file_menu.addSeparator()
         file_menu.addAction(self.history_action)
         file_menu.addAction(self.undo_last_batch_action)
         file_menu.addSeparator()
@@ -847,6 +907,8 @@ class ClipRenamerApp(QMainWindow):
         help_menu = DSMenu("&Help", self)
         menubar.addMenu(help_menu)
         help_menu.addAction(self.about_action)
+
+        self._refresh_recent_projects_menu()
 
     def show_about_dialog(self):
         ffmpeg_status = 'Available' if self.ffmpeg_available else 'Missing'
@@ -1107,16 +1169,7 @@ class ClipRenamerApp(QMainWindow):
                 valid_fps_to_probe.append(video.filepath)
 
         if valid_fps_to_probe:
-            self._ensure_backend_tools_detected()
-            self.probe_queue.enqueue_batch(
-                valid_fps_to_probe,
-                use_standard_res=self.res_action.isChecked(),
-                include_media_format=self.media_format_action.isChecked(),
-                probe_enabled=self.ffprobe_available,
-                thumb_enabled=self.ffmpeg_available,
-                cache_dir=self.thumbnail_cache_dir,
-                tools=ToolAvailability(ffmpeg=self.ffmpeg_available, ffprobe=self.ffprobe_available),
-            )
+            self._queue_probe_batch(valid_fps_to_probe)
 
         self.statusBar().showMessage(
             f"Queued {new_videos_added_count} new files for analysis. Total: {len(self.table_controller.clips)}."
@@ -1946,6 +1999,334 @@ class ClipRenamerApp(QMainWindow):
         else:
             self.statusBar().showMessage("Undo failed for all files in batch.")
 
+    # ------------------------------------------------------------------
+    # Project files (ADR-0007)
+    # ------------------------------------------------------------------
+
+    def _project_recipe(self) -> Dict[str, Any]:
+        """The naming recipe this project owns (global settings stay global)."""
+        return {
+            "template_preset": self.active_template_preset,
+            "template_pattern": self.active_template_pattern,
+            "collision_strategy": self.collision_strategy,
+            "generate_nfo": bool(self.generate_nfo),
+            "include_media_format": bool(self.media_format_action.isChecked()),
+        }
+
+    def _project_view(self) -> Dict[str, Any]:
+        sort_column, sort_order = self.table_controller.sort_state()
+        return {
+            "filter_text": self.search_edit.text(),
+            "sort_column": sort_column,
+            "sort_order": sort_order,
+        }
+
+    def _collect_project_data(self) -> ProjectData:
+        """The autosave snapshot: recipe + view + the current working set."""
+        return ProjectData(
+            recipe=self._project_recipe(),
+            view=self._project_view(),
+            clips=[clip_to_dict(video) for video in self.table_controller.clips],
+        )
+
+    def _on_project_mutation(self, *_args) -> None:
+        if not self._loading_project:
+            self.project_session.mark_dirty()
+
+    def _restore_last_project(self) -> None:
+        """Startup: reopen the last project, falling back to the scratch session."""
+        if self._closing or self._project_restored:
+            return
+        self._project_restored = True
+        if self.project_session.is_open or self.table_controller.row_count() > 0:
+            return  # a working set already exists: never wipe it on a late restore
+        last = getattr(self, "last_project_path", "")
+        if last and os.path.exists(last):
+            if self._switch_project(lambda: self.project_session.open(last), announce=False, warn_on_error=False):
+                return
+        if not self._switch_project(self.project_session.open_scratch, announce=False, warn_on_error=False):
+            # Scratch is held elsewhere (or unreadable): run without persistence.
+            self._refresh_project_title()
+            self.statusBar().showMessage("No project could be opened; this session will not be saved automatically.")
+
+    def new_project(self) -> None:
+        """Start a fresh scratch session (a non-empty old scratch is archived)."""
+        self._switch_project(self.project_session.new_scratch, announce=True)
+
+    def open_project_dialog(self) -> None:
+        current = self.project_session.path
+        start_dir = os.path.dirname(current) if current else self.project_session.projects_dir
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open Project", start_dir, "Clip Renamer Project (*.crproj);;All Files (*)"
+        )
+        if path:
+            self._open_project_path(path)
+
+    def save_project(self) -> None:
+        try:
+            path = self.project_session.save_now()
+        except ProjectError as exc:
+            QMessageBox.warning(self, "Project", str(exc))
+            return
+        if path is None:
+            QMessageBox.warning(self, "Project", "No project is open.")
+            return
+        self._note_active_project(path)
+        self.statusBar().showMessage(f"Project saved: {os.path.basename(path)}", 4000)
+
+    def save_project_as_dialog(self) -> None:
+        current = self.project_session.path
+        if current and not self.project_session.is_scratch:
+            suggested = current
+        else:
+            suggested = os.path.join(self.project_session.projects_dir, f"project{PROJECT_SUFFIX}")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save Project As", suggested, "Clip Renamer Project (*.crproj);;All Files (*)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(PROJECT_SUFFIX):
+            path += PROJECT_SUFFIX
+        try:
+            saved_path = self.project_session.save_as(path)
+        except (ProjectError, ProjectLockedError) as exc:
+            QMessageBox.warning(self, "Project", str(exc))
+            return
+        self._note_active_project(saved_path)
+        self.statusBar().showMessage(f"Project saved as: {os.path.basename(saved_path)}", 4000)
+
+    def _open_project_path(self, path: str) -> None:
+        self._switch_project(lambda: self.project_session.open(path), announce=True)
+
+    def _switch_project(self, loader, *, announce: bool, warn_on_error: bool = True) -> bool:
+        """Save the current project, load the next one, and adopt it wholesale."""
+        self._save_current_project_quietly()
+        try:
+            data = loader()
+        except (ProjectError, ProjectLockedError) as exc:
+            self.logger.warning("Could not open project: %s", exc)
+            if warn_on_error:
+                QMessageBox.warning(self, "Project", str(exc))
+            else:
+                self.statusBar().showMessage(f"Could not open project: {exc}")
+            return False
+        self._loading_project = True
+        try:
+            project_changed = self._apply_project_data(data)
+        finally:
+            self._loading_project = False
+            self.project_session.clear_dirty()
+        if project_changed:
+            self.project_session.mark_dirty()
+        path = self.project_session.path or ""
+        self.last_project_path = path
+        if path and not self.project_session.is_scratch:
+            self.recent_projects = push_recent(self.recent_projects, path)
+        self._refresh_recent_projects_menu()
+        self._refresh_project_title()
+        self.save_settings()
+        if announce:
+            name = os.path.basename(path) if path else ""
+            self.statusBar().showMessage(f"Opened project: {name}", 5000)
+        return True
+
+    def _save_current_project_quietly(self) -> None:
+        if self.project_session.is_open:
+            try:
+                self.project_session.save_now()
+            except Exception as exc:
+                self.logger.warning("Could not save the current project: %s", exc)
+
+    def _apply_project_data(self, data: ProjectData) -> bool:
+        """Rebuild the working set from a project document (the file wins).
+
+        Returns True when the on-disk project no longer matches the working set
+        (renames followed, files relinked, or clips removed), so the caller can
+        schedule a corrective autosave.
+        """
+        self.table_controller.clear()
+        self._apply_project_recipe(data.recipe)
+
+        rename_map = self._history_rename_map(data.saved_at)
+        videos: List[VideoFile] = []
+        missing: List[Tuple[VideoFile, Optional[int]]] = []
+        followed_count = 0
+        for clip in data.clips:
+            video = clip_from_dict(clip)
+            if not os.path.exists(video.filepath):
+                followed = resolve_existing_path(video.filepath, rename_map)
+                if followed and os.path.normcase(followed) != os.path.normcase(video.filepath):
+                    self._retarget_video(video, followed)
+                    followed_count += 1
+                else:
+                    video.missing = True
+                    missing.append((video, clip.get("file_size")))
+            videos.append(video)
+
+        relinked: Dict[str, str] = {}
+        removed: List[str] = []
+        if missing:
+            relinked, removed = self._resolve_missing_clips(missing)
+
+        removed_norm = {os.path.normcase(os.path.normpath(p)) for p in removed}
+        for video, _size in missing:
+            replacement = relinked.get(video.filepath)
+            if replacement:
+                self._retarget_video(video, replacement)
+                video.missing = False
+
+        for video in videos:
+            if os.path.normcase(os.path.normpath(video.filepath)) in removed_norm:
+                continue
+            row = self.table_controller.add_video(video)
+            if video.missing:
+                self._decorate_missing_row(row)
+
+        self._apply_project_view(data.view)
+        self.table_controller.refresh_all_previews()
+        self.update_selection_counter()
+        if self.table_controller.row_count() > 0 and self.table_controller.selected_count() == 0:
+            self.table_controller.select_row(0)
+
+        self._pending_probe_jobs = 0
+        self._batch_background_errors = []
+        self._batch_background_warnings = []
+        self.probe_queue.cancel_all()
+        self._queue_probe_batch([v.filepath for v in videos if not v.missing])
+
+        if followed_count:
+            self.statusBar().showMessage(
+                f"Followed {followed_count} file(s) renamed since this project was saved.", 6000
+            )
+        elif missing and not relinked and not removed:
+            self.statusBar().showMessage(f"{len(missing)} clip(s) are still missing.", 6000)
+        return bool(followed_count or relinked or removed)
+
+    def _apply_project_recipe(self, recipe: Dict[str, Any]) -> None:
+        preset = str(recipe.get("template_preset") or "")
+        pattern = str(recipe.get("template_pattern") or "")
+        if preset:
+            self.active_template_preset = preset
+            if preset in self.all_naming_presets:
+                self.active_template_pattern = self.all_naming_presets[preset]
+            elif pattern:
+                # The project references a preset this install no longer has:
+                # show its pattern for this session without saving it globally.
+                self.all_naming_presets[preset] = pattern
+                self.active_template_pattern = pattern
+        elif pattern:
+            self.active_template_pattern = pattern
+        strategy = str(recipe.get("collision_strategy") or "")
+        if strategy in COLLISION_STRATEGIES:
+            self.collision_strategy = strategy
+            for strat, act in self.collision_actions.items():
+                act.setChecked(strat == strategy)
+        if "generate_nfo" in recipe:
+            self.generate_nfo = bool(recipe["generate_nfo"])
+            self.nfo_generation_action.setChecked(self.generate_nfo)
+        if "include_media_format" in recipe:
+            self.media_format_action.setChecked(bool(recipe["include_media_format"]))
+        self._refresh_preset_combo()
+        self._sync_controller_format_options()
+
+    def _apply_project_view(self, view: Dict[str, Any]) -> None:
+        filter_text = str(view.get("filter_text") or "")
+        self.search_edit.setText(filter_text)
+        self.table_controller.filter_by_text(filter_text)
+        sort_column = view.get("sort_column")
+        sort_order = view.get("sort_order", 0)
+        self.table_controller.set_sort_state(
+            sort_column if isinstance(sort_column, int) else None,
+            sort_order if isinstance(sort_order, int) else 0,
+        )
+
+    def _history_rename_map(self, saved_at: str) -> Dict[str, str]:
+        if not saved_at:
+            return {}
+        try:
+            pairs = self.history_repo.renamed_items_since(saved_at)
+        except Exception as exc:
+            self.logger.warning("Could not read rename history for rename-following: %s", exc)
+            return {}
+        return build_rename_map(pairs)
+
+    def _resolve_missing_clips(
+        self, missing: List[Tuple[VideoFile, Optional[int]]]
+    ) -> Tuple[Dict[str, str], List[str]]:
+        dialog = RelinkDialog([(video.filepath, size) for video, size in missing], parent=self)
+        if dialog.exec():
+            return dialog.resolution()
+        return {}, []
+
+    @staticmethod
+    def _retarget_video(video: VideoFile, new_path: str) -> None:
+        video.filepath = new_path
+        video.filename = os.path.basename(new_path)
+        video.directory = os.path.dirname(new_path)
+        video.ext = os.path.splitext(new_path)[1].lower()
+        video.original_basename_no_ext = os.path.splitext(video.filename)[0]
+
+    def _decorate_missing_row(self, row: int) -> None:
+        table = self.table_controller.table
+        muted = QColor(active_tokens().TEXT_MUTED)
+        for col in range(table.columnCount()):
+            item = table.item(row, col)
+            if item is not None:
+                item.setForeground(muted)
+        first = table.item(row, 0)
+        if first is not None:
+            first.setToolTip("File not found. Relink or remove this clip before renaming.")
+
+    def _note_active_project(self, path: str) -> None:
+        self.last_project_path = path
+        if path and not self.project_session.is_scratch:
+            self.recent_projects = push_recent(self.recent_projects, path)
+        self._refresh_recent_projects_menu()
+        self._refresh_project_title()
+        self.save_settings()
+
+    def _refresh_recent_projects_menu(self) -> None:
+        menu = getattr(self, "recent_projects_menu", None)
+        if menu is None:
+            return
+        menu.clear()
+        entries = [path for path in getattr(self, "recent_projects", []) if os.path.exists(path)]
+        if not entries:
+            placeholder = menu.addAction("No recent projects")
+            placeholder.setEnabled(False)
+            return
+        for entry in entries:
+            label = os.path.splitext(os.path.basename(entry))[0] or entry
+            action = menu.addAction(label)
+            action.setToolTip(entry)
+            action.triggered.connect(lambda _checked=False, target=entry: self._open_project_path(target))
+
+    def _refresh_project_title(self) -> None:
+        path = self.project_session.path
+        if path is None:
+            name = "Unsaved Session"
+        elif self.project_session.is_scratch:
+            name = "Scratch Session"
+        else:
+            name = os.path.splitext(os.path.basename(path))[0]
+        self.setWindowTitle(f"Video Clip Renamer Pro — {name}")
+
+    def _queue_probe_batch(self, filepaths: List[str]) -> None:
+        """Probe every filepath that exists, via the bounded probe queue."""
+        probe_paths = [fp for fp in filepaths if os.path.exists(fp)]
+        if not probe_paths:
+            return
+        self._ensure_backend_tools_detected()
+        self.probe_queue.enqueue_batch(
+            probe_paths,
+            use_standard_res=self.res_action.isChecked(),
+            include_media_format=self.media_format_action.isChecked(),
+            probe_enabled=self.ffprobe_available,
+            thumb_enabled=self.ffmpeg_available,
+            cache_dir=self.thumbnail_cache_dir,
+            tools=ToolAvailability(ffmpeg=self.ffmpeg_available, ffprobe=self.ffprobe_available),
+        )
+
     def refresh_file_list(self):
         """Simple refresh by clearing and re-adding all files."""
         all_filepaths = [vf.filepath for vf in self.table_controller.clips]
@@ -1953,10 +2334,18 @@ class ClipRenamerApp(QMainWindow):
         self.process_selected_files(all_filepaths)
 
     def closeEvent(self, event):
+        self._closing = True
         if hasattr(self, "probe_queue"):
             self.probe_queue.cancel_all()
+        session = getattr(self, "project_session", None)
+        if session is not None:
+            session.close()  # flush pending autosave, then release the project lock
         if getattr(self, "tmdb_client", None):
             self.tmdb_client.close()
+        try:
+            self.save_settings()
+        except Exception as exc:
+            self.logger.warning("Could not save settings on close: %s", exc)
         super().closeEvent(event)
 
 

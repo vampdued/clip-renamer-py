@@ -28,8 +28,8 @@ A structured pattern string defining the destination filename and folder hierarc
 
 ### 4. Rename Plan (`RenamePlan`)
 A dry-run simulation of all pending filesystem modifications across candidate clips before any disk operations occur.
-- **Item Status:** `unchanged`, `will-rename`, `exists` (collision), `duplicate-name`.
-- **Pending Items:** Every item whose status is not `unchanged` — exactly the set execution acts on, so a preview and its run can never disagree about what counts as "to rename".
+- **Item Status:** `unchanged`, `will-rename`, `exists` (collision), `missing` (source absent — a Kept-Missing Clip), `duplicate-name`.
+- **Pending Items:** Every item whose status is neither `unchanged` nor `missing` — exactly the set execution acts on, so a preview and its run can never disagree about what counts as "to rename".
 - **Execution Interface:** A plan is the only way into execution. The dry-run dialog displays the same `RenamePlan` object it then commits, and the plan is never re-derived from the table.
   _Avoid_: plan rows, plan dict, rename payload.
 - **Collision Strategies:**
@@ -57,12 +57,26 @@ Asynchronous technical inspection of video streams via `ffprobe`/`ffmpeg`.
   _Avoid_: portable install, green build.
 - **Stale Clip Record:** A Clip Record whose file has not been seen since an earlier scan, typically because it was moved or renamed outside the application. It is kept, not deleted, so a consumer can age it out on its own terms.
   _Avoid_: missing file, orphaned entry.
+- **Project (`.crproj`):** The durable, user-named snapshot of a working session — the **Working Set** with its committed metadata, plus the **Recipe** and the **View State** (filter text, sort column and order). Saved atomically by `project_store.ProjectStore`, guarded by a per-project lock; the last five appear in *Recent Projects*.
+  _Avoid_: session file, workspace, save file.
+- **Working Set:** The clips currently staged in the table for the next batch, as opposed to the whole library. A Project persists it; the Clip Records remain the per-clip current-state contract.
+  _Avoid_: file list, batch queue.
+- **Recipe:** The project-owned naming decisions — template preset and pattern, collision strategy, NFO generation, include-media-format — applied when a project opens and captured on save, without touching global settings.
+  _Avoid_: project settings, naming config.
+- **Scratch Session:** The unnamed Project (`projects\scratch.crproj`) that autosaves day-to-day work after a short debounce; it reopens with "last project" and is archived to `scratch-backup.crproj` before *File > New* resets it.
+  _Avoid_: default project, autosave file, temp session.
+- **Kept-Missing Clip:** A clip whose file was not found when a project opened and the user chose to keep it listed. It plans as `missing` (never pending) and is never probed, so it cannot hold a rename batch hostage.
+  _Avoid_: broken row, dead entry.
+- **Relink:** Resolving missing clips on project load — first **Rename-Following** (chaining the stored path through `src → dst` history entries recorded after `saved_at`, case-insensitively, to a fixpoint), then an explicit dialog offering *Locate*, *Remove from project*, or *Keep as missing*; folder search matches by filename plus the stored `file_size`. Relink decisions are load-time resolutions, never undoable edits.
+  _Avoid_: repair, fix paths, re-import.
 
 ### 7. Presentation & Worker Controllers (`ui/controllers/`)
 - **`ClipTableController`:** A UI presentation controller that encapsulates clip table row lifecycle, selection states, cell mutation validation, and search filtering.
   _Avoid_: Table helper, table manager.
 - **`MediaProbeQueue`:** A bounded, cancellable background queue that schedules and throttles asynchronous media inspection jobs to prevent process exhaustion.
   _Avoid_: Probe thread, probe pool.
+- **`ProjectSession`:** The Qt-side owner of the active **Project** — its `QLockFile`, its `ProjectStore`, and the debounced autosave — bound to a snapshot provider supplied by the window; switching projects flushes the old one, releases its lock, and schedules a corrective save when load-time relink decisions changed the working set.
+  _Avoid_: project manager, file controller, save handler.
 - **`Semantic Sorting`:** Ordering table rows by domain-typed values (numeric resolution, seconds of duration, integer year, natural filename ordering) rather than raw string comparisons.
   _Avoid_: Table sort, alphabetical sort.
 - **`Contextual Cluster Selection`:** Selecting all clips in the table sharing a common parent folder or movie title via right-click context menu.

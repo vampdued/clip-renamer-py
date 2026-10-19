@@ -59,7 +59,8 @@ class RenamePlanDialog(DSDialog):
     def _build_summary_text(plan: RenamePlan) -> str:
         return (
             f"Total: {plan.total_count} · Will rename: {len(plan.will_rename_items)} "
-            f"· Unchanged: {plan.unchanged_count} · Exists: {plan.exists_count} · Duplicates: {plan.duplicate_count}"
+            f"· Unchanged: {plan.unchanged_count} · Exists: {plan.exists_count} "
+            f"· Missing: {plan.missing_count} · Duplicates: {plan.duplicate_count}"
         )
 
     def populate_table(self) -> None:
@@ -76,6 +77,8 @@ class RenamePlanDialog(DSDialog):
             status_item = QTableWidgetItem(entry.status)
             if entry.status == "unchanged":
                 status_item.setForeground(muted)
+            elif "missing" in entry.status:
+                status_item.setForeground(danger)
             elif "exists" in entry.status or "duplicate" in entry.status:
                 status_item.setForeground(danger)
             else:

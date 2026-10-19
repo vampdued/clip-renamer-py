@@ -794,6 +794,20 @@ class ClipTableController(QObject):
             self._sort_order = 1
         self.apply_sorting()
 
+    def sort_state(self) -> "tuple[Optional[int], int]":
+        """The current sorting state as (column, order 0|1|2)."""
+        return self._sort_column, self._sort_order
+
+    def set_sort_state(self, column: Optional[int], order: int) -> None:
+        """Applies a persisted sorting state (project view restore)."""
+        if not isinstance(column, int) or isinstance(column, bool) or not 0 <= column < self.TOTAL_COLUMNS:
+            self._sort_column = None
+            self._sort_order = 0
+        else:
+            self._sort_column = column
+            self._sort_order = int(order) % 3 if isinstance(order, int) and not isinstance(order, bool) else 1
+        self.apply_sorting()
+
     def apply_sorting(self) -> None:
         """Applies current sort order and column to video_files and updates table rows."""
         header = self.table.horizontalHeader()

@@ -79,7 +79,14 @@ _PLAN_ID_RE = re.compile(r"^[a-f0-9]{12}$")
 #: carry these — a missing or unknown status is rejected, never defaulted to
 #: will-rename (which would let a hand-written plan smuggle in new moves).
 _PLAN_STATUSES = frozenset(
-    {"unchanged", "will-rename", "exists", "will-rename, duplicate-name", "exists, duplicate-name"}
+    {
+        "unchanged",
+        "will-rename",
+        "exists",
+        "missing",
+        "will-rename, duplicate-name",
+        "exists, duplicate-name",
+    }
 )
 
 #: Actress code shapes the codebook accepts (matches every seeded code).
@@ -381,6 +388,7 @@ def plan_to_dict(
             "will_rename": len(plan.will_rename_items),
             "unchanged": plan.unchanged_count,
             "exists": plan.exists_count,
+            "missing": plan.missing_count,
             "duplicate": plan.duplicate_count,
         },
     }

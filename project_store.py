@@ -1,0 +1,292 @@
+"""project_store.py — The .crproj project file: schema, atomic I/O, and restore helpers.
+
+A *project* is a JSON snapshot of the working set (the clips in the table with
+their committed metadata) plus the *recipe* and *view* state needed to continue
+where the user left off. Durable artefacts — databases, thumbnails, settings —
+stay in the Data Directory and are never copied into a project file (ADR-0007).
+
+The module is headless: no Qt, no GUI imports. The GUI composes it through
+``ui.controllers.project_session.ProjectSession``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+
+from rename_engine import VideoFile
+
+logger = logging.getLogger(__name__)
+
+#: Bumped whenever the document shape changes incompatibly; readers refuse
+#: anything newer than they understand instead of guessing.
+SCHEMA_VERSION = 1
+
+PROJECT_SUFFIX = ".crproj"
+SCRATCH_NAME = "scratch.crproj"
+SCRATCH_BACKUP_NAME = "scratch-backup.crproj"
+
+#: How many rename hops to follow when locating a clip that moved after save.
+MAX_FOLLOW_HOPS = 20
+
+#: Media-info keys persisted per clip. Everything else on ``video.media_info``
+#: is presentation scratch that a fresh probe rebuilds.
+PROBE_KEYS: Tuple[str, ...] = (
+    "width",
+    "height",
+    "video_codec",
+    "duration",
+    "duration_seconds",
+    "resolution",
+    "media_format",
+)
+
+
+class ProjectError(Exception):
+    """Base class for project-file problems the GUI can report verbatim."""
+
+
+class ProjectFormatError(ProjectError):
+    """The file is missing, unreadable, or not a valid project document."""
+
+
+class ProjectTooNewError(ProjectError):
+    """The project was written by a newer schema than this build understands."""
+
+
+@dataclass
+class ProjectData:
+    """In-memory shape of a project document."""
+
+    schema_version: int = SCHEMA_VERSION
+    app_version: str = ""
+    saved_at: str = ""
+    recipe: Dict[str, Any] = field(default_factory=dict)
+    view: Dict[str, Any] = field(default_factory=dict)
+    clips: List[Dict[str, Any]] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "schema_version": self.schema_version,
+            "app_version": self.app_version,
+            "saved_at": self.saved_at,
+            "recipe": dict(self.recipe),
+            "view": dict(self.view),
+            "clips": [dict(clip) for clip in self.clips],
+        }
+
+
+class ProjectStore:
+    """Reads and writes one .crproj file with atomic replace semantics."""
+
+    def __init__(self, path: str) -> None:
+        self.path = os.path.abspath(os.path.expanduser(str(path)))
+
+    def exists(self) -> bool:
+        return os.path.exists(self.path)
+
+    def load(self) -> ProjectData:
+        """Parse and validate the project document.
+
+        Raises ProjectTooNewError for a newer schema and ProjectFormatError for
+        anything else that makes the file unusable; callers treat both as
+        "cannot open this project".
+        """
+        if not os.path.exists(self.path):
+            raise ProjectFormatError(f"Project file not found: {self.path}")
+        try:
+            with open(self.path, "r", encoding="utf-8") as handle:
+                raw = json.load(handle)
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise ProjectFormatError(f"Not a readable project file: {self.path}") from exc
+        if not isinstance(raw, dict):
+            raise ProjectFormatError(f"Project file root must be an object: {self.path}")
+        version = raw.get("schema_version", 0)
+        if not isinstance(version, int) or isinstance(version, bool):
+            raise ProjectFormatError("Project schema_version must be an integer.")
+        if version > SCHEMA_VERSION:
+            raise ProjectTooNewError(
+                f"This project was saved by a newer version (schema {version}; "
+                f"this build understands up to {SCHEMA_VERSION})."
+            )
+        recipe = raw.get("recipe")
+        view = raw.get("view")
+        clips = raw.get("clips")
+        if clips is None:
+            clips = []
+        if not isinstance(clips, list):
+            raise ProjectFormatError("Project 'clips' must be a list.")
+        return ProjectData(
+            schema_version=SCHEMA_VERSION,
+            app_version=_as_str(raw.get("app_version")),
+            saved_at=_as_str(raw.get("saved_at")),
+            recipe=recipe if isinstance(recipe, dict) else {},
+            view=view if isinstance(view, dict) else {},
+            clips=[clip for clip in clips if isinstance(clip, dict)],
+        )
+
+    def save(self, data: ProjectData, app_version: Optional[str] = None) -> None:
+        """Write the project document atomically (.tmp file -> os.replace)."""
+        if app_version is not None:
+            data.app_version = str(app_version)
+        data.schema_version = SCHEMA_VERSION
+        data.saved_at = datetime.now().isoformat(timespec="seconds")
+        directory = os.path.dirname(self.path)
+        tmp_path = os.path.join(directory, f".{os.path.basename(self.path)}.tmp")
+        try:
+            if directory:
+                os.makedirs(directory, exist_ok=True)
+            with open(tmp_path, "w", encoding="utf-8") as handle:
+                json.dump(data.to_dict(), handle, indent=2, ensure_ascii=False)
+                handle.write("\n")
+            os.replace(tmp_path, self.path)
+        except OSError as exc:
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except OSError:
+                pass
+            raise ProjectError(f"Could not write project file: {self.path}") from exc
+
+
+# ---------------------------------------------------------------------------
+# Clip mapping
+# ---------------------------------------------------------------------------
+
+
+def clip_to_dict(video: VideoFile) -> Dict[str, Any]:
+    """Project a VideoFile into the durable clip record."""
+    media = getattr(video, "media_info", None) or {}
+    thumbnail = getattr(video, "thumbnail_path", None)
+    if thumbnail and not os.path.exists(str(thumbnail)):
+        thumbnail = None
+    return {
+        "path": _as_str(video.filepath),
+        "file_size": _safe_file_size(video.filepath),
+        "movie_name": _as_str(getattr(video, "movie_name", "")),
+        "year": _as_str(getattr(video, "year", "")),
+        "source": _as_str(getattr(video, "source", "")),
+        "scene_tag": _as_str(getattr(video, "scene_tag", "")),
+        "heroines": [_as_str(h) for h in (getattr(video, "heroines", None) or [])],
+        "media_info": {key: media[key] for key in PROBE_KEYS if key in media},
+        "thumbnail_path": thumbnail,
+    }
+
+
+def clip_from_dict(data: Mapping[str, Any]) -> VideoFile:
+    """Rebuild a VideoFile from a durable clip record."""
+    video = VideoFile(_as_str(data.get("path")))
+    video.movie_name = _as_str(data.get("movie_name"))
+    video.year = _as_str(data.get("year"))
+    video.source = _as_str(data.get("source"))
+    video.scene_tag = _as_str(data.get("scene_tag"))
+    heroines = data.get("heroines")
+    if isinstance(heroines, (list, tuple)):
+        video.heroines = [text for text in (_as_str(h) for h in heroines) if text]
+    media = data.get("media_info")
+    if isinstance(media, dict):
+        video.media_info = {key: media[key] for key in PROBE_KEYS if key in media}
+    thumbnail = data.get("thumbnail_path")
+    if thumbnail and os.path.exists(str(thumbnail)):
+        video.thumbnail_path = str(thumbnail)
+    return video
+
+
+# ---------------------------------------------------------------------------
+# Restore helpers (pure: filesystem access goes through injectable callables)
+# ---------------------------------------------------------------------------
+
+
+def build_rename_map(pairs: Sequence[Tuple[str, str]]) -> Dict[str, str]:
+    """Collapse (src, dst) rename history into a normcased lookup, last write wins."""
+    rename_map: Dict[str, str] = {}
+    for src, dst in pairs:
+        if src and dst:
+            rename_map[_norm(src)] = dst
+    return rename_map
+
+
+def resolve_existing_path(
+    path: str,
+    rename_map: Mapping[str, str],
+    exists: Callable[[str], bool] = os.path.exists,
+) -> Optional[str]:
+    """Follow history renames from ``path`` until a file that exists is found.
+
+    Returns the reachable path, or None when the chain dead-ends. A cycle, or a
+    chain longer than ``MAX_FOLLOW_HOPS``, counts as dead-ended.
+    """
+    current = path
+    for _ in range(MAX_FOLLOW_HOPS):
+        if exists(current):
+            return current
+        nxt = rename_map.get(_norm(current))
+        if not nxt or _norm(nxt) == _norm(current):
+            return None
+        current = nxt
+    return None
+
+
+def find_relink_candidates(
+    missing: Sequence[Tuple[str, Optional[int]]],
+    folder: str,
+) -> Dict[str, str]:
+    """Suggest replacements for missing clips by scanning ``folder``.
+
+    A file matches when its name equals the missing clip's name (case
+    insensitively) and, when the stored size is known, its size is identical.
+    Returns {missing_path: found_path} for every clip that found a match.
+    """
+    index: Dict[str, List[Tuple[str, Optional[int]]]] = {}
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                try:
+                    if not entry.is_file():
+                        continue
+                except OSError:
+                    continue
+                index.setdefault(os.path.normcase(entry.name), []).append((entry.path, _safe_file_size(entry.path)))
+    except OSError:
+        return {}
+
+    found: Dict[str, str] = {}
+    for missing_path, wanted_size in missing:
+        for candidate_path, candidate_size in index.get(os.path.normcase(os.path.basename(str(missing_path))), []):
+            if wanted_size is None or candidate_size == wanted_size:
+                found[str(missing_path)] = candidate_path
+                break
+    return found
+
+
+def push_recent(recent: Sequence[str], path: str, limit: int = 5) -> List[str]:
+    """Move ``path`` to the front of the recent list, deduplicated and capped."""
+    target = os.path.abspath(os.path.expanduser(str(path)))
+    norm_target = _norm(target)
+    result = [str(entry) for entry in recent if _norm(entry) != norm_target]
+    result.insert(0, target)
+    return result[: max(1, int(limit))]
+
+
+# ---------------------------------------------------------------------------
+# Internals
+# ---------------------------------------------------------------------------
+
+
+def _as_str(value: Any) -> str:
+    return "" if value is None else str(value)
+
+
+def _norm(path: Optional[str]) -> str:
+    return "" if path is None else os.path.normcase(os.path.normpath(str(path)))
+
+
+def _safe_file_size(path: str) -> Optional[int]:
+    try:
+        return int(os.path.getsize(path))
+    except OSError:
+        return None

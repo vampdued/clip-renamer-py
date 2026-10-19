@@ -211,6 +211,30 @@ class HistoryRepository:
             )
         return batches
 
+    def renamed_items_since(self, timestamp: str) -> List[Tuple[str, str]]:
+        """(src, dst) pairs of successful renames from batches at/after ``timestamp``.
+
+        Batch timestamps have second precision, so a batch recorded in the same
+        second is included; that over-approximation is harmless because callers
+        only follow paths that are actually missing. Undone batches contribute
+        nothing: their renames were reverted.
+        """
+        rows = self.db.fetchall(
+            """
+            SELECT i.src_path, i.dst_path
+            FROM rename_items i
+            JOIN rename_batches b ON b.id = i.batch_id
+            WHERE b.timestamp >= ?
+              AND b.is_undone = 0
+              AND i.status IN ('success', 'renamed')
+              AND i.dst_path IS NOT NULL
+              AND i.dst_path != ''
+            ORDER BY b.id ASC, i.id ASC
+            """,
+            (timestamp,),
+        )
+        return [(r["src_path"], r["dst_path"]) for r in rows]
+
     def mark_undone(self, batch_id: int) -> bool:
         """Flags a batch as undone."""
         now = time.strftime("%Y-%m-%dT%H:%M:%S")

@@ -73,6 +73,8 @@ class VideoFile:
         self.heroines: List[str] = []
         self.scene_tag: str = ""
         self.new_filename: str = ""
+        # File is not present at filepath (kept for relink); planning flags it.
+        self.missing: bool = False
 
         # Initial parsing of filename
         year_match = re.search(r'\b(19[5-9]\d|20\d{2})\b', self.filename)
@@ -115,7 +117,7 @@ class RenamePlanItem:
     proposed_name: str
     src_path: str
     dst_path: str
-    status: str  # "unchanged", "will-rename", "exists", "will-rename, duplicate-name", etc.
+    status: str  # "unchanged", "will-rename", "exists", "missing", "will-rename, duplicate-name", etc.
 
 
 @dataclass
@@ -135,7 +137,7 @@ class RenamePlan:
         This is the set :meth:`RenameEngine.execute_plan` will act on, so the dry
         run and the execution always agree on what counts as "to rename".
         """
-        return [item for item in self.items if item.status != "unchanged"]
+        return [item for item in self.items if item.status not in ("unchanged", "missing")]
 
     @property
     def will_rename_items(self) -> List[RenamePlanItem]:
@@ -148,6 +150,10 @@ class RenamePlan:
     @property
     def exists_count(self) -> int:
         return sum(1 for item in self.items if "exists" in item.status)
+
+    @property
+    def missing_count(self) -> int:
+        return sum(1 for item in self.items if "missing" in item.status)
 
     @property
     def duplicate_count(self) -> int:
@@ -401,7 +407,11 @@ class RenameEngine:
             dst_path = os.path.join(video.directory, proposed)
             is_unchanged = os.path.normpath(current_path) == os.path.normpath(dst_path)
 
-            if is_unchanged:
+            if not os.path.exists(current_path):
+                # Source is gone: never pending, so a plan built from a working set
+                # that keeps missing clips stays executable for every present clip.
+                status = "missing"
+            elif is_unchanged:
                 status = "unchanged"
             else:
                 status = "exists" if os.path.exists(dst_path) else "will-rename"
