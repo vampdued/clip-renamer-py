@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -22,6 +23,7 @@ from clip_mcp.server import (
     tool_undo,
 )
 from control_plane import ACTOR_MCP, build_control_plane
+from version import __version__
 
 
 @pytest.fixture
@@ -55,10 +57,19 @@ def test_tool_plan(clips, cp):
     assert payload["items"][0]["movie"] == "Test Movie"
 
 
+def test_tool_plan_can_request_nfo(clips, cp):
+    out = tool_plan(cp, [str(clips)], movie="Test Movie", year="2022", generate_nfo=True)
+    payload = loads_json(out)
+    assert payload["generate_nfo"] is True
+
+
 def test_tool_execute_refuses_without_confirm(clips, cp):
     plan = loads_json(tool_plan(cp, [str(clips)]))
     out = tool_execute(cp, plan_id=plan["plan_id"], confirm=False)
-    assert loads_json(out)["error"]["code"] == "confirmation_required"
+    error = loads_json(out)["error"]
+    assert error["code"] == "confirmation_required"
+    assert "confirm=true" in error["message"]
+    assert "confirmed=True" not in error["message"]
     assert os.path.exists(str(clips / "Show.S01E01.1080p.mp4"))
 
 
@@ -121,6 +132,29 @@ def test_read_tools(clips, cp, monkeypatch):
     # enrich_movie with no token and empty cache: JSON error, never a traceback.
     out = loads_json(tool_enrich_movie(cp, "Some Nonexistent Film XYZ"))
     assert "error" in out
+
+
+def test_server_metadata(cp):
+    server = create_server(cp)
+    assert server.version == __version__
+    assert server.description
+    assert "Plan first" in server.instructions
+    assert "confirm=true" in server.instructions
+
+
+def test_client_configs_and_shared_skill_are_present():
+    root = Path(__file__).resolve().parents[1]
+    opencode = json.loads((root / "opencode.json").read_text(encoding="utf-8"))
+    server = opencode["mcp"]["servers"]["clip-renamer"]
+    assert server["type"] == "local"
+    assert server["command"][-2:] == ["-m", "clip_mcp"]
+
+    antigravity = json.loads((root / ".agents" / "mcp_config.json").read_text(encoding="utf-8"))
+    assert antigravity["mcpServers"]["clip-renamer"]["command"] == "uv"
+
+    skill = (root / ".agents" / "skills" / "clip-renamer-mcp" / "SKILL.md").read_text(encoding="utf-8")
+    assert skill.startswith("---\nname: clip-renamer-mcp\n")
+    assert "description:" in skill.split("---", 2)[1]
 
 
 def test_execute_reports_progress_via_context(clips, cp):
@@ -202,6 +236,7 @@ def test_stdio_wire_lists_all_tools(tmp_path):
         )
         # The injected Context must not leak into the tool schema.
         assert "ctx" not in schemas["execute"]
+        assert "generate_nfo" in schemas["plan"]
         # The bound ControlPlane must not leak into ANY tool's wire schema
         # (regression: functools.update_wrapper once set __wrapped__, making
         # the SDK build schemas from the unbound function with `cp` required).

@@ -216,7 +216,7 @@ def _require_writable(cp: ControlPlane, confirmed: bool, action: str) -> None:
         raise ReadOnlyError(f"'{action}' is disabled in read-only mode.")
     if not confirmed:
         raise ConfirmationRequiredError(
-            f"'{action}' changes state: pass confirmed=True (CLI: --yes, MCP: confirm=true)."
+            f"'{action}' changes state: pass explicit confirmation (CLI: --yes, MCP: confirm=true)."
         )
 
 
@@ -515,10 +515,11 @@ def op_plan(
     year: Optional[str] = None,
     recursive: bool = False,
 ) -> Dict[str, Any]:
-    """Dry-run: build a Rename Plan. Never touches the filesystem beyond reading.
+    """Dry-run: build a Rename Plan. Never changes media files.
 
-    ``movie``/``year`` override the parsed title on every video — this is how
-    a TMDB pick from ``enrich_movie`` flows directly into the plan.
+    The plan JSON is saved under the Data Directory so ``execute`` can address it
+    by ``plan_id``. ``movie``/``year`` override the parsed title on every video —
+    this is how a TMDB pick from ``enrich_movie`` flows directly into the plan.
     """
     if collision not in COLLISION_CHOICES:
         raise ControlPlaneError(
