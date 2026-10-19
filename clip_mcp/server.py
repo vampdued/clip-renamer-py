@@ -187,7 +187,13 @@ def create_server(cp: ControlPlane) -> MCPServer:
 
     for tool_name, fn, description in _TOOL_SPECS:
         bound = functools.partial(fn, cp)
-        functools.update_wrapper(bound, fn)
+        # Do NOT use functools.update_wrapper here: it sets __wrapped__, which
+        # makes the MCP SDK build the tool's input schema from the *unbound*
+        # function — leaking the internal `cp` parameter as required over the
+        # wire (every call then fails with "Field required: cp"). Copy the
+        # introspection bits manually instead; __wrapped__ must stay absent.
+        bound.__name__ = fn.__name__
+        bound.__doc__ = fn.__doc__
         server.tool(name=tool_name, description=description)(bound)
 
     # execute is registered async so per-file progress truly streams: the
