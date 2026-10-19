@@ -179,16 +179,6 @@ class MigrationEngine:
     under the next free number instead.
     """
 
-    @staticmethod
-    def get_current_version(conn: sqlite3.Connection) -> int:
-        cur = conn.cursor()
-        cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'")
-        if not cur.fetchone():
-            return 0
-        cur.execute("SELECT MAX(version) FROM schema_migrations")
-        row = cur.fetchone()
-        return int(row[0]) if row and row[0] is not None else 0
-
     @classmethod
     def apply_all(cls, conn: sqlite3.Connection) -> int:
         """Apply every migration whose name is not yet in the ledger.

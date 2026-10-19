@@ -1153,11 +1153,17 @@ class ClipRenamerApp(QMainWindow):
             self.logger.warning("Session %s issues: %s", direction, "; ".join(str(i) for i in issues))
         self.statusBar().showMessage(message, 5000)
 
-        # The working set changed: the project autosaves and the view re-syncs.
+        # The working set changed: mark the project dirty and re-sync the
+        # view (explicit-save lifecycle: nothing autosaves).
         try:
             self.project_session.mark_dirty()
         except Exception:
             pass
+        # The History dialog's State column (Applied/Partial/Undone) would
+        # otherwise show the pre-command state until the next activity event.
+        self.rename_history = self.load_history()
+        if self._history_dialog is not None:
+            self._history_dialog.refresh(self.rename_history)
         self.update_selection_counter()
         self._update_empty_state()
         if self.table_controller.has_selection():

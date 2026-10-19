@@ -99,6 +99,8 @@ Asynchronous technical inspection of video streams via `ffprobe`/`ffmpeg`.
   _Avoid_: Actress importer, cast scraper.
 - **`Typo-Tolerant Person Search`:** Client-side person search that retries a weak literal TMDB query against cached/codebook names and distinctive name tokens, then ranks candidates by composite full-string/token similarity.
   _Avoid_: TMDB fuzzy search, approximate query.
+- **`Worker Gateway`:** The self-hosted Cloudflare Worker proxy (`cloudflare-worker/`) that fronts TMDB API calls: it owns the TMDB credential server-side (the local token is never forwarded through it), serves `/proxy/*`, `/image/*`, and `/health`, and the client falls back to direct TMDB only when the Worker reports no secret configured.
+  _Avoid_: TMDB proxy, API middleman.
 - **`Close Match`:** A person-search result recovered by **Typo-Tolerant Person Search** rather than an exact/prefix name match; it is ranked normally but visibly flagged so the user still confirms the choice.
   _Avoid_: fuzzy hit, autocorrected actress.
 - **`TMDB External Link`:** A direct web link component in the inspector allowing one-click browser navigation to the verified movie's TMDB page (`themoviedb.org/movie/<id>`).
