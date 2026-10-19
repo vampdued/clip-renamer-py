@@ -2570,7 +2570,7 @@ class ClipRenamerApp(QMainWindow):
         for clip in data.clips:
             video = clip_from_dict(clip)
             if not os.path.exists(video.filepath):
-                followed = resolve_existing_path(video.filepath, rename_map)
+                followed = resolve_existing_path(video.filepath, rename_map, expected_size=clip.get("file_size"))
                 if followed and os.path.normcase(followed) != os.path.normcase(video.filepath):
                     self._retarget_video(video, followed)
                     followed_count += 1

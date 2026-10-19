@@ -261,15 +261,30 @@ def resolve_existing_path(
     path: str,
     rename_map: Mapping[str, str],
     exists: Callable[[str], bool] = os.path.exists,
+    expected_size: Optional[int] = None,
+    getsize: Callable[[str], int] = os.path.getsize,
 ) -> Optional[str]:
     """Follow history renames from ``path`` until a file that exists is found.
 
     Returns the reachable path, or None when the chain dead-ends. A cycle, or a
     chain longer than ``MAX_FOLLOW_HOPS``, counts as dead-ended.
+
+    When ``expected_size`` is given, a *followed* path (anything other than the
+    original) is only accepted if its size matches: without this, a rename
+    record ``A -> B`` would silently retarget the clip at an unrelated file
+    the user later created at ``B`` — and a subsequent rename would then move
+    the wrong file on disk.
     """
+    original = path
     current = path
     for _ in range(MAX_FOLLOW_HOPS):
         if exists(current):
+            if expected_size is not None and _norm(current) != _norm(original):
+                try:
+                    if getsize(current) != expected_size:
+                        return None
+                except OSError:
+                    return None
             return current
         nxt = rename_map.get(_norm(current))
         if not nxt or _norm(nxt) == _norm(current):
