@@ -366,6 +366,9 @@ class ClipRenamerApp(QMainWindow):
         if not self.ffprobe_available:
             missing_msgs.append(f"{FFPROBE_PATH} not found: media metadata probing disabled.")
         if missing_msgs:
+            missing_msgs.append(
+                "Install ffmpeg (it includes ffprobe) and add its folder to PATH, then restart the app."
+            )
             # Flag so later background handlers don't re-alert
             if not self.ffmpeg_available:
                 self._ffmpeg_missing_alerted = True
@@ -1189,6 +1192,7 @@ class ClipRenamerApp(QMainWindow):
             msgs.append(f"{FFPROBE_PATH} not found. Media info probing disabled.")
             self._ffprobe_missing_alerted = True
         if msgs:
+            msgs.append("Install ffmpeg (it includes ffprobe) and add its folder to PATH, then restart the app.")
             # The user keeps the file list and the rename workflow: tools only drive
             # probing and thumbnails, and locking selection out would make the app
             # unusable even though details can be typed by hand.

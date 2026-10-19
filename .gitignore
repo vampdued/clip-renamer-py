@@ -21,3 +21,7 @@ clip_renamer.db*
 rename_history.json
 settings.json
 *.bak
+
+# PyInstaller build output
+build/
+dist/

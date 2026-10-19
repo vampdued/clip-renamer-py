@@ -8,7 +8,7 @@ Run all Python scripts, tools, and test suites with `uv run`:
 - Run fast unit tests: `uv run pytest tests/test_rename_engine.py tests/test_template_engine.py tests/test_database.py`
 - Run controller tests: `uv run pytest tests/test_controllers.py`
 - Launch application: `uv run rename_app.py`
-- Build executable: no packaged-exe script right now (`build.ps1` removed 2026-10-18); a uv-based build is a future Windows-machine job
+- Build executable: `uv run --extra dev python scripts/build_exe.py` → PyInstaller onedir at `dist/ClipRenamer/ClipRenamer.exe` (ffmpeg/ffprobe are not bundled; they must be on PATH)
 
 ## Architecture Map (Deep Headless Modules & UI Packages)
 Keep business logic headless and decoupled from Qt GUI:
