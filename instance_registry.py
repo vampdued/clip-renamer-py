@@ -11,18 +11,19 @@ on clean shutdown; anything left behind — a hard-killed GUI never runs its
 shutdown hook — is reaped on the next ``list_instances()`` / ``get_instance()``
 by a PID-liveness check.
 
-Windows PID liveness (the review-verified rule — do not "simplify" this):
+Windows PID liveness delegates to ``project_store._pid_alive`` — the ONE
+liveness implementation in the headless layer, shared with the project
+recovery-sidecar probe (deduplicated when this lineage landed on main;
+Issue #4). Its rules (review-verified — do not "simplify"):
 
-- Do NOT use ``os.waitpid``: on Windows it only works for child processes and
-  raises ``ChildProcessError`` on sibling GUI processes.
-- Do NOT shell out to ``tasklist.exe``: 150-400ms per check, console-handle
-  hazards, and it scales poorly across many stale files.
-- Windows aggressively recycles PIDs, so a live PID alone proves nothing.
-- Use ``ctypes.windll.kernel32`` (stdlib, sub-millisecond, guarded so it only
-  ever runs on Windows): ``OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)``
-  -> ``GetExitCodeProcess`` must return ``STILL_ACTIVE`` (259) ->
-  ``GetProcessTimes`` creation time must match the registry's ``started_at``
-  within 1 second. All three, or the entry is stale.
+- Never ``os.waitpid`` (children only on Windows) and never ``os.kill`` on
+  Windows (it would TerminateProcess the probe target).
+- Windows aggressively recycles PIDs, so a live PID alone proves nothing:
+  the process creation time must match the recorded value (registry
+  ``started_at``, converted from epoch seconds to FILETIME ticks at this
+  module's boundary) within 1 second, or the entry is stale.
+- A failed ``OpenProcess`` with ERROR_ACCESS_DENIED counts as ALIVE (the
+  process exists; we just may not query it) — main-lineage semantics.
 
 On POSIX the check is ``os.kill(pid, 0)`` (``EPERM`` counts as alive).
 ``started_at`` is informational there.
@@ -40,6 +41,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
+import project_store
 from data_directory import default_root
 
 logger = logging.getLogger(__name__)
@@ -47,12 +49,6 @@ logger = logging.getLogger(__name__)
 #: Subdirectory of the per-user default root holding one JSON file per GUI.
 INSTANCES_DIRNAME = "instances"
 
-#: Access right for OpenProcess: enough to query exit code + times, nothing more.
-_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-#: GetExitCodeProcess value for a process that has not exited.
-_STILL_ACTIVE = 259
-#: Registry started_at vs GetProcessTimes creation-time match tolerance.
-_CREATION_TIME_TOLERANCE_S = 1.0
 #: Seconds between the Windows FILETIME epoch (1601-01-01) and the Unix epoch.
 _FILETIME_EPOCH_DELTA_S = 11_644_473_600
 #: 100-nanosecond intervals per second (FILETIME resolution).
@@ -84,130 +80,46 @@ def _entry_path(instance_id: str) -> Path:
 
 
 # ---------------------------------------------------------------------------
-# Windows process liveness (ctypes; never runs on other platforms)
+# Windows process liveness — delegated to project_store (the shared probe)
 # ---------------------------------------------------------------------------
 
 
-def _filetime_to_epoch(high: int, low: int) -> float:
-    """Convert a Windows FILETIME (100ns ticks since 1601-01-01) to Unix epoch."""
-    return ((high << 32) | low) / _FILETIME_UNITS_PER_S - _FILETIME_EPOCH_DELTA_S
+def _epoch_to_filetime_ticks(epoch_seconds: float) -> int:
+    """Registry currency (Unix epoch seconds) -> FILETIME ticks (100ns since 1601)."""
+    return round((float(epoch_seconds) + _FILETIME_EPOCH_DELTA_S) * _FILETIME_UNITS_PER_S)
 
 
-def _real_kernel32():
-    """The real kernel32 with argtypes/restype set. Windows only."""
-    import ctypes
-    from ctypes import wintypes
-
-    kernel32 = ctypes.windll.kernel32
-    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
-    kernel32.GetExitCodeProcess.restype = wintypes.BOOL
-    kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
-    kernel32.GetProcessTimes.restype = wintypes.BOOL
-    kernel32.GetCurrentProcess.argtypes = []
-    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    kernel32.CloseHandle.restype = wintypes.BOOL
-    return kernel32
-
-
-def _windows_process_creation_epoch(pid: int, kernel32=None) -> Optional[float]:
-    """Creation time (Unix epoch) of a *verifiably live* Windows process.
-
-    Returns ``None`` when the PID is dead, inaccessible, or already exited.
-    ``kernel32`` is an injection point for tests (a fake on non-Windows);
-    production always passes ``None`` and gets the real thing.
-    """
-    import ctypes
-    from ctypes import wintypes
-
-    if kernel32 is None:
-        kernel32 = _real_kernel32()
-    handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-    if not handle:
-        return None
-    try:
-        exit_code = wintypes.DWORD()
-        if not kernel32.GetExitCodeProcess(handle, ctypes.pointer(exit_code)):
-            return None
-        if exit_code.value != _STILL_ACTIVE:
-            return None
-        creation = wintypes.FILETIME()
-        pad = [wintypes.FILETIME() for _ in range(3)]
-        if not kernel32.GetProcessTimes(
-            handle,
-            ctypes.pointer(creation),
-            ctypes.pointer(pad[0]),
-            ctypes.pointer(pad[1]),
-            ctypes.pointer(pad[2]),
-        ):
-            return None
-        return _filetime_to_epoch(creation.dwHighDateTime, creation.dwLowDateTime)
-    finally:
-        try:
-            kernel32.CloseHandle(handle)
-        except Exception:
-            pass
-
-
-def _is_pid_alive_windows(pid: int, started_at: float, kernel32=None) -> bool:
-    """Windows liveness: live PID *and* creation time matching the registry.
-
-    The creation-time match is what defeats PID recycling: a new process that
-    reused the PID has a different creation time, so the stale entry is reaped
-    instead of being mistaken for the live GUI.
-    """
-    creation = _windows_process_creation_epoch(pid, kernel32=kernel32)
-    if creation is None:
-        return False
-    return abs(creation - started_at) <= _CREATION_TIME_TOLERANCE_S
-
-
-def _is_pid_alive_posix(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True  # a process we may not signal is still a live process
-    except OSError:
-        return False
-    return True
+def _filetime_ticks_to_epoch(ticks: int) -> float:
+    """FILETIME ticks -> Unix epoch seconds (inverse of the adapter above)."""
+    return ticks / _FILETIME_UNITS_PER_S - _FILETIME_EPOCH_DELTA_S
 
 
 def is_pid_alive(pid: int, started_at: float) -> bool:
-    """Whether ``pid`` is a live process that started at ``started_at``."""
-    if os.name == "nt":
-        return _is_pid_alive_windows(pid, started_at)
-    return _is_pid_alive_posix(pid)
+    """Whether ``pid`` is a live process that started at ``started_at``.
+
+    Thin adapter over ``project_store._pid_alive``: the registry records
+    ``started_at`` as Unix epoch seconds; the shared probe speaks raw
+    FILETIME ticks. The registry's on-disk format and instance-id shape are
+    unchanged by the unification.
+    """
+    return project_store._pid_alive(pid, _epoch_to_filetime_ticks(started_at))
 
 
 def _current_process_start_epoch() -> float:
     """This process's creation time as a Unix epoch.
 
-    On Windows this is the exact ``GetProcessTimes`` creation time, so the
-    reaper's 1-second tolerance compares like with like. Any failure falls
-    back to "now" — registration must never break GUI startup.
+    On Windows this is the exact ``GetProcessTimes`` creation time (via the
+    shared probe's own-process helper), so the reaper's 1-second tolerance
+    compares like with like. Any failure falls back to "now" — registration
+    must never break GUI startup.
     """
-    if os.name == "nt":
-        try:
-            import ctypes
-            from ctypes import wintypes
-
-            kernel32 = _real_kernel32()
-            creation = wintypes.FILETIME()
-            pad = [wintypes.FILETIME() for _ in range(3)]
-            if kernel32.GetProcessTimes(
-                kernel32.GetCurrentProcess(),
-                ctypes.pointer(creation),
-                ctypes.pointer(pad[0]),
-                ctypes.pointer(pad[1]),
-                ctypes.pointer(pad[2]),
-            ):
-                return _filetime_to_epoch(creation.dwHighDateTime, creation.dwLowDateTime)
-        except Exception as exc:
-            logger.warning("Could not read own process creation time: %s", exc)
+    try:
+        ticks = project_store._own_process_created_filetime()
+    except Exception as exc:
+        logger.warning("Could not read own process creation time: %s", exc)
+        ticks = None
+    if ticks is not None:
+        return _filetime_ticks_to_epoch(ticks)
     return time.time()
 
 

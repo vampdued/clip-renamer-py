@@ -110,9 +110,10 @@ def _pid_alive(pid: int, created_filetime: Optional[int] = None) -> bool:
     (``created_filetime``), the probed process must also match it: a live
     process that merely recycled the dead writer's PID is not the owner.
     POSIX has no portable process creation time, so the value is ignored
-    there — the same trade-off ``instance_registry`` makes. (That module,
-    on the ``mcp-live-gui`` lineage, carries a second Windows
-    implementation of this probe; dedupe the two when that lineage lands.)
+    there — the same trade-off ``instance_registry`` makes. This probe is
+    THE Windows liveness implementation for the headless layer:
+    ``instance_registry.is_pid_alive`` delegates here, converting its
+    epoch-seconds ``started_at`` to FILETIME ticks at its own boundary.
     """
     if pid <= 0:
         return False

@@ -1,10 +1,10 @@
 """tests/test_instance_registry.py — Phase 1: instance registry lifecycle.
 
 Covers: register/list/unregister round-trip, stale-PID reaping (POSIX and
-the Windows ctypes path via a fake kernel32 — Windows-only code is guarded
-by os.name == "nt" in production and never executes here), corrupt-file
-handling, the control-plane instance resolver, the instances.list MCP tool,
-and the list-instances CLI verb.
+the Windows ctypes path via a fake kernel32 at the shared probe's seam —
+``project_store._pid_alive``, which the registry delegates to since the
+PID-liveness dedupe), corrupt-file handling, the control-plane instance
+resolver, the instances.list MCP tool, and the list-instances CLI verb.
 """
 
 import json
@@ -13,7 +13,11 @@ import time
 
 import pytest
 
+import ctypes
+from unittest.mock import Mock
+
 import instance_registry
+import project_store
 from clip_mcp.server import tool_instances_list
 from control_plane import (
     ACTOR_CLI,
@@ -24,9 +28,6 @@ from control_plane import (
 )
 from data_directory import DataDirectory
 from instance_registry import (
-    _is_pid_alive_posix,
-    _is_pid_alive_windows,
-    _windows_process_creation_epoch,
     get_instance,
     instances_dir,
     is_pid_alive,
@@ -160,102 +161,119 @@ def test_list_skips_corrupt_file_without_deleting(registry_home):
 
 
 def test_posix_liveness_of_own_and_dead_pid():
-    assert _is_pid_alive_posix(os.getpid()) is True
-    assert _is_pid_alive_posix(_dead_pid()) is False
     assert is_pid_alive(os.getpid(), time.time()) is True
+    assert is_pid_alive(_dead_pid(), time.time()) is False
 
 
 # --- Windows liveness via a fake kernel32 --------------------------------------
 #
-# Production gates the real ctypes path behind os.name == "nt"; here the fake
-# is injected directly, so these tests run on Linux.
+# DEDUPE ADAPTATION: the registry no longer carries its own Windows probe —
+# ``is_pid_alive`` delegates to ``project_store._pid_alive`` (the one shared
+# implementation). These tests therefore drive the shared probe directly,
+# faking kernel32 at the same ``ctypes.WinDLL`` seam the project_store tests
+# use, and pass creation times as FILETIME ticks (the probe's currency);
+# the registry's epoch->ticks adapter has its own test below.
 
 
-def _epoch_to_filetime(epoch: float) -> tuple:
-    total = int((epoch + 11_644_473_600) * 10_000_000)
-    return (total >> 32) & 0xFFFFFFFF, total & 0xFFFFFFFF
+def _ticks(epoch: float) -> int:
+    return round((epoch + 11_644_473_600) * 10_000_000)
 
 
-class FakeKernel32:
-    """Test double for the kernel32 subset the liveness check uses.
+def _fake_kernel32(*, handle=4242, exit_code=259, created_filetime=None):
+    kernel32 = Mock()
+    kernel32.OpenProcess.return_value = handle
 
-    ``table`` maps pid -> creation epoch (float) for live processes, or None
-    for a PID whose process has exited. A PID absent from the table behaves
-    like OpenProcess failing (dead / inaccessible).
-    """
+    def _get_exit_code(_handle, pointer):
+        pointer._obj.value = exit_code
+        return 1
 
-    STILL_ACTIVE = 259
+    kernel32.GetExitCodeProcess.side_effect = _get_exit_code
 
-    def __init__(self, table):
-        self.table = dict(table)
-        self.closed = []
+    def _get_process_times(_handle, creation_pointer, *_ignored):
+        if created_filetime is None:
+            return 0
+        creation_pointer._obj.dwLowDateTime = created_filetime & 0xFFFFFFFF
+        creation_pointer._obj.dwHighDateTime = (created_filetime >> 32) & 0xFFFFFFFF
+        return 1
 
-    def OpenProcess(self, access, inherit, pid):
-        return pid if pid in self.table else 0
-
-    def GetExitCodeProcess(self, handle, exit_ptr):
-        exit_ptr.contents.value = self.STILL_ACTIVE if self.table.get(handle) is not None else 1
-        return True
-
-    def GetProcessTimes(self, handle, creation_ptr, _e, _k, _u):
-        creation = self.table.get(handle)
-        if creation is None:
-            return False
-        high, low = _epoch_to_filetime(creation)
-        creation_ptr.contents.dwHighDateTime = high
-        creation_ptr.contents.dwLowDateTime = low
-        return True
-
-    def CloseHandle(self, handle):
-        self.closed.append(handle)
-        return True
+    kernel32.GetProcessTimes.side_effect = _get_process_times
+    kernel32.CloseHandle.return_value = 1
+    return kernel32
 
 
-def test_windows_live_pid_with_matching_creation_time_is_kept():
-    fake = FakeKernel32({4242: 1_700_000_000.0})
-    assert _is_pid_alive_windows(4242, 1_700_000_000.0, kernel32=fake) is True
+def _use_fake_kernel32(monkeypatch, kernel32, *, last_error=0):
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *_args, **_kwargs: kernel32, raising=False)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: last_error, raising=False)
+
+
+def test_windows_live_pid_with_matching_creation_time_is_kept(monkeypatch):
+    fake = _fake_kernel32(created_filetime=_ticks(1_700_000_000.0))
+    _use_fake_kernel32(monkeypatch, fake)
+    assert project_store._windows_pid_alive(4242, _ticks(1_700_000_000.0)) is True
     # Within the 1s tolerance.
-    assert _is_pid_alive_windows(4242, 1_700_000_000.5, kernel32=fake) is True
-    assert fake.closed == [4242, 4242]
+    assert project_store._windows_pid_alive(4242, _ticks(1_700_000_000.5)) is True
+    assert fake.CloseHandle.call_count == 2
 
 
-def test_windows_recycled_pid_is_reaped_despite_live_pid():
+def test_windows_recycled_pid_is_reaped_despite_live_pid(monkeypatch):
     """The PID is live but belongs to a *different* process: creation time
     mismatch must reap the stale entry, not report it alive."""
-    fake = FakeKernel32({4242: 1_700_003_600.0})  # same PID, started an hour later
-    assert _is_pid_alive_windows(4242, 1_700_000_000.0, kernel32=fake) is False
+    fake = _fake_kernel32(created_filetime=_ticks(1_700_003_600.0))  # same PID, started an hour later
+    _use_fake_kernel32(monkeypatch, fake)
+    assert project_store._windows_pid_alive(4242, _ticks(1_700_000_000.0)) is False
 
 
-def test_windows_dead_pid_is_reaped():
-    fake = FakeKernel32({})
-    assert _is_pid_alive_windows(4242, 1_700_000_000.0, kernel32=fake) is False
+def test_windows_dead_pid_is_reaped(monkeypatch):
+    fake = _fake_kernel32(handle=0)
+    _use_fake_kernel32(monkeypatch, fake, last_error=87)  # ERROR_INVALID_PARAMETER: no such process
+    assert project_store._windows_pid_alive(4242, _ticks(1_700_000_000.0)) is False
 
 
-def test_windows_exited_process_is_reaped():
-    fake = FakeKernel32({4242: None})
-    assert _is_pid_alive_windows(4242, 1_700_000_000.0, kernel32=fake) is False
+def test_windows_access_denied_counts_as_alive(monkeypatch):
+    """UNIFICATION FLIP: under the registry's old private probe, a failed
+    OpenProcess read as dead. The shared probe follows main-lineage
+    semantics — ERROR_ACCESS_DENIED means the process exists — so it reads
+    ALIVE. (A protected live GUI must never be reaped as stale.)"""
+    fake = _fake_kernel32(handle=0)
+    _use_fake_kernel32(monkeypatch, fake, last_error=5)  # ERROR_ACCESS_DENIED
+    assert project_store._windows_pid_alive(4242, _ticks(1_700_000_000.0)) is True
 
 
-def test_windows_creation_epoch_roundtrip():
-    fake = FakeKernel32({4242: 1_700_000_000.25})
-    assert _windows_process_creation_epoch(4242, kernel32=fake) == pytest.approx(1_700_000_000.25, abs=1e-4)
-    assert _windows_process_creation_epoch(9999, kernel32=fake) is None
+def test_windows_exited_process_is_reaped(monkeypatch):
+    fake = _fake_kernel32(exit_code=1)  # GetExitCodeProcess reports an exited process
+    _use_fake_kernel32(monkeypatch, fake)
+    assert project_store._windows_pid_alive(4242, _ticks(1_700_000_000.0)) is False
+
+
+def test_registry_adapter_converts_epoch_to_filetime_ticks(monkeypatch):
+    """The dedupe boundary: is_pid_alive(pid, epoch) must hand the shared
+    probe the same instant expressed in FILETIME ticks."""
+    seen = {}
+
+    def fake_probe(pid, created_filetime=None):
+        seen["pid"] = pid
+        seen["ticks"] = created_filetime
+        return True
+
+    monkeypatch.setattr(project_store, "_pid_alive", fake_probe)
+    assert is_pid_alive(4242, 1_700_000_000.25) is True
+    assert seen == {"pid": 4242, "ticks": _ticks(1_700_000_000.25)}
 
 
 def test_list_reaps_entry_with_recycled_windows_pid(registry_home, monkeypatch):
     """End-to-end: a stale entry whose PID was recycled on Windows is reaped
     by list_instances() when the creation time no longer matches.
 
-    The platform dispatch (``os.name == "nt"``) is Windows-only and not
-    patchable on Linux without breaking ``pathlib``; instead the reaping path
-    is exercised with the real Windows check logic against a fake kernel32.
+    The platform dispatch (``os.name == "nt"``) is Windows-only, so the
+    registry's is_pid_alive is pointed at the shared Windows probe running
+    against a fake kernel32 — the same reaping path, one seam down.
     """
-    real_windows_check = instance_registry._is_pid_alive_windows
-    fake = FakeKernel32({4242: 1_700_003_600.0})
+    fake = _fake_kernel32(created_filetime=_ticks(1_700_003_600.0))
+    _use_fake_kernel32(monkeypatch, fake)
     monkeypatch.setattr(
         instance_registry,
         "is_pid_alive",
-        lambda pid, started_at: real_windows_check(pid, started_at, kernel32=fake),
+        lambda pid, started_at: project_store._windows_pid_alive(pid, _ticks(started_at)),
     )
     _write_fake_entry("4242-1700000000", 4242, "/tmp/nowhere", 1_700_000_000.0)
 
