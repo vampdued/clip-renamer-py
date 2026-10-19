@@ -2434,9 +2434,7 @@ class ClipRenamerApp(QMainWindow):
         self._adopt_project_data(data)
         if self.project_session.path:
             self._note_active_project(self.project_session.path)
-        self.statusBar().showMessage(
-            "Recovered unsaved changes — nothing is saved until you press Ctrl+S.", 8000
-        )
+        self.statusBar().showMessage("Recovered unsaved changes — nothing is saved until you press Ctrl+S.", 8000)
 
     def _adopt_project_data(self, data: ProjectData) -> None:
         """Rebuild the working set from a project document (the file wins)."""

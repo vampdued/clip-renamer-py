@@ -203,9 +203,7 @@ def test_recovery_offer_restores_the_crashed_session_with_identity(app_factory, 
     crashed.project_session._write_recovery()  # the warm sidecar
     crashed.project_session._release()  # the process dies; the OS drops its lock
 
-    monkeypatch.setattr(
-        QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
-    )
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
     fresh = app_factory()  # startup offers the sidecar; here the user accepts
 
     assert [v.movie_name for v in fresh.table_controller.clips] == ["Saved State", "Unsaved Work"]
@@ -225,9 +223,7 @@ def test_recovery_offer_can_be_declined(app_factory, tmp_path, monkeypatch):
     sidecar = window.project_session.recovery_path
     ProjectStore(sidecar).save(ProjectData(clips=[{"path": str(tmp_path / "gone.mkv")}]))
 
-    monkeypatch.setattr(
-        QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.No)
-    )
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.No))
     window._maybe_offer_recovery()
 
     assert window.table_controller.row_count() == 0

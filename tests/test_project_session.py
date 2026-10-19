@@ -2,6 +2,7 @@
 
 import os
 import sys
+import time
 
 import pytest
 from PySide6.QtTest import QTest
@@ -20,10 +21,16 @@ def _session(tmp_path, **kwargs):
     return ProjectSession(str(tmp_path / "projects"), app_version="test", **kwargs)
 
 
-def _go_dirty(session, clip="clip.mkv"):
+def _go_dirty(session, clip="clip.mkv", timeout_ms=2000):
     session.bind_snapshot(lambda: ProjectData(clips=[{"path": clip}]))
     session.mark_dirty()
-    QTest.qWait(150)  # longer than recovery_ms: the sidecar write fires
+    # The sidecar write is debounced (recovery_ms); wait for it to land instead
+    # of assuming a fixed delay survives a loaded machine.
+    deadline = time.monotonic() + timeout_ms / 1000
+    while time.monotonic() < deadline:
+        QTest.qWait(25)
+        if os.path.exists(session.recovery_path):
+            return
 
 
 def test_untitled_session_starts_blank_and_saves_nowhere(tmp_path):
@@ -98,9 +105,7 @@ def test_close_discards_the_sidecar_and_releases_the_lock(tmp_path):
 def test_recover_remembers_the_named_project_and_stays_dirty(tmp_path):
     target = str(tmp_path / "Crashed.crproj")
     ProjectStore(target).save(ProjectData(clips=[{"path": "old.mkv"}]))
-    ProjectStore(str(tmp_path / "recovery.crproj")).save(
-        ProjectData(clips=[{"path": "work.mkv"}], session_path=target)
-    )
+    ProjectStore(str(tmp_path / "recovery.crproj")).save(ProjectData(clips=[{"path": "work.mkv"}], session_path=target))
 
     session = _session(tmp_path)
     info = session.recovery_available()
