@@ -50,7 +50,7 @@ class _JobSignals(QObject):
 class _TmdbSearchJob(QRunnable):
     """Background TMDB person search + thumbnail prefetch."""
 
-    def __init__(self, seq: int, query: str, token: str, signals: _JobSignals, tmdb_client=None):
+    def __init__(self, seq: int, query: str, token: Optional[str], signals: _JobSignals, tmdb_client=None):
         super().__init__()
         self._seq = seq
         self._query = query
@@ -62,7 +62,9 @@ class _TmdbSearchJob(QRunnable):
         results: List[Dict[str, Any]] = []
         request_failed = False
         try:
-            raw = self._client.search_person(self._query, self._token)
+            # Live typeahead uses a shorter timeout than bulk imports so an
+            # unreachable network cannot freeze the popup for 12+ seconds.
+            raw = self._client.search_person(self._query, self._token, timeout=5.0)
         except Exception:
             raw = []
             request_failed = True
@@ -81,6 +83,8 @@ class _TmdbSearchJob(QRunnable):
                     "thumb": thumb,
                     "known_for": tmdb.known_for_titles(person),
                     "source": "tmdb",
+                    "match_score": person.get("_match_score"),
+                    "match_kind": person.get("_match_kind"),
                 }
             )
         # The widget owns the signal object.  A dialog can close while this
@@ -190,8 +194,11 @@ class TmdbHeroineEdit(QLineEdit):
         items = self._local_items(seg)
         self._show_items(items)
         token = self.tmdb_client.get_token()
-        if token:
+        if self.tmdb_client.has_token():
             self.search_state.emit("searching")
+            # A Worker-only setup has has_token() True but get_token() None;
+            # the client resolves credentials/proxy itself, so pass the local
+            # token through as-is (possibly None).
             job = _TmdbSearchJob(query_seq, seg, token, self._signals, tmdb_client=self.tmdb_client)
             self._pool.start(job)
         elif not items:
@@ -263,11 +270,17 @@ class TmdbHeroineEdit(QLineEdit):
             return
         merged = list(self._current_items)
         have = {str(i.get("tmdb_id")) for i in merged if i.get("tmdb_id")}
+        explicit_female_count = sum(1 for r in results if r.get("gender") == 1)
         for r in results:
             # TMDB gender: 1 = female, 2 = male, 0/3 = unknown/non-binary.
-            # In heroine mode, only an explicit female result is accepted.
-            if self.female_only and r.get("gender") != 1:
-                continue
+            # In heroine mode, accept explicit female results always, and
+            # unknown-gender results only while the explicit list is sparse.
+            if self.female_only:
+                gender = r.get("gender")
+                if gender not in (1, 0, None):
+                    continue
+                if gender in (0, None) and explicit_female_count >= 3:
+                    continue
             if str(r["tmdb_id"]) in have:
                 continue
             # a live hit for a name already shown from cache → skip dupes
@@ -275,12 +288,15 @@ class TmdbHeroineEdit(QLineEdit):
                 continue
             merged.append(r)
 
-        # Sort so favorites remain on top
+        # Keep favorites on top, then local/codebook hits, then rank live
+        # results by match quality so a typo-recovered candidate stays visible.
         def _sort_key(it):
             name = it.get("name", "")
             h_data = (self.heroine_data or {}).get(name, {})
             is_fav = bool(h_data.get("is_favorite", False))
-            return (not is_fav, name.lower())
+            is_live = it.get("source") == "tmdb"
+            match_score = float(it.get("match_score") or 0.0) if is_live else 0.0
+            return (not is_fav, 1 if is_live else 0, -match_score, name.lower())
 
         merged.sort(key=_sort_key)
         self._show_items(merged[:_MAX_RESULTS])
@@ -301,6 +317,8 @@ class TmdbHeroineEdit(QLineEdit):
 
             sub = it.get("known_for") or ""
             tag = {"cache": "local", "legacy": "codebook", "tmdb": "TMDB"}.get(it.get("source"), "")
+            if it.get("match_kind") == "close":
+                tag = f"{tag} · close match" if tag else "close match"
             if sub or tag:
                 label = f"{display_name}\n{sub + ' · ' if sub else ''}{tag}"
             else:

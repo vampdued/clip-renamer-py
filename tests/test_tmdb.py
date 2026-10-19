@@ -8,7 +8,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import tmdb
-from tmdb import TmdbCache, TmdbClient, TmdbError, TmdbAuthError
+from tmdb import TmdbCache, TmdbClient, TmdbError, TmdbAuthError, TmdbWorkerConfigError
 from database.actress_repo import ActressModel, ActressRepository
 from database.connection import AppDatabase
 from rename_engine import match_heroines, format_filename
@@ -223,6 +223,171 @@ def test_search_person_no_token(monkeypatch, tmp_path):
     client.close()
 
 
+def test_search_person_typo_fallback_finds_pooja_hegde(monkeypatch, tmp_path):
+    """A misspelled surname can still resolve via a bounded token fallback."""
+    calls = []
+
+    def fake_search(query, token=None, page=1, proxy_url=None):
+        calls.append(query)
+        if query.casefold() == "pooja hedge":
+            # TMDB's literal result is a different Pooja.
+            return [{"id": 1, "name": "Pooja Bhatt", "gender": 1, "popularity": 20.0}]
+        if query.casefold() == "pooja":
+            return [{"id": 2, "name": "Pooja Hegde", "gender": 1, "popularity": 10.0}]
+        return []
+
+    monkeypatch.setattr(tmdb, "_search_person", fake_search)
+    client = _client(tmp_path)
+    results = client.search_person("pooja hedge", token="T")
+
+    assert results[0]["name"] == "Pooja Hegde"
+    assert results[0]["_match_kind"] == "close"
+    assert calls == ["pooja hedge", "hedge", "pooja"]
+    assert len(calls) <= 1 + tmdb._MAX_PERSON_FALLBACK_SEARCHES
+    client.close()
+
+
+def test_search_person_typo_fallback_prefers_cached_name(monkeypatch, tmp_path):
+    """A cached canonical name is corrected locally before token probing."""
+    calls = []
+
+    def fake_search(query, token=None, page=1, proxy_url=None):
+        calls.append(query)
+        if query.casefold() == "Pooja Hegde".casefold():
+            return [{"id": 2, "name": "Pooja Hegde", "gender": 1, "popularity": 10.0}]
+        return []
+
+    monkeypatch.setattr(tmdb, "_search_person", fake_search)
+    client = _client(tmp_path)
+    client.cache.save(tmdb.person_record(tmdb_id=2, name="Pooja Hegde", aliases=["pooja"]))
+
+    results = client.search_person("pooja hedge", token="T")
+
+    assert results[0]["name"] == "Pooja Hegde"
+    assert calls == ["pooja hedge", "Pooja Hegde"]
+    client.close()
+
+
+def test_search_or_lookup_typo_result_is_flagged_and_first(monkeypatch, tmp_path):
+    def fake_search(query, token=None, page=1, proxy_url=None):
+        if query.casefold() == "pooja hedge":
+            return [{"id": 1, "name": "Pooja Bhatt", "gender": 1, "popularity": 20.0}]
+        if query.casefold() == "pooja":
+            return [{"id": 2, "name": "Pooja Hegde", "gender": 1, "popularity": 10.0}]
+        return []
+
+    monkeypatch.setattr(tmdb, "_search_person", fake_search)
+    client = _client(tmp_path)
+    results = client.search_or_lookup("pooja hedge", token="T", indian_preference=False)
+
+    assert results[0]["name"] == "Pooja Hegde"
+    assert results[0]["match_kind"] == "close"
+    assert all(r["name"] != "Pooja Bhatt" for r in results)
+    client.close()
+
+
+def test_search_or_lookup_unknown_gender_only_when_female_results_sparse(monkeypatch, tmp_path):
+    def fake_many_females(query, token=None, page=1, proxy_url=None):
+        return [
+            {"id": 1, "name": "Actress One", "gender": 1},
+            {"id": 2, "name": "Actress Two", "gender": 1},
+            {"id": 3, "name": "Actress Three", "gender": 1},
+            {"id": 4, "name": "Actress Unknown", "gender": 0},
+            {"id": 5, "name": "Actor Male", "gender": 2},
+        ]
+
+    monkeypatch.setattr(tmdb, "_search_person", fake_many_females)
+    client = _client(tmp_path)
+    results = client.search_or_lookup("actress", token="T", female_only=True)
+
+    assert {r["name"] for r in results} == {"Actress One", "Actress Two", "Actress Three"}
+
+    def fake_sparse_females(query, token=None, page=1, proxy_url=None):
+        return [
+            {"id": 1, "name": "Actress One", "gender": 1},
+            {"id": 4, "name": "Actress Unknown", "gender": 0},
+            {"id": 5, "name": "Actor Male", "gender": 2},
+        ]
+
+    monkeypatch.setattr(tmdb, "_search_person", fake_sparse_females)
+    sparse = client.search_or_lookup("actress", token="T", female_only=True)
+    assert [r["name"] for r in sparse] == ["Actress One", "Actress Unknown"]
+    client.close()
+
+
+def test_search_or_lookup_surfaces_auth_errors(monkeypatch, tmp_path):
+    def fail_search(query, token=None, page=1, proxy_url=None):
+        raise tmdb.TmdbAuthError("bad token")
+
+    monkeypatch.setattr(tmdb, "_search_person", fail_search)
+    client = _client(tmp_path)
+    with pytest.raises(tmdb.TmdbAuthError):
+        client.search_or_lookup("pooja hedge", token="BAD")
+    client.close()
+
+
+def test_search_or_lookup_id_surfaces_auth_errors(monkeypatch, tmp_path):
+    def fail_details(tid, token=None, proxy_url=None):
+        raise tmdb.TmdbAuthError("bad token")
+
+    monkeypatch.setattr(tmdb, "_get_person_details", fail_details)
+    client = _client(tmp_path)
+    with pytest.raises(tmdb.TmdbAuthError):
+        client.search_or_lookup("123", token="BAD")
+    client.close()
+
+
+def test_request_json_retries_transient_status_once(monkeypatch, tmp_path):
+    calls = []
+    responses = [
+        _Resp(503, {"status_message": "temporarily unavailable"}),
+        _Resp(200, {"results": [{"id": 505710, "name": "Zendaya"}]}),
+    ]
+
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        return responses.pop(0)
+
+    monkeypatch.setattr(tmdb, "_http_get", fake_get)
+    monkeypatch.setattr(tmdb.time, "sleep", lambda _seconds: None)
+    client = _client(tmp_path)
+    results = client.search_person("zendaya", token="T")
+
+    assert results[0]["name"] == "Zendaya"
+    assert len(calls) == 2
+    client.close()
+
+
+def test_request_json_does_not_retry_auth_failure(monkeypatch, tmp_path):
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        return _Resp(401, {}, "unauthorized")
+
+    monkeypatch.setattr(tmdb, "_http_get", fake_get)
+    client = _client(tmp_path)
+    with pytest.raises(tmdb.TmdbAuthError):
+        client.search_person("zendaya", token="BAD")
+    assert len(calls) == 1
+    client.close()
+
+
+def test_request_json_does_not_retry_not_found(monkeypatch, tmp_path):
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        return _Resp(404, {"status_message": "not found"})
+
+    monkeypatch.setattr(tmdb, "_http_get", fake_get)
+    client = _client(tmp_path)
+    with pytest.raises(TmdbError):
+        client.search_person("zendaya", token="T")
+    assert len(calls) == 1
+    client.close()
+
+
 def test_get_person_details_ok(monkeypatch, tmp_path):
     _patch_get(monkeypatch, _Resp(200, {"id": 505710, "name": "Zendaya", "also_known_as": ["Z"], "biography": "bio"}))
     client = _client(tmp_path)
@@ -376,8 +541,8 @@ def test_search_or_lookup_person_female_filter(monkeypatch, tmp_path):
 
 def test_worker_proxy_urls(tmp_path):
     client = _client(tmp_path, proxy_url="https://my-worker.workers.dev")
-    assert client.search_url() == "https://my-worker.workers.dev/api/search"
-    assert client.details_url(12345) == "https://my-worker.workers.dev/api/person/12345"
+    assert client.search_url() == "https://my-worker.workers.dev/proxy/search/person"
+    assert client.details_url(12345) == "https://my-worker.workers.dev/proxy/person/12345"
     assert client.photo_url("/abc.jpg") == "https://my-worker.workers.dev/image/w185/abc.jpg"
     client.close()
 
@@ -399,11 +564,11 @@ def test_explicit_proxy_beats_settings_file(tmp_path, monkeypatch):
         proxy_url="https://explicit.workers.dev",
     )
     assert client.get_proxy_url() == "https://explicit.workers.dev"
-    assert client.search_url() == "https://explicit.workers.dev/api/search"
+    assert client.search_url() == "https://explicit.workers.dev/proxy/search/person"
 
     plain = TmdbClient(db_path=str(tmp_path / "t2.db"), settings_path=settings_path)
     assert plain.get_proxy_url() == "https://settings-file.workers.dev"
-    assert plain.search_url() == "https://settings-file.workers.dev/api/search"
+    assert plain.search_url() == "https://settings-file.workers.dev/proxy/search/person"
     client.close()
     plain.close()
 
@@ -426,10 +591,195 @@ def test_verify_worker_ok(monkeypatch, tmp_path):
 
     monkeypatch.setattr(tmdb.requests, "get", fake_get)
 
-    client = _client(tmp_path)
+    client = _client(tmp_path, proxy_url="https://my-worker.workers.dev")
+    client._worker_health = {"token_configured": False}
     data = client.verify_worker("https://my-worker.workers.dev")
     assert data["status"] == "ok"
     assert data["token_configured"] is True
+    assert client._worker_health == data
+    client.close()
+
+
+def test_gateway_person_search_uses_raw_tmdb_payload(tmp_path, monkeypatch):
+    payload = {
+        "page": 1,
+        "results": [
+            {
+                "id": 225312,
+                "name": "Samantha Ruth Prabhu",
+                "gender": 1,
+                "profile_path": "/samantha.jpg",
+                "known_for": [{"title": "Pushpa: The Rise", "original_language": "te", "origin_country": ["IN"]}],
+                "popularity": 9.5,
+            }
+        ],
+        "total_pages": 1,
+        "total_results": 1,
+    }
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return _Resp(200, payload)
+
+    monkeypatch.setattr(tmdb, "_http_get", fake_get)
+    monkeypatch.setattr(tmdb, "_get_token", lambda: None)
+
+    client = _client(tmp_path, proxy_url="https://worker.test")
+    results = client.search_or_lookup("samantha", indian_preference=True)
+
+    assert [r["name"] for r in results] == ["Samantha Ruth Prabhu"]
+    assert results[0]["tmdb_id"] == 225312
+    assert results[0]["is_indian"] is True
+    assert calls[0][0] == "https://worker.test/proxy/search/person"
+    assert "Authorization" not in calls[0][1]["headers"]
+    client.close()
+
+
+def test_gateway_person_details_and_enrich(tmp_path, monkeypatch):
+    details = {
+        "id": 123,
+        "name": "Rashmika Mandanna",
+        "also_known_as": ["National Crush"],
+        "profile_path": None,
+        "biography": "Indian actress",
+        "birthday": "1996-04-05",
+        "place_of_birth": "Virajpet, India",
+        "popularity": 88.5,
+    }
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return _Resp(200, details)
+
+    monkeypatch.setattr(tmdb, "_http_get", fake_get)
+    monkeypatch.setattr(tmdb, "_get_token", lambda: None)
+
+    client = _client(tmp_path, proxy_url="https://worker.test")
+    record = client.enrich_person(123, strict=True)
+
+    assert record is not None
+    assert record["tmdb_id"] == 123
+    assert record["name"] == "Rashmika Mandanna"
+    assert "National Crush" in record["aliases"]
+    assert calls[0][0] == "https://worker.test/proxy/person/123"
+    assert "Authorization" not in calls[0][1]["headers"]
+    client.close()
+
+
+def test_gateway_media_search_and_credits(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        if url.endswith("/proxy/search/movie"):
+            return _Resp(
+                200,
+                {
+                    "results": [
+                        {
+                            "id": 693134,
+                            "title": "Pushpa: The Rise",
+                            "release_date": "2021-12-17",
+                            "media_type": "movie",
+                            "poster_path": "/p.jpg",
+                            "overview": "x",
+                            "popularity": 1.0,
+                        }
+                    ]
+                },
+            )
+        if url.endswith("/proxy/movie/693134/credits"):
+            return _Resp(
+                200,
+                {"cast": [{"id": 202, "name": "Rashmika Mandanna", "gender": 1, "order": 1}]},
+            )
+        raise AssertionError(url)
+
+    monkeypatch.setattr(tmdb, "_http_get", fake_get)
+    monkeypatch.setattr(tmdb, "_get_token", lambda: None)
+    client = _client(tmp_path, proxy_url="https://worker.test")
+
+    movies = client.search_media("pushpa", media_type="movie")
+    assert movies[0]["id"] == 693134
+    assert movies[0]["title"] == "Pushpa: The Rise"
+
+    cast = client.get_media_credits(693134, media_type="movie")
+    assert [c["name"] for c in cast] == ["Rashmika Mandanna"]
+    assert calls[0][0] == "https://worker.test/proxy/search/movie"
+    assert calls[1][0] == "https://worker.test/proxy/movie/693134/credits"
+    client.close()
+
+
+def test_worker_never_receives_local_token(tmp_path, monkeypatch):
+    seen = []
+
+    def fake_get(url, **kwargs):
+        seen.append((url, kwargs))
+        return _Resp(200, {"results": []})
+
+    monkeypatch.setattr(tmdb, "_http_get", fake_get)
+    monkeypatch.setattr(tmdb, "_get_token", lambda: "local-token")
+    monkeypatch.setattr(tmdb, "_verify_worker", lambda url, timeout=None: {"token_configured": True})
+
+    client = _client(tmp_path, proxy_url="https://worker.test")
+    client.search_person("samantha")
+
+    assert seen[-1][0] == "https://worker.test/proxy/search/person"
+    assert "Authorization" not in seen[-1][1]["headers"]
+    client.close()
+
+
+def test_worker_without_secret_falls_back_to_direct(tmp_path, monkeypatch):
+    seen = []
+
+    def fake_get(url, **kwargs):
+        seen.append((url, kwargs))
+        return _Resp(200, {"results": []})
+
+    monkeypatch.setattr(tmdb, "_http_get", fake_get)
+    monkeypatch.setattr(tmdb, "_get_token", lambda: "local-token")
+    monkeypatch.setattr(tmdb, "_verify_worker", lambda url, timeout=None: {"token_configured": False})
+
+    client = _client(tmp_path, proxy_url="https://worker.test")
+    client.search_person("samantha")
+
+    assert seen[-1][0] == "https://api.themoviedb.org/3/search/person"
+    assert seen[-1][1]["headers"]["Authorization"] == "Bearer local-token"
+    client.close()
+
+
+def test_proxy_url_scheme_is_normalized(tmp_path):
+    from settings_store import get_settings_store
+
+    client = _client(tmp_path)
+    client.set_proxy_url("my-worker.workers.dev/")
+
+    assert client.get_proxy_url() == "https://my-worker.workers.dev"
+    assert client.search_url() == "https://my-worker.workers.dev/proxy/search/person"
+    stored = get_settings_store(str(tmp_path / "settings.json")).get("tmdb_proxy_url")
+    assert stored == "https://my-worker.workers.dev"
+
+    client.set_proxy_url("localhost:8787")
+    assert client.get_proxy_url() == "https://localhost:8787"
+
+    with pytest.raises(TmdbError):
+        client.set_proxy_url("ftp://not-a-web-url")
+    assert client.get_proxy_url() == "https://localhost:8787"
+    client.close()
+
+
+def test_worker_missing_secret_without_local_token_raises_actionable_error(tmp_path, monkeypatch):
+    def fake_get(url, **kwargs):
+        return _Resp(503, {"error": "TMDB_TOKEN secret is not configured in Cloudflare."})
+
+    monkeypatch.setattr(tmdb, "_http_get", fake_get)
+    monkeypatch.setattr(tmdb, "_get_token", lambda: None)
+
+    client = _client(tmp_path, proxy_url="https://worker.test")
+    with pytest.raises(TmdbWorkerConfigError, match="Worker has no TMDB_TOKEN"):
+        client.search_person("samantha")
     client.close()
 
 
@@ -501,7 +851,7 @@ def test_cache_movie_operations(tmp_path):
 
 
 def test_search_media_and_credits_mocked(monkeypatch, tmp_path):
-    def fake_request_json(url, token, params, timeout=None):
+    def fake_request_json(url, token, params, timeout=None, via_proxy=False):
         if "credits" in url:
             return {
                 "cast": [
@@ -555,8 +905,8 @@ def test_client_init_and_cache(tmp_path):
 
     assert client.get_proxy_url() == "https://worker.test"
     assert client.has_token() is True
-    assert client.search_url() == "https://worker.test/api/search"
-    assert client.details_url(42) == "https://worker.test/api/person/42"
+    assert client.search_url() == "https://worker.test/proxy/search/person"
+    assert client.details_url(42) == "https://worker.test/proxy/person/42"
     assert client.photo_url("/pic.jpg") == "https://worker.test/image/w185/pic.jpg"
 
     # Cache operations through the client's guarded seam

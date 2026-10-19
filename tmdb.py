@@ -23,7 +23,10 @@ import re
 import sqlite3
 import threading
 import time
-from typing import Any, Dict, List, Optional, Set
+import unicodedata
+from difflib import SequenceMatcher
+from typing import Any, Dict, List, Optional, Set, Tuple
+from urllib.parse import urlsplit
 
 try:
     import requests
@@ -52,6 +55,25 @@ PHOTO_DIR = "tmdb_photos"
 THUMB_DIRNAME = ".thumbs"
 
 _REQUEST_TIMEOUT = 12
+# A Worker is allowed a short health probe before the first network call when
+# both a Worker URL and a local token are configured (the fallback decision).
+_WORKER_HEALTH_TIMEOUT = 5.0
+_WORKER_HEALTH_TTL = 60.0
+
+# Person search is typo-tolerant client-side: TMDB has no fuzzy query
+# parameter, so a weak literal result triggers a bounded number of correction
+# searches.  The composite score blends whole-string similarity with per-token
+# similarity, which correctly separates "pooja hedge" -> "Pooja Hegde" from
+# unrelated people who merely share a first name.
+_PERSON_MATCH_ACCEPT = 0.80
+_PERSON_MATCH_FLOOR = 0.65
+_PERSON_FUZZY_CUTOFF = 0.75
+_MAX_PERSON_FALLBACK_SEARCHES = 2
+_MAX_PERSON_RESULTS = 30
+# Keep unknown-gender candidates in heroine searches only when there are not
+# enough explicit female results to make a useful list.
+_UNKNOWN_GENDER_MIN_EXPLICIT_FEMALE = 3
+_RETRYABLE_STATUS = frozenset({429, 502, 503, 504})
 
 
 def default_cache_path() -> str:
@@ -79,6 +101,10 @@ class TmdbAuthError(TmdbError):
 
 class TmdbNetworkError(TmdbError):
     """TMDB could not be reached (including a request timeout)."""
+
+
+class TmdbWorkerConfigError(TmdbError):
+    """The Worker is reachable but its TMDB_TOKEN secret is missing."""
 
 
 # ---------------------------------------------------------------- token ---
@@ -177,40 +203,58 @@ def default_settings_path() -> str:
     return str(get_data_directory().file(SETTINGS_NAME))
 
 
+def _normalize_proxy_url(url: Optional[str]) -> Optional[str]:
+    """Normalize a Worker URL to a scheme-qualified, slash-free base URL.
+
+    Users paste ``my-worker.workers.dev`` as often as a full URL.  Verification
+    already prepended ``https://``; persisting the raw value used to break every
+    later request.  An unparseable or non-http(s) value is treated as "not
+    configured" rather than crashing startup.
+    """
+    cleaned = (url or "").strip().rstrip("/")
+    if not cleaned:
+        return None
+    if "://" not in cleaned:
+        cleaned = f"https://{cleaned}"
+    parts = urlsplit(cleaned)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return None
+    return cleaned
+
+
 def _get_proxy_url(settings_path: Optional[str] = None) -> Optional[str]:
-    """Read configured Cloudflare Worker proxy URL from a settings file.
+    """Read configured Cloudflare Worker gateway URL from a settings file.
 
     Private: reach it through ``TmdbClient.get_proxy_url``.
     """
     val = get_settings_store(settings_path or default_settings_path()).get("tmdb_proxy_url")
-    return (val or "").strip().rstrip("/") or None
+    return _normalize_proxy_url(val)
 
 
 def _set_proxy_url(url: Optional[str], settings_path: str) -> None:
-    """Save Cloudflare Worker proxy URL to the given settings file.
+    """Save Cloudflare Worker gateway URL to the given settings file.
 
     Private: reach it through ``TmdbClient.set_proxy_url``.
     """
-    cleaned = (url or "").strip().rstrip("/") or None
-    get_settings_store(settings_path).set("tmdb_proxy_url", cleaned)
+    get_settings_store(settings_path).set("tmdb_proxy_url", _normalize_proxy_url(url))
 
 
 def _verify_worker(url: str, timeout: Optional[float] = None) -> Dict[str, Any]:
-    """Check health and connectivity of a Cloudflare Worker proxy endpoint.
+    """Check health and connectivity of a Cloudflare Worker gateway endpoint.
 
     Private: reach it through ``TmdbClient.verify_worker``.
     """
-    cleaned = (url or "").strip().rstrip("/")
+    cleaned = _normalize_proxy_url(url)
     if not cleaned:
-        raise TmdbError("Worker URL cannot be empty.")
-    if not cleaned.startswith(("http://", "https://")):
-        cleaned = f"https://{cleaned}"
+        raise TmdbError("Worker URL must be a valid http(s) URL.")
     target = f"{cleaned}/health"
     try:
         resp = _http_get(target, timeout=timeout or _REQUEST_TIMEOUT)
         if resp.status_code != 200:
             raise TmdbError(f"Worker returned status {resp.status_code}")
         data = resp.json()
+        if not isinstance(data, dict):
+            raise TmdbError("Invalid response from Worker: expected a JSON object.")
         return data
     except requests.RequestException:
         raise TmdbNetworkError("Could not reach Cloudflare Worker.") from None
@@ -224,7 +268,7 @@ def _verify_worker(url: str, timeout: Optional[float] = None) -> Dict[str, Any]:
 def _search_url(proxy_url: Optional[str] = None) -> str:
     """Person-search endpoint. Private: reach it through ``TmdbClient.search_url``."""
     if proxy_url:
-        return f"{proxy_url}/api/search"
+        return f"{proxy_url}/proxy/search/person"
     return f"{API_BASE}/search/person"
 
 
@@ -236,7 +280,7 @@ def _authentication_url() -> str:
 def _details_url(tmdb_id: int, proxy_url: Optional[str] = None) -> str:
     """Person-details endpoint. Private: reach it through ``TmdbClient.details_url``."""
     if proxy_url:
-        return f"{proxy_url}/api/person/{int(tmdb_id)}"
+        return f"{proxy_url}/proxy/person/{int(tmdb_id)}"
     return f"{API_BASE}/person/{int(tmdb_id)}"
 
 
@@ -259,12 +303,10 @@ def _get_session() -> Any:
     if _SESSION is None and requests is not None:
         _SESSION = requests.Session()
         if HTTPAdapter is not None and Retry is not None:
-            retries = Retry(
-                total=3,
-                backoff_factor=0.3,
-                status_forcelist=[429, 500, 502, 503, 504],
-                raise_on_status=False,
-            )
+            # Transport-level retries are deliberately disabled: _request_json
+            # owns the single bounded retry so the retry policy is explicit,
+            # testable, and shared by direct TMDB and Worker calls.
+            retries = Retry(total=0, raise_on_status=False)
             adapter = HTTPAdapter(max_retries=retries)
             _SESSION.mount("https://", adapter)
             _SESSION.mount("http://", adapter)
@@ -299,19 +341,77 @@ def _headers(token: Optional[str] = None) -> Dict[str, str]:
     return headers
 
 
-def _request_json(url: str, token: str, params: Dict[str, Any], timeout: Optional[float] = None) -> Dict[str, Any]:
+def _auth_token(token: Optional[str], proxy_url: Optional[str]) -> str:
+    """A configured Worker owns credentials; never forward the local token."""
+    if proxy_url:
+        return ""
+    return (token or "").strip()
+
+
+def _response_error_detail(resp: Any) -> str:
+    """Best-effort extraction of a short error string from a non-200 body."""
+    try:
+        payload = resp.json()
+    except Exception:
+        return ""
+    if isinstance(payload, dict):
+        return str(payload.get("error") or payload.get("status_message") or "").strip()
+    return ""
+
+
+def _retry_delay_seconds(resp: Any) -> float:
+    """A short, capped wait for a transient TMDB/Worker response."""
+    headers = getattr(resp, "headers", None)
+    retry_after = headers.get("Retry-After") if hasattr(headers, "get") else None
+    try:
+        delay = float(retry_after)
+    except (TypeError, ValueError):
+        delay = 0.5
+    return max(0.1, min(delay, 2.0))
+
+
+def _request_json(
+    url: str,
+    token: str,
+    params: Dict[str, Any],
+    timeout: Optional[float] = None,
+    via_proxy: bool = False,
+) -> Dict[str, Any]:
     if requests is None:
         raise TmdbError("The 'requests' package is not installed (uv sync (or: pip install requests)).")
-    try:
-        resp = _http_get(url, headers=_headers(token), params=params, timeout=timeout or _REQUEST_TIMEOUT)
-    except requests.RequestException:
-        raise TmdbNetworkError("Network error talking to TMDB.") from None
+
+    resp = None
+    for attempt in range(2):
+        try:
+            resp = _http_get(url, headers=_headers(token), params=params, timeout=timeout or _REQUEST_TIMEOUT)
+        except requests.RequestException:
+            raise TmdbNetworkError("Network error talking to TMDB.") from None
+        if resp.status_code not in _RETRYABLE_STATUS or attempt == 1:
+            break
+        # A Worker missing its secret is a permanent configuration error, not
+        # a transient edge failure; retrying only delays the actionable error.
+        detail = _response_error_detail(resp)
+        if via_proxy and resp.status_code >= 500 and "TMDB_TOKEN" in detail:
+            break
+        # TMDB/Cloudflare occasionally returns a transient 429/5xx.  One
+        # bounded retry recovers without stalling the live typeahead.
+        time.sleep(_retry_delay_seconds(resp))
+
     if resp.status_code == 401:
+        if via_proxy:
+            raise TmdbAuthError("The Worker's TMDB_TOKEN was rejected (401). Update the secret in Cloudflare.")
         raise TmdbAuthError(
             "TMDB rejected the token (401). Paste a fresh Read Access Token in Settings → TMDB API Token."
         )
     if resp.status_code != 200:
-        raise TmdbError(f"TMDB API error ({resp.status_code}).")
+        detail = _response_error_detail(resp)
+        if via_proxy and resp.status_code >= 500 and "TMDB_TOKEN" in detail:
+            raise TmdbWorkerConfigError(
+                "The Worker has no TMDB_TOKEN configured. Set the secret in Cloudflare, "
+                "or configure a local token so the app can use TMDB directly."
+            )
+        suffix = f": {detail}" if detail else "."
+        raise TmdbError(f"TMDB API error ({resp.status_code}){suffix}")
     try:
         return resp.json()
     except ValueError:
@@ -335,7 +435,11 @@ def _verify_token(token: str, timeout: Optional[float] = None) -> Dict[str, Any]
 
 
 def _search_person(
-    query: str, token: Optional[str] = None, page: int = 1, proxy_url: Optional[str] = None
+    query: str,
+    token: Optional[str] = None,
+    page: int = 1,
+    proxy_url: Optional[str] = None,
+    timeout: Optional[float] = None,
 ) -> List[Dict[str, Any]]:
     """Search TMDB people. Returns the raw ``results`` list (may be empty).
 
@@ -345,7 +449,11 @@ def _search_person(
     if not token and not proxy_url:
         raise TmdbError("TMDB token or Worker URL not set — add it in Settings → TMDB API Token.")
     data = _request_json(
-        _search_url(proxy_url), token or "", {"query": query, "q": query, "page": page, "include_adult": "false"}
+        _search_url(proxy_url),
+        _auth_token(token, proxy_url),
+        {"query": query, "q": query, "page": page, "include_adult": "false"},
+        timeout=timeout,
+        via_proxy=bool(proxy_url),
     )
     return data.get("results", []) or []
 
@@ -357,7 +465,12 @@ def _get_person_details(tmdb_id: int, token: Optional[str] = None, proxy_url: Op
     """
     if not token and not proxy_url:
         raise TmdbError("TMDB token or Worker URL not set — add it in Settings → TMDB API Token.")
-    return _request_json(_details_url(tmdb_id, proxy_url), token or "", {})
+    return _request_json(
+        _details_url(tmdb_id, proxy_url),
+        _auth_token(token, proxy_url),
+        {},
+        via_proxy=bool(proxy_url),
+    )
 
 
 def _search_media(
@@ -375,17 +488,20 @@ def _search_media(
         raise TmdbError("TMDB token or Worker URL not set — add it in Settings → TMDB API Token.")
 
     # Determine endpoint
-    if media_type == "movie":
-        url = f"{proxy_url}/api/search/movie" if proxy_url else f"{API_BASE}/search/movie"
+    if proxy_url:
+        url = f"{proxy_url}/proxy/search/{media_type if media_type in ('movie', 'tv') else 'multi'}"
+    elif media_type == "movie":
+        url = f"{API_BASE}/search/movie"
     elif media_type == "tv":
-        url = f"{proxy_url}/api/search/tv" if proxy_url else f"{API_BASE}/search/tv"
+        url = f"{API_BASE}/search/tv"
     else:
-        url = f"{proxy_url}/api/search/multi" if proxy_url else f"{API_BASE}/search/multi"
+        url = f"{API_BASE}/search/multi"
 
     data = _request_json(
         url,
-        token or "",
+        _auth_token(token, proxy_url),
         {"query": query, "q": query, "page": page, "include_adult": "false"},
+        via_proxy=bool(proxy_url),
     )
     raw_results = data.get("results", []) or []
     results: List[Dict[str, Any]] = []
@@ -432,11 +548,16 @@ def _get_media_credits(
 
     endpoint = "tv" if media_type == "tv" else "movie"
     url = (
-        f"{proxy_url}/api/{endpoint}/{int(tmdb_id)}/credits"
+        f"{proxy_url}/proxy/{endpoint}/{int(tmdb_id)}/credits"
         if proxy_url
         else f"{API_BASE}/{endpoint}/{int(tmdb_id)}/credits"
     )
-    data = _request_json(url, token or "", {})
+    data = _request_json(
+        url,
+        _auth_token(token, proxy_url),
+        {},
+        via_proxy=bool(proxy_url),
+    )
     cast = data.get("cast", []) or []
 
     # Sort by billing order
@@ -565,6 +686,174 @@ def is_indian_person(person: Dict[str, Any]) -> bool:
     return False
 
 
+def _normalize_person_name(value: Any) -> str:
+    """Case/accent/punctuation-insensitive form used for typo scoring."""
+    text = unicodedata.normalize("NFKD", str(value or ""))
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    text = text.casefold()
+    text = re.sub(r"[^\w\s]", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def person_match_score(query: str, candidate: str) -> float:
+    """Composite 0..1 similarity between a search query and a person name.
+
+    Whole-string similarity alone under-scores swapped or mildly misspelled
+    tokens ("pooja hedge" vs "Pooja Hegde"), while per-token similarity alone
+    over-scores unrelated people who share a common first name.  Blending the
+    two handles both cases:
+      "pooja hedge" -> "Pooja Hegde"  ≈ 0.90
+      "pooja hedge" -> "Pooja Bhatt"  ≈ 0.62
+    """
+    q_norm = _normalize_person_name(query)
+    c_norm = _normalize_person_name(candidate)
+    if not q_norm or not c_norm:
+        return 0.0
+    if q_norm == c_norm:
+        return 1.0
+
+    full = SequenceMatcher(None, q_norm, c_norm).ratio()
+    q_tokens = q_norm.split()
+    c_tokens = c_norm.split()
+    token_scores = []
+    for q_token in q_tokens:
+        best = max((SequenceMatcher(None, q_token, c_token).ratio() for c_token in c_tokens), default=0.0)
+        token_scores.append(best)
+    token_quality = sum(token_scores) / len(token_scores)
+    # A single-token query is a normal prefix/partial search ("pooja"), not a
+    # typo; its best per-token match is the right signal.
+    if len(q_tokens) == 1:
+        return max(full, token_quality)
+    return 0.5 * full + 0.5 * token_quality
+
+
+def _person_match_kind(query: str, candidate: str, score: float) -> str:
+    """Classify a match for UI badges and for deciding if fallback is needed."""
+    q_norm = _normalize_person_name(query)
+    c_norm = _normalize_person_name(candidate)
+    if not q_norm or not c_norm:
+        return "weak"
+    if q_norm == c_norm:
+        return "exact"
+    if c_norm.startswith(f"{q_norm} ") or q_norm in c_norm.split():
+        return "prefix"
+    if score >= _PERSON_MATCH_ACCEPT:
+        return "close"
+    return "weak"
+
+
+def _annotate_person(person: Dict[str, Any], query: str) -> Dict[str, Any]:
+    """Copy a raw TMDB person result and attach match metadata."""
+    item = dict(person)
+    name = str(item.get("name") or "")
+    score = person_match_score(query, name)
+    item["_match_score"] = round(score, 6)
+    item["_match_kind"] = _person_match_kind(query, name, score)
+    return item
+
+
+def _has_strong_person_match(items: List[Dict[str, Any]]) -> bool:
+    return any(item.get("_match_kind") in ("exact", "prefix", "close") for item in items)
+
+
+def _safe_int(value: Any) -> Optional[int]:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _sort_person_results(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return sorted(
+        items,
+        key=lambda item: (
+            -float(item.get("_match_score") or 0.0),
+            -float(item.get("popularity") or 0.0),
+            str(item.get("name") or "").casefold(),
+        ),
+    )
+
+
+def _fallback_person_queries(query: str) -> List[str]:
+    """Bounded token fallbacks for a typo'd multi-token name.
+
+    The surname token is tried first because it is usually more distinctive
+    for actress searches; the first token is the safe second probe.
+    """
+    tokens = [tok for tok in _normalize_person_name(query).split() if len(tok) >= 3]
+    if len(tokens) < 2:
+        return []
+    ordered = [tokens[-1], tokens[0]]
+    for token in sorted(tokens, key=len, reverse=True):
+        if len(token) >= 4 and token not in ordered:
+            ordered.append(token)
+    return ordered[:2]
+
+
+def find_fuzzy_person_names(
+    query: str,
+    existing_heroines: Optional[Dict[str, Dict[str, Any]]] = None,
+    cache: Any = None,
+    limit: int = 2,
+) -> List[str]:
+    """Canonical local names that look like a typo'd query.
+
+    Uses the same composite score as live ranking so "pooja hedge" finds a
+    cached/codebook "Pooja Hegde" and queries that canonical name directly.
+    """
+    q_norm = _normalize_person_name(query)
+    if not q_norm:
+        return []
+
+    candidates: Dict[str, str] = {}
+
+    def _add(text: Any, canonical: str) -> None:
+        norm = _normalize_person_name(text)
+        if norm and norm not in candidates:
+            candidates[norm] = canonical
+
+    for name, data in (existing_heroines or {}).items():
+        if not isinstance(data, dict):
+            continue
+        _add(name, str(name))
+        for alias in data.get("aliases") or []:
+            _add(alias, str(name))
+
+    if cache is not None:
+        try:
+            records = cache.all_records()
+        except Exception:
+            records = []
+        for rec in records:
+            if not isinstance(rec, dict):
+                continue
+            canonical = str(rec.get("name") or "")
+            if not canonical:
+                continue
+            _add(canonical, canonical)
+            for alias in rec.get("aliases") or []:
+                _add(alias, canonical)
+
+    scored = []
+    for norm, canonical in candidates.items():
+        score = person_match_score(q_norm, norm)
+        if score >= _PERSON_FUZZY_CUTOFF:
+            scored.append((score, canonical))
+    scored.sort(key=lambda pair: (-pair[0], pair[1].casefold()))
+
+    result: List[str] = []
+    seen = set()
+    for _, canonical in scored:
+        key = canonical.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(canonical)
+        if len(result) >= limit:
+            break
+    return result
+
+
 def find_alias_expansions(
     query: str,
     existing_heroines: Optional[Dict[str, Dict[str, Any]]] = None,
@@ -608,6 +897,104 @@ def find_alias_expansions(
     return matched
 
 
+def _search_person_with_fallback(
+    query: str,
+    token: Optional[str] = None,
+    page: int = 1,
+    proxy_url: Optional[str] = None,
+    *,
+    cache: Any = None,
+    existing_heroines: Optional[Dict[str, Dict[str, Any]]] = None,
+    timeout: Optional[float] = None,
+) -> List[Dict[str, Any]]:
+    """TMDB person search with bounded typo correction.
+
+    The literal query is always attempted first.  Only when it has no credible
+    match do we spend up to ``_MAX_PERSON_FALLBACK_SEARCHES`` extra requests:
+    local cache/codebook names first, then distinctive query tokens.  No result
+    is ever auto-selected — corrected candidates are ranked first and flagged
+    so the UI can label them as close matches.
+    """
+    primary = (
+        _search_person(query, token, page, proxy_url)
+        if timeout is None
+        else _search_person(query, token, page, proxy_url, timeout=timeout)
+    )
+    annotated = [_annotate_person(person, query) for person in primary if isinstance(person, dict)]
+    if page != 1 or _has_strong_person_match(annotated):
+        return _sort_person_results(annotated)
+
+    merged: Dict[int, Dict[str, Any]] = {}
+    for item in annotated:
+        tid = _safe_int(item.get("id"))
+        if tid is not None:
+            merged[tid] = item
+
+    fallback_queries: List[str] = []
+    query_norm = _normalize_person_name(query)
+    fallback_norms = {query_norm}
+
+    def _add_fallback(value: Any) -> None:
+        candidate = str(value or "").strip()
+        norm = _normalize_person_name(candidate)
+        if not norm or norm in fallback_norms:
+            return
+        fallback_norms.add(norm)
+        fallback_queries.append(candidate)
+
+    for name in find_fuzzy_person_names(query, existing_heroines, cache, limit=2):
+        _add_fallback(name)
+    for token_text in _fallback_person_queries(query):
+        _add_fallback(token_text)
+
+    budget = _MAX_PERSON_FALLBACK_SEARCHES
+    for fallback_query in fallback_queries:
+        if budget <= 0:
+            break
+        budget -= 1
+        try:
+            extra = (
+                _search_person(fallback_query, token, 1, proxy_url)
+                if timeout is None
+                else _search_person(fallback_query, token, 1, proxy_url, timeout=timeout)
+            )
+        except (TmdbAuthError, TmdbWorkerConfigError):
+            # Credential/configuration failures must reach the UI; a fallback
+            # probe is not allowed to hide them.
+            raise
+        except TmdbError as exc:
+            logger.info("TMDB typo fallback %r failed: %s", fallback_query, exc)
+            continue
+        except Exception:
+            logger.exception("Unexpected TMDB typo fallback failure for %r", fallback_query)
+            continue
+
+        extra_annotated = [_annotate_person(person, query) for person in extra if isinstance(person, dict)]
+        for item in extra_annotated:
+            tid = _safe_int(item.get("id"))
+            if tid is None:
+                continue
+            existing = merged.get(tid)
+            if existing is None or float(item.get("_match_score") or 0.0) > float(existing.get("_match_score") or 0.0):
+                merged[tid] = item
+        if _has_strong_person_match(extra_annotated):
+            break
+
+    results = list(merged.values())
+    if any(_has_strong_person_match([item]) for item in results):
+        results = [
+            item
+            for item in results
+            if float(item.get("_match_score") or 0.0) >= _PERSON_MATCH_FLOOR
+            or item.get("_match_kind") in ("exact", "prefix", "close")
+        ]
+    else:
+        results = [item for item in results if float(item.get("_match_score") or 0.0) >= _PERSON_MATCH_FLOOR]
+        if not results:
+            results = annotated
+    return _sort_person_results(results)[:_MAX_PERSON_RESULTS]
+
+
 def _search_or_lookup_person(
     query: str,
     token: Optional[str] = None,
@@ -615,12 +1002,14 @@ def _search_or_lookup_person(
     female_only: bool = True,
     indian_preference: bool = False,
     existing_heroines: Optional[Dict[str, Dict[str, Any]]] = None,
+    cache: Any = None,
 ) -> List[Dict[str, Any]]:
     """Resolve a single query (URL, ID, or name) into standardized result dicts.
 
     When ``indian_preference`` is True, resolves single-name mononyms against local
     heroine aliases (e.g. 'samantha' -> 'Samantha Ruth Prabhu'), queries TMDB across
-    multiple pages, and boosts Indian cinema candidates to the top.
+    multiple pages, and boosts Indian cinema candidates to the top.  Name searches
+    also apply the bounded typo correction from ``_search_person_with_fallback``.
 
     Private: credentials and proxy are resolved once by ``TmdbClient`` —
     reach it through ``TmdbClient.search_or_lookup``.
@@ -636,6 +1025,10 @@ def _search_or_lookup_person(
         tid = parsed["value"]
         try:
             details = _get_person_details(tid, token, proxy_url)
+        except (TmdbAuthError, TmdbWorkerConfigError):
+            raise
+        except TmdbError:
+            raise
         except Exception:
             return []
         gender = details.get("gender", 0)
@@ -656,6 +1049,8 @@ def _search_or_lookup_person(
                 "source": "tmdb_direct",
                 "is_indian": is_ind,
                 "raw_details": details,
+                "match_score": 1.0,
+                "match_kind": "exact",
             }
         ]
     else:
@@ -673,36 +1068,63 @@ def _search_or_lookup_person(
 
         raw_candidates: List[Dict[str, Any]] = []
         seen_ids: Set[int] = set()
+        last_error: Optional[TmdbError] = None
 
         for q_text in queries_to_run:
             pages = [1, 2] if (indian_preference and q_text == name_query) else [1]
             for pg in pages:
                 try:
-                    page_results = _search_person(q_text, token, pg, proxy_url)
+                    if q_text == name_query and pg == 1:
+                        # Only the literal first page gets typo correction;
+                        # alias expansions and page 2 are already deliberate
+                        # probes and must not multiply network calls.
+                        page_results = _search_person_with_fallback(
+                            q_text,
+                            token,
+                            page=pg,
+                            proxy_url=proxy_url,
+                            cache=cache,
+                            existing_heroines=existing_heroines,
+                        )
+                    else:
+                        page_results = _search_person(q_text, token, pg, proxy_url)
+                except (TmdbAuthError, TmdbWorkerConfigError):
+                    raise
+                except TmdbError as exc:
+                    last_error = exc
+                    page_results = []
                 except Exception:
                     page_results = []
                 if not page_results:
                     break
                 for person in page_results:
-                    try:
-                        tid = int(person.get("id"))
-                    except (TypeError, ValueError):
-                        continue
-                    if tid in seen_ids:
+                    tid = _safe_int(person.get("id"))
+                    if tid is None or tid in seen_ids:
                         continue
                     seen_ids.add(tid)
                     raw_candidates.append(person)
                 if len(page_results) < 20:
                     break
 
+        if not raw_candidates and last_error is not None:
+            # A failed first search must surface as an error, not as a silent
+            # "no results" — otherwise auth/config problems look like a typo.
+            raise last_error
+
+        explicit_female_count = sum(1 for person in raw_candidates if person.get("gender") == 1)
+
         results = []
         for person in raw_candidates:
             gender = person.get("gender", 0)
-            if female_only and gender not in (1, 0, None):
-                continue
-            try:
-                tid = int(person.get("id"))
-            except (TypeError, ValueError):
+            if female_only:
+                if gender not in (1, 0, None):
+                    continue
+                if gender in (0, None) and explicit_female_count >= _UNKNOWN_GENDER_MIN_EXPLICIT_FEMALE:
+                    # Unknown-gender entries are only a useful fallback when
+                    # explicit female results are scarce.
+                    continue
+            tid = _safe_int(person.get("id"))
+            if tid is None:
                 continue
 
             p_name = person.get("name") or ""
@@ -711,6 +1133,11 @@ def _search_or_lookup_person(
 
             if is_alias_match:
                 is_ind = True
+
+            match_score = person.get("_match_score")
+            if match_score is None:
+                match_score = person_match_score(name_query, p_name)
+            match_kind = person.get("_match_kind") or _person_match_kind(name_query, p_name, float(match_score))
 
             results.append(
                 {
@@ -724,20 +1151,34 @@ def _search_or_lookup_person(
                     "is_indian": is_ind,
                     "is_alias_match": is_alias_match,
                     "popularity": float(person.get("popularity") or 0.0),
+                    "match_score": float(match_score or 0.0),
+                    "match_kind": match_kind,
                 }
             )
 
         if indian_preference:
 
             def _rank_key(item: Dict[str, Any]):
-                score = 0
-                if item.get("is_alias_match"):
-                    score = 2
-                elif item.get("is_indian"):
-                    score = 1
-                return (-score, -item.get("popularity", 0.0))
+                kind = item.get("match_kind")
+                match_tier = 2 if kind in ("exact", "prefix") else 1 if kind == "close" else 0
+                alias_tier = 1 if item.get("is_alias_match") else 0
+                indian_tier = 1 if item.get("is_indian") else 0
+                return (
+                    -match_tier,
+                    -alias_tier,
+                    -indian_tier,
+                    -float(item.get("match_score") or 0.0),
+                    -float(item.get("popularity") or 0.0),
+                )
 
             results.sort(key=_rank_key)
+        else:
+            results.sort(
+                key=lambda item: (
+                    -float(item.get("match_score") or 0.0),
+                    -float(item.get("popularity") or 0.0),
+                )
+            )
 
         return results
 
@@ -1066,7 +1507,7 @@ class TmdbCache:
 
 
 class TmdbClient:
-    """Cohesive facade encapsulating TMDB credentials, Cloudflare Worker proxy,
+    """Cohesive facade encapsulating TMDB credentials, Cloudflare Worker gateway,
     SQLite cache, photo storage, network querying, and one-call actress enrichment.
     """
 
@@ -1081,7 +1522,11 @@ class TmdbClient:
         self.db_path = db_path or default_cache_path()
         self.photo_dir = photo_dir or default_photo_dir()
         self.settings_path = settings_path or default_settings_path()
-        self._explicit_proxy_url = proxy_url
+        # None means "read the settings file"; "" is an explicit override that
+        # disables a proxy stored in settings.
+        self._explicit_proxy_url = proxy_url if proxy_url in (None, "") else (_normalize_proxy_url(proxy_url) or "")
+        self._worker_health: Optional[Dict[str, Any]] = None
+        self._worker_health_at = 0.0
         if cache is not None:
             self.cache: Optional[TmdbCache] = cache
         else:
@@ -1109,13 +1554,43 @@ class TmdbClient:
 
     def get_proxy_url(self) -> Optional[str]:
         if self._explicit_proxy_url is not None:
-            return self._explicit_proxy_url
+            return self._explicit_proxy_url or None
         return _get_proxy_url(self.settings_path)
 
     def set_proxy_url(self, url: Optional[str]) -> None:
-        cleaned = (url or "").strip().rstrip("/")
-        self._explicit_proxy_url = cleaned or None
+        cleaned = _normalize_proxy_url(url)
+        if (url or "").strip() and cleaned is None:
+            # Do not clear a previously saved Worker URL because of a typo.
+            raise TmdbError("Worker URL must be a valid http(s) URL.")
+        self._explicit_proxy_url = cleaned
+        self._worker_health = None
+        self._worker_health_at = 0.0
         _set_proxy_url(cleaned, settings_path=self.settings_path)
+
+    def _network_target(self, token: Optional[str] = None) -> Tuple[Optional[str], Optional[str]]:
+        """Resolve (proxy_url, token) for a network call.
+
+        A configured Worker owns credentials: the local token is never sent
+        through it.  If the Worker reports no ``TMDB_TOKEN`` secret and a local
+        token exists, fall back to direct TMDB so the app keeps working.
+        """
+        proxy = self.get_proxy_url()
+        local_token = token or self._get_token()
+        if not proxy:
+            return None, local_token
+        if local_token and (self._worker_health is None or time.time() - self._worker_health_at > _WORKER_HEALTH_TTL):
+            try:
+                health = _verify_worker(proxy, timeout=_WORKER_HEALTH_TIMEOUT)
+                self._worker_health = health if isinstance(health, dict) else {}
+            except TmdbError:
+                # Unreachable health endpoint: let the real request surface the
+                # network error instead of silently switching transports.
+                self._worker_health = {}
+            self._worker_health_at = time.time()
+        if local_token and self._worker_health.get("token_configured") is False:
+            logger.info("Worker has no TMDB_TOKEN secret; falling back to direct TMDB.")
+            return None, local_token
+        return proxy, None
 
     def has_token(self) -> bool:
         return bool(self._get_token() or self.get_proxy_url())
@@ -1124,7 +1599,13 @@ class TmdbClient:
         return _verify_token(token, timeout=timeout)
 
     def verify_worker(self, url: str, timeout: Optional[float] = None) -> Dict[str, Any]:
-        return _verify_worker(url, timeout=timeout)
+        data = _verify_worker(url, timeout=timeout)
+        # A successful UI check of the saved Worker URL is fresher than the
+        # cached 60-second health result used by the fallback decision.
+        if _normalize_proxy_url(url) == self.get_proxy_url():
+            self._worker_health = data
+            self._worker_health_at = time.time()
+        return data
 
     # -- endpoints & URLs --
     def search_url(self) -> str:
@@ -1151,13 +1632,26 @@ class TmdbClient:
         return _download_photo(profile_path, photo_dir=target_dir, tmdb_id=tmdb_id, proxy_url=self.get_proxy_url())
 
     # -- network lookups --
-    def search_person(self, query: str, token: Optional[str] = None, page: int = 1) -> List[Dict[str, Any]]:
-        tok = token or self._get_token()
-        return _search_person(query, tok, page, self.get_proxy_url())
+    def search_person(
+        self,
+        query: str,
+        token: Optional[str] = None,
+        page: int = 1,
+        timeout: Optional[float] = None,
+    ) -> List[Dict[str, Any]]:
+        proxy, tok = self._network_target(token)
+        return _search_person_with_fallback(
+            query,
+            tok,
+            page=page,
+            proxy_url=proxy,
+            cache=self.cache,
+            timeout=timeout,
+        )
 
     def get_person_details(self, tmdb_id: int, token: Optional[str] = None) -> Dict[str, Any]:
-        tok = token or self._get_token()
-        return _get_person_details(tmdb_id, tok, self.get_proxy_url())
+        proxy, tok = self._network_target(token)
+        return _get_person_details(tmdb_id, tok, proxy)
 
     def search_or_lookup(
         self,
@@ -1167,13 +1661,15 @@ class TmdbClient:
         indian_preference: bool = False,
         existing_heroines: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
+        proxy, tok = self._network_target(token)
         return _search_or_lookup_person(
             query=query,
-            token=token or self._get_token(),
-            proxy_url=self.get_proxy_url(),
+            token=tok,
+            proxy_url=proxy,
             female_only=female_only,
             indian_preference=indian_preference,
             existing_heroines=existing_heroines,
+            cache=self.cache,
         )
 
     # -- cache proxy methods for direct caller convenience --
@@ -1204,12 +1700,13 @@ class TmdbClient:
         media_type: str = "all",
         page: int = 1,
     ) -> List[Dict[str, Any]]:
+        proxy, tok = self._network_target()
         return _search_media(
             query=query,
-            token=self._get_token(),
+            token=tok,
             media_type=media_type,
             page=page,
-            proxy_url=self.get_proxy_url(),
+            proxy_url=proxy,
         )
 
     def get_media_credits(
@@ -1219,13 +1716,14 @@ class TmdbClient:
         female_only: bool = True,
         limit: int = 8,
     ) -> List[Dict[str, Any]]:
+        proxy, tok = self._network_target()
         return _get_media_credits(
             tmdb_id=tmdb_id,
             media_type=media_type,
-            token=self._get_token(),
+            token=tok,
             female_only=female_only,
             limit=limit,
-            proxy_url=self.get_proxy_url(),
+            proxy_url=proxy,
         )
 
     def save_movie(self, movie: Dict[str, Any]) -> None:

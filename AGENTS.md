@@ -5,6 +5,7 @@ Run all Python scripts, tools, and test suites with `uv run`:
 - Pre-push gate — the CI job "Lint, Format & Test" runs the same three, in order: `uv run ruff format .` → `uv run ruff check .` → `uv run pytest`
 - Run fast unit tests: `uv run pytest tests/test_rename_engine.py tests/test_template_engine.py tests/test_database.py tests/test_undo_stack.py tests/test_history_undo_state.py`
 - Run controller tests: `uv run pytest tests/test_controllers.py`
+- Run Worker gateway tests: `cd cloudflare-worker; node --test worker.test.js` (Node 20+, no npm install required)
 - Launch application: `uv run rename_app.py`
 - Build executable: `uv run --extra dev python scripts/build_exe.py` → PyInstaller onedir at `dist/ClipRenamer/ClipRenamer.exe` (ffmpeg/ffprobe are not bundled; they must be on PATH). Release checklist: `docs/build-and-smoke.md`.
 
@@ -13,7 +14,8 @@ Keep business logic headless and decoupled from Qt GUI:
 - `rename_engine.py`: Canonical `VideoFile`, filename formatting, Windows reserved names protection, collision handling (`ask`, `skip`, `suffix`, `overwrite`), `RenamePlan` construction plus the single plan executor (`execute_plan`, which records each item's NFO path), Kodi `.nfo` generation, and batch undo/re-apply (`undo_batch` / `reapply_batch`).
 - `template_engine.py`: `TemplateEngine` pattern tokenizer, tag modifiers (`:upper`, `:lower`, `:dots`, `:dash`), smart separator cleaner, and subfolder routing.
 - `media_utils.py`: `MediaInspector` encapsulating `ffprobe`/`ffmpeg` detection, HDR classification (`HDR10+`, `DoVi`), resolution categorization, and `probe_media()`.
-- `tmdb.py`: `TmdbClient` managing OS keyring tokens, Cloudflare Worker proxy, SQLite `tmdb_cache.db`, photo downloads, and `enrich_person()`.
+- `tmdb.py`: `TmdbClient` managing OS keyring tokens, the Cloudflare Worker gateway, SQLite `tmdb_cache.db`, photo downloads, typo-tolerant person search (bounded fuzzy/cache correction with a `close match` flag), and `enrich_person()`.
+- `cloudflare-worker/worker.js`: Transparent TMDB gateway (`/proxy/*` API mirror, `/image/*` portrait proxy, `/health`); injects `TMDB_TOKEN`, edge-caches responses, and deliberately contains no ranking/filtering logic. All TMDB business logic stays in `tmdb.py`.
 - `actress_resolver.py`: `ActressResolver` — the single rulebook for performer name -> Actress Code (TMDB cache first, then codebook exact/alias, then difflib fuzzy 0.75) with a built-once, invalidatable index; serves both `RenameEngine.match_heroines` and `ClipRecorder._resolve_cast`.
 - `settings_store.py`: `SettingsStore` managing typed `AppConfig`, atomic write-replace (`.tmp` -> `os.replace`), corrupt file recovery (`.bak`), and unknown-key preservation.
 - `project_store.py`: Headless `.crproj` project files — schema (`schema_version`, `app_version`, `saved_at`, plus the recovery sidecar's `session_path` identity), atomic save/load, clip <-> `VideoFile` mapping, and pure restore helpers (rename-following via history, relink candidate matching, recent-projects list).

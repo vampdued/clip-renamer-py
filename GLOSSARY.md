@@ -97,6 +97,10 @@ Asynchronous technical inspection of video streams via `ffprobe`/`ffmpeg`.
   _Avoid_: Movie scraping, auto-movie rename.
 - **`Cast Bridge`:** The automatic surfacing of a movie's verified female cast members from TMDB movie credits directly into the clip inspector's Heroine input as priority suggestions.
   _Avoid_: Actress importer, cast scraper.
+- **`Typo-Tolerant Person Search`:** Client-side person search that retries a weak literal TMDB query against cached/codebook names and distinctive name tokens, then ranks candidates by composite full-string/token similarity.
+  _Avoid_: TMDB fuzzy search, approximate query.
+- **`Close Match`:** A person-search result recovered by **Typo-Tolerant Person Search** rather than an exact/prefix name match; it is ranked normally but visibly flagged so the user still confirms the choice.
+  _Avoid_: fuzzy hit, autocorrected actress.
 - **`TMDB External Link`:** A direct web link component in the inspector allowing one-click browser navigation to the verified movie's TMDB page (`themoviedb.org/movie/<id>`).
   _Avoid_: Movie link, TMDB URL button.
 - **`Quick-Add Cast Chips`:** Interactive UI pill buttons displaying the top-billed female performers for a synced film, allowing one-click toggling of an actress into a specific trimmed clip's `heroines` field.

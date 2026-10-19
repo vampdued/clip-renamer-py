@@ -1,14 +1,16 @@
 {
   "name": "clip-renamer-tmdb-worker",
-  "version": "1.0.0",
-  "description": "Cloudflare Worker proxy and edge cache for TMDB in Clip Renamer",
+  "version": "2.0.0",
+  "description": "Transparent TMDB gateway and edge cache for Clip Renamer",
+  "type": "module",
   "main": "worker.js",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "secret": "wrangler secret put TMDB_TOKEN"
+    "secret": "wrangler secret put TMDB_TOKEN",
+    "test": "node --test worker.test.js"
   },
-  "keywords": ["cloudflare", "worker", "tmdb", "proxy"],
+  "keywords": ["cloudflare", "worker", "tmdb", "gateway", "proxy"],
   "author": "",
   "license": "MIT",
   "devDependencies": {

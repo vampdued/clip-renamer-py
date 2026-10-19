@@ -54,10 +54,16 @@ class _TokenCheckWorker(QObject):
             try:
                 data = self._client.verify_worker(self._proxy_url, timeout=self._timeout)
                 token_ok = data.get("token_configured")
+                contract = data.get("contract_version")
+                suffix = f" (contract v{contract})" if contract else ""
                 if token_ok:
-                    self.finished.emit("success", "Worker connected! TMDB Token active at the edge.")
+                    self.finished.emit("success", f"Worker connected{suffix}! TMDB Token active at the edge.")
                 else:
-                    self.finished.emit("unsaved", "Worker connected, but TMDB_TOKEN secret is not set in Cloudflare.")
+                    self.finished.emit(
+                        "unsaved",
+                        "Worker connected, but TMDB_TOKEN is not set in Cloudflare. "
+                        "The app will use a local token if one is configured.",
+                    )
                 return
             except tmdb.TmdbNetworkError:
                 self.finished.emit("network", "Could not reach Cloudflare Worker.")
@@ -105,8 +111,8 @@ class TmdbTokenDialog(DSDialog):
 
     def _build_ui(self) -> None:
         intro = QLabel(
-            "Configure your TMDB Read Access Token (v4) or use your own Cloudflare Worker "
-            "edge proxy to bypass regional ISP throttles and cache portraits globally."
+            "Configure a TMDB Read Access Token (v4) or a Cloudflare Worker gateway URL. "
+            "A Worker URL takes precedence: the app will not send your local token through it."
         )
         intro.setWordWrap(True)
         intro.setProperty("class", "hint-label")
@@ -179,7 +185,7 @@ class TmdbTokenDialog(DSDialog):
             self.proxy_edit.setText(self._saved_proxy)
 
         if self._saved_proxy and self._saved_token:
-            self._set_status("Worker URL and Token loaded.", "saved")
+            self._set_status("Worker URL and Token loaded. The Worker URL overrides the token.", "saved")
         elif self._saved_proxy:
             self._set_status("Cloudflare Worker URL loaded from settings.", "saved")
         elif self._saved_token:
@@ -213,8 +219,12 @@ class TmdbTokenDialog(DSDialog):
             return
 
         # Save proxy URL to the Data Directory settings via the client
-        self._client.set_proxy_url(proxy_val or None)
-        self._saved_proxy = proxy_val or None
+        try:
+            self._client.set_proxy_url(proxy_val or None)
+        except tmdb.TmdbError as exc:
+            self._set_status(str(exc), "error")
+            return
+        self._saved_proxy = self._client.get_proxy_url()
 
         # Save token if entered
         if tok_val:
@@ -225,7 +235,10 @@ class TmdbTokenDialog(DSDialog):
                 self._set_status("Could not save or verify token in OS keyring.", "error")
                 return
 
-        self._set_status("Settings saved successfully.", "saved")
+        if self._saved_proxy and self._saved_token:
+            self._set_status("Settings saved. The Worker URL overrides the local token.", "saved")
+        else:
+            self._set_status("Settings saved successfully.", "saved")
 
     @Slot()
     def _clear_token(self) -> None:

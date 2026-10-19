@@ -42,3 +42,22 @@ jobs:
 
       - name: Run unit tests (pytest)
         run: uv run pytest
+
+  worker-gateway-test:
+    name: Worker Gateway Tests
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 5
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run Worker gateway tests
+        working-directory: cloudflare-worker
+        run: node --test worker.test.js
