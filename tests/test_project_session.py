@@ -1,4 +1,4 @@
-"""Tests for ui.controllers.project_session: locking, debounced autosave, archiving."""
+"""Tests for ui.controllers.project_session: locks, explicit saves, and recovery."""
 
 import os
 import sys
@@ -11,102 +11,148 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from project_store import ProjectData, ProjectStore
 from ui.controllers.project_session import ProjectLockedError, ProjectSession
 
+RECOVERY_MS = 30
+
 
 def _session(tmp_path, **kwargs):
+    kwargs.setdefault("recovery_path", str(tmp_path / "recovery.crproj"))
+    kwargs.setdefault("recovery_ms", RECOVERY_MS)
     return ProjectSession(str(tmp_path / "projects"), app_version="test", **kwargs)
 
 
-def test_open_scratch_creates_file_and_locks_against_second_session(tmp_path):
-    first = _session(tmp_path)
-    data = first.open_scratch()
-    assert data.clips == []
-    assert os.path.exists(first.scratch_path())
-    assert first.is_scratch and first.is_open
-
-    second = _session(tmp_path)
-    with pytest.raises(ProjectLockedError):
-        second.open_scratch()
-
-    first.close()
-    second.open_scratch()  # the lock is free again
-    second.close()
-
-
-def test_mark_dirty_autosaves_the_bound_snapshot(tmp_path):
-    session = _session(tmp_path, autosave_ms=30)
-    state = {"clip": "first.mkv"}
-    session.bind_snapshot(lambda: ProjectData(clips=[{"path": state["clip"]}], recipe={"r": 1}))
-    session.open_scratch()
-
-    state["clip"] = "second.mkv"
+def _go_dirty(session, clip="clip.mkv"):
+    session.bind_snapshot(lambda: ProjectData(clips=[{"path": clip}]))
     session.mark_dirty()
-    QTest.qWait(200)  # longer than autosave_ms; processes events so the timer fires
-
-    stored = ProjectStore(session.scratch_path()).load()
-    assert stored.clips == [{"path": "second.mkv"}]
-    assert stored.recipe == {"r": 1}
-    session.close()
+    QTest.qWait(150)  # longer than recovery_ms: the sidecar write fires
 
 
-def test_close_flushes_pending_autosave_and_releases_lock(tmp_path):
+def test_untitled_session_starts_blank_and_saves_nowhere(tmp_path):
     session = _session(tmp_path)
-    state = {"clip": "a.mkv"}
-    session.bind_snapshot(lambda: ProjectData(clips=[{"path": state["clip"]}]))
-    session.open_scratch()
-
-    state["clip"] = "b.mkv"
-    session.mark_dirty()  # pending, not yet written
-    session.close()
-
-    assert ProjectStore(session.scratch_path()).load().clips == [{"path": "b.mkv"}]
-    _session(tmp_path).open_scratch()  # lock released
+    assert session.path is None
+    assert session.is_open is False
+    assert session.is_dirty is False
+    assert session.save() is None  # the window routes untitled saves through Save As
+    assert not os.path.exists(session.recovery_path)
 
 
-def test_save_as_moves_the_lock_and_persists(tmp_path):
+def test_save_as_persists_and_locks_against_a_second_session(tmp_path):
     session = _session(tmp_path)
-    session.bind_snapshot(lambda: ProjectData(clips=[{"path": "a.mkv"}]))
-    session.open_scratch()
-
+    session.bind_snapshot(lambda: ProjectData(clips=[{"path": "a.mkv"}], recipe={"r": 1}))
     target = str(tmp_path / "Named Project.crproj")
+
     saved = session.save_as(target)
     assert saved == os.path.abspath(target)
     assert session.path == os.path.abspath(target)
-    assert not session.is_scratch
-    assert ProjectStore(target).load().clips == [{"path": "a.mkv"}]
+    assert session.is_dirty is False
+    stored = ProjectStore(target).load()
+    assert stored.clips == [{"path": "a.mkv"}]
+    assert stored.recipe == {"r": 1}
+    assert "session_path" not in stored.to_dict()  # ordinary projects carry no identity
 
-    # The scratch lock was dropped; the new file is now exclusively held.
     other = _session(tmp_path)
-    other.open_scratch()
     with pytest.raises(ProjectLockedError):
         other.open(target)
     session.close()
+    other.open(target)  # the lock is free again
     other.close()
 
 
-def test_new_scratch_archives_non_empty_previous_scratch(tmp_path):
+def test_mark_dirty_keeps_a_recovery_sidecar_and_save_clears_it(tmp_path):
     session = _session(tmp_path)
-    session.bind_snapshot(lambda: ProjectData(clips=[{"path": "kept.mkv"}]))
-    session.open_scratch()
-    session.save_now()
+    _go_dirty(session)
 
-    fresh = session.new_scratch()
-    assert fresh.clips == []
+    assert session.is_dirty is True
+    assert os.path.exists(session.recovery_path)
+    info = session.recovery_available()
+    assert info is not None
+    assert info.session_path == ""  # untitled
+    assert info.clip_count == 1
+    assert ProjectStore(session.recovery_path).load().clips == [{"path": "clip.mkv"}]
 
-    backup = os.path.join(str(tmp_path / "projects"), "scratch-backup.crproj")
-    assert os.path.exists(backup)
-    assert ProjectStore(backup).load().clips == [{"path": "kept.mkv"}]
+    # An explicit save ends the dirty state and removes the sidecar.
+    target = str(tmp_path / "Saved.crproj")
+    session.save_as(target)
+    assert session.is_dirty is False
+    assert not os.path.exists(session.recovery_path)
+    assert session.recovery_available() is None
     session.close()
+
+
+def test_close_discards_the_sidecar_and_releases_the_lock(tmp_path):
+    session = _session(tmp_path)
+    target = str(tmp_path / "Held.crproj")
+    session.bind_snapshot(lambda: ProjectData(clips=[{"path": "a.mkv"}]))
+    session.save_as(target)
+    _go_dirty(session, clip="b.mkv")
+    assert os.path.exists(session.recovery_path)
+
+    session.close()  # a clean close never saves and never leaves a sidecar
+    assert not os.path.exists(session.recovery_path)
+    assert ProjectStore(target).load().clips == [{"path": "a.mkv"}]
+
+    other = _session(tmp_path)
+    other.open(target)  # the lock is free again
+    other.close()
+
+
+def test_recover_remembers_the_named_project_and_stays_dirty(tmp_path):
+    target = str(tmp_path / "Crashed.crproj")
+    ProjectStore(target).save(ProjectData(clips=[{"path": "old.mkv"}]))
+    ProjectStore(str(tmp_path / "recovery.crproj")).save(
+        ProjectData(clips=[{"path": "work.mkv"}], session_path=target)
+    )
+
+    session = _session(tmp_path)
+    info = session.recovery_available()
+    assert info is not None
+    assert info.session_path == target
+    assert info.clip_count == 1
+
+    data = session.recover()
+    assert [clip["path"] for clip in data.clips] == ["work.mkv"]
+    assert session.path == os.path.abspath(target)  # identity preserved
+    assert session.is_open is True
+    assert session.is_dirty is True  # nothing is written until Ctrl+S
+    assert not os.path.exists(session.recovery_path)
+
+    session.bind_snapshot(lambda: ProjectData(clips=[{"path": "work.mkv"}]))
+    session.save()  # Ctrl+S overwrites the project with the recovered work
+    assert ProjectStore(target).load().clips == [{"path": "work.mkv"}]
+    assert session.is_dirty is False
+    session.close()
+
+
+def test_recover_untitled_sidecar_comes_back_untitled(tmp_path):
+    ProjectStore(str(tmp_path / "recovery.crproj")).save(ProjectData(clips=[{"path": "u.mkv"}]))
+
+    session = _session(tmp_path)
+    data = session.recover()
+    assert [clip["path"] for clip in data.clips] == ["u.mkv"]
+    assert session.path is None
+    assert session.is_dirty is True
+    session.close()
+
+
+def test_recovery_available_discards_a_corrupt_sidecar(tmp_path):
+    path = tmp_path / "recovery.crproj"
+    path.write_text("{not json", encoding="utf-8")
+
+    session = _session(tmp_path)
+    assert session.recovery_available() is None
+    assert not path.exists()
 
 
 def test_open_rejects_corrupt_project_without_stealing_the_current_one(tmp_path):
     session = _session(tmp_path)
-    session.open_scratch()
+    target = str(tmp_path / "Good.crproj")
+    session.bind_snapshot(lambda: ProjectData())
+    session.save_as(target)
 
     corrupt = tmp_path / "corrupt.crproj"
     corrupt.write_text("{not json", encoding="utf-8")
     with pytest.raises(Exception):
         session.open(str(corrupt))
 
-    # The scratch session is still the active project.
-    assert session.is_scratch
+    # The good project is still the active one.
+    assert session.path == os.path.abspath(target)
     session.close()

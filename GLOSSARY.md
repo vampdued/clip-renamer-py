@@ -57,14 +57,18 @@ Asynchronous technical inspection of video streams via `ffprobe`/`ffmpeg`.
   _Avoid_: portable install, green build.
 - **Stale Clip Record:** A Clip Record whose file has not been seen since an earlier scan, typically because it was moved or renamed outside the application. It is kept, not deleted, so a consumer can age it out on its own terms.
   _Avoid_: missing file, orphaned entry.
-- **Project (`.crproj`):** The durable, user-named snapshot of a working session — the **Working Set** with its committed metadata, plus the **Recipe** and the **View State** (filter text, sort column and order). Saved atomically by `project_store.ProjectStore`, guarded by a per-project lock; the last five appear in *Recent Projects*.
+- **Project (`.crproj`):** The durable, user-named snapshot of a working session — the **Working Set** with its committed metadata, plus the **Recipe** and the **View State** (filter text, sort column and order). Written only by an explicit save; stored atomically by `project_store.ProjectStore` and guarded by a per-project lock; the last five appear in *Recent Projects*.
   _Avoid_: session file, workspace, save file.
 - **Working Set:** The clips currently staged in the table for the next batch, as opposed to the whole library. A Project persists it; the Clip Records remain the per-clip current-state contract.
   _Avoid_: file list, batch queue.
 - **Recipe:** The project-owned naming decisions — template preset and pattern, collision strategy, NFO generation, include-media-format — applied when a project opens and captured on save, without touching global settings.
   _Avoid_: project settings, naming config.
-- **Scratch Session:** The unnamed Project (`projects\scratch.crproj`) that autosaves day-to-day work after a short debounce; it reopens with "last project" and is archived to `scratch-backup.crproj` before *File > New* resets it.
-  _Avoid_: default project, autosave file, temp session.
+- **Untitled Session:** The blank session every launch starts with — no file, no lock, nothing on disk. It stays untitled until *Save Project As…*; Ctrl+S on it routes through Save As.
+  _Avoid_: default project, temp session, scratch file.
+- **Dirty Project:** A session whose working set has diverged from its file — clips added, removed, or edited, renames applied, recipe changed. Shown as `name *` in the title; guarded by the Save / Don't Save / Cancel prompt and backed by the **Recovery Sidecar**. Browsing (filter, search, sort, columns) and probe results never make a project dirty.
+  _Avoid_: modified flag, unsaved state.
+- **Recovery Sidecar:** `recovery.crproj` in the Data Directory — a debounced snapshot kept while a session is dirty, holding the session's identity so a recovered named project comes back as itself. It never replaces a project file and is deleted on a clean close or the moment the state is saved or abandoned; after an unclean exit the next launch offers *Recover* / *Discard*.
+  _Avoid_: autosave file, crash file, backup.
 - **Kept-Missing Clip:** A clip whose file was not found when a project opened and the user chose to keep it listed. It plans as `missing` (never pending) and is never probed, so it cannot hold a rename batch hostage.
   _Avoid_: broken row, dead entry.
 - **Relink:** Resolving missing clips on project load — first **Rename-Following** (chaining the stored path through `src → dst` history entries recorded after `saved_at`, case-insensitively, to a fixpoint), then an explicit dialog offering *Locate*, *Remove from project*, or *Keep as missing*; folder search matches by filename plus the stored `file_size`. Relink decisions are load-time resolutions, never undoable edits.
@@ -75,7 +79,7 @@ Asynchronous technical inspection of video streams via `ffprobe`/`ffmpeg`.
   _Avoid_: Table helper, table manager.
 - **`MediaProbeQueue`:** A bounded, cancellable background queue that schedules and throttles asynchronous media inspection jobs to prevent process exhaustion.
   _Avoid_: Probe thread, probe pool.
-- **`ProjectSession`:** The Qt-side owner of the active **Project** — its `QLockFile`, its `ProjectStore`, and the debounced autosave — bound to a snapshot provider supplied by the window; switching projects flushes the old one, releases its lock, and schedules a corrective save when load-time relink decisions changed the working set.
+- **`ProjectSession`:** The Qt-side owner of the active **Project** — its `QLockFile`, its `ProjectStore`, its **Dirty Project** state, and the **Recovery Sidecar** — bound to a snapshot provider supplied by the window. It writes a project file only through an explicit save; switching projects releases the old lock and consumes the sidecar.
   _Avoid_: project manager, file controller, save handler.
 - **`Semantic Sorting`:** Ordering table rows by domain-typed values (numeric resolution, seconds of duration, integer year, natural filename ordering) rather than raw string comparisons.
   _Avoid_: Table sort, alphabetical sort.

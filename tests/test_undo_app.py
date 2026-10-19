@@ -21,7 +21,6 @@ def window(tmp_path):
 
     win = ClipRenamerApp(data_dir=DataDirectory(tmp_path / "data"))
     win._queue_probe_batch = lambda filepaths: None
-    win._restore_last_project()  # run the deferred startup immediately
     yield win
     win.close()
 

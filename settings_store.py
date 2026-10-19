@@ -42,7 +42,6 @@ class AppConfig:
     active_template_preset: str = "Canonical (Default)"
     custom_naming_presets: Dict[str, str] = field(default_factory=dict)
     recent_projects: List[str] = field(default_factory=list)
-    last_project: str = ""
     extra: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -62,7 +61,6 @@ class AppConfig:
             "active_template_preset": self.active_template_preset,
             "custom_naming_presets": self.custom_naming_presets,
             "recent_projects": list(self.recent_projects),
-            "last_project": self.last_project,
         }
         # Merge unmodeled keys without overwriting explicit fields
         for k, v in self.extra.items():
@@ -89,7 +87,6 @@ class AppConfig:
             "active_template_preset",
             "custom_naming_presets",
             "recent_projects",
-            "last_project",
         }
         kwargs: Dict[str, Any] = {}
         extra: Dict[str, Any] = {}

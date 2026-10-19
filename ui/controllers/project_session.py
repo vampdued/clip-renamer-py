@@ -1,26 +1,30 @@
-"""project_session.py — The active project file: its lock and debounced autosave.
+"""project_session.py — The active project file: its lock, dirty state, and recovery sidecar.
 
-The session owns exactly one open project at a time (ADR-0007): it holds the
-per-project ``QLockFile``, routes saves to the active file, and coalesces bursty
-edits into a debounced autosave. It knows nothing about clips or widgets — the
-window binds a snapshot provider and calls :meth:`mark_dirty` when state changes.
+One open project at a time (ADR-0007, ADR-0009): the session holds the
+per-project ``QLockFile``, routes explicit saves, and tracks whether the
+in-memory working state still matches the file on disk. Nothing is ever
+written to a project file except an explicit save; while the state is dirty a
+*recovery sidecar* (``recovery.crproj`` in the Data Directory) is kept warm so
+an unclean exit never loses work, and it is deleted the moment the state is
+saved or the session ends cleanly. The module knows nothing about clips or
+widgets — the window binds a snapshot provider and calls :meth:`mark_dirty`
+when content changes.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-import shutil
+from dataclasses import dataclass
 from typing import Callable, Optional
 
 from PySide6.QtCore import QLockFile, QObject, QTimer, Signal
 
 from project_store import (
+    RECOVERY_NAME,
     ProjectData,
     ProjectError,
     ProjectStore,
-    SCRATCH_BACKUP_NAME,
-    SCRATCH_NAME,
 )
 
 logger = logging.getLogger(__name__)
@@ -33,28 +37,44 @@ class ProjectLockedError(ProjectError):
     """Another Clip Renamer instance already holds this project open."""
 
 
-class ProjectSession(QObject):
-    """One open project: active store, exclusive lock, debounced autosave."""
+@dataclass
+class RecoveryInfo:
+    """What a stale recovery sidecar says about the session that wrote it."""
 
-    saved = Signal(str)  # path just written
+    path: str  # the sidecar file itself
+    session_path: str  # the project file the crashed session had open ("" = untitled)
+    saved_at: str  # when the sidecar was last written
+    clip_count: int
+
+
+class ProjectSession(QObject):
+    """One open project: active store, exclusive lock, dirty state, recovery."""
+
+    saved = Signal(str)  # path just written by an explicit save
+    dirty_changed = Signal(bool)
 
     def __init__(
         self,
         projects_dir: str,
         app_version: str = "",
-        autosave_ms: int = 1200,
+        recovery_path: Optional[str] = None,
+        recovery_ms: int = 2000,
         parent: Optional[QObject] = None,
     ) -> None:
         super().__init__(parent)
         self.projects_dir = os.path.abspath(os.path.expanduser(str(projects_dir)))
         self.app_version = str(app_version)
+        self.recovery_path = os.path.abspath(
+            os.path.expanduser(str(recovery_path or os.path.join(self.projects_dir, RECOVERY_NAME)))
+        )
         self._store: Optional[ProjectStore] = None
         self._lock: Optional[QLockFile] = None
         self._snapshot_provider: Optional[Callable[[], ProjectData]] = None
-        self._timer = QTimer(self)
-        self._timer.setSingleShot(True)
-        self._timer.setInterval(max(0, int(autosave_ms)))
-        self._timer.timeout.connect(self._on_autosave_timer)
+        self._dirty = False
+        self._recovery_timer = QTimer(self)
+        self._recovery_timer.setSingleShot(True)
+        self._recovery_timer.setInterval(max(0, int(recovery_ms)))
+        self._recovery_timer.timeout.connect(self._on_recovery_timer)
         os.makedirs(self.projects_dir, exist_ok=True)
 
     # -- state ---------------------------------------------------------------
@@ -68,11 +88,8 @@ class ProjectSession(QObject):
         return self._store is not None
 
     @property
-    def is_scratch(self) -> bool:
-        return self._store is not None and _norm(self.path) == _norm(self.scratch_path())
-
-    def scratch_path(self) -> str:
-        return os.path.join(self.projects_dir, SCRATCH_NAME)
+    def is_dirty(self) -> bool:
+        return self._dirty
 
     def bind_snapshot(self, provider: Callable[[], ProjectData]) -> None:
         """Bind the callable that collects the current in-memory project state."""
@@ -83,31 +100,95 @@ class ProjectSession(QObject):
             return ProjectData(app_version=self.app_version)
         return self._snapshot_provider()
 
-    # -- autosave ------------------------------------------------------------
+    # -- dirty state & crash recovery ----------------------------------------
 
     def mark_dirty(self) -> None:
-        """Schedule a save shortly; repeated calls coalesce into one write."""
-        if self._store is not None and self._snapshot_provider is not None:
-            self._timer.start()
+        """Remember that the working state differs from the file; keep the sidecar warm.
+
+        Repeated calls coalesce: the sidecar write only happens after a short
+        quiet period.
+        """
+        if self._snapshot_provider is None:
+            return
+        self._set_dirty(True)
+        self._recovery_timer.start()
 
     def clear_dirty(self) -> None:
-        """Cancel a pending autosave without writing."""
-        self._timer.stop()
+        """The working state matches the file (or was discarded): drop the sidecar."""
+        self._recovery_timer.stop()
+        self._set_dirty(False)
+        self._discard_recovery()
 
-    def save_now(self) -> Optional[str]:
-        """Write the bound snapshot to the active project immediately."""
-        if self._store is None:
-            return None
-        self._timer.stop()
-        self._store.save(self._snapshot(), app_version=self.app_version)
-        self.saved.emit(self._store.path)
-        return self._store.path
+    def _on_recovery_timer(self) -> None:
+        self._write_recovery()
 
-    def _on_autosave_timer(self) -> None:
+    def _write_recovery(self) -> None:
+        if not self._dirty or self._snapshot_provider is None:
+            return
         try:
-            self.save_now()
-        except Exception as exc:  # a background save must never crash the app
-            logger.warning("Autosave failed: %s", exc)
+            data = self._snapshot()
+            data.session_path = self.path or ""
+            ProjectStore(self.recovery_path).save(data, app_version=self.app_version)
+        except Exception as exc:  # a background write must never crash the app
+            logger.warning("Could not write recovery sidecar: %s", exc)
+
+    def recovery_available(self) -> Optional[RecoveryInfo]:
+        """Inspect a stale sidecar. None when there is nothing to offer."""
+        store = ProjectStore(self.recovery_path)
+        if not store.exists():
+            return None
+        try:
+            data = store.load()
+        except ProjectError as exc:
+            logger.warning("Discarding unreadable recovery sidecar: %s", exc)
+            self._discard_recovery()
+            return None
+        return RecoveryInfo(
+            path=store.path,
+            session_path=data.session_path,
+            saved_at=data.saved_at,
+            clip_count=len(data.clips),
+        )
+
+    def discard_recovery(self) -> None:
+        """Drop a stale sidecar without adopting it (the user declined it)."""
+        self._discard_recovery()
+
+    def recover(self) -> ProjectData:
+        """Adopt the stale sidecar's session: its state and its identity.
+
+        A sidecar that belonged to a named project comes back as that project
+        (still dirty — nothing is written to it until the user saves); an
+        untitled sidecar comes back untitled. The sidecar is consumed either
+        way.
+        """
+        data = ProjectStore(self.recovery_path).load()
+        target = data.session_path
+        if target:
+            lock = self._acquire(target)
+            if lock is not self._lock:
+                self._release()
+            self._store = ProjectStore(target)
+            self._lock = lock
+        else:
+            self._release()
+            self._store = None
+        self._recovery_timer.stop()
+        self._discard_recovery()
+        self._set_dirty(True)
+        return data
+
+    def _discard_recovery(self) -> None:
+        try:
+            if os.path.exists(self.recovery_path):
+                os.remove(self.recovery_path)
+        except OSError as exc:
+            logger.warning("Could not delete recovery sidecar: %s", exc)
+
+    def _set_dirty(self, value: bool) -> None:
+        if self._dirty != value:
+            self._dirty = value
+            self.dirty_changed.emit(value)
 
     # -- lifecycle -----------------------------------------------------------
 
@@ -118,47 +199,35 @@ class ProjectSession(QObject):
         lock = self._acquire(store.path)
         if lock is not self._lock:
             self._release()
-        self._timer.stop()
+        self._recovery_timer.stop()
         self._store = store
         self._lock = lock
+        self._set_dirty(False)
+        self._discard_recovery()
         return data
 
-    def open_scratch(self) -> ProjectData:
-        """Open the scratch session, creating an empty one when absent."""
-        path = self.scratch_path()
-        if not os.path.exists(path):
-            ProjectStore(path).save(ProjectData(), app_version=self.app_version)
-        return self.open(path)
+    def new_session(self) -> None:
+        """Start an untitled session: no file, no lock, nothing on disk yet."""
+        self._recovery_timer.stop()
+        self._release()
+        self._store = None
+        self._set_dirty(False)
+        self._discard_recovery()
 
-    def new_scratch(self) -> ProjectData:
-        """Start a fresh scratch session, archiving the old one when it held clips."""
-        try:
-            self.save_now()
-        except ProjectError as exc:
-            logger.warning("Could not save the previous project: %s", exc)
-        self.archive_scratch()
-        path = self.scratch_path()
-        ProjectStore(path).save(ProjectData(), app_version=self.app_version)
-        return self.open(path)
+    def save(self) -> Optional[str]:
+        """Write the bound snapshot to the active project. Explicit saves only.
 
-    def archive_scratch(self) -> Optional[str]:
-        """Copy the scratch file to scratch-backup.crproj when it holds clips."""
-        if not self.is_scratch:
+        Returns the path written, or None when the session is untitled (the
+        window then routes to *Save Project As…*).
+        """
+        if self._store is None:
             return None
-        path = self.scratch_path()
-        try:
-            data = ProjectStore(path).load()
-        except ProjectError:
-            return None
-        if not data.clips:
-            return None
-        backup = os.path.join(self.projects_dir, SCRATCH_BACKUP_NAME)
-        try:
-            shutil.copy2(path, backup)
-        except OSError as exc:
-            logger.warning("Could not archive scratch session: %s", exc)
-            return None
-        return backup
+        self._recovery_timer.stop()
+        self._store.save(self._snapshot(), app_version=self.app_version)
+        self._set_dirty(False)
+        self._discard_recovery()
+        self.saved.emit(self._store.path)
+        return self._store.path
 
     def save_as(self, path: str) -> str:
         """Write the current snapshot to ``path`` and make it the active project."""
@@ -172,22 +241,25 @@ class ProjectSession(QObject):
             raise
         if new_lock is not self._lock:
             self._release()
-        self._timer.stop()
+        self._recovery_timer.stop()
         self._store = store
         self._lock = new_lock
+        self._set_dirty(False)
+        self._discard_recovery()
         self.saved.emit(store.path)
         return store.path
 
     def close(self) -> None:
-        """Flush pending edits, then release the project lock."""
-        try:
-            self.save_now()
-        except Exception as exc:
-            logger.warning("Could not save project on close: %s", exc)
-        finally:
-            self._timer.stop()
-            self._release()
-            self._store = None
+        """Clean exit: drop the recovery sidecar and release the project lock.
+
+        Nothing is written here — whether to save is the user's decision, taken
+        by the window before this is called.
+        """
+        self._recovery_timer.stop()
+        self._discard_recovery()
+        self._set_dirty(False)
+        self._release()
+        self._store = None
 
     # -- locking -------------------------------------------------------------
 

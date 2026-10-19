@@ -27,8 +27,11 @@ logger = logging.getLogger(__name__)
 SCHEMA_VERSION = 1
 
 PROJECT_SUFFIX = ".crproj"
-SCRATCH_NAME = "scratch.crproj"
-SCRATCH_BACKUP_NAME = "scratch-backup.crproj"
+#: Crash-recovery sidecar (in the Data Directory): a project document the
+#: session keeps warm while the working state is dirty. It never replaces a
+#: user file, is deleted on a clean close, and is only offered back after an
+#: unclean exit (ADR-0009).
+RECOVERY_NAME = "recovery.crproj"
 
 #: How many rename hops to follow when locating a clip that moved after save.
 MAX_FOLLOW_HOPS = 20
@@ -68,9 +71,12 @@ class ProjectData:
     recipe: Dict[str, Any] = field(default_factory=dict)
     view: Dict[str, Any] = field(default_factory=dict)
     clips: List[Dict[str, Any]] = field(default_factory=list)
+    #: Recovery sidecars remember which project the crashed session had open
+    #: (empty = untitled). Ordinary project files leave this empty.
+    session_path: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        document = {
             "schema_version": self.schema_version,
             "app_version": self.app_version,
             "saved_at": self.saved_at,
@@ -78,6 +84,9 @@ class ProjectData:
             "view": dict(self.view),
             "clips": [dict(clip) for clip in self.clips],
         }
+        if self.session_path:
+            document["session_path"] = self.session_path
+        return document
 
 
 class ProjectStore:
@@ -127,6 +136,7 @@ class ProjectStore:
             recipe=recipe if isinstance(recipe, dict) else {},
             view=view if isinstance(view, dict) else {},
             clips=[clip for clip in clips if isinstance(clip, dict)],
+            session_path=_as_str(raw.get("session_path")),
         )
 
     def save(self, data: ProjectData, app_version: Optional[str] = None) -> None:

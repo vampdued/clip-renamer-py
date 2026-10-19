@@ -1,6 +1,6 @@
 # Project Files — working-set snapshots with a recipe
 
-Status: accepted
+Status: accepted — superseded in part by ADR-0009 (explicit-save lifecycle): the schema, atomic writes, locking, rename-following, and relink stand; autosave, Scratch Sessions, reopen-last, and prompt-free closing do not.
 
 The application has no unit of durable work between "a Clip Record" and "the whole database". A session's working set — the clips staged for the next batch, their edited metadata, the active naming template, the collision strategy, the NFO flag — lives only in the table, and quitting the window discards it. Re-running the same workflow means re-adding the same files and re-entering the same decisions. The rename plan itself is deliberately ephemeral (it is derived state); what needs to survive a session is the *input* to planning.
 

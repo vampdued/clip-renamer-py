@@ -36,7 +36,7 @@ dist\ClipRenamer\ClipRenamer.exe --data-dir $smoke
 The first frozen launch takes ~30 s (unpack + SQLite init); later launches are fast. Checklist:
 
 1. The process stays alive, and `<smoke>\app.log` shows `Tool detect: ffmpeg_available=True ffprobe_available=True` with no `ERROR` / `Traceback` lines.
-2. The Data Directory layout appears: `app.log`, `clip_renamer.db` (+ `-wal` / `-shm`), `settings.json`, `tmdb_cache.db`, `thumbnails\`, and `projects\scratch.crproj` (the autosaved scratch session).
+2. The Data Directory layout appears: `app.log`, `clip_renamer.db` (+ `-wal` / `-shm`), `tmdb_cache.db` (+ `-wal` / `-shm`), `thumbnails\`, and `projects\` (`settings.json` appears after the first clean close — this smoke kills the process). While a session has unsaved changes, `recovery.crproj` sits in the Data Directory root; it disappears on a clean close.
 3. The frozen database carries the full migration ledger:
 
    ```powershell
@@ -46,11 +46,14 @@ The first frozen launch takes ~30 s (unpack + SQLite init); later launches are f
 
 4. Windows shows the packaged version: `(Get-Item dist\ClipRenamer\ClipRenamer.exe).VersionInfo.FileVersion` matches `pyproject.toml`.
 5. Manual pass in the real window (no `QT_QPA_PLATFORM` override):
+   - Launch is blank (`Untitled`); nothing auto-reopens.
    - Add clips → probe completes; rename a batch → **Ctrl+Z** restores the originals → **Ctrl+Y** re-applies them.
-   - Edit a table cell and inspector fields → **Ctrl+Z** reverts both row and model.
+   - Edit a table cell and inspector fields → **Ctrl+Z** reverts both row and model; the title shows `Untitled *` while the session is dirty.
    - Remove a clip / clear the list → **Ctrl+Z** restores it in place.
    - *File > History* shows the **State** column; a partially undone batch enables both **Undo** and **Re-apply…**.
-   - *File > Save Project As…* then *Open Project…* (or relaunch): working set, recipe, and filter/sort return; rename-following relinks moved paths.
+   - *File > Save Project As…* (Ctrl+S on an untitled session), keep editing, then close → the Save / Don't Save / Cancel prompt appears; Cancel keeps the window open.
+   - Relaunch stays blank; *Open Project…* restores the working set, recipe, and filter/sort exactly as saved, and rename-following relinks moved paths.
+   - Crash recovery: while dirty, kill the process and relaunch → *Recover Unsaved Changes* is offered; Recover brings the session back (a named project keeps its name and stays dirty — nothing is written until Ctrl+S); after a clean close no offer appears.
 
 ## Notes
 

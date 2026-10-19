@@ -57,6 +57,21 @@ def silent_message_boxes():
     patcher = pytest.MonkeyPatch()
     for method in ("warning", "information", "critical", "about", "question"):
         patcher.setattr(QMessageBox, method, staticmethod(_answer))
+
+    # The unsaved-changes prompt is a real modal (custom buttons + exec). Answer
+    # it with "Don't Save" so teardown closes never hang and never write a save.
+    def _exec(_box):
+        return 0
+
+    def _clicked_button(box):
+        for button in box.buttons():
+            if button.text() == "Don't Save":
+                return button
+        buttons = box.buttons()
+        return buttons[0] if buttons else None
+
+    patcher.setattr(QMessageBox, "exec", _exec)
+    patcher.setattr(QMessageBox, "clickedButton", _clicked_button)
     yield
     patcher.undo()
 
