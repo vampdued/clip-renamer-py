@@ -2311,6 +2311,9 @@ class ClipRenamerApp(QMainWindow):
         # must not replay on Ctrl+Z. Re-apply from the dialog stays available.
         self._drop_batch_commands(batch_id)
         self._sync_table_after_batch_state_change(batch_id)
+        # Same dirty contract as Ctrl+Z: the working set diverged from the file.
+        if undo_result.success_count > 0:
+            self.project_session.mark_dirty()
 
         if undo_result.issues:
             QMessageBox.warning(
@@ -2336,6 +2339,9 @@ class ClipRenamerApp(QMainWindow):
         # Re-applied outside the session stack: drop any stale command for it.
         self._drop_batch_commands(batch_id)
         self._sync_table_after_batch_state_change(batch_id)
+        # Same dirty contract as Ctrl+Y: the working set diverged from the file.
+        if reapply_result.success_count > 0:
+            self.project_session.mark_dirty()
 
         if reapply_result.issues:
             QMessageBox.warning(
