@@ -78,7 +78,7 @@ class MovieEnrichment(QObject):
                 self.candidatesReady.emit(cached_hits)
             else:
                 self.statusMessage.emit(
-                    "TMDB token not configured — add it in Settings → TMDB API Token.",
+                    "TMDB token not configured and no Worker URL — add one in Settings → TMDB API Token.",
                     4000,
                 )
             return

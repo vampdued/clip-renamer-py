@@ -150,6 +150,16 @@ class TmdbActressCard(QFrame):
         id_pill.setProperty("class", "badge-pill badge-info")
         title_row.addWidget(id_pill)
 
+        # Fuzzy-search badge: the literal name did not match, so the client
+        # searched a corrected name/token on the user's behalf.
+        if person_data.get("match_kind") == "close":
+            close_pill = QLabel("Close match")
+            close_pill.setProperty("class", "badge-pill badge-warn")
+            close_pill.setToolTip(
+                "No exact name match was found; this candidate was recovered by typo-tolerant search."
+            )
+            title_row.addWidget(close_pill)
+
         # Indian Cinema badge
         if person_data.get("is_indian"):
             indian_pill = QLabel("Indian Cinema [IN]")
@@ -234,7 +244,7 @@ class _SearchWorker(QRunnable):
     def __init__(
         self,
         queries: List[str],
-        token: str,
+        token: Optional[str],
         female_only: bool,
         indian_preference: bool,
         existing_heroines: Optional[Dict[str, Dict[str, Any]]],
@@ -270,8 +280,11 @@ class _SearchWorker(QRunnable):
                     indian_preference=self.indian_preference,
                     existing_heroines=self.existing_heroines,
                 )
-            except tmdb.TmdbAuthError:
-                errors.append("Invalid or expired TMDB API Token.")
+            except tmdb.TmdbAuthError as exc:
+                # Keep the Worker-vs-local distinction from the exception:
+                # a Worker's rejected TMDB_TOKEN needs a Cloudflare secret
+                # update, not a new local keyring token.
+                errors.append(str(exc) or "Invalid or expired TMDB API Token.")
                 break
             except tmdb.TmdbError as exc:
                 errors.append(f"Error querying '{q}': {exc}")
@@ -316,7 +329,7 @@ class _ImportWorker(QRunnable):
     def __init__(
         self,
         selected_people: List[Dict[str, Any]],
-        token: str,
+        token: Optional[str],
         tmdb_cache: Any,
         signals: _ImportJobSignals,
         tmdb_client=None,
@@ -431,7 +444,10 @@ class TmdbImportDialog(DSDialog):
 
         self.female_only_check = QCheckBox("Female only")
         self.female_only_check.setChecked(True)
-        self.female_only_check.setToolTip("Filter search results to female actresses only.")
+        self.female_only_check.setToolTip(
+            "Filter search results to female actresses; unknown-gender candidates appear only "
+            "when fewer than three explicit female results are available."
+        )
         search_box_layout.addWidget(self.female_only_check)
 
         self.indian_preference_check = QCheckBox("Indian preference (IN)")
@@ -562,11 +578,12 @@ class TmdbImportDialog(DSDialog):
             return
 
         token = self.tmdb_client.get_token()
-        if not token:
+        if not self.tmdb_client.has_token():
             reply = QMessageBox.question(
                 self,
-                "TMDB Token Required",
-                "A TMDB API Token is required to search people. Would you like to set one now?",
+                "TMDB Access Required",
+                "A TMDB API Token or Cloudflare Worker URL is required to search people. "
+                "Would you like to configure one now?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if reply == QMessageBox.StandardButton.Yes:
@@ -655,8 +672,12 @@ class TmdbImportDialog(DSDialog):
             return
 
         token = self.tmdb_client.get_token()
-        if not token:
-            QMessageBox.warning(self, "Token Missing", "TMDB API Token is required.")
+        if not self.tmdb_client.has_token():
+            QMessageBox.warning(
+                self,
+                "TMDB Access Missing",
+                "A TMDB API Token or Cloudflare Worker URL is required to import actresses.",
+            )
             return
 
         self.import_button.setEnabled(False)

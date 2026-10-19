@@ -672,7 +672,7 @@ def op_enrich_movie(cp: ControlPlane, query: str, year: Optional[str] = None, li
         return {"source": "cache", "query": query, "movie": cached}
     if not client.has_token():
         raise ControlPlaneError(
-            "No TMDB token configured and no cached movie found. "
+            "No TMDB token or Worker URL configured and no cached movie found. "
             "Set the token in the GUI (TMDB token dialog) or via the OS keyring first.",
             code="no_token",
         )

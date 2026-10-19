@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 # Ensure QApplication exists for GUI widgets
 app = QApplication.instance() or QApplication([])
@@ -18,6 +18,7 @@ from ui.dialogs.actress_manager_dialog import (
     ManualAddActressDialog,
     EditAliasesDialog,
 )
+from ui.widgets.tmdb_widgets import TmdbHeroineEdit
 import tmdb
 
 
@@ -110,6 +111,95 @@ def test_tmdb_import_dialog_selection_logic(sample_heroines):
     dlg.deselect_all()
     assert len(dlg._selected_ids) == 0
     assert not dlg.import_button.isEnabled()
+
+
+def test_tmdb_actress_card_close_match_badge():
+    card = TmdbActressCard(
+        {
+            "name": "Pooja Hegde",
+            "tmdb_id": 123,
+            "match_kind": "close",
+        }
+    )
+    badges = [label.text() for label in card.findChildren(type(card.name_label))]
+    assert "Close match" in badges
+
+
+class _WorkerOnlyClient:
+    """A client configured with a Worker URL and no local token."""
+
+    def get_token(self):
+        return None
+
+    def has_token(self):
+        return True
+
+
+class _FakeThreadPool:
+    def __init__(self):
+        self.started = []
+
+    def start(self, worker):
+        self.started.append(worker)
+
+
+def test_tmdb_heroine_edit_searches_with_worker_only(monkeypatch):
+    client = _WorkerOnlyClient()
+    edit = TmdbHeroineEdit([], {}, tmdb_client=client)
+    edit.setText("pooja")
+    edit._debounce.stop()
+    pool = _FakeThreadPool()
+    edit._pool = pool
+
+    edit._run_search()
+
+    assert len(pool.started) == 1
+    job = pool.started[0]
+    assert job._query == "pooja"
+    assert job._token is None
+    edit.deleteLater()
+
+
+def test_import_dialog_searches_with_worker_only(monkeypatch):
+    client = _WorkerOnlyClient()
+    dlg = TmdbImportDialog(tmdb_client=client)
+    dlg.search_edit.setText("Margot Robbie")
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: pytest.fail("Worker-only search must not ask for a local token"),
+    )
+    pool = _FakeThreadPool()
+    dlg.thread_pool = pool
+
+    dlg.start_search()
+
+    assert len(pool.started) == 1
+    worker = pool.started[0]
+    assert worker.queries == ["Margot Robbie"]
+    assert worker.token is None
+    dlg.deleteLater()
+
+
+def test_import_dialog_imports_with_worker_only(monkeypatch):
+    client = _WorkerOnlyClient()
+    dlg = TmdbImportDialog(tmdb_client=client)
+    dlg._results_data = [{"name": "Margot Robbie", "tmdb_id": 234352}]
+    dlg._selected_ids = {234352}
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        lambda *args, **kwargs: pytest.fail("Worker-only import must not ask for a local token"),
+    )
+    pool = _FakeThreadPool()
+    dlg.thread_pool = pool
+
+    dlg.start_import()
+
+    assert len(pool.started) == 1
+    worker = pool.started[0]
+    assert worker.token is None
+    dlg.deleteLater()
 
 
 # ------------------------------------------------ ManageActressesDialog Tests ---
