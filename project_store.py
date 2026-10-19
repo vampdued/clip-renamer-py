@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -32,6 +33,35 @@ PROJECT_SUFFIX = ".crproj"
 #: user file, is deleted on a clean close, and is only offered back after an
 #: unclean exit (ADR-0009).
 RECOVERY_NAME = "recovery.crproj"
+
+#: A recovery sidecar belongs to exactly one OS process:
+#: ``recovery.<pid>.crproj``. Two GUI instances on the same machine each keep
+#: their own sidecar, so one's crash recovery can never clobber the other's.
+#: The bare ``recovery.crproj`` name is the legacy single sidecar (pre-PID
+#: builds); it is always treated as stale.
+_RECOVERY_PID_RE = re.compile(r"recovery\.(\d+)\.crproj\Z")
+
+
+def recovery_sidecar_name(pid: int) -> str:
+    """File name of the recovery sidecar owned by ``pid``."""
+    return f"recovery.{int(pid)}.crproj"
+
+
+def is_recovery_sidecar_path(path: str) -> bool:
+    """True when ``path`` names a crash-recovery sidecar.
+
+    Users must never Save As to one of these: the session deletes its sidecar
+    on every clean close/save, which would silently eat their project file.
+    """
+    name = os.path.basename(str(path))
+    return name == RECOVERY_NAME or _RECOVERY_PID_RE.fullmatch(name) is not None
+
+
+def _sidecar_pid(name: str) -> Optional[int]:
+    """Owning PID from a sidecar file name, or None for the legacy name."""
+    match = _RECOVERY_PID_RE.fullmatch(name)
+    return int(match.group(1)) if match else None
+
 
 #: How many rename hops to follow when locating a clip that moved after save.
 MAX_FOLLOW_HOPS = 20
@@ -140,7 +170,12 @@ class ProjectStore:
         )
 
     def save(self, data: ProjectData, app_version: Optional[str] = None) -> None:
-        """Write the project document atomically (.tmp file -> os.replace)."""
+        """Write the project document atomically (.tmp file -> os.replace).
+
+        The payload is fsync'd before the rename so an OS crash or power loss
+        cannot tear the file mid-write; without it, only a *process* kill is
+        crash-safe.
+        """
         if app_version is not None:
             data.app_version = str(app_version)
         data.schema_version = SCHEMA_VERSION
@@ -153,6 +188,8 @@ class ProjectStore:
             with open(tmp_path, "w", encoding="utf-8") as handle:
                 json.dump(data.to_dict(), handle, indent=2, ensure_ascii=False)
                 handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
             os.replace(tmp_path, self.path)
         except OSError as exc:
             try:

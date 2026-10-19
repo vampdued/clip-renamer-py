@@ -113,13 +113,14 @@ from data_directory import (
 )
 from project_store import (
     PROJECT_SUFFIX,
-    RECOVERY_NAME,
     ProjectData,
     ProjectError,
     build_rename_map,
     clip_from_dict,
     clip_to_dict,
+    is_recovery_sidecar_path,
     push_recent,
+    recovery_sidecar_name,
     resolve_existing_path,
 )
 from ui.controllers.project_session import ProjectLockedError, ProjectSession
@@ -320,11 +321,12 @@ class ClipRenamerApp(QMainWindow):
 
         # Project session: the active .crproj file, its lock, its dirty state,
         # and the crash-recovery sidecar. Nothing is ever written to a project
-        # file except an explicit save (ADR-0009).
+        # file except an explicit save (ADR-0009). The sidecar is per-process
+        # (recovery.<pid>.crproj) so concurrent instances never share one.
         self.project_session = ProjectSession(
             self.data_dir.file(PROJECTS_DIRNAME),
             app_version=__version__,
-            recovery_path=str(self.data_dir.file(RECOVERY_NAME)),
+            recovery_path=str(self.data_dir.file(recovery_sidecar_name(os.getpid()))),
             parent=self,
         )
         self.project_session.bind_snapshot(self._collect_project_data)
@@ -2421,12 +2423,12 @@ class ClipRenamerApp(QMainWindow):
             QMessageBox.StandardButton.Yes,
         )
         if choice != QMessageBox.StandardButton.Yes:
-            self.project_session.discard_recovery()
+            self.project_session.discard_recovery(info)
             self._refresh_project_title()
             self.statusBar().showMessage("Unsaved changes discarded.", 4000)
             return
         try:
-            data = self.project_session.recover()
+            data = self.project_session.recover(info)
         except (ProjectError, ProjectLockedError) as exc:
             QMessageBox.warning(self, "Recover", str(exc))
             self._refresh_project_title()
@@ -2500,6 +2502,15 @@ class ClipRenamerApp(QMainWindow):
             return
         if not path.lower().endswith(PROJECT_SUFFIX):
             path += PROJECT_SUFFIX
+        if is_recovery_sidecar_path(path):
+            # The session deletes its sidecar on every clean close/save —
+            # saving a user project there would eat it silently.
+            QMessageBox.warning(
+                self,
+                "Save Project As",
+                "That name is reserved for crash-recovery data.\nPlease choose another file name.",
+            )
+            return
         try:
             saved_path = self.project_session.save_as(path)
         except (ProjectError, ProjectLockedError) as exc:
