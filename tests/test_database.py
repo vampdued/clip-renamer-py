@@ -43,9 +43,11 @@ def test_database_initialization_and_pragmas(temp_db):
 
     # Check migration ledger
     mig_rows = temp_db.fetchall("SELECT version, name FROM schema_migrations ORDER BY version")
-    assert [row["version"] for row in mig_rows] == [1, 2, 3, 4]
+    # Versions are spread across feature branches; the ledger applies by name.
+    assert [row["version"] for row in mig_rows] == [1, 2, 3, 7]
     assert mig_rows[0]["name"] == "initial_schema"
     assert mig_rows[1]["name"] == "clip_records"
+    assert mig_rows[3]["name"] == "rename_item_undo_state"
 
 
 def test_database_transaction_rollback(temp_db):

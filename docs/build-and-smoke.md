@@ -41,7 +41,7 @@ The first frozen launch takes ~30 s (unpack + SQLite init); later launches are f
 
    ```powershell
    uv run python -c "import sqlite3; print(sqlite3.connect(r'$env:TEMP\clip-renamer-exe-smoke\clip_renamer.db').execute('SELECT version FROM schema_migrations ORDER BY version').fetchall())"
-   # [(1,), (2,), (3,), (4,)]
+   # [(1,), (2,), (3,), (7,)]  — 7 is rename_item_undo_state; 4-6 belong to other branches' ledgers
    ```
 
 4. Windows shows the packaged version: `(Get-Item dist\ClipRenamer\ClipRenamer.exe).VersionInfo.FileVersion` matches `pyproject.toml`.
@@ -54,5 +54,5 @@ The first frozen launch takes ~30 s (unpack + SQLite init); later launches are f
 
 ## Notes
 
-- Existing databases migrate in place on first launch (v3 → v4 adds `rename_items.undo_state` and backfills sealed batches; additive and safe).
+- Existing databases migrate in place on first launch (the `rename_item_undo_state` migration adds `rename_items.undo_state` and backfills sealed batches; additive and safe). The ledger is tracked by migration **name**: a database shared with other feature branches — whose ledgers carry versions 4-6 under different names — still receives every migration it is missing.
 - The legacy-migration pass is skipped when the Data Directory is under `%TEMP%`, so smoke tests never touch real data.

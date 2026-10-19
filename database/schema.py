@@ -134,15 +134,24 @@ def _migration_v3(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_V3)
 
 
-# Schema v4 — Per-item undo state: a batch may be undone one item at a time.
+# Schema v7 — Per-item undo state: a batch may be undone one item at a time.
 # `rename_items.undo_state` ('applied' | 'undone') records each file move
 # independently; `rename_batches.is_undone` becomes a rollup that seals a batch
 # only once every successful item is undone. A partial undo (some files
 # missing) therefore no longer hides the remaining items from later attempts.
-def _migration_v4(conn: sqlite3.Connection) -> None:
-    conn.execute("ALTER TABLE rename_items ADD COLUMN undo_state TEXT NOT NULL DEFAULT 'applied'")
+#
+# Numbered 7 deliberately: this ledger is shared by feature branches whose
+# numbering diverged, and live databases already carry versions 4-6
+# ('proposals', 'revision_columns', 'data_edit_undo_capture') under other
+# names. The engine additionally tracks migrations by name, so the number is
+# only an ordering hint — but it must still be free to insert.
+def _migration_v7(conn: sqlite3.Connection) -> None:
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(rename_items)")}
+    if "undo_state" not in columns:
+        conn.execute("ALTER TABLE rename_items ADD COLUMN undo_state TEXT NOT NULL DEFAULT 'applied'")
     # Batches sealed by the old whole-batch undo keep their state: everything
-    # they renamed was reverted, so every item counts as undone.
+    # they renamed was reverted, so every item counts as undone. Idempotent, so
+    # a database that somehow gained the column without this ledger row is safe.
     conn.execute(
         "UPDATE rename_items SET undo_state = 'undone' WHERE batch_id IN "
         "(SELECT id FROM rename_batches WHERE is_undone = 1)"
@@ -153,12 +162,22 @@ MIGRATIONS: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "initial_schema", _migration_v1),
     (2, "clip_records", _migration_v2),
     (3, "activity_events", _migration_v3),
-    (4, "rename_item_undo_state", _migration_v4),
+    (7, "rename_item_undo_state", _migration_v7),
 ]
 
 
 class MigrationEngine:
-    """Manages transactional database schema upgrades."""
+    """Manages transactional database schema upgrades.
+
+    Migrations are tracked by **name**, not by numeric version alone. The
+    ledger is shared by feature branches whose numbering has diverged — two
+    branches independently claimed version 4 — and a version-only check
+    silently skips any migration whose number a database already carries under
+    a different name (a missed `ALTER TABLE` later surfaces as a
+    ``No item with that key`` crash). The version number is kept for ordering
+    and display; when another branch already owns it, the row is recorded
+    under the next free number instead.
+    """
 
     @staticmethod
     def get_current_version(conn: sqlite3.Connection) -> int:
@@ -172,20 +191,48 @@ class MigrationEngine:
 
     @classmethod
     def apply_all(cls, conn: sqlite3.Connection) -> int:
-        """Apply all pending migrations in sequential transactions."""
-        current_ver = cls.get_current_version(conn)
+        """Apply every migration whose name is not yet in the ledger.
+
+        Sequential per migration, each in its own transaction: a database
+        missing a migration its siblings already applied heals on next open.
+        """
+        applied = cls._applied_names(conn)
         applied_count = 0
 
         for ver, name, fn in MIGRATIONS:
-            if ver > current_ver:
-                logger.info(f"Applying database migration v{ver} ({name})...")
-                with conn:
-                    fn(conn)
-                    conn.execute(
-                        "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-                        (ver, name, time.strftime("%Y-%m-%dT%H:%M:%S")),
-                    )
-                applied_count += 1
-                current_ver = ver
+            if name in applied:
+                continue
+            logger.info(f"Applying database migration v{ver} ({name})...")
+            with conn:
+                fn(conn)
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+                    (cls._record_version(conn, ver), name, time.strftime("%Y-%m-%dT%H:%M:%S")),
+                )
+            applied.add(name)
+            applied_count += 1
 
         return applied_count
+
+    @staticmethod
+    def _applied_names(conn: sqlite3.Connection) -> set:
+        """Names already recorded, empty when the ledger table does not exist."""
+        cur = conn.cursor()
+        cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'")
+        if not cur.fetchone():
+            return set()
+        return {row[0] for row in cur.execute("SELECT name FROM schema_migrations")}
+
+    @staticmethod
+    def _record_version(conn: sqlite3.Connection, wanted: int) -> int:
+        """The declared version, or the next free number when another branch owns it.
+
+        ``schema_migrations.version`` is the primary key; branches that numbered
+        their migrations independently can collide on it, and the ledger must
+        still record both rows.
+        """
+        taken = conn.execute("SELECT 1 FROM schema_migrations WHERE version = ?", (wanted,)).fetchone()
+        if taken is None:
+            return wanted
+        row = conn.execute("SELECT COALESCE(MAX(version), 0) + 1 FROM schema_migrations").fetchone()
+        return int(row[0])

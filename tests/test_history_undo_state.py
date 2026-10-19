@@ -1,4 +1,4 @@
-"""tests/test_history_undo_state.py — Per-item undo state: migration v4, partial undo, re-apply."""
+"""tests/test_history_undo_state.py — Per-item undo state: the rename_item_undo_state migration, partial undo, re-apply."""
 
 import os
 import sqlite3
@@ -22,8 +22,8 @@ def temp_db():
         db.close()
 
 
-def test_v4_migration_backfills_sealed_batches(tmp_path):
-    """A database created before v4 gains per-item state, sealed batches backfilled."""
+def test_undo_state_migration_backfills_sealed_batches(tmp_path):
+    """A database created before the undo-state migration gains per-item state; sealed batches backfill."""
     db_path = str(tmp_path / "legacy.db")
     conn = sqlite3.connect(db_path)
     for version, name, migrate in MIGRATIONS[:3]:
@@ -53,8 +53,77 @@ def test_v4_migration_backfills_sealed_batches(tmp_path):
     conn = sqlite3.connect(db_path)
     assert MigrationEngine.apply_all(conn) == 1
     rows = conn.execute("SELECT batch_id, undo_state FROM rename_items ORDER BY id").fetchall()
+    ledger = conn.execute("SELECT version, name FROM schema_migrations ORDER BY version").fetchall()
+    assert ledger[-1] == (7, "rename_item_undo_state")
+    assert MigrationEngine.apply_all(conn) == 0  # already recorded: second open is a no-op
     conn.close()
     assert rows == [(1, "undone"), (2, "applied")]
+
+
+def test_diverged_branch_ledger_still_applies_and_reads(tmp_path):
+    """The ledger is shared with feature branches: versions 4-6 may carry other
+    migrations ('proposals', 'revision_columns', 'data_edit_undo_capture').
+    This branch's migration applies anyway — by name — and the history read
+    that used to raise "No item with that key" works."""
+    db_path = str(tmp_path / "shared.db")
+    conn = sqlite3.connect(db_path)
+    for version, name, migrate in MIGRATIONS[:3]:
+        with conn:
+            migrate(conn)
+            conn.execute(
+                "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+                (version, name, "2026-01-01T00:00:00"),
+            )
+    with conn:
+        conn.executemany(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+            [
+                (4, "proposals", "2026-01-02T00:00:00"),
+                (5, "revision_columns", "2026-01-03T00:00:00"),
+                (6, "data_edit_undo_capture", "2026-01-04T00:00:00"),
+            ],
+        )
+        conn.execute(
+            "INSERT INTO rename_batches (batch_uuid, timestamp, total_files, strategy_used, is_undone)"
+            " VALUES ('sealed', '2026-01-05T00:00:00', 1, 'ask', 1)"
+        )
+        conn.execute(
+            "INSERT INTO rename_items (batch_id, src_path, dst_path, status)"
+            " VALUES (1, 'old.mkv', 'Old Renamed.mkv', 'success')"
+        )
+
+    assert MigrationEngine.apply_all(conn) == 1
+    conn.close()
+
+    db = AppDatabase(db_path)
+    try:
+        batches = HistoryRepository(db).get_all_batches()
+        assert len(batches) == 1
+        assert batches[0].items[0].undo_state == "undone"
+        assert MigrationEngine.apply_all(db.connection) == 0
+    finally:
+        db.close()
+
+
+def test_record_version_avoids_a_number_owned_by_another_branch(tmp_path):
+    """schema_migrations.version is the primary key: a declared number another
+    branch already took is recorded under the next free number instead."""
+    conn = sqlite3.connect(str(tmp_path / "shared.db"))
+    for version, name, migrate in MIGRATIONS[:3]:
+        with conn:
+            migrate(conn)
+            conn.execute(
+                "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+                (version, name, "2026-01-01T00:00:00"),
+            )
+    with conn:
+        conn.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (4, 'proposals', '2026-01-02T00:00:00')"
+        )
+
+    assert MigrationEngine._record_version(conn, 4) == 5
+    assert MigrationEngine._record_version(conn, 9) == 9
+    conn.close()
 
 
 def test_partial_undo_does_not_seal_the_batch(temp_db, tmp_path):
