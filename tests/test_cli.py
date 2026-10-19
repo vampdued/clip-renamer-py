@@ -248,9 +248,14 @@ def test_read_commands_smoke(workdir, capsys):
         assert payload is not None, argv
 
 
-def test_enrich_movie_without_token_and_cache_is_json_error(workdir, capsys):
+def test_enrich_movie_without_token_and_cache_is_json_error(workdir, capsys, monkeypatch):
+    import tmdb as tmdb_module
+
+    # The "no token" premise must be enforced, not assumed: a developer machine
+    # with a real token in the OS keyring would otherwise reach the live network.
+    monkeypatch.setattr(tmdb_module, "_get_token", lambda: None)
     _, data = workdir
     code, _, err = run_cli(["--data-dir", str(data), "enrich-movie", "--query", "Some Nonexistent Film XYZ"], capsys)
-    # No token in this environment and nothing cached: a JSON error, never a traceback.
+    # No token and nothing cached: a JSON error, never a traceback.
     assert code in (1, 2)
     assert "error" in json.loads(err)

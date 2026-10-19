@@ -107,7 +107,12 @@ def test_tool_codebook_add_confirm_and_validation(cp):
     assert any(e["code"] == "HN998" for e in loads_json(out)["entries"])
 
 
-def test_read_tools(clips, cp):
+def test_read_tools(clips, cp, monkeypatch):
+    import tmdb as tmdb_module
+
+    # The "no token" premise must be enforced, not assumed: a developer machine
+    # with a real token in the OS keyring would otherwise reach the live network.
+    monkeypatch.setattr(tmdb_module, "_get_token", lambda: None)
     assert "files" in loads_json(tool_probe(cp, [str(clips)]))
     assert "resolved" in loads_json(tool_resolve_actress(cp, ["Pooja Hegde"]))
     assert "batches" in loads_json(tool_history(cp))
