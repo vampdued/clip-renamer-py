@@ -8,7 +8,7 @@ import shutil
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .connection import AppDatabase
 
@@ -29,6 +29,10 @@ class RenameItemModel:
     duration: Optional[str] = None
     resolution: Optional[str] = None
     media_format: Optional[str] = None
+    # Per-item undo state: 'applied' while the file sits at dst_path,
+    # 'undone' once it has been moved back to src_path. A batch is sealed
+    # (is_undone) only when every successful item is undone.
+    undo_state: str = "applied"
 
     def to_legacy_dict(self) -> Dict[str, Any]:
         """Convert item to legacy dict structure used by history dialogs."""
@@ -37,6 +41,7 @@ class RenameItemModel:
             "dst": self.dst_path,
             "original_name": os.path.basename(self.src_path),
             "new_name": os.path.basename(self.dst_path) if self.dst_path else "",
+            "undo_state": self.undo_state,
         }
         if self.status not in ("success", "renamed"):
             data["error"] = self.status
@@ -58,6 +63,8 @@ class RenameBatchModel:
 
     def to_legacy_dict(self) -> Dict[str, Any]:
         """Convert batch to legacy dict structure used by UI and history dialog."""
+        renamed_items = [i for i in self.items if i.status in ("success", "renamed")]
+        undone_items = [i for i in renamed_items if i.undo_state == "undone"]
         return {
             "id": self.id,
             "batch_uuid": self.batch_uuid,
@@ -67,6 +74,10 @@ class RenameBatchModel:
             "strategy_used": self.strategy_used,
             "is_undone": self.is_undone,
             "undone_at": self.undone_at,
+            # Rollup counts so dialogs can offer per-direction actions
+            # (undo the applied remainder, re-apply the undone part).
+            "applied_items": len(renamed_items) - len(undone_items),
+            "undone_items": len(undone_items),
             "safety_adjustments": 0,
             "path_too_long_skips": 0,
         }
@@ -115,8 +126,8 @@ class HistoryRepository:
                     """
                     INSERT INTO rename_items (
                         batch_id, src_path, dst_path, nfo_path, status,
-                        file_size, duration, resolution, media_format
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        file_size, duration, resolution, media_format, undo_state
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         batch.id,
@@ -128,6 +139,7 @@ class HistoryRepository:
                         item.duration,
                         item.resolution,
                         item.media_format,
+                        item.undo_state,
                     ),
                 )
                 item.id = cur.lastrowid
@@ -153,6 +165,7 @@ class HistoryRepository:
                 duration=r["duration"],
                 resolution=r["resolution"],
                 media_format=r["media_format"],
+                undo_state=r["undo_state"],
             )
             for r in item_rows
         ]
@@ -194,6 +207,7 @@ class HistoryRepository:
                     duration=r["duration"],
                     resolution=r["resolution"],
                     media_format=r["media_format"],
+                    undo_state=r["undo_state"],
                 )
                 for r in item_rows
             ]
@@ -216,8 +230,8 @@ class HistoryRepository:
 
         Batch timestamps have second precision, so a batch recorded in the same
         second is included; that over-approximation is harmless because callers
-        only follow paths that are actually missing. Undone batches contribute
-        nothing: their renames were reverted.
+        only follow paths that are actually missing. Undone items contribute
+        nothing: their files were moved back to their original names.
         """
         rows = self.db.fetchall(
             """
@@ -225,7 +239,7 @@ class HistoryRepository:
             FROM rename_items i
             JOIN rename_batches b ON b.id = i.batch_id
             WHERE b.timestamp >= ?
-              AND b.is_undone = 0
+              AND i.undo_state = 'applied'
               AND i.status IN ('success', 'renamed')
               AND i.dst_path IS NOT NULL
               AND i.dst_path != ''
@@ -236,12 +250,78 @@ class HistoryRepository:
         return [(r["src_path"], r["dst_path"]) for r in rows]
 
     def mark_undone(self, batch_id: int) -> bool:
-        """Flags a batch as undone."""
+        """Marks every still-applied item of a batch undone and rolls the batch up.
+
+        Whole-batch convenience over :meth:`mark_items_undone`; returns False
+        when there is nothing left to mark.
+        """
+        rows = self.db.fetchall(
+            "SELECT id FROM rename_items WHERE batch_id = ? AND undo_state != 'undone'",
+            (batch_id,),
+        )
+        if not rows:
+            return False
+        self.mark_items_undone([int(r["id"]) for r in rows])
+        return True
+
+    def mark_items_undone(self, item_ids: Sequence[int]) -> None:
+        """Marks specific items undone and re-rolls their batches' sealed state."""
+        ids = [int(i) for i in item_ids]
+        if not ids:
+            return
         now = time.strftime("%Y-%m-%dT%H:%M:%S")
+        placeholders = ",".join("?" * len(ids))
         with self.db.transaction() as conn:
             cur = conn.cursor()
-            cur.execute("UPDATE rename_batches SET is_undone = 1, undone_at = ? WHERE id = ?", (now, batch_id))
-            return cur.rowcount > 0
+            cur.execute(f"UPDATE rename_items SET undo_state = 'undone' WHERE id IN ({placeholders})", ids)
+            cur.execute(
+                f"SELECT DISTINCT batch_id FROM rename_items WHERE id IN ({placeholders})",
+                ids,
+            )
+            for row in cur.fetchall():
+                self._roll_up_batch_state(cur, int(row[0]), sealed_at=now)
+
+    def mark_items_applied(self, item_ids: Sequence[int]) -> None:
+        """Marks specific items applied again (re-apply of a batch) and re-rolls."""
+        ids = [int(i) for i in item_ids]
+        if not ids:
+            return
+        placeholders = ",".join("?" * len(ids))
+        with self.db.transaction() as conn:
+            cur = conn.cursor()
+            cur.execute(f"UPDATE rename_items SET undo_state = 'applied' WHERE id IN ({placeholders})", ids)
+            cur.execute(
+                f"SELECT DISTINCT batch_id FROM rename_items WHERE id IN ({placeholders})",
+                ids,
+            )
+            for row in cur.fetchall():
+                self._roll_up_batch_state(cur, int(row[0]), sealed_at=None)
+
+    def _roll_up_batch_state(self, cur, batch_id: int, sealed_at: Optional[str]) -> None:
+        """Recomputes a batch's `is_undone` from its items (partial-aware).
+
+        The batch is sealed only when it has successful items and every one of
+        them is undone; a partially undone batch stays open so the remaining
+        items can still be undone once their files are available again.
+        """
+        cur.execute(
+            "SELECT COUNT(*), SUM(CASE WHEN undo_state = 'undone' THEN 1 ELSE 0 END) "
+            "FROM rename_items WHERE batch_id = ? AND status IN ('success', 'renamed')",
+            (batch_id,),
+        )
+        row = cur.fetchone()
+        total = int(row[0] or 0)
+        undone = int(row[1] or 0)
+        if total > 0 and undone >= total:
+            cur.execute(
+                "UPDATE rename_batches SET is_undone = 1, undone_at = COALESCE(undone_at, ?) WHERE id = ?",
+                (sealed_at or time.strftime("%Y-%m-%dT%H:%M:%S"), batch_id),
+            )
+        else:
+            cur.execute(
+                "UPDATE rename_batches SET is_undone = 0, undone_at = NULL WHERE id = ?",
+                (batch_id,),
+            )
 
     def delete_batch(self, batch_id: int) -> bool:
         """Permanently removes a batch record and all its associated items."""
@@ -265,35 +345,47 @@ class HistoryRepository:
         return [b.to_legacy_dict() for b in batches]
 
     def undo_batch(self, batch_id: int) -> Tuple[int, List[str]]:
-        """
-        Rolls back files in a batch by batch_id, reverting filenames and NFOs,
-        and marks the batch as undone.
+        """Rolls back a batch by batch_id: reverts filenames and NFOs item by item.
+
+        Per-item undo state means a partial rollback (some files missing) no
+        longer seals the batch: the remaining items stay addressable and can be
+        undone once their files are available again.
         """
         batch = self.get_batch(batch_id)
         if not batch:
             return 0, [f"Batch ID {batch_id} not found."]
-        if batch.is_undone:
+
+        # Success vocabulary: the engine records 'renamed'; test fixtures use
+        # 'success'. Anything else is not undone.
+        candidates = [
+            item for item in batch.items if item.status in ("success", "renamed") and item.src_path and item.dst_path
+        ]
+        if not candidates:
+            return 0, [f"Batch ID {batch_id} has no successful renames to undo."]
+        if all(item.undo_state == "undone" for item in candidates):
             return 0, [f"Batch ID {batch_id} has already been undone."]
 
         success_count = 0
         issues: List[str] = []
+        reverted_ids: List[int] = []
 
         # Iterate in reverse order of rename operations.
-        # Success vocabulary: the engine records 'renamed'; test fixtures
-        # use 'success'. Anything else is not undone.
-        for item in reversed(batch.items):
+        for item in reversed(candidates):
+            if item.undo_state == "undone":
+                continue
             src = item.src_path
             dst = item.dst_path
-            if not dst or not src or item.status not in ("success", "renamed"):
-                continue
 
             try:
                 if os.path.exists(dst):
                     if not os.path.exists(src):
                         shutil.move(dst, src)
+                        if item.id is not None:
+                            reverted_ids.append(item.id)
                         success_count += 1
-                        # Rollback associated NFO if present
-                        dst_nfo = os.path.splitext(dst)[0] + ".nfo"
+                        # Rollback associated NFO if present — the recorded path
+                        # first, the derived one as a fallback.
+                        dst_nfo = item.nfo_path or (os.path.splitext(dst)[0] + ".nfo")
                         src_nfo = os.path.splitext(src)[0] + ".nfo"
                         if os.path.exists(dst_nfo) and not os.path.exists(src_nfo):
                             shutil.move(dst_nfo, src_nfo)
@@ -314,7 +406,63 @@ class HistoryRepository:
             except Exception as e:
                 issues.append(f"Failed to restore {os.path.basename(dst)}: {e}")
 
-        if success_count > 0:
-            self.mark_undone(batch_id)
+        if reverted_ids:
+            self.mark_items_undone(reverted_ids)
+
+        return success_count, issues
+
+    def reapply_batch(self, batch_id: int) -> Tuple[int, List[str]]:
+        """Re-applies a batch's undone items: files and NFOs move back to their renamed paths.
+
+        The redo counterpart of :meth:`undo_batch`. Only items currently marked
+        undone move, in the original (forward) order, so it composes with a
+        partial undo. A missing original or an occupied destination is reported
+        as an issue and leaves that item undone for a later attempt.
+        """
+        batch = self.get_batch(batch_id)
+        if not batch:
+            return 0, [f"Batch ID {batch_id} not found."]
+
+        candidates = [
+            item
+            for item in batch.items
+            if item.status in ("success", "renamed") and item.src_path and item.dst_path and item.undo_state == "undone"
+        ]
+        if not candidates:
+            return 0, [f"Batch ID {batch_id} has nothing to re-apply."]
+
+        success_count = 0
+        issues: List[str] = []
+        applied_ids: List[int] = []
+
+        for item in candidates:
+            src = item.src_path
+            dst = item.dst_path
+
+            try:
+                if os.path.exists(dst):
+                    issues.append(f"Renamed file already exists: {os.path.basename(dst)}")
+                    continue
+                if not os.path.exists(src):
+                    issues.append(f"Original missing: {os.path.basename(src)}")
+                    continue
+
+                dst_dir = os.path.dirname(dst)
+                if dst_dir and not os.path.isdir(dst_dir):
+                    os.makedirs(dst_dir, exist_ok=True)
+                shutil.move(src, dst)
+                if item.id is not None:
+                    applied_ids.append(item.id)
+                success_count += 1
+
+                src_nfo = os.path.splitext(src)[0] + ".nfo"
+                dst_nfo = item.nfo_path or (os.path.splitext(dst)[0] + ".nfo")
+                if os.path.exists(src_nfo) and not os.path.exists(dst_nfo):
+                    shutil.move(src_nfo, dst_nfo)
+            except Exception as e:
+                issues.append(f"Failed to re-apply {os.path.basename(src)}: {e}")
+
+        if applied_ids:
+            self.mark_items_applied(applied_ids)
 
         return success_count, issues

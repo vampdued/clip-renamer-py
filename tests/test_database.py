@@ -43,7 +43,7 @@ def test_database_initialization_and_pragmas(temp_db):
 
     # Check migration ledger
     mig_rows = temp_db.fetchall("SELECT version, name FROM schema_migrations ORDER BY version")
-    assert [row["version"] for row in mig_rows] == [1, 2, 3]
+    assert [row["version"] for row in mig_rows] == [1, 2, 3, 4]
     assert mig_rows[0]["name"] == "initial_schema"
     assert mig_rows[1]["name"] == "clip_records"
 

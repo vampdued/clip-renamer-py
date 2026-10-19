@@ -55,6 +55,10 @@ class ClipTableController(QObject):
     clip_updated = Signal(int, object)  # (row: int, video: VideoFile)
     clips_mutated = Signal(list)  # List[VideoFile]
     clips_removed = Signal(list)  # List[str] (removed filepaths)
+    # A cell edit passed validation and was written onto its clip.
+    cell_edit_committed = Signal(int, str, object, object)  # (row, field, old_value, new_value)
+    # Emitted before rows disappear, so listeners can capture undo data.
+    clips_about_to_remove = Signal(list)  # List[VideoFile]
     item_play_requested = Signal(str)  # filepath
     item_inspect_requested = Signal(str)  # filepath
     item_open_folder_requested = Signal(str)  # filepath
@@ -281,6 +285,19 @@ class ClipTableController(QObject):
             return ", ".join(str(v) for v in value)
         return "" if value is None else str(value)
 
+    @staticmethod
+    def _field_model_value(name: str, video: VideoFile) -> Any:
+        """A mapped field's current value in domain form (cast stays a list)."""
+        attr = {
+            "movie": "movie_name",
+            "year": "year",
+            "source": "source",
+            "heroines": "heroines",
+            "scene_tag": "scene_tag",
+        }[name]
+        value = getattr(video, attr, "")
+        return list(value) if isinstance(value, (list, tuple)) else value
+
     def set_field_cells(self, row: int, video: VideoFile, fields) -> None:
         """Mirrors the given edit fields from a clip onto its table row.
 
@@ -412,6 +429,50 @@ class ClipTableController(QObject):
         for v in videos:
             self.add_video(v)
 
+    def insert_video(self, video: VideoFile, index: int) -> int:
+        """Inserts a clip at a specific row (undo of a removal).
+
+        The index is clamped; later clips are not displaced beyond it. Emits
+        no edit signals — callers mirror their own state.
+        """
+        index = max(0, min(int(index), len(self.video_files)))
+        self.table.blockSignals(True)
+        try:
+            self.table.insertRow(index)
+            self.video_files.insert(index, video)
+            self._import_order.insert(min(index, len(self._import_order)), video)
+            for idx, v in enumerate(self.video_files):
+                v._table_row = idx
+            self._populate_row(index, video)
+        finally:
+            self.table.blockSignals(False)
+
+        if not video.new_filename:
+            self.update_preview_for_video(video)
+        self.clips_mutated.emit(self.video_files)
+        return index
+
+    def remove_video(self, video: VideoFile) -> bool:
+        """Removes one specific clip by identity (undo of an add)."""
+        if video not in self.video_files:
+            return False
+        row = self.video_files.index(video)
+
+        self.table.blockSignals(True)
+        try:
+            self.video_files.remove(video)
+            if video in self._import_order:
+                self._import_order.remove(video)
+            self.table.removeRow(row)
+            for idx, v in enumerate(self.video_files):
+                v._table_row = idx
+        finally:
+            self.table.blockSignals(False)
+
+        self.clips_removed.emit([video.filepath])
+        self.clips_mutated.emit(self.video_files)
+        return True
+
     def select_all(self) -> None:
         self.table.selectAll()
 
@@ -442,6 +503,11 @@ class ClipTableController(QObject):
         if not selected_rows:
             return []
 
+        doomed = [self.video_files[r] for r in selected_rows if 0 <= r < len(self.video_files)]
+        if doomed:
+            # Listeners capture undo data before the rows vanish.
+            self.clips_about_to_remove.emit(doomed)
+
         removed_paths: List[str] = []
         self.table.blockSignals(True)
         for row in selected_rows:
@@ -465,6 +531,9 @@ class ClipTableController(QObject):
 
     def clear(self) -> List[str]:
         """Clears all rows from the table and returns all removed filepaths."""
+        if self.video_files:
+            # Listeners capture undo data before the rows vanish.
+            self.clips_about_to_remove.emit(list(self.video_files))
         all_paths = [v.filepath for v in self.video_files]
         self.video_files.clear()
         self._import_order.clear()
@@ -679,11 +748,16 @@ class ClipTableController(QObject):
         new_value = item.text()
 
         changed = False
+        field: Optional[str] = None
+        old_value: Any = None
+
         if column == self.COL_MOVIE and video.movie_name != new_value:
+            field, old_value = "movie", video.movie_name
             video.movie_name = new_value
             changed = True
         elif column == self.COL_YEAR and video.year != new_value:
             if re.match(r"^(19[5-9]\d|20\d{2})?$", new_value) or not new_value:
+                field, old_value = "year", video.year
                 video.year = new_value
                 changed = True
             else:
@@ -696,19 +770,25 @@ class ClipTableController(QObject):
                 item.setText(video.year)
                 self.table.blockSignals(False)
         elif column == self.COL_SOURCE and video.source != new_value:
+            field, old_value = "source", video.source
             video.source = new_value
             changed = True
         elif column == self.COL_HEROINES:
             new_heroines = [h.strip() for h in new_value.split(",") if h.strip()]
             if video.heroines != new_heroines:
+                field, old_value = "heroines", list(video.heroines)
                 video.heroines = new_heroines
                 changed = True
         elif column == self.COL_SCENE and video.scene_tag != new_value:
+            field, old_value = "scene_tag", video.scene_tag
             video.scene_tag = new_value
             changed = True
 
         if changed:
             self.update_preview_for_video(video)
+            if field is not None:
+                # Domain values (heroines as a list), the raw material for undo.
+                self.cell_edit_committed.emit(row, field, old_value, self._field_model_value(field, video))
             self.clip_updated.emit(row, video)
             self.clips_mutated.emit(self.video_files)
 

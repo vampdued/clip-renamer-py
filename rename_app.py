@@ -59,6 +59,13 @@ from ui import (
     TemplateBuilderDialog,
 )
 from ui.seq_worker import SeqSignals, start_seq_job
+from ui.controllers.undo_commands import (
+    ClipFieldsCommand,
+    ClipFieldState,
+    ClipsCommand,
+    RenameBatchCommand,
+)
+from undo_stack import UndoStack
 from design_system import DSTableWidget, DSButton, DSSearchInput, DSMenu, ThemeManager
 from design_system.icons import get_icon
 from design_system.tokens import active_tokens
@@ -215,6 +222,15 @@ class ClipRenamerApp(QMainWindow):
         "scene_tag": COL_SCENE,
     }
 
+    # Human labels for the same fields (used in Undo/Redo command labels).
+    EDIT_FIELD_LABELS = {
+        "movie": "Movie",
+        "year": "Year",
+        "source": "Source",
+        "heroines": "Cast",
+        "scene_tag": "Scene tag",
+    }
+
     def __init__(self, data_dir: Optional[DataDirectory] = None):
         super().__init__()
         self.setWindowTitle("Video Clip Renamer Pro")
@@ -314,6 +330,14 @@ class ClipRenamerApp(QMainWindow):
         self._loading_project: bool = False
         self._closing: bool = False
         self._project_restored: bool = False
+
+        # Session command stack behind Undo/Redo (Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z).
+        # Cleared on every project switch — a command addresses clips of exactly
+        # one working set. `_applying_command` suppresses re-recording while a
+        # command replays; `_suppress_recording` silences view-level rebuilds.
+        self.undo_stack = UndoStack(limit=100)
+        self._applying_command: bool = False
+        self._suppress_recording: bool = False
 
         self.load_settings()  # Load theme first (may set theme & density)
         self.create_widgets()
@@ -788,9 +812,14 @@ class ClipRenamerApp(QMainWindow):
         self.preview_all_action.triggered.connect(self.preview_all)
         self.dry_run_action = QAction("Dry-Run Rename Plan", self)
         self.dry_run_action.triggered.connect(self.show_dry_run_dialog)
-        self.undo_last_batch_action = QAction("Undo Last Rename Batch", self)
-        self.undo_last_batch_action.setShortcut("Ctrl+Z")
-        self.undo_last_batch_action.triggered.connect(self.undo_last_batch)
+        self.undo_action = QAction("&Undo", self)
+        self.undo_action.setShortcut(QKeySequence("Ctrl+Z"))
+        self.undo_action.setEnabled(False)
+        self.undo_action.triggered.connect(self.undo_session_command)
+        self.redo_action = QAction("&Redo", self)
+        self.redo_action.setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
+        self.redo_action.setEnabled(False)
+        self.redo_action.triggered.connect(self.redo_session_command)
 
         self.history_action = QAction("&View Rename History")
         self.history_action.triggered.connect(self.show_history_window)
@@ -865,7 +894,8 @@ class ClipRenamerApp(QMainWindow):
         file_menu.addAction(self.save_project_as_action)
         file_menu.addSeparator()
         file_menu.addAction(self.history_action)
-        file_menu.addAction(self.undo_last_batch_action)
+        file_menu.addAction(self.undo_action)
+        file_menu.addAction(self.redo_action)
         file_menu.addSeparator()
         file_menu.addAction(self.quit_action)
 
@@ -956,6 +986,11 @@ class ClipRenamerApp(QMainWindow):
         # selection_changed, and cell edits through its single on_cell_changed.
         # clip_updated refreshes the inspector when the focused row is edited.
         self.table_controller.clip_updated.connect(self._on_clip_cell_updated)
+        self.table_controller.cell_edit_committed.connect(self._on_cell_edit_committed)
+        self.table_controller.clips_about_to_remove.connect(self._on_clips_about_to_remove)
+        # Keep the Undo/Redo actions (labels, enabled state) in step with the stack.
+        self.undo_stack.set_changed_callback(self._refresh_undo_redo_actions)
+        self._refresh_undo_redo_actions()
         self.rename_btn.clicked.connect(self.rename_files)
         self.preview_all_btn.clicked.connect(self.preview_all)
         self.history_btn.clicked.connect(self.show_history_window)
@@ -1054,23 +1089,231 @@ class ClipRenamerApp(QMainWindow):
         status = "enabled" if self.generate_nfo else "disabled"
         self.statusBar().showMessage(f"NFO file generation {status}", 3000)
 
-    @Slot()
-    def undo_last_batch(self):
-        if not self.rename_history:
-            self.statusBar().showMessage("No rename history to undo.")
+    # ------------------------------------------------------------------
+    # Session undo / redo (Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z)
+    # ------------------------------------------------------------------
+
+    def _push_command(self, command) -> None:
+        """Records one undoable working-set change on the session stack."""
+        self.undo_stack.push(command)
+
+    def _refresh_undo_redo_actions(self) -> None:
+        """Keeps the Undo/Redo actions (labels + enabled state) in step."""
+        if not hasattr(self, "undo_action"):
             return
-        # rename_history is chronological (oldest first): the last entry is the most recent batch.
-        batch_id = self.rename_history[-1].get("id")
-        undo_result = self.rename_engine.undo_batch(batch_id)
-        self.rename_history = self.load_history()
-        if undo_result.success_count > 0:
-            self.refresh_file_list()
-        msg = f"Undid {undo_result.success_count} file(s)."
-        if undo_result.issues:
-            msg += f" Issues: {len(undo_result.issues)}"
-        self.statusBar().showMessage(msg)
-        if undo_result.issues:
-            print("Undo issues:\n- " + "\n- ".join(undo_result.issues))
+        undo_label = self.undo_stack.undo_label
+        self.undo_action.setText(f"&Undo {undo_label}" if undo_label else "&Undo")
+        self.undo_action.setEnabled(self.undo_stack.can_undo)
+        redo_label = self.undo_stack.redo_label
+        self.redo_action.setText(f"&Redo {redo_label}" if redo_label else "&Redo")
+        self.redo_action.setEnabled(self.undo_stack.can_redo)
+
+    @Slot()
+    def undo_session_command(self) -> None:
+        self._run_session_command("undo")
+
+    @Slot()
+    def redo_session_command(self) -> None:
+        self._run_session_command("redo")
+
+    def _run_session_command(self, direction: str) -> None:
+        """Runs one command off the session stack; issues go to the status bar."""
+        if self._applying_command:
+            return
+        self._applying_command = True
+        try:
+            command = self.undo_stack.undo() if direction == "undo" else self.undo_stack.redo()
+        except Exception as exc:
+            self.logger.warning("Session %s failed: %s", direction, exc)
+            self.statusBar().showMessage(f"{direction.capitalize()} failed: {exc}")
+            return
+        finally:
+            self._applying_command = False
+
+        if command is None:
+            self.statusBar().showMessage(f"Nothing to {direction}.")
+            return
+
+        label = getattr(command, "label", "change")
+        message = f"{'Undid' if direction == 'undo' else 'Redid'}: {label}"
+        result = getattr(command, "last_result", None)
+        issues = list(getattr(result, "issues", None) or [])
+        if issues:
+            message += f" — {len(issues)} issue(s)"
+            self.logger.warning("Session %s issues: %s", direction, "; ".join(str(i) for i in issues))
+        self.statusBar().showMessage(message, 5000)
+
+        # The working set changed: the project autosaves and the view re-syncs.
+        try:
+            self.project_session.mark_dirty()
+        except Exception:
+            pass
+        self.update_selection_counter()
+        self._update_empty_state()
+        if self.table_controller.has_selection():
+            self.on_file_select_table()
+
+    # --------------------------------------------------- recording hooks ---
+
+    def _on_cell_edit_committed(self, row: int, field: str, old_value, new_value) -> None:
+        """Records a validated table-cell edit as an undoable command."""
+        if self._applying_command or self._loading_project or self._suppress_recording or not field:
+            return
+        video = self.table_controller.video_for_row(row)
+        if video is None:
+            return
+        label = self.EDIT_FIELD_LABELS.get(field, field.replace("_", " ").title())
+        self._push_command(
+            ClipFieldsCommand(
+                label=f"{label} edit",
+                before=[ClipFieldState(video, {field: old_value})],
+                after=[ClipFieldState(video, {field: new_value})],
+                applier=self._apply_clip_fields,
+            )
+        )
+
+    def _on_clips_about_to_remove(self, videos) -> None:
+        """Records a removal (or a clear) as an undoable command."""
+        if not videos or self._applying_command or self._loading_project or self._suppress_recording:
+            return
+        entries = sorted((self._video_row(v), v) for v in videos)
+        self._push_command(
+            ClipsCommand(
+                label=f"Remove {len(entries)} clip(s)",
+                entries=entries,
+                was_add=False,
+                adder=self._add_clip_entry,
+                remover=self._remove_clip_entry,
+            )
+        )
+
+    def _record_clips_added(self, entries) -> None:
+        """Records one add-clips command for a drop or file-selection batch."""
+        if not entries or self._applying_command or self._loading_project or self._suppress_recording:
+            return
+        self._push_command(
+            ClipsCommand(
+                label=f"Add {len(entries)} clip(s)",
+                entries=list(entries),
+                was_add=True,
+                adder=self._add_clip_entry,
+                remover=self._remove_clip_entry,
+            )
+        )
+
+    def _record_field_changes(self, changes, label: str) -> None:
+        """Pushes one command for a batch of (video, before, after) field diffs."""
+        if not changes or self._applying_command or self._loading_project or self._suppress_recording:
+            return
+        self._push_command(
+            ClipFieldsCommand(
+                label=label,
+                before=[ClipFieldState(video, before) for video, before, _ in changes],
+                after=[ClipFieldState(video, after) for video, _, after in changes],
+                applier=self._apply_clip_fields,
+            )
+        )
+
+    # -------------------------------------------------- command callbacks ---
+
+    def _video_row(self, video: VideoFile) -> int:
+        """The row currently showing a clip (len(clips) when it is not in the table)."""
+        try:
+            return self.table_controller.video_files.index(video)
+        except ValueError:
+            return len(self.table_controller.video_files)
+
+    def _add_clip_entry(self, index: int, video: VideoFile) -> None:
+        """Re-inserts a clip for undo/redo (position restored, clamped)."""
+        self.table_controller.insert_video(video, index)
+        self._update_empty_state()
+        self.update_selection_counter()
+
+    def _remove_clip_entry(self, video: VideoFile) -> None:
+        """Removes a clip by identity for undo/redo."""
+        self.table_controller.remove_video(video)
+        self._update_empty_state()
+        self.update_selection_counter()
+
+    def _snapshot_fields(self, video: VideoFile) -> Dict[str, Any]:
+        """All command-carryable field values of a clip, in domain form."""
+        return {
+            "movie": video.movie_name,
+            "year": video.year,
+            "source": video.source,
+            "heroines": list(video.heroines),
+            "scene_tag": video.scene_tag,
+        }
+
+    def _changed_fields(self, before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]:
+        """The names/values that differ between two field snapshots."""
+        return {name: value for name, value in after.items() if value != before.get(name)}
+
+    def _apply_clip_fields(self, video: VideoFile, fields: Dict[str, Any]) -> None:
+        """Writes one captured field state onto a clip and mirrors its row.
+
+        The single applier behind every ClipFieldsCommand (cell edits,
+        inspector applies, cast chips).
+        """
+        attrs = {
+            "movie": "movie_name",
+            "year": "year",
+            "source": "source",
+            "heroines": "heroines",
+            "scene_tag": "scene_tag",
+        }
+        for name, value in fields.items():
+            attr = attrs.get(name)
+            if attr is None:
+                continue
+            setattr(video, attr, list(value) if name == "heroines" else value)
+        row = self._video_row(video)
+        if 0 <= row < self.table_controller.row_count():
+            self.table_controller.set_field_cells(row, video, set(fields))
+            self.table_controller.update_preview_for_video(video)
+
+    def _sync_table_after_batch_state_change(self, batch_id: int) -> None:
+        """Retargets table rows after an undo / re-apply of a rename batch.
+
+        Rows whose files moved are pointed at their new location so previews,
+        probing, and later renames keep working without a full table rebuild;
+        items whose clips are not in the table are left alone (the batch may
+        predate this session).
+        """
+        if getattr(self, "history_repo", None) is None:
+            return
+        batch = self.history_repo.get_batch(batch_id)
+        if batch is None:
+            return
+        touched = 0
+        for item in batch.items:
+            if item.status not in ("success", "renamed"):
+                continue
+            if item.undo_state == "undone":
+                source, target = item.dst_path, item.src_path
+            else:
+                source, target = item.src_path, item.dst_path
+            if not source or not target:
+                continue
+            if not os.path.exists(target):
+                continue
+            video = self.table_controller.get_video_by_filepath(source)
+            if video is None:
+                continue
+            video.retarget(target)
+            row = self._video_row(video)
+            self.table_controller.update_preview_for_video(video)
+            if 0 <= row < self.table_controller.row_count():
+                self.table_controller.refresh_row(row)
+            touched += 1
+        if touched:
+            self._update_empty_state()
+            if self.table_controller.has_selection():
+                self.on_file_select_table()
+
+    def _drop_batch_commands(self, batch_id: int) -> None:
+        """Drops stack commands for a batch another actor reverted or re-applied."""
+        self.undo_stack.drop(lambda cmd: isinstance(cmd, RenameBatchCommand) and cmd.batch_id == batch_id)
 
     def filter_table(self, text: str):
         self.table_controller.filter_by_text(text)
@@ -1152,6 +1395,7 @@ class ClipRenamerApp(QMainWindow):
         # Add quickly with placeholder data, then schedule via bounded MediaProbeQueue
         new_videos_added_count = 0
         valid_fps_to_probe = []
+        added_entries: List[Tuple[int, VideoFile]] = []
         for filepath in files_to_process:
             if os.path.splitext(filepath)[1].lower() in VIDEO_EXTS:
                 video = VideoFile(filepath)
@@ -1164,9 +1408,14 @@ class ClipRenamerApp(QMainWindow):
                     'media_format': '…',
                     'resolution': '…',
                 }
-                self.table_controller.add_video(video)
+                row = self.table_controller.add_video(video)
+                added_entries.append((row, video))
                 new_videos_added_count += 1
                 valid_fps_to_probe.append(video.filepath)
+
+        if added_entries:
+            # One command for the whole drop/selection, not one per file.
+            self._record_clips_added(added_entries)
 
         if valid_fps_to_probe:
             self._queue_probe_batch(valid_fps_to_probe)
@@ -1317,6 +1566,25 @@ class ClipRenamerApp(QMainWindow):
                 self.rename_history = self.load_history()
                 if self._history_dialog is not None:
                     self._history_dialog.refresh(self.rename_history)
+            # External rename batches join the session stack so Ctrl+Z covers
+            # them too; an external undo drops the matching command instead.
+            for ev in events:
+                details = ev.details if isinstance(ev.details, dict) else {}
+                batch_id = details.get("batch_id")
+                if not isinstance(batch_id, int):
+                    continue
+                if ev.operation == "execute":
+                    self._push_command(
+                        RenameBatchCommand(
+                            label=f"[{ev.actor}] rename batch #{batch_id}",
+                            batch_id=batch_id,
+                            undo_fn=self.rename_engine.undo_batch,
+                            redo_fn=self.rename_engine.reapply_batch,
+                            sync_fn=self._sync_table_after_batch_state_change,
+                        )
+                    )
+                elif ev.operation == "undo":
+                    self._drop_batch_commands(batch_id)
             if any(ev.operation == "codebook_add" for ev in events):
                 self.heroine_data = self._heroine_data_from_repo()
                 self.heroine_names = sorted(list(self.heroine_data.keys()))
@@ -1584,10 +1852,17 @@ class ClipRenamerApp(QMainWindow):
         if not video:
             return
 
+        before = self._snapshot_fields(video)
         self.inspector_panel.collect().apply_to(video)
 
         self.table_controller.set_field_cells(selected_row, video, set(self.EDIT_FIELD_COLUMNS))
         self.table_controller.update_preview_for_video(video)
+
+        after = self._snapshot_fields(video)
+        changed = self._changed_fields(before, after)
+        if changed:
+            before_subset = {name: before[name] for name in changed}
+            self._record_field_changes([(video, before_subset, changed)], "Inspector edit")
 
         self._record_clip(video, current_path=video.filepath)
         self.statusBar().showMessage(f"Details updated for '{video.filename}'. Preview generated.")
@@ -1694,6 +1969,24 @@ class ClipRenamerApp(QMainWindow):
         )
 
         self.table_controller.apply_renamed_operations(batch_result.operations)
+
+        # A recorded rename batch joins the session stack: Ctrl+Z restores the
+        # originals, Ctrl+Y re-applies them (row paths retarget on both).
+        if (
+            batch_result.renamed > 0
+            and batch_result.batch_id is not None
+            and not (self._applying_command or self._loading_project or self._suppress_recording)
+        ):
+            self._push_command(
+                RenameBatchCommand(
+                    label=f"Rename {batch_result.renamed} file(s)",
+                    batch_id=batch_result.batch_id,
+                    undo_fn=self.rename_engine.undo_batch,
+                    redo_fn=self.rename_engine.reapply_batch,
+                    sync_fn=self._sync_table_after_batch_state_change,
+                )
+            )
+
         for op in batch_result.operations:
             if op.get('status') == 'error':
                 QMessageBox.critical(
@@ -1824,17 +2117,26 @@ class ClipRenamerApp(QMainWindow):
             return
 
         changed_count = 0
+        changes = []
         for row in target_rows:
             video = self.table_controller.video_for_row(row)
             if not video:
                 continue
 
+            before = self._snapshot_fields(video)
             changed = edit.apply_to(video, only_non_empty=True, use_original_scene=use_original_scene)
             if changed:
+                after = self._snapshot_fields(video)
+                diff_after = self._changed_fields(before, after)
+                if diff_after:
+                    changes.append((video, {name: before[name] for name in diff_after}, diff_after))
                 self.table_controller.set_field_cells(row, video, changed)
                 self.table_controller.update_preview_for_video(video)
                 self._record_clip(video, current_path=video.filepath)
                 changed_count += 1
+
+        if changes:
+            self._record_field_changes(changes, f"Bulk edit ({len(changes)} clips)")
 
         self.statusBar().showMessage(f"Bulk edit applied to {changed_count} files.")
         if changed_count > 0 and self.table_controller.has_selection():
@@ -1966,7 +2268,12 @@ class ClipRenamerApp(QMainWindow):
 
     @Slot()
     def show_history_window(self):
-        dialog = RenameHistoryDialog(self.rename_history, self.undo_history_entry, self)
+        dialog = RenameHistoryDialog(
+            self.rename_history,
+            self.undo_history_entry,
+            self.reapply_history_entry,
+            self,
+        )
         self._history_dialog = dialog
         try:
             dialog.exec()
@@ -1984,6 +2291,10 @@ class ClipRenamerApp(QMainWindow):
 
         undo_result = self.rename_engine.undo_batch(batch_id)
         self.rename_history = self.load_history()
+        # The batch was reverted outside the session stack: a command for it
+        # must not replay on Ctrl+Z. Re-apply from the dialog stays available.
+        self._drop_batch_commands(batch_id)
+        self._sync_table_after_batch_state_change(batch_id)
 
         if undo_result.issues:
             QMessageBox.warning(
@@ -1995,9 +2306,33 @@ class ClipRenamerApp(QMainWindow):
 
         if undo_result.success_count > 0:
             self.statusBar().showMessage(f"Successfully undid {undo_result.success_count} files.")
-            self.refresh_file_list()
         else:
             self.statusBar().showMessage("Undo failed for all files in batch.")
+
+    @Slot(int)
+    def reapply_history_entry(self, batch_id: int):
+        known_ids = {entry.get("id") for entry in self.rename_history}
+        if batch_id not in known_ids:
+            return
+
+        reapply_result = self.rename_engine.reapply_batch(batch_id)
+        self.rename_history = self.load_history()
+        # Re-applied outside the session stack: drop any stale command for it.
+        self._drop_batch_commands(batch_id)
+        self._sync_table_after_batch_state_change(batch_id)
+
+        if reapply_result.issues:
+            QMessageBox.warning(
+                self,
+                "Re-apply Report",
+                f"Successfully re-applied {reapply_result.success_count} renames.\nIssues:\n- "
+                + "\n- ".join(reapply_result.issues),
+            )
+
+        if reapply_result.success_count > 0:
+            self.statusBar().showMessage(f"Successfully re-applied {reapply_result.success_count} files.")
+        else:
+            self.statusBar().showMessage("Re-apply failed for all files in batch.")
 
     # ------------------------------------------------------------------
     # Project files (ADR-0007)
@@ -2110,6 +2445,9 @@ class ClipRenamerApp(QMainWindow):
             else:
                 self.statusBar().showMessage(f"Could not open project: {exc}")
             return False
+        # A different working set is about to be adopted: commands address the
+        # clips of exactly one project, so the session history resets.
+        self.undo_stack.clear()
         self._loading_project = True
         try:
             project_changed = self._apply_project_data(data)
@@ -2328,10 +2666,18 @@ class ClipRenamerApp(QMainWindow):
         )
 
     def refresh_file_list(self):
-        """Simple refresh by clearing and re-adding all files."""
+        """Simple refresh by clearing and re-adding all files.
+
+        A view-level rebuild, not a working-set change: it never touches the
+        session undo history.
+        """
         all_filepaths = [vf.filepath for vf in self.table_controller.clips]
-        self.table_controller.clear()
-        self.process_selected_files(all_filepaths)
+        self._suppress_recording = True
+        try:
+            self.table_controller.clear()
+            self.process_selected_files(all_filepaths)
+        finally:
+            self._suppress_recording = False
 
     def closeEvent(self, event):
         self._closing = True

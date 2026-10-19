@@ -88,6 +88,20 @@ class VideoFile:
     def __repr__(self) -> str:
         return f"<VideoFile: {self.filename}>"
 
+    def retarget(self, new_path: str) -> None:
+        """Points this clip at a new filesystem location (batch undo / re-apply).
+
+        Only the path-derived attributes change — movie, cast, scene tag, and
+        media info are metadata and follow the clip. ``original_basename_no_ext``
+        deliberately keeps the import-time basename: it is the "From Filename"
+        source for scene tags, not a byproduct of the current path.
+        """
+        self.filepath = new_path
+        self.filename = os.path.basename(new_path)
+        self.directory = os.path.dirname(new_path)
+        self.ext = os.path.splitext(new_path)[1].lower()
+        self.missing = not os.path.exists(new_path)
+
 
 # ---------------------------------------------------------------- Options & Results ---
 
@@ -522,6 +536,7 @@ class RenameEngine:
                 video.original_basename_no_ext = os.path.splitext(video.filename)[0]
 
                 # Optional Kodi NFO generation
+                nfo_path: Optional[str] = None
                 if opts.generate_nfo:
                     try:
                         nfo_data = {
@@ -536,6 +551,11 @@ class RenameEngine:
                             "actresses": video.heroines,
                         }
                         save_nfo(nfo_data, final_dst_path)
+                        # Record the written path so undo/re-apply can move the
+                        # exact NFO back and forth instead of guessing it later.
+                        candidate_nfo = os.path.splitext(final_dst_path)[0] + ".nfo"
+                        if os.path.exists(candidate_nfo):
+                            nfo_path = candidate_nfo
                     except Exception as nfo_e:
                         logger.warning(f"Could not generate .nfo for {video.filename}: {nfo_e}")
 
@@ -546,6 +566,7 @@ class RenameEngine:
                     'original_name': os.path.basename(src_path),
                     'new_name': os.path.basename(final_dst_path),
                     'status': 'renamed',
+                    'nfo_path': nfo_path,
                 }
                 current_batch_ops.append(op_record)
                 result.operations.append(op_record)
@@ -607,4 +628,16 @@ class RenameEngine:
         if self.history_repo is None:
             return UndoResult(0, ["No rename history store available."])
         success_count, issues = self.history_repo.undo_batch(batch_id)
+        return UndoResult(success_count=success_count, issues=issues)
+
+    def reapply_batch(self, batch_id: int) -> UndoResult:
+        """Re-applies a previously undone batch: restores the renamed filenames and NFOs.
+
+        The redo counterpart of :meth:`undo_batch`. Item-level undo state means
+        a partially undone batch re-applies exactly the items that were rolled
+        back, and a partial failure leaves the rest addressable.
+        """
+        if self.history_repo is None:
+            return UndoResult(0, ["No rename history store available."])
+        success_count, issues = self.history_repo.reapply_batch(batch_id)
         return UndoResult(success_count=success_count, issues=issues)

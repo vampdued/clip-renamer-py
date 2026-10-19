@@ -134,10 +134,26 @@ def _migration_v3(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_V3)
 
 
+# Schema v4 — Per-item undo state: a batch may be undone one item at a time.
+# `rename_items.undo_state` ('applied' | 'undone') records each file move
+# independently; `rename_batches.is_undone` becomes a rollup that seals a batch
+# only once every successful item is undone. A partial undo (some files
+# missing) therefore no longer hides the remaining items from later attempts.
+def _migration_v4(conn: sqlite3.Connection) -> None:
+    conn.execute("ALTER TABLE rename_items ADD COLUMN undo_state TEXT NOT NULL DEFAULT 'applied'")
+    # Batches sealed by the old whole-batch undo keep their state: everything
+    # they renamed was reverted, so every item counts as undone.
+    conn.execute(
+        "UPDATE rename_items SET undo_state = 'undone' WHERE batch_id IN "
+        "(SELECT id FROM rename_batches WHERE is_undone = 1)"
+    )
+
+
 MIGRATIONS: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "initial_schema", _migration_v1),
     (2, "clip_records", _migration_v2),
     (3, "activity_events", _migration_v3),
+    (4, "rename_item_undo_state", _migration_v4),
 ]
 
 
