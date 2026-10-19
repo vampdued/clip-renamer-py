@@ -2,9 +2,7 @@
 
 ## Tooling & Commands
 Run all Python scripts, tools, and test suites with `uv run`:
-- Run linter: `uv run ruff check .`
-- Run code formatter: `uv run ruff format`
-- Run full test suite: `uv run pytest`
+- Pre-push gate — the CI job "Lint, Format & Test" runs the same three, in order: `uv run ruff format .` → `uv run ruff check .` → `uv run pytest`
 - Run fast unit tests: `uv run pytest tests/test_rename_engine.py tests/test_template_engine.py tests/test_database.py tests/test_undo_stack.py tests/test_history_undo_state.py`
 - Run controller tests: `uv run pytest tests/test_controllers.py`
 - Launch application: `uv run rename_app.py`
@@ -36,8 +34,5 @@ Keep business logic headless and decoupled from Qt GUI:
 
 ## Architectural References
 - **Terminology & Domain Models:** Consult [`GLOSSARY.md`](GLOSSARY.md) for domain concepts (*Movie Enrichment*, *Cast Bridge*, *Quick-Add Cast Chips*, *Semantic Natural Sorting*, *Cluster Selection*, *Radius Role-Map*, *Junction Hairline*).
-- **Architecture Decisions:** Consult [`docs/adr/`](docs/adr/) for ADR records (ADR 0001 through 0008).
+- **Architecture Decisions:** Consult [`docs/adr/`](docs/adr/) for ADR records.
 - **Canonical UI Modules:** All UI code lives under `ui/` (`ui/dialogs/`, `ui/widgets/`, `ui/controllers/`, `ui/inspector_panel.py`) plus `design_system/`; the legacy root re-export shims were retired in Stage 5 of the UI redesign — import canonical modules directly.
-
-## Preserved Files
-- (Removed 2026-10-18: the `heroine_codes.json` preservation rule died with the file — the actress database is the single source of truth now.)
