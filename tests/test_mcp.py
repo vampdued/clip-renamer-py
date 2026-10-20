@@ -11,11 +11,15 @@ import pytest
 
 from clip_mcp.server import (
     create_server,
+    tool_clip_edit,
+    tool_clips_list,
     tool_codebook_add,
     tool_codebook_lookup,
     tool_enrich_movie,
     tool_execute,
+    tool_gui_snapshot,
     tool_history,
+    tool_instances_list,
     tool_plan,
     tool_plans_saved,
     tool_probe,
@@ -71,6 +75,25 @@ def test_tool_results_echo_effective_data_dir(clips, cp):
     plan = loads_json(tool_plan(cp, [str(clips)]))
     assert plan["data_dir"] == str(cp.data_dir.root)
     assert loads_json(tool_history(cp))["data_dir"] == str(cp.data_dir.root)
+
+
+def test_new_tools_echo_effective_data_dir(cp):
+    """Issue #2 Tier 1's echo contract extends to the live-GUI tools: EVERY
+    success payload — including the phases' new tools — carries data_dir."""
+    assert loads_json(tool_instances_list(cp))["data_dir"] == str(cp.data_dir.root)
+    assert loads_json(tool_clips_list(cp))["data_dir"] == str(cp.data_dir.root)
+    assert loads_json(tool_settings_read(cp))["data_dir"] == str(cp.data_dir.root)
+    assert loads_json(tool_tmdb_cache(cp))["data_dir"] == str(cp.data_dir.root)
+
+
+def test_new_tool_errors_echo_effective_data_dir(cp):
+    """…and every ERROR payload from the new tools carries it too."""
+    payload = loads_json(tool_clip_edit(cp, src="/nope.mp4", expected_revision=1, title="X", confirm=False))
+    assert payload["error"]["code"] == "confirmation_required"
+    assert payload["data_dir"] == str(cp.data_dir.root)
+    payload = loads_json(tool_gui_snapshot(cp, instance_id="424242-1700000000"))
+    assert "error" in payload
+    assert payload["data_dir"] == str(cp.data_dir.root)
 
 
 def test_tool_errors_echo_effective_data_dir(cp):
