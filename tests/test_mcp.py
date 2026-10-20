@@ -115,6 +115,67 @@ def test_generic_errors_echo_effective_data_dir(cp, monkeypatch):
     assert payload["data_dir"] == str(cp.data_dir.root)
 
 
+@pytest.fixture
+def live_instance(tmp_path, monkeypatch):
+    """Register THIS process as a live GUI instance on a second data dir.
+
+    The registry is isolated per test (XDG home under tmp). Returns
+    ``(instance_id, data_dir)``.
+    """
+    from instance_registry import register_instance, unregister_instance
+
+    home = tmp_path / "xdg"
+    home.mkdir()
+    monkeypatch.setenv("XDG_DATA_HOME", str(home))
+    other = tmp_path / "other"
+    other.mkdir()
+    iid = register_instance(data_dir=other, argv_label="gui")
+    yield iid, other
+    unregister_instance(iid)
+
+
+def test_tool_results_echo_null_instance_id_when_untargeted(clips, cp):
+    """Issue #2 Tier 2: every payload also stamps the effective instance_id.
+
+    Untargeted calls stamp an explicit null — the MCP server process is not
+    itself a registered instance, so there is no honest id to claim.
+    """
+    plan = loads_json(tool_plan(cp, [str(clips)]))
+    assert "instance_id" in plan and plan["instance_id"] is None
+    assert loads_json(tool_history(cp))["instance_id"] is None
+    assert loads_json(tool_instances_list(cp))["instance_id"] is None
+    assert loads_json(tool_clips_list(cp))["instance_id"] is None
+    assert loads_json(tool_settings_read(cp))["instance_id"] is None
+
+
+def test_tool_errors_echo_null_instance_id_when_untargeted(cp):
+    payload = loads_json(tool_undo(cp, batch_id=1, confirm=False))
+    assert payload["error"]["code"] == "confirmation_required"
+    assert payload["instance_id"] is None
+    # A stale/unknown target was requested but nothing was ever targeted:
+    # the stamp stays null and the error itself names the requested id.
+    payload = loads_json(tool_gui_snapshot(cp, instance_id="424242-1700000000"))
+    assert "error" in payload
+    assert payload["instance_id"] is None
+
+
+def test_targeted_results_echo_the_instance_id(cp, live_instance):
+    iid, other = live_instance
+    payload = loads_json(tool_history(cp, instance_id=iid))
+    assert payload["instance_id"] == iid
+    # The two halves of the echo agree about the target.
+    assert payload["data_dir"] == str(other)
+
+
+def test_targeted_errors_echo_the_instance_id(cp, live_instance):
+    iid, _other = live_instance
+    payload = loads_json(
+        tool_clip_edit(cp, src="/nope.mp4", expected_revision=1, title="X", confirm=False, instance_id=iid)
+    )
+    assert payload["error"]["code"] == "confirmation_required"
+    assert payload["instance_id"] == iid
+
+
 def test_tool_execute_refuses_without_confirm(clips, cp):
     plan = loads_json(tool_plan(cp, [str(clips)]))
     out = tool_execute(cp, plan_id=plan["plan_id"], confirm=False)

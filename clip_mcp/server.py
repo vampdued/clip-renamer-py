@@ -52,26 +52,39 @@ from control_plane import (
 from version import __version__
 
 
-def _target(cp: ControlPlane, instance_id: Optional[str] = None) -> Dict[str, str]:
-    """The effective Data Directory, stamped into every MCP payload.
+def _target(cp: ControlPlane, instance_id: Optional[str] = None) -> Dict[str, Any]:
+    """The effective target, stamped into every MCP payload.
 
-    A tool call that omits explicit targeting silently works the server's
-    startup Data Directory; echoing it makes a wrong-target call visible
-    before its effects are trusted. When the call targets a live GUI
-    instance, the effective directory is that instance's — resolved through
-    the same registry lookup the op itself performs. An unknown or stale
-    instance makes the op raise before it reaches any target, so the stamp
-    falls back to the server's own directory.
+    Two fields, one purpose: make a wrong-target call visible before its
+    effects are trusted.
+
+    ``data_dir`` — the directory the call actually ran against: the targeted
+    instance's when ``instance_id`` is given, otherwise the server process's
+    own startup directory. A tool call that omits explicit targeting silently
+    works the startup directory; echoing it surfaces that. An unknown or
+    stale instance makes the op raise before it reaches any target, so the
+    stamp falls back to the server's own directory.
+
+    ``instance_id`` — the id of the live GUI instance the call targeted,
+    resolved through the same registry lookup the op itself performs, or
+    ``None`` when the call was not instance-targeted. The MCP server process
+    is not itself a registered GUI instance, so there is no honest id to
+    stamp for an untargeted call; ``None`` says exactly that. (Issue #2
+    Tier 2 — the second half of the target-echo item; ``data_dir`` shipped
+    in Tier 1.)
     """
     root: Any = cp.data_dir.root
-    if instance_id:
+    effective_id: Optional[str] = None
+    requested = instance_id or cp.instance_id
+    if requested:
         try:
-            entry = instance_registry.get_instance(instance_id)
+            entry = instance_registry.get_instance(requested)
         except Exception:
             entry = None
         if entry is not None:
             root = entry["data_dir"]
-    return {"data_dir": str(root)}
+            effective_id = entry["instance_id"]
+    return {"data_dir": str(root), "instance_id": effective_id}
 
 
 def _ok(cp: ControlPlane, result: Dict[str, Any], instance_id: Optional[str] = None) -> str:
