@@ -467,6 +467,32 @@ def test_own_process_created_filetime_is_none_when_open_fails(monkeypatch):
     monkeypatch.setattr(os, "name", "nt")
 
     assert _own_process_created_filetime() is None
+    kernel32.CloseHandle.assert_not_called()
+
+
+def test_own_process_created_filetime_is_none_when_times_query_fails(monkeypatch):
+    kernel32 = _fake_kernel32(get_times=False)
+    _use_fake_kernel32(monkeypatch, kernel32)
+    monkeypatch.setattr(os, "name", "nt")
+
+    assert _own_process_created_filetime() is None
+    kernel32.CloseHandle.assert_called_once()
+
+
+def test_windows_pid_alive_tolerance_boundary_is_inclusive(monkeypatch):
+    # Exactly one second of drift still counts as the same process (<=),
+    # in either direction; one tick beyond it does not.
+    for drift, expected in (
+        (_ONE_SECOND_TICKS, True),
+        (-_ONE_SECOND_TICKS, True),
+        (_ONE_SECOND_TICKS + 1, False),
+        (-_ONE_SECOND_TICKS - 1, False),
+    ):
+        kernel32 = _fake_kernel32(exit_code=259, created_filetime=_CREATED + drift)
+        _use_fake_kernel32(monkeypatch, kernel32)
+
+        assert _windows_pid_alive(123, _CREATED) is expected
+        kernel32.CloseHandle.assert_called_once()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX has no process creation time to record")

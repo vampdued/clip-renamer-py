@@ -218,6 +218,23 @@ def test_recovery_available_offers_guarded_sidecar_of_dead_owner(tmp_path):
 
 
 @pytest.mark.skipif(os.name != "nt", reason="creation-time matching is Windows-only")
+def test_recovery_available_skips_live_owner_with_matching_creation_time(tmp_path):
+    from project_store import _own_process_created_filetime, recovery_sidecar_name
+
+    created = _own_process_created_filetime()
+    assert created is not None  # the guard is live on Windows, not inert
+    live_path = tmp_path / recovery_sidecar_name(os.getpid(), created)
+    ProjectStore(str(live_path)).save(ProjectData(clips=[{"path": "live.mkv"}]))
+
+    session = _session(tmp_path)
+    try:
+        assert session.recovery_available() is None
+    finally:
+        session.close()
+        live_path.unlink(missing_ok=True)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="creation-time matching is Windows-only")
 def test_recovery_available_offers_sidecar_of_recycled_pid(tmp_path):
     from project_store import recovery_sidecar_name
 
