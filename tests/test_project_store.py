@@ -94,6 +94,17 @@ def test_clip_from_dict_derives_provenance_for_old_projects(tmp_path):
     assert restored.original_basename_no_ext == "Sample Clip 2024"
 
 
+def test_clip_from_dict_ignores_non_string_original_basename(tmp_path):
+    video = _sample_video(tmp_path)
+    record = clip_to_dict(video)
+    record["original_basename_no_ext"] = ["not", "a", "string"]
+
+    restored = clip_from_dict(record)
+
+    # Corrupt provenance must not stringify into "['not', ...]".
+    assert restored.original_basename_no_ext == "Sample Clip 2024"
+
+
 def test_clip_from_dict_tolerates_garbage():
     restored = clip_from_dict({"path": None, "heroines": "nope", "media_info": [1, 2], "year": 2024})
     assert restored.filepath == ""

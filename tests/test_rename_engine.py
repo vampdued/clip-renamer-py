@@ -271,6 +271,48 @@ def test_execute_plan_history_records_only_applied_renames(tmp_path, monkeypatch
     assert batch.items[0].dst_path
 
 
+def test_execute_plan_history_excludes_skipped_and_cancelled(tmp_path):
+    videos = []
+    for name, movie in (
+        ("First.mkv", "First Movie"),
+        ("Second.mkv", "Second Movie"),
+        ("Third.mkv", "Third Movie"),
+    ):
+        path = tmp_path / name
+        path.write_text(name)
+        video = VideoFile(str(path))
+        video.movie_name = movie
+        videos.append(video)
+
+    engine, repo = _engine_with_history_repo(tmp_path)
+    options = RenameOptions(collision_strategy="ask")
+    plan = engine.plan_batch(videos, options)
+    assert len(plan.pending_items) == 3
+
+    # Let the first move proceed, skip the second collision, and cancel the
+    # third. Skipped/cancelled items are reported but never undoable.
+    for item in plan.items[1:]:
+        open(item.dst_path, "w").close()
+
+    def decide(src, _dst):
+        return "skip" if os.path.basename(src) == "Second.mkv" else "cancel"
+
+    result = engine.execute_plan(plan, options, on_collision=decide)
+
+    assert [op["status"] for op in result.operations] == ["renamed", "skipped", "cancelled"]
+    assert result.renamed == 1
+    assert result.skipped == 1
+    assert result.cancelled is True
+    assert result.batch_id is not None
+
+    batch = repo.get_batch(result.batch_id)
+    assert batch is not None
+    assert batch.total_files == 1
+    assert [item.status for item in batch.items] == ["renamed"]
+    assert [item.src_path for item in batch.items] == [str(tmp_path / "First.mkv")]
+    assert [item.dst_path for item in batch.items] == [plan.items[0].dst_path]
+
+
 def test_execute_plan_nfo_generation(tmp_path):
     clip_src = tmp_path / "Scene.Clip.mkv"
     clip_src.write_text("video stream")
