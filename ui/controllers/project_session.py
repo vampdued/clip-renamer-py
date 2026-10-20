@@ -4,9 +4,10 @@ One open project at a time (ADR-0007, ADR-0009): the session holds the
 per-project ``QLockFile``, routes explicit saves, and tracks whether the
 in-memory working state still matches the file on disk. Nothing is ever
 written to a project file except an explicit save; while the state is dirty a
-*recovery sidecar* (``recovery.crproj`` in the Data Directory) is kept warm so
-an unclean exit never loses work, and it is deleted the moment the state is
-saved or the session ends cleanly. The module knows nothing about clips or
+per-process *recovery sidecar* (``recovery.<pid>.crproj``) is kept warm so an
+unclean exit never loses work, and it is deleted the moment the state is
+saved or the session ends cleanly. Sidecars are per-PID so two concurrent
+instances never share one. The module knows nothing about clips or
 widgets — the window binds a snapshot provider and calls :meth:`mark_dirty`
 when content changes.
 """
@@ -25,12 +26,29 @@ from project_store import (
     ProjectData,
     ProjectError,
     ProjectStore,
+    _sidecar_pid,
+    recovery_sidecar_name,
 )
 
 logger = logging.getLogger(__name__)
 
 #: Suffix of the per-project lock file (`My Project.crproj.lock`).
 LOCK_SUFFIX = ".lock"
+
+
+def _pid_alive(pid: int) -> bool:
+    """True when ``pid`` names a live process (cross-platform best effort)."""
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # exists, we just cannot signal it
+    except OSError:
+        return False
+    return True
 
 
 class ProjectLockedError(ProjectError):
@@ -64,8 +82,14 @@ class ProjectSession(QObject):
         super().__init__(parent)
         self.projects_dir = os.path.abspath(os.path.expanduser(str(projects_dir)))
         self.app_version = str(app_version)
+        # Each OS process owns its own sidecar (recovery.<pid>.crproj): two
+        # GUI instances never share one, so a crash offer always shows *this*
+        # session's unsaved work. An explicit path (tests, embedders) keeps
+        # the legacy single-file behavior.
         self.recovery_path = os.path.abspath(
-            os.path.expanduser(str(recovery_path or os.path.join(self.projects_dir, RECOVERY_NAME)))
+            os.path.expanduser(
+                str(recovery_path or os.path.join(self.projects_dir, recovery_sidecar_name(os.getpid())))
+            )
         )
         self._store: Optional[ProjectStore] = None
         self._lock: Optional[QLockFile] = None
@@ -133,36 +157,68 @@ class ProjectSession(QObject):
             logger.warning("Could not write recovery sidecar: %s", exc)
 
     def recovery_available(self) -> Optional[RecoveryInfo]:
-        """Inspect a stale sidecar. None when there is nothing to offer."""
-        store = ProjectStore(self.recovery_path)
-        if not store.exists():
-            return None
+        """Inspect stale sidecars left by dead instances. None when nothing to offer.
+
+        Scans the sidecar directory for ``recovery.<pid>.crproj`` files (plus
+        the legacy bare ``recovery.crproj``) and offers the newest one whose
+        owner is gone. Sidecars of live processes are skipped; unreadable
+        candidates belonging to *other* processes are ignored, never deleted.
+        A corrupt sidecar at this session's own path keeps the legacy
+        behavior: it is discarded.
+        """
+        own = os.path.abspath(self.recovery_path)
+        directory = os.path.dirname(own)
         try:
-            data = store.load()
-        except ProjectError as exc:
-            logger.warning("Discarding unreadable recovery sidecar: %s", exc)
-            self._discard_recovery()
+            names = os.listdir(directory)
+        except OSError:
             return None
-        return RecoveryInfo(
-            path=store.path,
-            session_path=data.session_path,
-            saved_at=data.saved_at,
-            clip_count=len(data.clips),
-        )
+        best: Optional[RecoveryInfo] = None
+        best_key: tuple = ()
+        for name in names:
+            if name != RECOVERY_NAME and _sidecar_pid(name) is None:
+                continue
+            path = os.path.join(directory, name)
+            is_own = os.path.abspath(path) == own
+            pid = _sidecar_pid(name)
+            if not is_own and pid is not None and _pid_alive(pid):
+                continue  # another live instance's sidecar — not stale
+            try:
+                data = ProjectStore(path).load()
+            except ProjectError as exc:
+                if is_own:
+                    logger.warning("Discarding unreadable recovery sidecar: %s", exc)
+                    self._discard_recovery()
+                else:
+                    logger.warning("Ignoring unreadable recovery sidecar %s: %s", path, exc)
+                continue
+            try:
+                mtime = os.path.getmtime(path)
+            except OSError:
+                mtime = 0.0
+            key = (data.saved_at or "", mtime)
+            if best is None or key > best_key:
+                best_key = key
+                best = RecoveryInfo(
+                    path=path,
+                    session_path=data.session_path,
+                    saved_at=data.saved_at,
+                    clip_count=len(data.clips),
+                )
+        return best
 
-    def discard_recovery(self) -> None:
+    def discard_recovery(self, info: Optional[RecoveryInfo] = None) -> None:
         """Drop a stale sidecar without adopting it (the user declined it)."""
-        self._discard_recovery()
+        self._discard_recovery(info.path if info is not None else None)
 
-    def recover(self) -> ProjectData:
-        """Adopt the stale sidecar's session: its state and its identity.
+    def recover(self, info: Optional[RecoveryInfo] = None) -> ProjectData:
+        """Adopt a stale sidecar's session: its state and its identity.
 
         A sidecar that belonged to a named project comes back as that project
         (still dirty — nothing is written to it until the user saves); an
         untitled sidecar comes back untitled. The sidecar is consumed either
-        way.
+        way. Defaults to this session's own sidecar path (tests, embedders).
         """
-        data = ProjectStore(self.recovery_path).load()
+        data = ProjectStore(info.path if info is not None else self.recovery_path).load()
         target = data.session_path
         if target:
             lock = self._acquire(target)
@@ -174,14 +230,15 @@ class ProjectSession(QObject):
             self._release()
             self._store = None
         self._recovery_timer.stop()
-        self._discard_recovery()
+        self._discard_recovery(info.path if info is not None else None)
         self._set_dirty(True)
         return data
 
-    def _discard_recovery(self) -> None:
+    def _discard_recovery(self, path: Optional[str] = None) -> None:
         try:
-            if os.path.exists(self.recovery_path):
-                os.remove(self.recovery_path)
+            target = path or self.recovery_path
+            if os.path.exists(target):
+                os.remove(target)
         except OSError as exc:
             logger.warning("Could not delete recovery sidecar: %s", exc)
 

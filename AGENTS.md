@@ -2,7 +2,7 @@
 
 ## Tooling & Commands
 Run all Python scripts, tools, and test suites with `uv run`:
-- Pre-push gate — the CI job "Lint, Format & Test" runs the same three, in order: `uv run ruff format .` → `uv run ruff check .` → `uv run pytest`
+- Pre-push gate — mirrors the CI "Lint, Format & Test" job (`.github/workflows/ci.yml`), in order: `uv run ruff check .` → `uv run ruff format --check .` → `uv run pytest`, plus the Worker Gateway Tests job: `cd cloudflare-worker && node --test worker.test.js`
 - Run fast unit tests: `uv run pytest tests/test_rename_engine.py tests/test_template_engine.py tests/test_database.py tests/test_undo_stack.py tests/test_history_undo_state.py`
 - Run controller tests: `uv run pytest tests/test_controllers.py`
 - Run Worker gateway tests: `cd cloudflare-worker; node --test worker.test.js` (Node 20+, no npm install required)

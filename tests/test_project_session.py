@@ -161,3 +161,56 @@ def test_open_rejects_corrupt_project_without_stealing_the_current_one(tmp_path)
     # The good project is still the active one.
     assert session.path == os.path.abspath(target)
     session.close()
+
+
+def test_recovery_sidecar_name_is_per_process():
+    from project_store import is_recovery_sidecar_path, recovery_sidecar_name
+    from ui.controllers.project_session import _pid_alive, _sidecar_pid
+
+    assert recovery_sidecar_name(1234) == "recovery.1234.crproj"
+    assert _sidecar_pid("recovery.1234.crproj") == 1234
+    assert _sidecar_pid("recovery.crproj") is None
+    assert _sidecar_pid("notes.crproj") is None
+    assert is_recovery_sidecar_path("recovery.crproj") is True
+    assert is_recovery_sidecar_path("recovery.1234.crproj") is True
+    assert is_recovery_sidecar_path("myproject.crproj") is False
+    assert _pid_alive(os.getpid()) is True
+    assert _pid_alive(999999999) is False
+
+
+def test_recovery_available_skips_live_owners_and_offers_stale(tmp_path):
+    from project_store import recovery_sidecar_name
+
+    dead_path = tmp_path / recovery_sidecar_name(999999999)
+    ProjectStore(str(dead_path)).save(ProjectData(clips=[{"path": "old.mkv"}]))
+    live_path = tmp_path / recovery_sidecar_name(os.getpid())
+    ProjectStore(str(live_path)).save(ProjectData(clips=[{"path": "live.mkv"}]))
+
+    session = _session(tmp_path)
+    try:
+        info = session.recovery_available()
+        assert info is not None
+        assert info.path == str(dead_path)
+        assert info.clip_count == 1
+    finally:
+        session.close()
+        dead_path.unlink(missing_ok=True)
+        live_path.unlink(missing_ok=True)
+
+
+def test_recover_and_discard_use_the_offered_sidecar(tmp_path):
+    from project_store import recovery_sidecar_name
+
+    dead_path = tmp_path / recovery_sidecar_name(999999999)
+    ProjectStore(str(dead_path)).save(ProjectData(clips=[{"path": "w.mkv"}]))
+
+    session = _session(tmp_path)
+    try:
+        info = session.recovery_available()
+        assert info is not None
+        data = session.recover(info)
+        assert [c["path"] for c in data.clips] == ["w.mkv"]
+        assert not dead_path.exists()
+    finally:
+        session.close()
+        dead_path.unlink(missing_ok=True)

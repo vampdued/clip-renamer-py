@@ -245,3 +245,27 @@ def test_renamed_items_since_filters_by_timestamp_status_and_undo(tmp_path):
         assert [dst for _src, dst in everything] == ["C:/v/stale.mkv", "C:/v/b.mkv"]
     finally:
         db.close()
+
+
+def test_resolve_existing_path_rejects_wrong_size_on_follow():
+    rename_map = build_rename_map([("C:/v/a.mkv", "C:/v/b.mkv")])
+    exists = _exists_in(["C:/v/b.mkv"])
+    sizes = {"C:/v/b.mkv": 999}
+
+    # Followed path, size matches -> accepted.
+    assert (
+        resolve_existing_path("C:/v/a.mkv", rename_map, exists=exists, expected_size=999, getsize=sizes.__getitem__)
+        == "C:/v/b.mkv"
+    )
+    # Followed path, size differs -> an unrelated file now sits at B: refuse.
+    assert (
+        resolve_existing_path("C:/v/a.mkv", rename_map, exists=exists, expected_size=123, getsize=sizes.__getitem__)
+        is None
+    )
+    # No stored size -> cannot verify, follow as before.
+    assert resolve_existing_path("C:/v/a.mkv", rename_map, exists=exists) == "C:/v/b.mkv"
+    # The original path itself existing is never size-gated (nothing was followed).
+    assert (
+        resolve_existing_path("C:/v/b.mkv", rename_map, exists=exists, expected_size=123, getsize=sizes.__getitem__)
+        == "C:/v/b.mkv"
+    )
