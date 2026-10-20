@@ -19,6 +19,13 @@ Protocol (deliberately tiny):
 - A wrong token gets ``{"error": {"code": "bad_token", ...}}`` and the
   connection is closed. The server never drives the UI: the handler only
   reads the published snapshot reference and serializes it.
+- A second request type rides the same line: ``token screenshot\\n`` asks
+  for a capture of the GUI's own main window instead of the state snapshot
+  (see :func:`fetch_screenshot`). A bare token remains a snapshot request,
+  byte-identical to the original protocol, so older clients are unaffected;
+  an older server simply rejects the longer line as a bad token — a clean
+  refusal, never a widened capture. The request kind is only examined
+  *after* the token has matched.
 
 Stdlib only (socket, threading, secrets, hmac, json) and **no Qt** — this
 module must import cleanly in the headless MCP/CLI processes.
@@ -45,13 +52,20 @@ LOOPBACK_HOST = "127.0.0.1"
 #: slower means the GUI is gone or wedged and the caller must move on.
 DEFAULT_TIMEOUT_MS = 500
 
+#: Client timeout for screenshot requests. Unlike the snapshot, a capture
+#: must hop to the GUI thread, grab the window, and PNG-encode it — on a
+#: loaded machine that legitimately exceeds the snapshot's 500ms budget.
+#: Still a hard bound: the call never hangs past it.
+SCREENSHOT_TIMEOUT_MS = 5000
+
 #: Largest single snapshot payload the client will accept. Snapshots are a
 #: few KB (selection paths + staged edits); this bound keeps a misbehaving
 #: peer from growing the client without bound.
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
-#: Largest token line the server will read. Tokens are 43 chars; anything
-#: longer is rejected without comparison.
+#: Largest request line the server will read. Tokens are 43 chars (plus an
+#: optional `` screenshot`` suffix); anything longer is rejected without
+#: comparison.
 MAX_TOKEN_LINE_BYTES = 256
 
 
@@ -96,14 +110,24 @@ class SnapshotServer:
     reference swap, atomic in CPython) and this server only serializes
     whatever reference it sees. It never touches the DB, the registry, or
     any widget.
+
+    ``get_screenshot`` (optional) serves the second request type: a capture
+    of the GUI's own main window, as
+    ``{"format": "png", "encoding": "base64", "width": …, "height": …,
+    "data": …}``. It is likewise called on a handler thread and must be
+    side-effect-free; the GUI-side provider owns the hop onto the Qt main
+    thread, where the actual pixmap grab has to happen. A server without a
+    screenshot provider answers screenshot requests with ``not_found``.
     """
 
     def __init__(
         self,
         get_snapshot: Callable[[], Dict[str, Any]],
         host: str = LOOPBACK_HOST,
+        get_screenshot: Optional[Callable[[], Dict[str, Any]]] = None,
     ) -> None:
         self._get_snapshot = get_snapshot
+        self._get_screenshot = get_screenshot
         self._token = secrets.token_urlsafe(32)
         self._stop = threading.Event()
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -173,22 +197,42 @@ class SnapshotServer:
         try:
             with conn:
                 try:
-                    raw_token = _read_line(conn, MAX_TOKEN_LINE_BYTES, deadline)
+                    raw_line = _read_line(conn, MAX_TOKEN_LINE_BYTES, deadline)
                 except SnapshotError as exc:
                     self._send(conn, {"error": {"code": exc.code, "message": exc.message}})
                     return
-                presented = raw_token.decode("utf-8", errors="replace")
+                line = raw_line.decode("utf-8", errors="replace")
+                # Request line: ``<token>`` (snapshot) or ``<token> <kind>``.
+                # The kind is only examined after the token has matched, so
+                # an unauthenticated peer learns nothing about request types.
+                presented, _sep, kind = line.partition(" ")
                 if not hmac.compare_digest(presented, self._token):
                     self._send(conn, {"error": {"code": "bad_token", "message": "Snapshot token rejected."}})
                     return
-                try:
-                    payload = self._get_snapshot()
-                except Exception as exc:  # a snapshot read must never kill the server
-                    logger.warning("Snapshot handler failed to read state: %s", exc)
+                kind = kind.strip() or "snapshot"
+                if kind == "snapshot":
+                    provider = self._get_snapshot
+                    failure = "Snapshot read failed."
+                elif kind == "screenshot":
+                    if self._get_screenshot is None:
+                        self._send(
+                            conn,
+                            {"error": {"code": "not_found", "message": "This GUI does not serve screenshots."}},
+                        )
+                        return
+                    provider = self._get_screenshot
+                    failure = "Screenshot capture failed."
+                else:
                     self._send(
                         conn,
-                        {"error": {"code": "operational", "message": "Snapshot read failed."}},
+                        {"error": {"code": "bad_request", "message": f"Unknown snapshot request: {kind!r}."}},
                     )
+                    return
+                try:
+                    payload = provider()
+                except Exception as exc:  # a read must never kill the server
+                    logger.warning("Snapshot %s handler failed: %s", kind, exc)
+                    self._send(conn, {"error": {"code": "operational", "message": failure}})
                     return
                 self._send(conn, payload)
         except (OSError, TimeoutError) as exc:
@@ -208,6 +252,51 @@ class SnapshotServer:
             pass
 
 
+def _fetch_payload(
+    host: str,
+    port: int,
+    request_line: str,
+    timeout_ms: int,
+    what: str,
+) -> Dict[str, Any]:
+    """One request/response exchange with a GUI listener.
+
+    ``what`` names the request type ("snapshot" / "screenshot") for error
+    messages. ``timeout_ms`` bounds the *whole* call (connect + request
+    send + response read). Any failure — refused, timed out, rejected,
+    undecodable — raises :class:`SnapshotError`, never a raw socket
+    exception and never a hang past the timeout.
+    """
+    timeout_s = max(0.05, timeout_ms / 1000.0)
+    deadline = time.monotonic() + timeout_s
+    try:
+        with socket.create_connection((host, port), timeout=timeout_s) as sock:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise SnapshotError(f"timed out connecting to the GUI {what} listener")
+            sock.settimeout(remaining)
+            sock.sendall(request_line.encode("utf-8") + b"\n")
+            raw = _read_line(sock, MAX_RESPONSE_BYTES, deadline)
+    except SnapshotError:
+        raise
+    except TimeoutError as exc:
+        raise SnapshotError(f"timed out waiting for the GUI {what} listener: {exc}") from None
+    except socket.timeout as exc:
+        raise SnapshotError(f"timed out waiting for the GUI {what} listener: {exc}") from None
+    except OSError as exc:
+        raise SnapshotError(f"could not reach the GUI {what} listener: {exc}") from None
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise SnapshotError(f"undecodable {what} response: {exc}") from None
+    if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
+        err = payload["error"]
+        raise SnapshotError(str(err.get("message", f"{what} rejected")), code=str(err.get("code", "not_found")))
+    if not isinstance(payload, dict):
+        raise SnapshotError(f"{what} response was not a JSON object")
+    return payload
+
+
 def fetch_snapshot(
     host: str,
     port: int,
@@ -221,33 +310,27 @@ def fetch_snapshot(
     out, bad token, undecodable — raises :class:`SnapshotError`, never a raw
     socket exception and never a hang past the timeout.
     """
-    timeout_s = max(0.05, timeout_ms / 1000.0)
-    deadline = time.monotonic() + timeout_s
-    try:
-        with socket.create_connection((host, port), timeout=timeout_s) as sock:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise SnapshotError("timed out connecting to the GUI snapshot listener")
-            sock.settimeout(remaining)
-            sock.sendall(token.encode("utf-8") + b"\n")
-            raw = _read_line(sock, MAX_RESPONSE_BYTES, deadline)
-    except SnapshotError:
-        raise
-    except TimeoutError as exc:
-        raise SnapshotError(f"timed out waiting for the GUI snapshot listener: {exc}") from None
-    except socket.timeout as exc:
-        raise SnapshotError(f"timed out waiting for the GUI snapshot listener: {exc}") from None
-    except OSError as exc:
-        raise SnapshotError(f"could not reach the GUI snapshot listener: {exc}") from None
-    try:
-        payload = json.loads(raw.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise SnapshotError(f"undecodable snapshot response: {exc}") from None
-    if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
-        err = payload["error"]
-        raise SnapshotError(str(err.get("message", "snapshot rejected")), code=str(err.get("code", "not_found")))
-    if not isinstance(payload, dict):
-        raise SnapshotError("snapshot response was not a JSON object")
+    return _fetch_payload(host, port, token, timeout_ms, "snapshot")
+
+
+def fetch_screenshot(
+    host: str,
+    port: int,
+    token: str,
+    timeout_ms: int = SCREENSHOT_TIMEOUT_MS,
+) -> Dict[str, Any]:
+    """Fetch one capture of the GUI's own main window. Pure read, like the snapshot.
+
+    Returns ``{"format": "png", "encoding": "base64", "width": …,
+    "height": …, "data": …}``. The capture is of the application window
+    only — the protocol has no way to ask for anything wider. Failures
+    raise :class:`SnapshotError` exactly like :func:`fetch_snapshot`
+    (a GUI build that predates screenshots rejects the request line as a
+    bad token, which surfaces here as a clean error, never a hang).
+    """
+    payload = _fetch_payload(host, port, f"{token} screenshot", timeout_ms, "screenshot")
+    if not isinstance(payload.get("data"), str) or not payload["data"]:
+        raise SnapshotError("screenshot response carried no image data")
     return payload
 
 
