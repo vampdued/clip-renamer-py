@@ -26,7 +26,9 @@ from project_store import (
     ProjectData,
     ProjectError,
     ProjectStore,
+    _own_process_created_filetime,
     _pid_alive,
+    _sidecar_created_filetime,
     _sidecar_pid,
     recovery_sidecar_name,
 )
@@ -74,7 +76,13 @@ class ProjectSession(QObject):
         # the legacy single-file behavior.
         self.recovery_path = os.path.abspath(
             os.path.expanduser(
-                str(recovery_path or os.path.join(self.projects_dir, recovery_sidecar_name(os.getpid())))
+                str(
+                    recovery_path
+                    or os.path.join(
+                        self.projects_dir,
+                        recovery_sidecar_name(os.getpid(), _own_process_created_filetime()),
+                    )
+                )
             )
         )
         self._store: Optional[ProjectStore] = None
@@ -166,7 +174,7 @@ class ProjectSession(QObject):
             path = os.path.join(directory, name)
             is_own = os.path.abspath(path) == own
             pid = _sidecar_pid(name)
-            if not is_own and pid is not None and _pid_alive(pid):
+            if not is_own and pid is not None and _pid_alive(pid, _sidecar_created_filetime(name)):
                 continue  # another live instance's sidecar — not stale
             try:
                 data = ProjectStore(path).load()
