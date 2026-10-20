@@ -4,8 +4,13 @@ How the MCP/CLI reach the **live GUI**: which instances are running, their
 in-memory state, a unified activity feed, and — new — editing the app's data
 through the same confirmation-gated model as the existing mutations.
 
-Built in 8 phases on `main` (base `4b64d19`). This doc grows phase by phase;
-the build plan lives at `~/workspace/handoffs/mcp-live-gui-build-plan.md`.
+Built in 8 phases on a divergent base (`4b64d19`), then landed on the main
+lineage by replaying the phase commits onto it (branch `land/mcp-live-gui`):
+the essentials (.crproj projects, session undo stack, by-name migrations)
+and this integration now coexist, and the duplicate Windows PID-liveness
+probe was deduplicated onto `project_store._pid_alive` (see below). This
+doc grows phase by phase; the build plan lives at
+`~/workspace/handoffs/mcp-live-gui-build-plan.md`.
 
 ## Tool inventory
 
@@ -65,18 +70,25 @@ warning and never stops the GUI from starting. A hard-killed GUI (e.g.
 next `instances.list` / `get_instance` by the PID-liveness check below.
 
 **PID liveness (Windows-correct):** Windows aggressively recycles PIDs, so a
-live PID alone proves nothing. The check uses `ctypes.windll.kernel32`
-(stdlib, sub-millisecond, only ever runs on Windows):
+live PID alone proves nothing. The check is `project_store._pid_alive` — the
+ONE liveness implementation in the headless layer, shared with the project
+recovery-sidecar probe (the registry's `is_pid_alive` is a thin adapter that
+converts its epoch-seconds `started_at` to FILETIME ticks at the boundary;
+the registry file format is unchanged). It uses `ctypes` kernel32 (stdlib,
+sub-millisecond, only ever runs on Windows):
 
-1. `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)` succeeds,
+1. `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)` succeeds —
+   or fails with `ERROR_ACCESS_DENIED`, which proves the process exists and
+   counts as ALIVE (a protected live GUI must never be reaped as stale),
 2. `GetExitCodeProcess` returns `STILL_ACTIVE` (259),
-3. `GetProcessTimes` creation time matches the registry's `started_at` within 1s.
+3. `GetProcessTimes` creation time matches the recorded creation time within 1s.
 
 All three, or the entry is stale and its file is deleted. Deliberately NOT
-`os.waitpid` (Windows: child processes only, `ChildProcessError` on siblings)
-and NOT `tasklist.exe` (150–400ms, console-handle hazards). Registration
-records the process's *exact* `GetProcessTimes` creation time so the 1s
-tolerance compares like with like. On POSIX the check is `os.kill(pid, 0)`
+`os.waitpid` (Windows: child processes only, `ChildProcessError` on siblings),
+NOT `os.kill` on Windows (it would `TerminateProcess` the probe target), and
+NOT `tasklist.exe` (150–400ms, console-handle hazards). Registration records
+the process's *exact* `GetProcessTimes` creation time so the 1s tolerance
+compares like with like. On POSIX the check is `os.kill(pid, 0)`
 (`EPERM` counts as alive); `started_at` is informational there.
 
 **Instance targeting (wired, Phase 1):** every control-plane op except
@@ -99,6 +111,13 @@ Surfaces: every MCP tool (all except `instances.list`) accepts an optional
 (`clip --instance-id <id> history`, works before or after the subcommand),
 resolved once per invocation so `plan`/`execute` share the target's plan
 store and feed.
+
+**`data_dir` echo:** every MCP tool result — success AND error, all 21
+tools — carries a top-level `data_dir` naming the *effective* Data
+Directory the call ran against: the targeted instance's directory when
+`instance_id` is given, otherwise the server process's own. (This is the
+Issue #2 Tier 1 contract from the main lineage, extended to the live-GUI
+tools when they landed.)
 
 ## Unified activity feed (Phase 2)
 
