@@ -284,8 +284,9 @@ def clip_from_dict(data: Mapping[str, Any]) -> VideoFile:
     """Rebuild a VideoFile from a durable clip record."""
     video = VideoFile(_as_str(data.get("path")))
     # Older project files predate the field: fall back to the path-derived name.
-    original_basename = _as_str(data.get("original_basename_no_ext"))
-    if original_basename:
+    # A non-string value is corrupt, not provenance: never stringify it.
+    original_basename = data.get("original_basename_no_ext")
+    if isinstance(original_basename, str) and original_basename:
         video.original_basename_no_ext = original_basename
     video.movie_name = _as_str(data.get("movie_name"))
     video.year = _as_str(data.get("year"))
