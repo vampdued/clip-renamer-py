@@ -164,8 +164,7 @@ def test_open_rejects_corrupt_project_without_stealing_the_current_one(tmp_path)
 
 
 def test_recovery_sidecar_name_is_per_process():
-    from project_store import is_recovery_sidecar_path, recovery_sidecar_name
-    from ui.controllers.project_session import _pid_alive, _sidecar_pid
+    from project_store import _pid_alive, _sidecar_pid, is_recovery_sidecar_path, recovery_sidecar_name
 
     assert recovery_sidecar_name(1234) == "recovery.1234.crproj"
     assert _sidecar_pid("recovery.1234.crproj") == 1234

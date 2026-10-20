@@ -624,7 +624,9 @@ class RenameEngine:
                             nfo_path=op.get("nfo_path"),
                         )
                         for op in current_batch_ops
-                        if op.get("src")
+                        # History is the undo store: only applied renames become
+                        # items. Failures stay in the per-item result envelope.
+                        if op.get("src") and op.get("status") in ("renamed", "success")
                     ]
                     batch_model = RenameBatchModel(
                         timestamp=datetime.now().isoformat(),

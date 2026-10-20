@@ -113,7 +113,17 @@ or `{"plan_file": "path/to/plan.json", "confirm": true}`. Without `confirm: true
 with a `confirmation_required` error and touches nothing. Returns per-file results plus the
 stable `batch_id` for `history` and `undo`. `operations` reports every considered item with
 its outcome - `renamed`, `error`, `skipped` (with a `reason`), or `cancelled` - so a skipped
-collision is never invisible. Reports per-file progress over the MCP progress
+collision is never invisible. Each record carries `src`, `dst`, `original_name`, `new_name`,
+and `status`; the remaining fields depend on the status:
+
+| status | `dst` | extra fields |
+| --- | --- | --- |
+| `renamed` | applied destination | `nfo_path` (may be null) |
+| `error` | `""` - the move did not happen | `error` (message) |
+| `skipped` | proposed destination, never applied | `reason` |
+| `cancelled` | proposed destination, never applied | `reason` (`batch cancelled`) |
+
+Reports per-file progress over the MCP progress
 channel; the CLI `--progress` flag streams `{"progress": {...}}` JSON lines on stderr.
 
 Restored plans are validated before anything runs: every destination must stay inside its

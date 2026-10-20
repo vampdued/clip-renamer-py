@@ -63,6 +63,61 @@ def _sidecar_pid(name: str) -> Optional[int]:
     return int(match.group(1)) if match else None
 
 
+def _pid_alive(pid: int) -> bool:
+    """True when ``pid`` names a live process (cross-platform best effort).
+
+    Used to tell a live sibling instance's recovery sidecar from a stale one.
+    Never signals the target: on Windows ``os.kill(pid, 0)`` calls
+    ``TerminateProcess``, so probing a PID with it would kill that process.
+
+    PID recycling is not guarded here: the ``instance_registry`` design on the
+    ``mcp-live-gui`` lineage carries creation-time matching. Dedupe the two
+    when that lineage lands.
+    """
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        return _windows_pid_alive(pid)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # exists, we just cannot signal it
+    except OSError:
+        return False
+    return True
+
+
+def _windows_pid_alive(pid: int) -> bool:
+    """Probe a Windows PID without signalling it (GetExitCodeProcess)."""
+    import ctypes
+    from ctypes import wintypes
+
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    ERROR_ACCESS_DENIED = 5
+    STILL_ACTIVE = 259
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        # Access denied means the process exists, matching POSIX PermissionError.
+        return ctypes.get_last_error() == ERROR_ACCESS_DENIED
+    try:
+        exit_code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+            return False
+        return exit_code.value == STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 #: How many rename hops to follow when locating a clip that moved after save.
 MAX_FOLLOW_HOPS = 20
 
@@ -214,6 +269,7 @@ def clip_to_dict(video: VideoFile) -> Dict[str, Any]:
     return {
         "path": _as_str(video.filepath),
         "file_size": _safe_file_size(video.filepath),
+        "original_basename_no_ext": _as_str(getattr(video, "original_basename_no_ext", "")),
         "movie_name": _as_str(getattr(video, "movie_name", "")),
         "year": _as_str(getattr(video, "year", "")),
         "source": _as_str(getattr(video, "source", "")),
@@ -227,6 +283,10 @@ def clip_to_dict(video: VideoFile) -> Dict[str, Any]:
 def clip_from_dict(data: Mapping[str, Any]) -> VideoFile:
     """Rebuild a VideoFile from a durable clip record."""
     video = VideoFile(_as_str(data.get("path")))
+    # Older project files predate the field: fall back to the path-derived name.
+    original_basename = _as_str(data.get("original_basename_no_ext"))
+    if original_basename:
+        video.original_basename_no_ext = original_basename
     video.movie_name = _as_str(data.get("movie_name"))
     video.year = _as_str(data.get("year"))
     video.source = _as_str(data.get("source"))

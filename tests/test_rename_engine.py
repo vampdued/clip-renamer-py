@@ -1,6 +1,7 @@
 """Headless unit tests for rename_engine.py."""
 
 import os
+import shutil
 import sys
 import xml.etree.ElementTree as ET
 
@@ -231,6 +232,43 @@ def test_execute_plan_cancel_reports_remaining_items(tmp_path):
     assert [op["status"] for op in result.operations] == ["cancelled", "cancelled"]
     assert all(op["reason"] == "batch cancelled" for op in result.operations)
     assert all(os.path.exists(str(clip.filepath)) for clip in clips)
+
+
+def test_execute_plan_history_records_only_applied_renames(tmp_path, monkeypatch):
+    good = tmp_path / "Good.mkv"
+    good.write_text("good")
+    bad = tmp_path / "Bad.mkv"
+    bad.write_text("bad")
+
+    videos = []
+    for path, movie in ((good, "Good Movie"), (bad, "Bad Movie")):
+        video = VideoFile(str(path))
+        video.movie_name = movie
+        video.media_info = {"resolution": "1080p"}
+        videos.append(video)
+
+    engine, repo = _engine_with_history_repo(tmp_path)
+    options = RenameOptions()
+    plan = engine.plan_batch(videos, options)
+
+    real_move = shutil.move
+
+    def flaky_move(src, dst):
+        if os.path.basename(src) == "Bad.mkv":
+            raise OSError("disk full")
+        return real_move(src, dst)
+
+    monkeypatch.setattr("rename_engine.shutil.move", flaky_move)
+    result = engine.execute_plan(plan, options)
+
+    assert result.renamed == 1
+    assert result.errors_count == 1
+    assert result.batch_id is not None
+    batch = repo.get_batch(result.batch_id)
+    # History is the undo store: the failed move must not inflate it.
+    assert batch.total_files == 1
+    assert [item.status for item in batch.items] == ["renamed"]
+    assert batch.items[0].dst_path
 
 
 def test_execute_plan_nfo_generation(tmp_path):
