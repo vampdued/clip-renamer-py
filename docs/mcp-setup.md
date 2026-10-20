@@ -43,8 +43,9 @@ same `clip-renamer` server also works with Claude Desktop.
 - **Shared state.** Both frontends default to the app's real Data Directory (same SQLite DBs,
   Clip Records, history, codebook as the GUI), so the AI sees exactly what the user sees.
   Override with `--data-dir` for testing.
-- **Errors are JSON** (`{"error": {"code", "message"}}`), never tracebacks - including on
-  `SQLITE_BUSY`.
+- **Errors are JSON** (`{"error": {"code", "message"}, "data_dir": "<path>"}`), never
+  tracebacks - including on `SQLITE_BUSY`. Every successful result also echoes the effective
+  `data_dir`.
 - **Live GUI view.** Every destructive mutation writes one row to the `activity_events`
   table. A running GUI polls it once a second, shows a toast (`[mcp] Renamed 12 file(s)`), and
   refreshes the History view and Actress Manager if open. It does not replace the GUI's

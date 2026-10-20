@@ -46,6 +46,24 @@ def test_format_filename_trailing_dots_and_spaces():
     assert name.endswith(".mp4")
 
 
+def test_retarget_preserves_import_basename_provenance(tmp_path):
+    original = tmp_path / "rough cut.mp4"
+    original.write_text("video")
+    video = VideoFile(str(original))
+    moved = tmp_path / "My.Movie.2024.1080p.SRC.mp4"
+    original.rename(moved)
+
+    video.retarget(str(moved))
+
+    assert video.filepath == str(moved)
+    assert video.filename == "My.Movie.2024.1080p.SRC.mp4"
+    assert video.directory == str(tmp_path)
+    assert video.ext == ".mp4"
+    assert video.missing is False
+    # "From Filename" provenance is not a byproduct of the current path.
+    assert video.original_basename_no_ext == "rough cut"
+
+
 def test_plan_batch_detects_statuses(tmp_path):
     clip1 = tmp_path / "Old.Movie.2023.mkv"
     clip1.write_text("dummy video")
@@ -145,6 +163,8 @@ def test_execute_plan_collision_suffix(tmp_path):
     result = engine.execute_plan(plan, options)
     assert result.renamed == 1
     assert result.collisions == 1
+    # Renaming changes path-derived fields only; provenance is import-time.
+    assert video.original_basename_no_ext == "Clip"
 
     # Should have renamed to suffix '(1)'
     expected_path = tmp_path / "My.Movie.2024.1080p.SRC.HN0 (1).mkv"
@@ -173,6 +193,44 @@ def test_execute_plan_collision_skip(tmp_path):
     assert result.renamed == 0
     assert result.skipped == 1
     assert clip_src.exists()
+    # A skipped item is still reported per-item, with its reason.
+    assert result.operations == [
+        {
+            "src": str(clip_src),
+            "dst": str(existing_target),
+            "original_name": "Clip.mkv",
+            "new_name": "My.Movie.2024.1080p.SRC.HN0.mkv",
+            "status": "skipped",
+            "reason": "destination exists",
+        }
+    ]
+
+
+def test_execute_plan_cancel_reports_remaining_items(tmp_path):
+    clips = []
+    for name in ("Clip One.mkv", "Clip Two.mkv"):
+        clip = tmp_path / name
+        clip.write_text("source")
+        video = VideoFile(str(clip))
+        video.movie_name = "My Movie"
+        video.year = "2024"
+        video.source = "SRC"
+        video.media_info = {"resolution": "1080p"}
+        clips.append(video)
+
+    engine = RenameEngine()
+    options = RenameOptions(collision_strategy="ask")
+    plan = engine.plan_batch(clips, options)
+    # Force both destinations to collide so the callback decides each item.
+    for item in plan.items:
+        open(item.dst_path, "w").close()
+
+    result = engine.execute_plan(plan, options, on_collision=lambda _src, _dst: "cancel")
+
+    assert result.cancelled is True
+    assert [op["status"] for op in result.operations] == ["cancelled", "cancelled"]
+    assert all(op["reason"] == "batch cancelled" for op in result.operations)
+    assert all(os.path.exists(str(clip.filepath)) for clip in clips)
 
 
 def test_execute_plan_nfo_generation(tmp_path):

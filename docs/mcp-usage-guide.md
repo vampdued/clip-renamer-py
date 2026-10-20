@@ -36,8 +36,10 @@ into its working set.
 
 ## Tool reference
 
-All tools return JSON strings. Errors are always
-`{"error": {"code": "<code>", "message": "<text>"}}` - never tracebacks.
+All tools return JSON strings. Every result - success or error - echoes the effective
+`data_dir` it operated on, so a call that silently landed on the wrong Data Directory is
+visible immediately. Errors are always
+`{"error": {"code": "<code>", "message": "<text>"}, "data_dir": "<path>"}` - never tracebacks.
 
 ### `plan` - dry-run a rename (free, safe for media)
 
@@ -109,7 +111,9 @@ Item `status` is one of the planner-marked values (`will-rename`, `unchanged`, `
 
 or `{"plan_file": "path/to/plan.json", "confirm": true}`. Without `confirm: true` it refuses
 with a `confirmation_required` error and touches nothing. Returns per-file results plus the
-stable `batch_id` for `history` and `undo`. Reports per-file progress over the MCP progress
+stable `batch_id` for `history` and `undo`. `operations` reports every considered item with
+its outcome - `renamed`, `error`, `skipped` (with a `reason`), or `cancelled` - so a skipped
+collision is never invisible. Reports per-file progress over the MCP progress
 channel; the CLI `--progress` flag streams `{"progress": {...}}` JSON lines on stderr.
 
 Restored plans are validated before anything runs: every destination must stay inside its

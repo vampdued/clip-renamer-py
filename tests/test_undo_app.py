@@ -182,17 +182,20 @@ def test_rename_batch_undo_retargets_rows_and_redo_reapplies(window, no_modals, 
     window.rename_files()
     renamed = video.filepath
     assert renamed != str(clip) and os.path.exists(renamed)
+    assert video.original_basename_no_ext == "rough cut"
     assert window.undo_stack.undo_label.startswith("Rename")
 
     window.undo_session_command()
     assert os.path.exists(str(clip)) and not os.path.exists(renamed)
     assert video.filepath == str(clip)
+    assert video.original_basename_no_ext == "rough cut"
     assert window.file_table.item(video._table_row, window.COL_ORIGINAL).text() == clip.name
     assert window.undo_stack.undo_label == "Movie edit"  # only the edit remains undoable
 
     window.redo_session_command()
     assert os.path.exists(renamed) and not os.path.exists(str(clip))
     assert video.filepath == renamed
+    assert video.original_basename_no_ext == "rough cut"
     assert window.file_table.item(video._table_row, window.COL_ORIGINAL).text() == os.path.basename(renamed)
 
 

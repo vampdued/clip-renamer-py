@@ -2584,7 +2584,8 @@ class ClipRenamerApp(QMainWindow):
             if not os.path.exists(video.filepath):
                 followed = resolve_existing_path(video.filepath, rename_map, expected_size=clip.get("file_size"))
                 if followed and os.path.normcase(followed) != os.path.normcase(video.filepath):
-                    self._retarget_video(video, followed)
+                    # Same file, moved: provenance stays with the clip unchanged.
+                    video.retarget(followed)
                     followed_count += 1
                 else:
                     video.missing = True
@@ -2600,8 +2601,10 @@ class ClipRenamerApp(QMainWindow):
         for video, _size in missing:
             replacement = relinked.get(video.filepath)
             if replacement:
-                self._retarget_video(video, replacement)
-                video.missing = False
+                # A relink swaps the backing file, not just its location, so
+                # refresh the "From Filename" provenance from the new name.
+                video.retarget(replacement)
+                video.original_basename_no_ext = os.path.splitext(video.filename)[0]
 
         for video in videos:
             if os.path.normcase(os.path.normpath(video.filepath)) in removed_norm:
@@ -2686,14 +2689,6 @@ class ClipRenamerApp(QMainWindow):
         if dialog.exec():
             return dialog.resolution()
         return {}, []
-
-    @staticmethod
-    def _retarget_video(video: VideoFile, new_path: str) -> None:
-        video.filepath = new_path
-        video.filename = os.path.basename(new_path)
-        video.directory = os.path.dirname(new_path)
-        video.ext = os.path.splitext(new_path)[1].lower()
-        video.original_basename_no_ext = os.path.splitext(video.filename)[0]
 
     def _decorate_missing_row(self, row: int) -> None:
         table = self.table_controller.table
