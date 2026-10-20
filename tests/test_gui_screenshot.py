@@ -409,11 +409,7 @@ def test_window_capture_is_a_decodable_png_of_the_window(gui_window):
     image = _decode(payload)
     assert (image.width(), image.height()) == _capture_size(window)
     # A real render, not a blank frame: the styled window has many colors.
-    colors = {
-        image.pixelColor(x, y).rgb()
-        for x in range(0, image.width(), 16)
-        for y in range(0, image.height(), 16)
-    }
+    colors = {image.pixelColor(x, y).rgb() for x in range(0, image.width(), 16) for y in range(0, image.height(), 16)}
     assert len(colors) > 4
 
 
