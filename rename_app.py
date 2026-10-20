@@ -323,13 +323,12 @@ class ClipRenamerApp(QMainWindow):
         # Project session: the active .crproj file, its lock, its dirty state,
         # and the crash-recovery sidecar. Nothing is ever written to a project
         # file except an explicit save (ADR-0009). The sidecar is per-process
-        # (recovery.<pid>.crproj) so concurrent instances never share one.
+        # (recovery.<pid>.crproj; on Windows the name also carries the
+        # writer's creation time) so concurrent instances never share one.
         self.project_session = ProjectSession(
             self.data_dir.file(PROJECTS_DIRNAME),
             app_version=__version__,
-            recovery_path=str(
-                self.data_dir.file(recovery_sidecar_name(os.getpid(), _own_process_created_filetime()))
-            ),
+            recovery_path=str(self.data_dir.file(recovery_sidecar_name(os.getpid(), _own_process_created_filetime()))),
             parent=self,
         )
         self.project_session.bind_snapshot(self._collect_project_data)

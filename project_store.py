@@ -207,24 +207,30 @@ def _own_process_created_filetime() -> Optional[int]:
     from ctypes import wintypes
 
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-    kernel32 = _windows_kernel32()
-    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, os.getpid())
-    if not handle:
-        return None
     try:
-        creation = wintypes.FILETIME()
-        ignored = [wintypes.FILETIME() for _ in range(3)]
-        if not kernel32.GetProcessTimes(
-            handle,
-            ctypes.byref(creation),
-            ctypes.byref(ignored[0]),
-            ctypes.byref(ignored[1]),
-            ctypes.byref(ignored[2]),
-        ):
+        kernel32 = _windows_kernel32()
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, os.getpid())
+        if not handle:
             return None
-        return _filetime_value(creation)
-    finally:
-        kernel32.CloseHandle(handle)
+        try:
+            creation = wintypes.FILETIME()
+            ignored = [wintypes.FILETIME() for _ in range(3)]
+            if not kernel32.GetProcessTimes(
+                handle,
+                ctypes.byref(creation),
+                ctypes.byref(ignored[0]),
+                ctypes.byref(ignored[1]),
+                ctypes.byref(ignored[2]),
+            ):
+                return None
+            return _filetime_value(creation)
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        # Best effort by design: this runs while the app builds its session,
+        # and any probe failure must fall back to the legacy unguarded name
+        # rather than break startup.
+        return None
 
 
 #: How many rename hops to follow when locating a clip that moved after save.
