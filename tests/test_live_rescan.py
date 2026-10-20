@@ -43,13 +43,20 @@ def gui_window(tmp_path):
 
 
 class _ProbeStub:
-    """Records enqueue_batch calls instead of spawning probe workers."""
+    """Records enqueue_batch calls instead of spawning probe workers.
+
+    Kwargs are recorded too (``call_kwargs``): availability flags ride in
+    them, and a stub that discards them leaves copy errors in the window's
+    ToolAvailability construction structurally untestable.
+    """
 
     def __init__(self):
         self.batches = []
+        self.call_kwargs = []
 
     def enqueue_batch(self, filepaths, **kwargs):
         self.batches.append([os.path.normpath(p) for p in filepaths])
+        self.call_kwargs.append(kwargs)
 
     def pending_count(self):
         return 0
@@ -116,6 +123,30 @@ def test_cli_execute_event_rescans(gui_window, probe_stub):
     assert video.filepath == os.path.normpath("/tmp/live_b.mp4")
     # Swapped BEFORE re-probing: the queue sees the new path, never the old.
     assert _probed_paths(probe_stub) == [os.path.normpath("/tmp/live_b.mp4")]
+
+
+def test_rescan_probe_reports_ffprobe_availability_not_ffmpeg(gui_window, probe_stub):
+    """Regression pin (reviewer SHOULD-FIX): _enqueue_rescan_probe built its
+    ToolAvailability with ffprobe copied from ffmpeg_available, so on a
+    machine with exactly one tool present the rescan probed with the wrong
+    availability. The stub now records kwargs so this stays testable."""
+    gui_window.ffmpeg_available = False
+    gui_window.ffprobe_available = True
+    _add_clip(gui_window, "/tmp/live_a.mp4")
+    _record(
+        gui_window,
+        "cli",
+        "execute",
+        {"moves": [{"old": "/tmp/live_a.mp4", "new": "/tmp/live_b.mp4"}]},
+        instance_id=None,
+    )
+    gui_window._poll_activity_events()
+
+    assert probe_stub.call_kwargs, "expected a rescan probe enqueue"
+    tools = probe_stub.call_kwargs[-1]["tools"]
+    assert tools.ffmpeg is False
+    assert tools.ffprobe is True
+    assert probe_stub.call_kwargs[-1]["probe_enabled"] is True
     # The row repaints from the clip: Original column + path UserRole.
     row = gui_window.table_controller.row_for_path("/tmp/live_b.mp4")
     assert row == 0

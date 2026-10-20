@@ -1209,7 +1209,7 @@ class ClipRenamerApp(QMainWindow):
         # otherwise show the pre-command state until the next activity event.
         self.rename_history = self.load_history()
         if self._history_dialog is not None:
-            self._history_dialog.refresh(self.rename_history)
+            self._history_dialog.refresh(self.rename_history, self._load_data_edit_dicts())
         # Live-GUI feed: a session undo of a rename batch is the menu/Ctrl+Z
         # undo — the lineage's gui.undo writer, whose old undo_last_batch
         # host is gone under ADR-0008. The guarded payload build is
@@ -1977,7 +1977,7 @@ class ClipRenamerApp(QMainWindow):
             probe_enabled=self.ffprobe_available,
             thumb_enabled=self.ffmpeg_available,
             cache_dir=self.thumbnail_cache_dir,
-            tools=ToolAvailability(ffmpeg=self.ffmpeg_available, ffprobe=self.ffmpeg_available),
+            tools=ToolAvailability(ffmpeg=self.ffmpeg_available, ffprobe=self.ffprobe_available),
         )
 
     def _reload_codebook_cache(self) -> None:

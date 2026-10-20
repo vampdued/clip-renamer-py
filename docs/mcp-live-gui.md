@@ -4,7 +4,7 @@ How the MCP/CLI reach the **live GUI**: which instances are running, their
 in-memory state, a unified activity feed, and — new — editing the app's data
 through the same confirmation-gated model as the existing mutations.
 
-Built in 8 phases on a divergent base (`4b64d19`), then landed on the main
+Built in 7 phases on a divergent base (`4b64d19`), then landed on the main
 lineage by replaying the phase commits onto it (branch `land/mcp-live-gui`):
 the essentials (.crproj projects, session undo stack, by-name migrations)
 and this integration now coexist, and the duplicate Windows PID-liveness
@@ -295,7 +295,8 @@ only (the poll's status-bar toast) — a rescan never wipes the table on a
 malformed event. Every dispatch step is guarded; a failed rescan is logged,
 never raised.
 
-Covered by `tests/test_live_rescan.py` (21 tests, offscreen Qt, feed rows
+Covered by `tests/test_live_rescan.py` (17 test functions, 23 collected
+with parametrization, offscreen Qt, feed rows
 recorded directly against the poll handler — no second GUI needed):
 instance_id filtering (own skipped; CLI/MCP and other-GUI `actor="user"`
 rescanned), moves swap-then-reprobe and reversed undo moves, staged-row
