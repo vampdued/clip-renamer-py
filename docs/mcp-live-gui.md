@@ -24,6 +24,7 @@ New tools:
 |---|---|---|
 | `instances.list` | 1 | read: live GUI instances |
 | `gui.snapshot` | 3 | read: in-memory GUI state (observation only) |
+| `gui.screenshot` | Tier 2 | read: PNG capture of the GUI's main window (visual inspect) |
 | `tmdb.cache` | 5 | read: cached TMDB actress/movie entries |
 | `templates.detail` | 5 | read: full preset definitions |
 | `settings.read` | 5 | read: current settings (read-only, forever) |
@@ -112,12 +113,18 @@ Surfaces: every MCP tool (all except `instances.list`) accepts an optional
 resolved once per invocation so `plan`/`execute` share the target's plan
 store and feed.
 
-**`data_dir` echo:** every MCP tool result — success AND error, all 21
-tools — carries a top-level `data_dir` naming the *effective* Data
-Directory the call ran against: the targeted instance's directory when
-`instance_id` is given, otherwise the server process's own. (This is the
-Issue #2 Tier 1 contract from the main lineage, extended to the live-GUI
-tools when they landed.)
+**Target echo (`data_dir` + `instance_id`):** every MCP tool result —
+success AND error, all 22 tools — carries two top-level stamps naming the
+*effective* target the call ran against: `data_dir` (the targeted
+instance's directory when `instance_id` is given, otherwise the server
+process's own) and `instance_id` (the targeted instance's id, or `null`
+when the call was not instance-targeted — the MCP server process is not
+itself a registered GUI instance, so there is no honest id to stamp for
+an untargeted call). Both stamps come from the one `_target()` lookup in
+`clip_mcp/server.py`, applied by the single `_call`/`_ok`/`_err`
+stamping point — never per-tool. (The `data_dir` half is the Issue #2
+Tier 1 contract from the main lineage, extended to the live-GUI tools
+when they landed; `instance_id` is the Tier 2 completion of the item.)
 
 ## Unified activity feed (Phase 2)
 
@@ -242,6 +249,73 @@ and timeout/unreachable/wrong-token tests.
 **Observation only:** there is no code path by which `gui.snapshot` (or the
 listener) clicks, focuses, types, or otherwise drives the UI — the listener
 is strictly request → JSON-response.
+
+## Visual inspect — `gui.screenshot` (Issue #2 Tier 2)
+
+New read tool `gui.screenshot(instance_id?)` (op `op_gui_screenshot`, CLI
+`clip gui-screenshot [--instance-id …]`) returning a PNG capture of the
+running GUI's **own main window**, so an agent can *see* the window during
+Windows QA instead of asking for a human eyeball:
+
+```json
+{"format": "png", "encoding": "base64", "width": 1920, "height": 1200, "data": "<base64>"}
+```
+
+`width`/`height` are the image's dimensions in **device pixels** —
+`QWidget.grab()` renders at the window's device pixel ratio, so on a
+125%-scaled desktop the capture is the logical window size × 1.25. The
+payload travels as base64 inside the standard JSON envelope (every tool
+in this server returns a JSON string, and the envelope's `data_dir` /
+`instance_id` stamps require it) — decode `data` to view the image.
+
+**Privacy — app window only, structurally.** The only capture in the
+path is `ClipRenamerApp.grab()` on the main window widget. No `QScreen`
+or desktop-capture API exists anywhere in the feature, so nothing
+outside the application window can ever be served; if the window cannot
+be rendered, the tool errors instead of widening the capture. (A modal
+dialog is a separate top-level window: it is *not* composited into the
+capture, and it does not block it — see the hop below.)
+
+**Transport:** a sibling request type on the Phase 3 listener. The
+request line becomes `<token> screenshot` (a bare `<token>` remains a
+snapshot request, byte-identical to the original protocol). The request
+kind is examined only *after* the token matches. Mixed versions degrade
+cleanly: an old client against a new GUI keeps working (bare token); a
+new client against an old GUI gets `bad_token` → the usual `not_found`
+envelope, because screenshot support simply doesn't exist there. A
+listener wired without a capture provider answers `not_found`.
+
+**GUI-thread hop:** `grab()` must run on the Qt main thread, but the
+listener serves from handler threads. The window owns a `_ScreenshotBridge`
+(`QObject` + `Signal`): the provider callable emits (holder, `threading.Event`)
+from the handler thread, the window's slot grabs on the GUI thread and
+sets the event, and the provider waits — bounded at 4s, inside the
+client's 5s screenshot budget (`SCREENSHOT_TIMEOUT_MS`, longer than the
+snapshot's 500ms because a grab + PNG encode legitimately takes longer).
+A modal dialog's nested event loop still delivers the queued slot, so
+captures land while dialogs are open.
+
+**Bounds:** windows larger than 2560px on a side are scaled down
+proportionally before encoding; the base64 payload is capped at 7 MiB
+(one halving retry, then a clean error) — comfortably under the
+transport client's 8 MiB response bound.
+
+**Purity:** rendering the window into a pixmap mutates nothing — no DB,
+no registry, no widget state, and the published snapshot dict is
+untouched. The op resolves the instance through the registry exactly
+like `op_gui_snapshot` (never `targeted_plane`), so a screenshot performs
+zero data-dir access. Covered by `tests/test_gui_screenshot.py`:
+transport request-kind + token discipline, op targeting and error
+shapes, decodable-PNG/dimension/content pins against a real offscreen
+window, a second-top-level-window exclusion test (a solid-red window
+next to the app contributes no pixels and no size), a modal-open
+capture, and DB/snapshot purity across repeated captures.
+
+**Not verified headlessly (owner's Windows QA):** real-desktop DPI
+scaling behavior, multi-monitor placement, and occlusion by other
+applications (the capture renders the widget itself, so occlusion is
+expected to be irrelevant — but that is a claim for a Windows eyeball,
+not a test result).
 
 ## Cross-instance live rescan (Phase 4)
 
@@ -568,8 +642,10 @@ An open dialog also refreshes when data-edit ops land in the feed.
 
 1. Read tools always run; mutations need `confirm:true`/`--yes`; `--read-only`
    kills all mutations at the op layer.
-2. Agents never drive the GUI — `gui.snapshot` (Phase 3) is observation only;
-   no focus/click/type path exists.
+2. Agents never drive the GUI — `gui.snapshot` (Phase 3) and
+   `gui.screenshot` (Tier 2) are observation only; no focus/click/type
+   path exists, and the screenshot can only ever show the app's own
+   main window.
 3. Revision-checked edits (Phase 6); refuse on mismatch — no last-writer-wins.
 4. No hard deletes via MCP in v1, enforced in the op layer (Phase 6).
 5. Settings are read-only to agents, period — no `settings.edit` tool exists.
