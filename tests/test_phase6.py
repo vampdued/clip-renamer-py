@@ -65,7 +65,6 @@ from database.schema import (
     SCHEMA_V3,
     SCHEMA_V4,
     SCHEMA_V5,
-    MigrationEngine,
 )
 from instance_registry import register_instance, unregister_instance
 

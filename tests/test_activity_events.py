@@ -69,7 +69,7 @@ def test_migration_v3_to_v5_upgrade_preserves_rows(tmp_path):
     import sqlite3
     import time
 
-    from database.schema import MIGRATIONS, MigrationEngine
+    from database.schema import MIGRATIONS
 
     db_path = str(tmp_path / "v3.db")
     conn = sqlite3.connect(db_path)
@@ -88,8 +88,7 @@ def test_migration_v3_to_v5_upgrade_preserves_rows(tmp_path):
         with conn:
             for i in range(3):
                 conn.execute(
-                    "INSERT INTO activity_events (created_at, actor, operation, summary)"
-                    " VALUES (?, ?, ?, ?)",
+                    "INSERT INTO activity_events (created_at, actor, operation, summary) VALUES (?, ?, ?, ?)",
                     ("2026-01-01T00:00:00", "mcp", "execute", f"old row {i}"),
                 )
         # The merged MigrationEngine has no get_current_version (removed as

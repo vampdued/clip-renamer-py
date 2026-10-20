@@ -3262,7 +3262,6 @@ class ClipRenamerApp(QMainWindow):
         elif missing and not relinked and not removed:
             self.statusBar().showMessage(f"{len(missing)} clip(s) are still missing.", 6000)
 
-
     def _undo_data_edit_entry(self, edit_id: int) -> None:
         """Undo one captured data edit from the History dialog (Phase 7).
 

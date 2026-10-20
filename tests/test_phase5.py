@@ -214,9 +214,7 @@ def test_toggle_favorite_canonical_name_wins_over_alias_collision(cp):
     toggling that name must toggle entry A, never B."""
     repo = ActressRepository(cp.db)
     entry_a = repo.upsert(ActressModel(canonical_name="Anna Bell", code="HN910"))
-    entry_b = repo.upsert(
-        ActressModel(canonical_name="Betty Cane", code="HN911", aliases=["Anna Bell"])
-    )
+    entry_b = repo.upsert(ActressModel(canonical_name="Betty Cane", code="HN911", aliases=["Anna Bell"]))
     assert repo.find_by_name("Anna Bell").id == entry_a.id
 
     assert repo.toggle_favorite("Anna Bell") is True
