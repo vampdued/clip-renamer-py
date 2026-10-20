@@ -186,6 +186,9 @@ class RenameBatchResult:
     path_too_long_skips: int = 0
     errors_count: int = 0
     errors: List[str] = field(default_factory=list)
+    # Per-item outcomes for every considered item: renamed, error, skipped
+    # (with a reason), or cancelled. History recording uses its own list, so
+    # skipped entries never become undoable batch items.
     operations: List[Dict[str, Any]] = field(default_factory=list)
     cancelled: bool = False
     # Stable id of the recorded history batch, when one was written.
@@ -470,6 +473,19 @@ class RenameEngine:
 
         current_batch_ops: List[Dict[str, Any]] = []
 
+        def _outcome(item: RenamePlanItem, status: str, *, reason: str = "") -> Dict[str, Any]:
+            """Report one item's fate without touching the history batch."""
+            record: Dict[str, Any] = {
+                "src": item.src_path,
+                "dst": item.dst_path,
+                "original_name": item.original_name,
+                "new_name": os.path.basename(item.dst_path),
+                "status": status,
+            }
+            if reason:
+                record["reason"] = reason
+            return record
+
         for idx, item in enumerate(items_to_rename):
             if on_progress:
                 on_progress(idx + 1, len(items_to_rename), item.original_name)
@@ -487,11 +503,14 @@ class RenameEngine:
                         chosen = on_collision(src_path, dst_path)
                         if chosen == "cancel":
                             result.cancelled = True
+                            for pending in items_to_rename[idx:]:
+                                result.operations.append(_outcome(pending, "cancelled", reason="batch cancelled"))
                             break
                         strategy = chosen
 
                     if strategy == "skip":
                         result.skipped += 1
+                        result.operations.append(_outcome(item, "skipped", reason="destination exists"))
                         continue
                     elif strategy == "suffix":
                         base, ext = os.path.splitext(dst_path)
@@ -504,6 +523,9 @@ class RenameEngine:
                         pass  # Proceed directly
                     else:
                         result.skipped += 1
+                        result.operations.append(
+                            _outcome(item, "skipped", reason=f"unsupported collision strategy: {strategy}")
+                        )
                         continue
 
                 # Windows MAX_PATH protection
@@ -530,10 +552,10 @@ class RenameEngine:
                 shutil.move(src_path, final_dst_path)
                 logger.info(f"Renamed: {os.path.basename(src_path)} -> {os.path.basename(final_dst_path)}")
 
-                # Update video domain model
-                video.filepath = final_dst_path
-                video.filename = os.path.basename(final_dst_path)
-                video.original_basename_no_ext = os.path.splitext(video.filename)[0]
+                # Only path-derived fields change. original_basename_no_ext is
+                # import provenance for the "From Filename" scene source and
+                # deliberately survives renames (see VideoFile.retarget).
+                video.retarget(final_dst_path)
 
                 # Optional Kodi NFO generation
                 nfo_path: Optional[str] = None

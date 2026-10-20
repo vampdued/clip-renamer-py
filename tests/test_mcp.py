@@ -63,6 +63,18 @@ def test_tool_plan_can_request_nfo(clips, cp):
     assert payload["generate_nfo"] is True
 
 
+def test_tool_results_echo_effective_data_dir(clips, cp):
+    plan = loads_json(tool_plan(cp, [str(clips)]))
+    assert plan["data_dir"] == str(cp.data_dir.root)
+    assert loads_json(tool_history(cp))["data_dir"] == str(cp.data_dir.root)
+
+
+def test_tool_errors_echo_effective_data_dir(cp):
+    payload = loads_json(tool_undo(cp, batch_id=1, confirm=False))
+    assert payload["error"]["code"] == "confirmation_required"
+    assert payload["data_dir"] == str(cp.data_dir.root)
+
+
 def test_tool_execute_refuses_without_confirm(clips, cp):
     plan = loads_json(tool_plan(cp, [str(clips)]))
     out = tool_execute(cp, plan_id=plan["plan_id"], confirm=False)

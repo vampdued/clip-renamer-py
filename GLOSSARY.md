@@ -10,6 +10,8 @@ This document defines the authoritative vocabulary for the Clip Renamer domain. 
 An individual video asset on disk undergoing identification and renaming.
 - **Attributes:** `filepath`, `filename`, `movie_name`, `year`, `resolution`, `source`, `heroines`, `scene_tag`, `media_info`, `ext`.
 - **Lifecycle:** Loaded ➔ Probed (`MediaProbe`) ➔ Staged in Table ➔ Planned (`RenamePlanItem`) ➔ Executed ➔ Projected into a **Clip Record**.
+- **Original Basename (`original_basename_no_ext`):** The clip's basename at import time, retained as the "From Filename" scene-tag source. Path changes — rename, undo/re-apply, rename-following — never alter it. A **Relink** to a different backing file is the one deliberate exception and resets it to the replacement's basename.
+  _Avoid_: current basename, previous filename.
 
 ### 2. Actress / Heroine (`ActressModel`)
 A performer or talent associated with a clip.

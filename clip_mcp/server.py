@@ -39,21 +39,33 @@ from control_plane import (
 from version import __version__
 
 
-def _ok(result: Dict[str, Any]) -> str:
-    return json.dumps(result, ensure_ascii=False)
+def _target(cp: ControlPlane) -> Dict[str, str]:
+    """The effective Data Directory, stamped into every MCP payload.
+
+    A tool call that omits explicit targeting silently works the server's
+    startup Data Directory; echoing it makes a wrong-target call visible
+    before its effects are trusted.
+    """
+    return {"data_dir": str(cp.data_dir.root)}
 
 
-def _err(exc: Exception) -> str:
+def _ok(cp: ControlPlane, result: Dict[str, Any]) -> str:
+    return json.dumps({**result, **_target(cp)}, ensure_ascii=False)
+
+
+def _err(cp: ControlPlane, exc: Exception) -> str:
     if isinstance(exc, ControlPlaneError):
-        return json.dumps({"error": exc.to_dict()}, ensure_ascii=False)
-    return json.dumps({"error": {"code": "operational", "message": f"Unexpected failure: {exc}"}}, ensure_ascii=False)
+        payload = {"error": exc.to_dict()}
+    else:
+        payload = {"error": {"code": "operational", "message": f"Unexpected failure: {exc}"}}
+    return json.dumps({**payload, **_target(cp)}, ensure_ascii=False)
 
 
-def _call(fn, *args, **kwargs) -> str:
+def _call(cp: ControlPlane, fn, *args, **kwargs) -> str:
     try:
-        return _ok(fn(*args, **kwargs))
+        return _ok(cp, fn(cp, *args, **kwargs))
     except Exception as exc:
-        return _err(exc)
+        return _err(cp, exc)
 
 
 # ---------------------------------------------------------------------------
@@ -78,8 +90,8 @@ def tool_plan(
 ) -> str:
     """Dry-run: build a Rename Plan as JSON. Saves the plan; never changes media files."""
     return _call(
-        op_plan,
         cp,
+        op_plan,
         files,
         template=template,
         template_pattern=template_pattern,
@@ -113,42 +125,42 @@ def tool_execute(
     confirm: bool = False,
 ) -> str:
     """Execute a plan verbatim (from plan_id or plan_file). Requires confirm=true."""
-    return _call(_execute_core, cp, plan_id, plan_file, confirm, None)
+    return _call(cp, _execute_core, plan_id, plan_file, confirm, None)
 
 
 def tool_undo(cp: ControlPlane, batch_id: int, confirm: bool = False) -> str:
     """Roll back a rename batch by stable id. Requires confirm=true."""
-    return _call(op_undo, cp, batch_id, confirmed=confirm)
+    return _call(cp, op_undo, batch_id, confirmed=confirm)
 
 
 def tool_probe(cp: ControlPlane, files: List[str], recursive: bool = False) -> str:
     """Inspect media files: resolution, duration, HDR class."""
-    return _call(op_probe, cp, files, recursive=recursive)
+    return _call(cp, op_probe, files, recursive=recursive)
 
 
 def tool_resolve_actress(cp: ControlPlane, names: List[str]) -> str:
     """Resolve performer names to Actress Codes."""
-    return _call(op_resolve_actress, cp, names)
+    return _call(cp, op_resolve_actress, names)
 
 
 def tool_enrich_movie(cp: ControlPlane, query: str, year: Optional[str] = None, limit: int = 5) -> str:
     """TMDB movie lookup, cache-first then network."""
-    return _call(op_enrich_movie, cp, query, year=year, limit=limit)
+    return _call(cp, op_enrich_movie, query, year=year, limit=limit)
 
 
 def tool_history(cp: ControlPlane, limit: int = 50) -> str:
     """List recorded rename batches, most recent first."""
-    return _call(op_history, cp, limit)
+    return _call(cp, op_history, limit)
 
 
 def tool_templates(cp: ControlPlane) -> str:
     """List naming template presets (factory + custom) and the active one."""
-    return _call(op_templates, cp)
+    return _call(cp, op_templates)
 
 
 def tool_codebook_lookup(cp: ControlPlane, query: str, limit: int = 20) -> str:
     """Look up Actress Codebook entries by name prefix."""
-    return _call(op_codebook_lookup, cp, query, limit=limit)
+    return _call(cp, op_codebook_lookup, query, limit=limit)
 
 
 def tool_codebook_add(
@@ -161,8 +173,8 @@ def tool_codebook_add(
 ) -> str:
     """Add an Actress Codebook entry. Requires confirm=true."""
     return _call(
-        op_codebook_add,
         cp,
+        op_codebook_add,
         name=name,
         code=code,
         aliases=aliases or [],
@@ -238,8 +250,8 @@ def create_server(cp: ControlPlane) -> MCPServer:
             None,
             functools.partial(
                 _call,
-                _execute_core,
                 cp,
+                _execute_core,
                 plan_id,
                 plan_file,
                 confirm,
