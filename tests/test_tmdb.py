@@ -55,6 +55,17 @@ def test_cache_find_by_alias_case_insensitive(tmp_path):
     assert cache.find_by_name("ZENDAYA")["tmdb_id"] == 505710
     assert cache.find_by_name("z")["tmdb_id"] == 505710
     assert cache.find_by_name("Nobody") is None
+
+
+def test_cache_name_index_refreshes_after_replacing_record(tmp_path):
+    cache = TmdbCache(str(tmp_path / "c.db"))
+    cache.save({"tmdb_id": 1, "name": "First Name", "aliases": ["Old Alias"]})
+    assert cache.find_by_name("old alias")["tmdb_id"] == 1
+
+    cache.save({"tmdb_id": 1, "name": "New Name", "aliases": ["New Alias"]})
+
+    assert cache.find_by_name("old alias") is None
+    assert cache.find_by_name("new alias")["tmdb_id"] == 1
     cache.close()
 
 

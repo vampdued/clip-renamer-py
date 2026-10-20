@@ -1320,6 +1320,7 @@ class TmdbCache:
     def __init__(self, db_path: Optional[str] = None):
         self.db_path = db_path or default_cache_path()
         self._lock = threading.RLock()
+        self._name_index: Optional[Dict[str, Dict[str, Any]]] = None
         self._conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=30.0)
         self._conn.row_factory = sqlite3.Row
         with self._lock:
@@ -1351,12 +1352,14 @@ class TmdbCache:
         want = (name or "").strip().lower()
         if not want:
             return None
-        for rec in self.all_records():
-            if rec["name"].lower() == want:
-                return rec
-            if any(a.lower() == want for a in rec["aliases"]):
-                return rec
-        return None
+        with self._lock:
+            if self._name_index is None:
+                self._name_index = {}
+                for rec in self.all_records():
+                    self._name_index.setdefault(rec["name"].lower(), rec)
+                    for alias in rec["aliases"]:
+                        self._name_index.setdefault(alias.lower(), rec)
+            return self._name_index.get(want)
 
     def search_prefix(self, prefix: str, limit: int = 8) -> List[Dict[str, Any]]:
         """Prefix matches for the as-you-type dropdown (name or alias)."""
@@ -1408,6 +1411,18 @@ class TmdbCache:
                 ),
             )
             self._conn.commit()
+            if self._name_index is not None:
+                rec = self._row_to_record(
+                    self._conn.execute(
+                        "SELECT * FROM tmdb_person WHERE tmdb_id = ?", (int(person["tmdb_id"]),)
+                    ).fetchone()
+                )
+                for key, indexed in list(self._name_index.items()):
+                    if indexed["tmdb_id"] == rec["tmdb_id"]:
+                        del self._name_index[key]
+                self._name_index.setdefault(rec["name"].lower(), rec)
+                for alias in rec["aliases"]:
+                    self._name_index.setdefault(alias.lower(), rec)
 
     def close(self) -> None:
         with self._lock:
