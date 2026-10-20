@@ -84,7 +84,13 @@ def _target(cp: ControlPlane, instance_id: Optional[str] = None) -> Dict[str, An
             entry = None
         if entry is not None:
             root = entry["data_dir"]
-            effective_id = entry["instance_id"]
+            # A hand-edited or legacy entry may lack the redundant
+            # instance_id field (the registry reader does not require it);
+            # the entry's identity is then the id it was looked up by —
+            # the same fallback list_instances uses (payload field, else
+            # the registry filename). Indexing the key directly would
+            # raise KeyError and destroy even the error envelope.
+            effective_id = entry.get("instance_id") or requested
     return {"data_dir": str(root), "instance_id": effective_id}
 
 

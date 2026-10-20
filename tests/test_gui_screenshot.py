@@ -57,8 +57,13 @@ def registry_home(tmp_path, monkeypatch):
 
 def _raw_request(port, line):
     """Send one raw request line, return the parsed JSON reply."""
+    return _raw_request_bytes(port, line.encode("utf-8"))
+
+
+def _raw_request_bytes(port, data):
+    """Send raw bytes as the request line, return the parsed JSON reply."""
     with socket.create_connection(("127.0.0.1", port), timeout=2.0) as sock:
-        sock.sendall(line.encode("utf-8") + b"\n")
+        sock.sendall(data + b"\n")
         buf = bytearray()
         while b"\n" not in buf:
             chunk = sock.recv(65536)
@@ -135,6 +140,24 @@ def test_unknown_request_kind_is_rejected_after_token_check():
         # keeps serving both real request types afterwards.
         reply = _raw_request(server.port, f"{server.token} bogus")
         assert reply["error"]["code"] == "bad_request"
+        assert fetch_snapshot("127.0.0.1", server.port, server.token) == {"ok": True}
+        assert fetch_screenshot("127.0.0.1", server.port, server.token) == FAKE_CAPTURE
+    finally:
+        server.stop()
+
+
+def test_non_utf8_request_line_gets_bad_token_not_a_dead_handler():
+    """A request line that is not valid UTF-8 must still receive the
+    documented bad_token reply. Regression pin: the handler used to decode
+    first (errors="replace") and hmac.compare_digest then raised TypeError
+    on the non-ASCII replacement characters — the handler thread died with
+    no reply at all, and the client saw a dropped connection instead of an
+    error envelope."""
+    server = SnapshotServer(get_snapshot=lambda: {"ok": True}, get_screenshot=lambda: dict(FAKE_CAPTURE)).start()
+    try:
+        assert _raw_request_bytes(server.port, b"\xff\xfe\x80garbage")["error"]["code"] == "bad_token"
+        assert _raw_request_bytes(server.port, b"\xff\xfe screenshot")["error"]["code"] == "bad_token"
+        # The handler survived: both real request types still serve.
         assert fetch_snapshot("127.0.0.1", server.port, server.token) == {"ok": True}
         assert fetch_screenshot("127.0.0.1", server.port, server.token) == FAKE_CAPTURE
     finally:
@@ -235,6 +258,31 @@ def test_op_gui_screenshot_no_listener_is_not_found(tmp_path, registry_home):
         assert "no snapshot listener" in str(excinfo.value).lower()
     finally:
         cp.db.close()
+        unregister_instance(iid)
+
+
+def test_op_gui_screenshot_provider_failure_is_not_found(tmp_path, registry_home):
+    """A capture that fails on the GUI side surfaces through the op with
+    the same not_found discipline as an unreachable GUI — the transport's
+    operational code is deliberately collapsed at this layer, exactly as
+    gui.snapshot collapses its fetch failures."""
+
+    def _boom():
+        raise RuntimeError("grab exploded")
+
+    data_dir = tmp_path / "idata"
+    data_dir.mkdir()
+    server = SnapshotServer(get_snapshot=lambda: {}, get_screenshot=_boom).start()
+    iid = register_instance(
+        data_dir=data_dir, argv_label="mock-gui", snapshot_port=server.port, snapshot_token=server.token
+    )
+    cp = build_control_plane(data_dir=str(tmp_path / "caller"), actor=ACTOR_MCP)
+    try:
+        with pytest.raises(NotFoundError):
+            op_gui_screenshot(cp, instance_id=iid)
+    finally:
+        cp.db.close()
+        server.stop()
         unregister_instance(iid)
 
 
@@ -412,23 +460,49 @@ def test_capture_never_includes_other_windows(gui_window):
 
 
 def test_capture_works_while_a_modal_dialog_is_open(gui_window):
+    """The strong form of the modal claim: the dialog runs exec() — a
+    nested event loop on the GUI thread — while the capture arrives over
+    the listener from another thread. The nested loop must still deliver
+    the queued grab slot, and the capture is the main window: the modal is
+    a separate top-level, never composited in."""
+    from PySide6.QtCore import QMetaObject, Qt, QTimer
+
     window = gui_window
     window.resize(520, 400)
     window.show()
+    window.start_snapshot_listener()
     dialog = QDialog(window)
     dialog.setWindowTitle("Modal in the way")
     dialog.resize(222, 111)
     dialog.setModal(True)
-    dialog.show()
-    QApplication.instance().processEvents()
+    result = {}
+
+    def _fetch():
+        try:
+            port, token = window.snapshot_endpoint()
+            result["payload"] = fetch_screenshot("127.0.0.1", port, token)
+        except Exception as exc:  # surfaced to the asserting thread below
+            result["error"] = exc
+        finally:
+            # Thread-safe close, queued onto the GUI thread: ends exec()
+            # as soon as the fetch settles, pass or fail.
+            QMetaObject.invokeMethod(dialog, "reject", Qt.ConnectionType.QueuedConnection)
+
+    worker = threading.Thread(target=_fetch, daemon=True)
     try:
-        payload = window._capture_window_payload()
-        image = _decode(payload)
-        # Still the main window — the modal (a separate top-level) is not
-        # composited in and does not block the capture.
+        worker.start()
+        # Safety net: exec() can never wedge the test suite.
+        QTimer.singleShot(5000, dialog.reject)
+        dialog.exec()
+        worker.join(timeout=10)
+        assert not worker.is_alive(), "screenshot fetch hung behind the modal"
+        if "error" in result:
+            raise result["error"]
+        image = _decode(result["payload"])
         assert (image.width(), image.height()) == _capture_size(window)
     finally:
         dialog.close()
+        window.stop_snapshot_listener()
 
 
 def test_capture_failure_is_a_clean_error_not_a_widened_capture(gui_window, monkeypatch):
@@ -438,6 +512,78 @@ def test_capture_failure_is_a_clean_error_not_a_widened_capture(gui_window, monk
     monkeypatch.setattr(gui_window, "_grab_window_png", _no_grab)
     with pytest.raises(RuntimeError, match="render unavailable"):
         gui_window._capture_window_payload()
+
+
+def test_capture_downscales_oversized_windows(gui_window, monkeypatch):
+    """The side cap is the only guard keeping the payload under the
+    transport's response bound. Shrink it so the branch runs at
+    test-window sizes: the capture is scaled proportionally BEFORE
+    encoding, and the payload reports the scaled size."""
+    monkeypatch.setattr("rename_app._SCREENSHOT_MAX_SIDE", 120)
+    window = gui_window
+    window.resize(640, 480)
+    window.show()
+    QApplication.instance().processEvents()
+    payload = window._capture_window_payload()
+    image = _decode(payload)
+    assert max(image.width(), image.height()) == 120
+    assert (payload["width"], payload["height"]) == (image.width(), image.height())
+    # Aspect preserved (4:3 in, 4:3 out).
+    assert image.width() * 3 == image.height() * 4
+
+
+def test_capture_over_the_payload_cap_retries_at_half_size(gui_window, monkeypatch):
+    window = gui_window
+    window.resize(640, 480)
+    window.show()
+    QApplication.instance().processEvents()
+    full = window._capture_window_payload()
+    # A cap just under the full-size payload forces the one halving
+    # retry; the half-size encode fits comfortably under it.
+    monkeypatch.setattr("rename_app._SCREENSHOT_MAX_BASE64", len(full["data"]) - 1)
+    payload = window._capture_window_payload()
+    assert (payload["width"], payload["height"]) == (full["width"] // 2, full["height"] // 2)
+    assert len(payload["data"]) <= len(full["data"]) - 1
+
+
+def test_capture_still_over_the_cap_after_the_retry_fails_cleanly(gui_window, monkeypatch):
+    monkeypatch.setattr("rename_app._SCREENSHOT_MAX_BASE64", 64)
+    window = gui_window
+    window.resize(640, 480)
+    window.show()
+    QApplication.instance().processEvents()
+    with pytest.raises(RuntimeError, match="size bound"):
+        window._capture_window_payload()
+
+
+def test_hop_timeout_raises_and_the_late_slot_skips_the_grab(gui_window, monkeypatch):
+    """A GUI thread that never answers: the provider raises at the hop
+    timeout instead of hanging, and when the queued request is finally
+    delivered the slot sees the abandoned flag and skips the grab — no
+    GUI-thread time is burned on a capture nobody is waiting for."""
+    monkeypatch.setattr("rename_app._SCREENSHOT_HOP_TIMEOUT_S", 0.3)
+    grabs = []
+    monkeypatch.setattr(gui_window, "_grab_window_png", lambda: grabs.append(1) or dict(FAKE_CAPTURE))
+    window = gui_window
+    window.show()
+    outcome = {}
+
+    def _call_provider():
+        try:
+            window._capture_window_payload()
+        except RuntimeError as exc:
+            outcome["error"] = str(exc)
+
+    worker = threading.Thread(target=_call_provider, daemon=True)
+    worker.start()
+    # Deliberately no event pumping: this thread IS the GUI thread, and
+    # it stays "wedged" until the provider's hop timeout fires.
+    worker.join(timeout=10)
+    assert not worker.is_alive(), "screenshot provider hung past its hop timeout"
+    assert "did not answer" in outcome["error"]
+    # Un-wedge: the queued slot is delivered, sees the flag, skips the grab.
+    QApplication.instance().processEvents()
+    assert grabs == []
 
 
 def test_screenshots_leave_db_and_snapshot_untouched(gui_window, tmp_path):

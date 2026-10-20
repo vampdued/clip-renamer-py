@@ -176,6 +176,26 @@ def test_targeted_errors_echo_the_instance_id(cp, live_instance):
     assert payload["instance_id"] == iid
 
 
+def test_target_stamp_survives_an_entry_without_instance_id(cp, live_instance):
+    """A registry entry whose JSON lacks the instance_id field must not
+    break the envelope: the registry reader does not require the field
+    (legacy / hand-edited files), and indexing it in the stamp raised
+    KeyError — destroying even error replies. The stamp falls back to
+    the id the entry was looked up by, the same fallback list_instances
+    uses."""
+    from instance_registry import instances_dir
+
+    iid, other = live_instance
+    entry_path = instances_dir() / f"{iid}.json"
+    payload = json.loads(entry_path.read_text(encoding="utf-8"))
+    del payload["instance_id"]
+    entry_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    result = loads_json(tool_history(cp, instance_id=iid))
+    assert result["instance_id"] == iid
+    assert result["data_dir"] == str(other)
+
+
 def test_tool_execute_refuses_without_confirm(clips, cp):
     plan = loads_json(tool_plan(cp, [str(clips)]))
     out = tool_execute(cp, plan_id=plan["plan_id"], confirm=False)

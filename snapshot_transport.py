@@ -193,6 +193,9 @@ class SnapshotServer:
             worker.start()
 
     def _handle(self, conn: socket.socket) -> None:
+        # This deadline bounds only the request-line read below. Serving
+        # the request is bounded separately: the provider (the screenshot
+        # hop has its own 4s timeout) and the client's overall budget.
         deadline = time.monotonic() + 5.0
         try:
             with conn:
@@ -201,15 +204,19 @@ class SnapshotServer:
                 except SnapshotError as exc:
                     self._send(conn, {"error": {"code": exc.code, "message": exc.message}})
                     return
-                line = raw_line.decode("utf-8", errors="replace")
                 # Request line: ``<token>`` (snapshot) or ``<token> <kind>``.
-                # The kind is only examined after the token has matched, so
-                # an unauthenticated peer learns nothing about request types.
-                presented, _sep, kind = line.partition(" ")
-                if not hmac.compare_digest(presented, self._token):
+                # The token is compared as BYTES, before any decoding:
+                # hmac.compare_digest raises TypeError on non-ASCII str
+                # input, so a non-UTF-8 request line decoded first (even
+                # with errors="replace") would kill this handler with no
+                # reply instead of the documented bad_token envelope. The
+                # kind is only examined after the token has matched, so an
+                # unauthenticated peer learns nothing about request types.
+                presented, _sep, kind_raw = raw_line.partition(b" ")
+                if not hmac.compare_digest(presented, self._token.encode("utf-8")):
                     self._send(conn, {"error": {"code": "bad_token", "message": "Snapshot token rejected."}})
                     return
-                kind = kind.strip() or "snapshot"
+                kind = kind_raw.decode("utf-8", errors="replace").strip() or "snapshot"
                 if kind == "snapshot":
                     provider = self._get_snapshot
                     failure = "Snapshot read failed."

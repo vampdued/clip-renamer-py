@@ -2175,7 +2175,10 @@ class ClipRenamerApp(QMainWindow):
     # here, so nothing outside the application window can ever be served,
     # and any failure raises instead of widening the capture. Rendering the
     # window into a pixmap mutates no state: no DB, no registry, no widget
-    # changes — the snapshot purity guarantee is untouched.
+    # changes — the snapshot purity guarantee is untouched. Note the
+    # capture renders the WIDGET, not the screen: visible, occluded,
+    # minimized, or not-yet-shown, it serves the window's own rendering —
+    # never a picture of what is on the desktop.
 
     def _capture_window_payload(self) -> Dict[str, Any]:
         """Listener-thread provider for window captures. Blocks, bounded.
@@ -2189,6 +2192,11 @@ class ClipRenamerApp(QMainWindow):
         done = threading.Event()
         self._screenshot_bridge.requested.emit(holder, done)
         if not done.wait(timeout=_SCREENSHOT_HOP_TIMEOUT_S):
+            # Nobody is waiting for this capture any more: flag it so the
+            # queued slot, when the GUI thread eventually delivers it,
+            # skips the grab + PNG encode instead of burning GUI-thread
+            # time on a payload no one will read.
+            holder["abandoned"] = True
             raise RuntimeError("the GUI thread did not answer the capture request in time")
         if "error" in holder:
             raise RuntimeError(holder["error"])
@@ -2197,6 +2205,11 @@ class ClipRenamerApp(QMainWindow):
     @Slot(object, object)
     def _serve_screenshot_request(self, holder: Dict[str, Any], done: threading.Event) -> None:
         """GUI-thread slot: grab this window and hand the payload back."""
+        if holder.get("abandoned"):
+            # The requester already timed out and raised; do not spend
+            # GUI-thread time grabbing and encoding for no reader.
+            done.set()
+            return
         try:
             holder["payload"] = self._grab_window_png()
         except Exception as exc:
