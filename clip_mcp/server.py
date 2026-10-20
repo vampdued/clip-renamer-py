@@ -33,6 +33,7 @@ from control_plane import (
     op_codebook_lookup,
     op_enrich_movie,
     op_execute,
+    op_gui_screenshot,
     op_gui_snapshot,
     op_history,
     op_instances_list,
@@ -274,6 +275,21 @@ def tool_gui_snapshot(
     instance's GUI (default: the live GUI on this process's data dir).
     """
     return _call(cp, op_gui_snapshot, instance_id=instance_id)
+
+
+def tool_gui_screenshot(
+    cp: ControlPlane,
+    instance_id: Optional[str] = None,
+) -> str:
+    """PNG capture of the live GUI's own main window, base64 in the payload.
+
+    Visual QA only — observation, never interaction. The capture covers the
+    application window only, never the desktop or other windows. Decode
+    ``data`` (base64 PNG, ``width`` x ``height``) to view it. Unreachable
+    GUIs surface as a clean not_found error. ``instance_id`` targets another
+    live instance's GUI (default: the live GUI on this process's data dir).
+    """
+    return _call(cp, op_gui_screenshot, instance_id=instance_id)
 
 
 def tool_templates(
@@ -556,6 +572,12 @@ _TOOL_SPECS = [
         tool_gui_snapshot,
         "Read-only live GUI state: selection, open dialogs, staged edits, probe queue. "
         "Observation only, never drives the UI." + _TARGETING_TAIL,
+    ),
+    (
+        "gui.screenshot",
+        tool_gui_screenshot,
+        "PNG capture of the live GUI's own main window (base64 payload) for visual QA. "
+        "Application window only — never the desktop. Observation only." + _TARGETING_TAIL,
     ),
     ("templates", tool_templates, "List naming template presets." + _TARGETING_TAIL),
     (

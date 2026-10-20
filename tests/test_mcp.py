@@ -365,6 +365,7 @@ def test_stdio_wire_lists_all_tools(tmp_path):
                 "codebook_add",
                 "instances.list",
                 "gui.snapshot",
+                "gui.screenshot",
                 "tmdb.cache",
                 "templates.detail",
                 "settings.read",
@@ -401,6 +402,8 @@ def test_stdio_wire_lists_all_tools(tmp_path):
         assert "expected_revision" in schemas["template.edit"]
         # gui.snapshot takes the same optional instance_id targeting knob.
         assert "instance_id" in schemas["gui.snapshot"]
+        # gui.screenshot (Tier 2) takes ONLY that knob — no other inputs.
+        assert set(schemas["gui.screenshot"]) == {"instance_id"}
     finally:
         proc.kill()
         proc.wait(timeout=10)
