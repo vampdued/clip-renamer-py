@@ -270,11 +270,15 @@ in this server returns a JSON string, and the envelope's `data_dir` /
 
 **Privacy — app window only, structurally.** The only capture in the
 path is `ClipRenamerApp.grab()` on the main window widget. No `QScreen`
-or desktop-capture API exists anywhere in the feature, so nothing
-outside the application window can ever be served; if the window cannot
-be rendered, the tool errors instead of widening the capture. (A modal
-dialog is a separate top-level window: it is *not* composited into the
-capture, and it does not block it — see the hop below.)
+or desktop-capture API exists anywhere in the screenshot path, so
+nothing outside the application window can ever be served; if the
+window cannot be rendered, the tool errors instead of widening the
+capture. (A modal dialog is a separate top-level window: it is *not*
+composited into the capture, and it does not block it — see the hop
+below.) The capture renders the widget itself rather than reading the
+screen, so it serves the window's own rendering in every window state —
+visible, occluded, minimized, or not yet shown — and never a picture of
+the desktop.
 
 **Transport:** a sibling request type on the Phase 3 listener. The
 request line becomes `<token> screenshot` (a bare `<token>` remains a
@@ -283,7 +287,11 @@ kind is examined only *after* the token matches. Mixed versions degrade
 cleanly: an old client against a new GUI keeps working (bare token); a
 new client against an old GUI gets `bad_token` → the usual `not_found`
 envelope, because screenshot support simply doesn't exist there. A
-listener wired without a capture provider answers `not_found`.
+listener wired without a capture provider answers `not_found`. Error
+discipline matches `gui.snapshot` throughout: unknown or stale
+instances, unreachable listeners, wrong tokens, and GUI-side capture
+failures all surface from the op as the same clean `not_found`
+envelope, never a traceback.
 
 **GUI-thread hop:** `grab()` must run on the Qt main thread, but the
 listener serves from handler threads. The window owns a `_ScreenshotBridge`
@@ -293,7 +301,10 @@ sets the event, and the provider waits — bounded at 4s, inside the
 client's 5s screenshot budget (`SCREENSHOT_TIMEOUT_MS`, longer than the
 snapshot's 500ms because a grab + PNG encode legitimately takes longer).
 A modal dialog's nested event loop still delivers the queued slot, so
-captures land while dialogs are open.
+captures land while dialogs are open. If the hop times out, the
+provider flags the request abandoned before raising, so when the queued
+slot is eventually delivered it skips the grab instead of burning
+GUI-thread time on a payload nobody is waiting for.
 
 **Bounds:** windows larger than 2560px on a side are scaled down
 proportionally before encoding; the base64 payload is capped at 7 MiB
@@ -305,17 +316,23 @@ no registry, no widget state, and the published snapshot dict is
 untouched. The op resolves the instance through the registry exactly
 like `op_gui_snapshot` (never `targeted_plane`), so a screenshot performs
 zero data-dir access. Covered by `tests/test_gui_screenshot.py`:
-transport request-kind + token discipline, op targeting and error
-shapes, decodable-PNG/dimension/content pins against a real offscreen
-window, a second-top-level-window exclusion test (a solid-red window
-next to the app contributes no pixels and no size), a modal-open
-capture, and DB/snapshot purity across repeated captures.
+transport request-kind + token discipline (including non-UTF-8 request
+lines), op targeting and error shapes, decodable-PNG/dimension/content
+pins against a real offscreen window, a second-top-level-window
+exclusion test (a solid-red window next to the app contributes no
+pixels and no size), a modal-open capture through a real `exec()`
+nested event loop, the downscale and payload-cap branches, the
+hop-timeout/abandoned path, and DB/snapshot purity across repeated
+captures.
 
 **Not verified headlessly (owner's Windows QA):** real-desktop DPI
-scaling behavior, multi-monitor placement, and occlusion by other
-applications (the capture renders the widget itself, so occlusion is
-expected to be irrelevant — but that is a claim for a Windows eyeball,
-not a test result).
+scaling behavior and multi-monitor placement. Occlusion is not on this
+list: the capture is a widget render, not a screen read, so other
+windows cannot intrude by construction (and the two-window case is
+pinned headlessly above). The mixed-version degradation described
+above is reasoned from the pre-Tier-2 handler code — which compared
+the whole request line to the token — not fixture-tested against an
+old build.
 
 ## Cross-instance live rescan (Phase 4)
 
