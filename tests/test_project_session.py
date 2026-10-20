@@ -174,6 +174,8 @@ def test_recovery_sidecar_name_is_per_process():
     assert is_recovery_sidecar_path("recovery.crproj") is True
     assert is_recovery_sidecar_path("recovery.1234.crproj") is True
     assert is_recovery_sidecar_path("myproject.crproj") is False
+    # Must not terminate the pytest process on Windows: os.kill(pid, 0) is a
+    # Unix idiom and Windows would TerminateProcess the probed PID.
     assert _pid_alive(os.getpid()) is True
     assert _pid_alive(999999999) is False
 
