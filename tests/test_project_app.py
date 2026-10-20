@@ -312,6 +312,30 @@ def test_open_follows_renames_recorded_after_save(app_factory, tmp_path, monkeyp
     assert [clip.filepath for clip in clips] == [str(renamed)]
     assert clips[0].missing is False
     assert clips[0].movie_name == "Follow Me"
+    # Following the rename moves the path, not the import-time provenance.
+    assert clips[0].original_basename_no_ext == "Original 2021"
+
+
+def test_open_refreshes_provenance_when_relinking_to_a_different_file(app_factory, tmp_path, monkeypatch):
+    original = tmp_path / "Original Name.mkv"
+    original.write_bytes(b"1234567890")
+    replacement = tmp_path / "Replacement Name.mkv"
+    replacement.write_bytes(b"1234567890")
+    project_path = tmp_path / "Relinked.crproj"
+
+    window = app_factory()
+    _add_clip(window, original, movie="Relink Me")
+    _stub_save_dialog(monkeypatch, project_path)
+    window.save_project()
+    window.close()
+    os.remove(original)
+
+    reopened = app_factory(relink_decisions=({str(original): str(replacement)}, []))
+    reopened._open_project_path(str(project_path))
+    clips = reopened.table_controller.clips
+    assert [clip.filepath for clip in clips] == [str(replacement)]
+    # A relink swaps the backing file, so "From Filename" follows the new name.
+    assert clips[0].original_basename_no_ext == "Replacement Name"
 
 
 def test_keep_as_missing_clips_fail_planning_with_a_clear_status(app_factory, tmp_path, monkeypatch):

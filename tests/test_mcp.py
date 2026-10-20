@@ -75,6 +75,19 @@ def test_tool_errors_echo_effective_data_dir(cp):
     assert payload["data_dir"] == str(cp.data_dir.root)
 
 
+def test_generic_errors_echo_effective_data_dir(cp, monkeypatch):
+    import clip_mcp.server as server
+
+    def boom(_cp):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(server, "op_templates", boom)
+    payload = loads_json(tool_templates(cp))
+    assert payload["error"]["code"] == "operational"
+    assert "boom" in payload["error"]["message"]
+    assert payload["data_dir"] == str(cp.data_dir.root)
+
+
 def test_tool_execute_refuses_without_confirm(clips, cp):
     plan = loads_json(tool_plan(cp, [str(clips)]))
     out = tool_execute(cp, plan_id=plan["plan_id"], confirm=False)
@@ -91,6 +104,7 @@ def test_tool_execute_confirm_renames(clips, cp):
     payload = loads_json(out)
     assert payload["renamed"] == 1
     assert payload["batch_id"] == 1
+    assert payload["data_dir"] == str(cp.data_dir.root)
     assert not os.path.exists(str(clips / "Show.S01E01.1080p.mp4"))
 
 

@@ -1,8 +1,10 @@
 """Headless tests for project_store.py: schema, atomic I/O, and restore helpers."""
 
+import ctypes
 import json
 import os
 import sys
+from unittest.mock import Mock
 
 import pytest
 
@@ -16,6 +18,7 @@ from project_store import (
     ProjectFormatError,
     ProjectStore,
     ProjectTooNewError,
+    _windows_pid_alive,
     build_rename_map,
     clip_from_dict,
     clip_to_dict,
@@ -71,6 +74,26 @@ def test_clip_round_trip_preserves_domain_fields(tmp_path):
     assert restored.missing is False
 
 
+def test_clip_round_trip_preserves_original_basename_provenance(tmp_path):
+    video = _sample_video(tmp_path)
+    video.original_basename_no_ext = "import-time name"
+
+    record = clip_to_dict(video)
+    assert record["original_basename_no_ext"] == "import-time name"
+
+    restored = clip_from_dict(record)
+    assert restored.original_basename_no_ext == "import-time name"
+
+
+def test_clip_from_dict_derives_provenance_for_old_projects(tmp_path):
+    video = _sample_video(tmp_path)
+    record = clip_to_dict(video)
+    record.pop("original_basename_no_ext")
+
+    restored = clip_from_dict(record)
+    assert restored.original_basename_no_ext == "Sample Clip 2024"
+
+
 def test_clip_from_dict_tolerates_garbage():
     restored = clip_from_dict({"path": None, "heroines": "nope", "media_info": [1, 2], "year": 2024})
     assert restored.filepath == ""
@@ -80,6 +103,30 @@ def test_clip_from_dict_tolerates_garbage():
 
 
 # --- store I/O --------------------------------------------------------------
+
+
+def test_store_round_trip_preserves_original_basename(tmp_path):
+    video = _sample_video(tmp_path)
+    video.original_basename_no_ext = "import-time name"
+    store = ProjectStore(str(tmp_path / "Provenance.crproj"))
+
+    store.save(ProjectData(clips=[clip_to_dict(video)]))
+    loaded = store.load()
+
+    assert loaded.clips[0]["original_basename_no_ext"] == "import-time name"
+    assert clip_from_dict(loaded.clips[0]).original_basename_no_ext == "import-time name"
+
+
+def test_store_accepts_projects_without_original_basename(tmp_path):
+    video = _sample_video(tmp_path)
+    record = clip_to_dict(video)
+    record.pop("original_basename_no_ext")
+    store = ProjectStore(str(tmp_path / "Legacy.crproj"))
+
+    store.save(ProjectData(clips=[record]))
+    loaded = store.load()
+
+    assert clip_from_dict(loaded.clips[0]).original_basename_no_ext == "Sample Clip 2024"
 
 
 def test_store_round_trip_and_atomic_write(tmp_path):
@@ -269,3 +316,65 @@ def test_resolve_existing_path_rejects_wrong_size_on_follow():
         resolve_existing_path("C:/v/b.mkv", rename_map, exists=exists, expected_size=123, getsize=sizes.__getitem__)
         == "C:/v/b.mkv"
     )
+
+
+# --- Windows PID probe ------------------------------------------------------
+
+
+def _fake_kernel32(*, handle=123, exit_code=259, get_exit=True):
+    kernel32 = Mock()
+    kernel32.OpenProcess.return_value = handle
+
+    def _get_exit_code(_handle, pointer):
+        if not get_exit:
+            return 0
+        pointer._obj.value = exit_code
+        return 1
+
+    kernel32.GetExitCodeProcess.side_effect = _get_exit_code
+    kernel32.CloseHandle.return_value = 1
+    return kernel32
+
+
+def _use_fake_kernel32(monkeypatch, kernel32, *, last_error=0):
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *_args, **_kwargs: kernel32, raising=False)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: last_error, raising=False)
+
+
+def test_windows_pid_alive_reports_still_active_process(monkeypatch):
+    kernel32 = _fake_kernel32(exit_code=259)
+    _use_fake_kernel32(monkeypatch, kernel32)
+
+    assert _windows_pid_alive(123) is True
+    kernel32.CloseHandle.assert_called_once()
+
+
+def test_windows_pid_alive_reports_exited_process(monkeypatch):
+    kernel32 = _fake_kernel32(exit_code=0)
+    _use_fake_kernel32(monkeypatch, kernel32)
+
+    assert _windows_pid_alive(123) is False
+    kernel32.CloseHandle.assert_called_once()
+
+
+def test_windows_pid_alive_treats_access_denied_as_alive(monkeypatch):
+    kernel32 = _fake_kernel32(handle=0)
+    _use_fake_kernel32(monkeypatch, kernel32, last_error=5)
+
+    assert _windows_pid_alive(123) is True
+    kernel32.CloseHandle.assert_not_called()
+
+
+def test_windows_pid_alive_reports_missing_process(monkeypatch):
+    kernel32 = _fake_kernel32(handle=0)
+    _use_fake_kernel32(monkeypatch, kernel32, last_error=1168)
+
+    assert _windows_pid_alive(123) is False
+
+
+def test_windows_pid_alive_returns_false_when_query_fails(monkeypatch):
+    kernel32 = _fake_kernel32(get_exit=False)
+    _use_fake_kernel32(monkeypatch, kernel32)
+
+    assert _windows_pid_alive(123) is False
+    kernel32.CloseHandle.assert_called_once()
