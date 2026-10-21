@@ -4,8 +4,9 @@ One open project at a time (ADR-0007, ADR-0009): the session holds the
 per-project ``QLockFile``, routes explicit saves, and tracks whether the
 in-memory working state still matches the file on disk. Nothing is ever
 written to a project file except an explicit save; while the state is dirty a
-per-process *recovery sidecar* (``recovery.<pid>.crproj``) is kept warm so an
-unclean exit never loses work, and it is deleted the moment the state is
+per-process *recovery sidecar* (``recovery.<pid>.crproj``; on Windows the
+name also records the writer's creation time — see ``project_store``) is
+kept warm so an unclean exit never loses work, and it is deleted the moment the state is
 saved or the session ends cleanly. Sidecars are per-PID so two concurrent
 instances never share one. The module knows nothing about clips or
 widgets — the window binds a snapshot provider and calls :meth:`mark_dirty`
@@ -26,7 +27,9 @@ from project_store import (
     ProjectData,
     ProjectError,
     ProjectStore,
+    _own_process_created_filetime,
     _pid_alive,
+    _sidecar_created_filetime,
     _sidecar_pid,
     recovery_sidecar_name,
 )
@@ -68,13 +71,20 @@ class ProjectSession(QObject):
         super().__init__(parent)
         self.projects_dir = os.path.abspath(os.path.expanduser(str(projects_dir)))
         self.app_version = str(app_version)
-        # Each OS process owns its own sidecar (recovery.<pid>.crproj): two
+        # Each OS process owns its own sidecar (recovery.<pid>.crproj; on
+        # Windows the name also carries the writer's creation time): two
         # GUI instances never share one, so a crash offer always shows *this*
         # session's unsaved work. An explicit path (tests, embedders) keeps
         # the legacy single-file behavior.
         self.recovery_path = os.path.abspath(
             os.path.expanduser(
-                str(recovery_path or os.path.join(self.projects_dir, recovery_sidecar_name(os.getpid())))
+                str(
+                    recovery_path
+                    or os.path.join(
+                        self.projects_dir,
+                        recovery_sidecar_name(os.getpid(), _own_process_created_filetime()),
+                    )
+                )
             )
         )
         self._store: Optional[ProjectStore] = None
@@ -146,7 +156,8 @@ class ProjectSession(QObject):
         """Inspect stale sidecars left by dead instances. None when nothing to offer.
 
         Scans the sidecar directory for ``recovery.<pid>.crproj`` files (plus
-        the legacy bare ``recovery.crproj``) and offers the newest one whose
+        the Windows creation-time-guarded shape and the legacy bare
+        ``recovery.crproj``) and offers the newest one whose
         owner is gone. Sidecars of live processes are skipped; unreadable
         candidates belonging to *other* processes are ignored, never deleted.
         A corrupt sidecar at this session's own path keeps the legacy
@@ -166,7 +177,7 @@ class ProjectSession(QObject):
             path = os.path.join(directory, name)
             is_own = os.path.abspath(path) == own
             pid = _sidecar_pid(name)
-            if not is_own and pid is not None and _pid_alive(pid):
+            if not is_own and pid is not None and _pid_alive(pid, _sidecar_created_filetime(name)):
                 continue  # another live instance's sidecar — not stale
             try:
                 data = ProjectStore(path).load()

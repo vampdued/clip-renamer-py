@@ -39,12 +39,35 @@ RECOVERY_NAME = "recovery.crproj"
 #: their own sidecar, so one's crash recovery can never clobber the other's.
 #: The bare ``recovery.crproj`` name is the legacy single sidecar (pre-PID
 #: builds); it is always treated as stale.
-_RECOVERY_PID_RE = re.compile(r"recovery\.(\d+)\.crproj\Z")
+#:
+#: On Windows the writer also records its own process creation time (a
+#: FILETIME integer) in the name — ``recovery.<pid>.<created>.crproj`` — so
+#: the liveness probe can tell the owner from an unrelated process that
+#: recycled its PID. The value rides in the file name, not the document,
+#: because the recovery scan decides liveness from the directory listing
+#: before it may open any file. Names without it (and POSIX writers, which
+#: have no portable creation time to record) keep the legacy shape and are
+#: probed unguarded, exactly as before.
+_RECOVERY_PID_RE = re.compile(r"recovery\.(\d+)(?:\.(\d+))?\.crproj\Z")
+
+#: How far a probed process's creation time may drift from the sidecar's
+#: recorded one and still count as the same process. Writer and prober read
+#: the same FILETIME from the same source, so the true owner matches
+#: exactly; the slack only absorbs cross-route rounding. Mirrors
+#: ``instance_registry``'s 1-second tolerance (in 100ns FILETIME ticks).
+_CREATION_TIME_TOLERANCE_TICKS = 10_000_000
 
 
-def recovery_sidecar_name(pid: int) -> str:
-    """File name of the recovery sidecar owned by ``pid``."""
-    return f"recovery.{int(pid)}.crproj"
+def recovery_sidecar_name(pid: int, created_filetime: Optional[int] = None) -> str:
+    """File name of the recovery sidecar owned by ``pid``.
+
+    ``created_filetime`` (the writer's process creation FILETIME, Windows
+    only) is embedded when known so a later scan can defeat PID recycling;
+    without it the legacy ``recovery.<pid>.crproj`` shape is produced.
+    """
+    if created_filetime is None:
+        return f"recovery.{int(pid)}.crproj"
+    return f"recovery.{int(pid)}.{int(created_filetime)}.crproj"
 
 
 def is_recovery_sidecar_path(path: str) -> bool:
@@ -63,21 +86,38 @@ def _sidecar_pid(name: str) -> Optional[int]:
     return int(match.group(1)) if match else None
 
 
-def _pid_alive(pid: int) -> bool:
+def _sidecar_created_filetime(name: str) -> Optional[int]:
+    """Writer's process creation FILETIME from a sidecar name, if recorded.
+
+    None for the legacy name shapes, which are probed unguarded exactly as
+    before the guard existed — a missing creation time never makes a
+    sidecar look *more* stale than it used to.
+    """
+    match = _RECOVERY_PID_RE.fullmatch(name)
+    if match is None or match.group(2) is None:
+        return None
+    return int(match.group(2))
+
+
+def _pid_alive(pid: int, created_filetime: Optional[int] = None) -> bool:
     """True when ``pid`` names a live process (cross-platform best effort).
 
     Used to tell a live sibling instance's recovery sidecar from a stale one.
     Never signals the target: on Windows ``os.kill(pid, 0)`` calls
     ``TerminateProcess``, so probing a PID with it would kill that process.
 
-    PID recycling is not guarded here: the ``instance_registry`` design on the
-    ``mcp-live-gui`` lineage carries creation-time matching. Dedupe the two
-    when that lineage lands.
+    On Windows, when the sidecar recorded its writer's creation time
+    (``created_filetime``), the probed process must also match it: a live
+    process that merely recycled the dead writer's PID is not the owner.
+    POSIX has no portable process creation time, so the value is ignored
+    there — the same trade-off ``instance_registry`` makes. (That module,
+    on the ``mcp-live-gui`` lineage, carries a second Windows
+    implementation of this probe; dedupe the two when that lineage lands.)
     """
     if pid <= 0:
         return False
     if os.name == "nt":
-        return _windows_pid_alive(pid)
+        return _windows_pid_alive(pid, created_filetime)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -89,21 +129,42 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
-def _windows_pid_alive(pid: int) -> bool:
-    """Probe a Windows PID without signalling it (GetExitCodeProcess)."""
+def _windows_kernel32():
+    """kernel32 with the probe functions' signatures declared."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    kernel32.GetProcessTimes.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    return kernel32
+
+
+def _filetime_value(filetime) -> int:
+    """Combine a FILETIME struct into its 64-bit integer value."""
+    return (int(filetime.dwHighDateTime) << 32) | int(filetime.dwLowDateTime)
+
+
+def _windows_pid_alive(pid: int, created_filetime: Optional[int] = None) -> bool:
+    """Probe a Windows PID without signalling it (GetExitCodeProcess).
+
+    With ``created_filetime`` (recorded by the sidecar's writer), the live
+    process must also have been created at that time — otherwise it is a
+    different process that recycled the PID and the sidecar is stale.
+    """
     import ctypes
     from ctypes import wintypes
 
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
     ERROR_ACCESS_DENIED = 5
     STILL_ACTIVE = 259
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
-    kernel32.GetExitCodeProcess.restype = wintypes.BOOL
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32 = _windows_kernel32()
 
     handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
@@ -113,9 +174,63 @@ def _windows_pid_alive(pid: int) -> bool:
         exit_code = wintypes.DWORD()
         if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
             return False
-        return exit_code.value == STILL_ACTIVE
+        if exit_code.value != STILL_ACTIVE:
+            return False
+        if created_filetime is None:
+            return True
+        creation = wintypes.FILETIME()
+        ignored = [wintypes.FILETIME() for _ in range(3)]
+        if not kernel32.GetProcessTimes(
+            handle,
+            ctypes.byref(creation),
+            ctypes.byref(ignored[0]),
+            ctypes.byref(ignored[1]),
+            ctypes.byref(ignored[2]),
+        ):
+            return False
+        return abs(_filetime_value(creation) - int(created_filetime)) <= _CREATION_TIME_TOLERANCE_TICKS
     finally:
         kernel32.CloseHandle(handle)
+
+
+def _own_process_created_filetime() -> Optional[int]:
+    """This process's creation time as a FILETIME integer (Windows only).
+
+    Recorded in the recovery sidecar's name so a later scan can tell this
+    process from a future recycler of its PID. None where the value is
+    unavailable (POSIX, or any probe failure): the sidecar then keeps the
+    legacy name and is probed unguarded, as before the guard existed.
+    """
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    try:
+        kernel32 = _windows_kernel32()
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, os.getpid())
+        if not handle:
+            return None
+        try:
+            creation = wintypes.FILETIME()
+            ignored = [wintypes.FILETIME() for _ in range(3)]
+            if not kernel32.GetProcessTimes(
+                handle,
+                ctypes.byref(creation),
+                ctypes.byref(ignored[0]),
+                ctypes.byref(ignored[1]),
+                ctypes.byref(ignored[2]),
+            ):
+                return None
+            return _filetime_value(creation)
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        # Best effort by design: this runs while the app builds its session,
+        # and any probe failure must fall back to the legacy unguarded name
+        # rather than break startup.
+        return None
 
 
 #: How many rename hops to follow when locating a clip that moved after save.

@@ -179,6 +179,81 @@ def test_recovery_sidecar_name_is_per_process():
     assert _pid_alive(999999999) is False
 
 
+def test_recovery_sidecar_name_round_trips_creation_time():
+    from project_store import (
+        _sidecar_created_filetime,
+        _sidecar_pid,
+        is_recovery_sidecar_path,
+        recovery_sidecar_name,
+    )
+
+    created = 133_500_000_000_000_000
+    name = recovery_sidecar_name(1234, created)
+    assert name == "recovery.1234.133500000000000000.crproj"
+    # The scanner recovers exactly what the writer recorded.
+    assert _sidecar_pid(name) == 1234
+    assert _sidecar_created_filetime(name) == created
+    assert is_recovery_sidecar_path(name) is True
+    # Legacy shapes record nothing and stay unguarded.
+    assert _sidecar_created_filetime("recovery.1234.crproj") is None
+    assert _sidecar_created_filetime("recovery.crproj") is None
+    assert _sidecar_created_filetime("notes.crproj") is None
+
+
+def test_recovery_available_offers_guarded_sidecar_of_dead_owner(tmp_path):
+    from project_store import recovery_sidecar_name
+
+    dead_path = tmp_path / recovery_sidecar_name(999999999, 133_500_000_000_000_000)
+    ProjectStore(str(dead_path)).save(ProjectData(clips=[{"path": "old.mkv"}]))
+
+    session = _session(tmp_path)
+    try:
+        info = session.recovery_available()
+        assert info is not None
+        assert info.path == str(dead_path)
+        assert info.clip_count == 1
+    finally:
+        session.close()
+        dead_path.unlink(missing_ok=True)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="creation-time matching is Windows-only")
+def test_recovery_available_skips_live_owner_with_matching_creation_time(tmp_path):
+    from project_store import _own_process_created_filetime, recovery_sidecar_name
+
+    created = _own_process_created_filetime()
+    assert created is not None  # the guard is live on Windows, not inert
+    live_path = tmp_path / recovery_sidecar_name(os.getpid(), created)
+    ProjectStore(str(live_path)).save(ProjectData(clips=[{"path": "live.mkv"}]))
+
+    session = _session(tmp_path)
+    try:
+        assert session.recovery_available() is None
+    finally:
+        session.close()
+        live_path.unlink(missing_ok=True)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="creation-time matching is Windows-only")
+def test_recovery_available_offers_sidecar_of_recycled_pid(tmp_path):
+    from project_store import recovery_sidecar_name
+
+    # Named for *this* live process but with a bogus creation time: on
+    # Windows the probe sees a live PID whose creation time does not match
+    # the recording — a recycler — so the sidecar counts as stale.
+    recycled_path = tmp_path / recovery_sidecar_name(os.getpid(), 1)
+    ProjectStore(str(recycled_path)).save(ProjectData(clips=[{"path": "stale.mkv"}]))
+
+    session = _session(tmp_path)
+    try:
+        info = session.recovery_available()
+        assert info is not None
+        assert info.path == str(recycled_path)
+    finally:
+        session.close()
+        recycled_path.unlink(missing_ok=True)
+
+
 def test_recovery_available_skips_live_owners_and_offers_stale(tmp_path):
     from project_store import recovery_sidecar_name
 
