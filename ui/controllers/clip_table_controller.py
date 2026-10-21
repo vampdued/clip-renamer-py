@@ -336,6 +336,10 @@ class ClipTableController(QObject):
             video.year = year_item.text()
         if source_item is not None:
             video.source = source_item.text()
+            if source_item.text() != video.source:
+                blocked = self.table.blockSignals(True)
+                source_item.setText(video.source)
+                self.table.blockSignals(blocked)
         if heroines_item is not None:
             video.heroines = [h.strip() for h in heroines_item.text().split(",") if h.strip()]
         if scene_item is not None:
@@ -769,10 +773,16 @@ class ClipTableController(QObject):
                 self.table.blockSignals(True)
                 item.setText(video.year)
                 self.table.blockSignals(False)
-        elif column == self.COL_SOURCE and video.source != new_value:
+        elif column == self.COL_SOURCE:
             field, old_value = "source", video.source
+            # VideoFile.source canonicalises ("webdl" -> "WEB-DL"); mirror the token
+            # the clip now carries back into the cell.
             video.source = new_value
-            changed = True
+            changed = video.source != old_value
+            if item.text() != video.source:
+                blocked = self.table.blockSignals(True)
+                item.setText(video.source)
+                self.table.blockSignals(blocked)
         elif column == self.COL_HEROINES:
             new_heroines = [h.strip() for h in new_value.split(",") if h.strip()]
             if video.heroines != new_heroines:

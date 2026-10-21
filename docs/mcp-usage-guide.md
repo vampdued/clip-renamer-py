@@ -52,7 +52,7 @@ visible immediately. Errors are always
   "movie": "Dune",
   "year": "2021",
   "scene": "Scene",
-  "source": "NF",
+  "source": "WEB-DL",
   "recursive": false,
   "collision": "skip",
   "generate_nfo": true
@@ -75,15 +75,15 @@ The plan is **saved** under `<data-dir>/plans/`:
   "items": [
     {
       "src": "D:/clips/batch-07/clip01.mp4",
-      "dst": "D:/clips/batch-07/Dune.2021.2160p.NF.HDR.HN37.Scene.mp4",
+      "dst": "D:/clips/batch-07/Dune.2021.2160p.WEB-DL.HDR.HN37.Scene.mp4",
       "status": "will-rename",
       "original_name": "clip01.mp4",
-      "proposed_name": "Dune.2021.2160p.NF.HDR.HN37.Scene.mp4",
+      "proposed_name": "Dune.2021.2160p.WEB-DL.HDR.HN37.Scene.mp4",
       "movie": "Dune",
       "year": "2021",
       "heroines": ["HN37"],
       "scene_tag": "Scene",
-      "source": "NF",
+      "source": "WEB-DL",
       "resolution": "2160p",
       "media_format": "HDR",
       "ext": ".mp4"

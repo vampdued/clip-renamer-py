@@ -67,6 +67,26 @@ def test_plan_movie_year_flow_directly(workdir, capsys):
     assert "Dune" in payload["items"][0]["dst"]
 
 
+def test_plan_source_is_canonicalised(workdir, capsys):
+    """--source goes through the domain seam: 'webdl' lands as WEB-DL in the plan."""
+    clips, data = workdir
+    make_clip(clips)
+    _, payload, _ = run_cli(
+        ["--data-dir", str(data), "plan", str(clips), "--movie", "Dune", "--source", "webdl"],
+        capsys,
+    )
+    item = payload["items"][0]
+    assert item["source"] == "WEB-DL"
+    assert "WEB-DL" in item["dst"]
+
+
+def test_plan_source_keeps_unknown_values(workdir, capsys):
+    clips, data = workdir
+    make_clip(clips)
+    _, payload, _ = run_cli(["--data-dir", str(data), "plan", str(clips), "--source", "some tag"], capsys)
+    assert payload["items"][0]["source"] == "SOME TAG"
+
+
 def test_execute_requires_yes(workdir, capsys):
     clips, data = workdir
     src = make_clip(clips)

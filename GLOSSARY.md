@@ -12,6 +12,8 @@ An individual video asset on disk undergoing identification and renaming.
 - **Lifecycle:** Loaded ➔ Probed (`MediaProbe`) ➔ Staged in Table ➔ Planned (`RenamePlanItem`) ➔ Executed ➔ Projected into a **Clip Record**.
 - **Original Basename (`original_basename_no_ext`):** The clip's basename at import time, retained as the "From Filename" scene-tag source. Path changes — rename, undo/re-apply, rename-following — never alter it. A **Relink** to a different backing file is the one deliberate exception and resets it to the replacement's basename.
   _Avoid_: current basename, previous filename.
+- **Source Tag:** The clip's release marker — where it came from (`JHS`, `ZEE5`, `AMZN`) or how it was produced (`WEB-DL`, `WEBRip`, `BDREMUX`, `HDTV`). One canonical token; free text stays legal. `source_tags.normalize_source` maps known spellings (`webdl`, `bd.remux`, `jiohotstar`) to their canonical form and upper-cases everything else, and `VideoFile.source` applies it on every assignment. The **Clip Inspector Panel** offers the same vocabulary as a grouped pick-list (*Platforms*, *Standards*, *In this project*).
+  _Avoid_: source name, quality, release type, provider.
 
 ### 2. Actress / Heroine (`ActressModel`)
 A performer or talent associated with a clip.

@@ -71,6 +71,11 @@ def test_clip_round_trip_preserves_domain_fields(tmp_path):
     assert restored.missing is False
 
 
+def test_clip_from_dict_canonicalises_source():
+    assert clip_from_dict({"path": "a.mkv", "source": "webdl"}).source == "WEB-DL"
+    assert clip_from_dict({"path": "a.mkv", "source": None}).source == ""
+
+
 def test_clip_from_dict_tolerates_garbage():
     restored = clip_from_dict({"path": None, "heroines": "nope", "media_info": [1, 2], "year": 2024})
     assert restored.filepath == ""

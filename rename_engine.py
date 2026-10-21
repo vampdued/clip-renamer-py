@@ -22,6 +22,7 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Set
 
 from actress_resolver import ActressResolver
+from source_tags import normalize_source
 
 logger = logging.getLogger("rename_engine")
 
@@ -69,7 +70,7 @@ class VideoFile:
         self.thumbnail_path: Optional[str] = None
         self.movie_name: str = ""
         self.year: str = ""
-        self.source: str = ""
+        self._source: str = ""
         self.heroines: List[str] = []
         self.scene_tag: str = ""
         self.new_filename: str = ""
@@ -84,6 +85,20 @@ class VideoFile:
         base_name = os.path.splitext(self.filename)[0]
         name_no_year = re.sub(r'\b(19[5-9]\d|20\d{2})\b', '', base_name).strip()
         self.movie_name = ' '.join(re.sub(r'[._-]+', ' ', name_no_year).split()).strip()
+
+    @property
+    def source(self) -> str:
+        """The clip's Source tag, always canonical (see source_tags)."""
+        return self._source
+
+    @source.setter
+    def source(self, value: Any) -> None:
+        """Canonicalise on assignment so no caller has to remember the rule.
+
+        Covers GUI commits, plan-JSON restore, project load and CLI/MCP input;
+        ``None`` and non-strings coerce to canonical text instead of raising.
+        """
+        self._source = normalize_source(value)
 
     def __repr__(self) -> str:
         return f"<VideoFile: {self.filename}>"

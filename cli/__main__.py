@@ -101,7 +101,12 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--probe", action="store_true", help="Fill media info via ffprobe before planning.")
     pl.add_argument("--heroines", default=None, help="Comma-separated performer names, applied to all files.")
     pl.add_argument("--scene", default=None, help="Scene tag, applied to all files.")
-    pl.add_argument("--source", default=None, help="Source tag (e.g. NF, AMZN), applied to all files.")
+    pl.add_argument(
+        "--source",
+        default=None,
+        help="Source tag applied to all files — an alias-normalised vocabulary (e.g. WEB-DL, JHS, BDREMUX); "
+        "the GUI offers the same list in its picker. Free text is accepted.",
+    )
     pl.add_argument("--movie", default=None, help="Movie title override (e.g. from a TMDB pick).")
     pl.add_argument("--year", default=None, help="Release year override.")
     pl.add_argument("--recursive", action="store_true", help="Recurse into directories.")

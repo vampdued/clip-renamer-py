@@ -200,3 +200,83 @@ def test_use_original_scene_toggle_disables_scene_field():
 
     panel.bulk_use_original_for_scene_checkbox.setChecked(False)
     assert panel.scene_tag_edit.isEnabled() is True
+
+
+# ------------------------------------------------------------- Source pick-list ---
+def _source_menu_groups(panel):
+    panel.source_menu.aboutToShow.emit()
+    return {action.menu().title(): action.menu() for action in panel.source_menu.actions() if action.menu()}
+
+
+def test_source_pick_list_offers_factory_groups_and_checks_the_current_value():
+    panel = ClipInspectorPanel()
+    panel.bind([FakeClip(source="WEB-DL")])
+
+    groups = _source_menu_groups(panel)
+
+    assert list(groups) == ["Platforms", "Standards"]
+    checked = [action.text() for action in groups["Standards"].actions() if action.isChecked()]
+    assert checked == ["WEB-DL"]
+
+
+def test_source_pick_list_checks_the_canonical_form_of_what_was_typed():
+    panel = ClipInspectorPanel()
+    panel.bind([FakeClip()])
+    panel.source_edit.setText("webdl")
+
+    groups = _source_menu_groups(panel)
+
+    checked = [action.text() for action in groups["Standards"].actions() if action.isChecked()]
+    assert checked == ["WEB-DL"]
+
+
+def test_source_pick_list_adds_project_tags_outside_the_vocabulary():
+    panel = ClipInspectorPanel()
+    panel.bind([FakeClip(source="Some Custom Tag"), FakeClip("C:/fake/2.mp4", source="JHS")])
+
+    groups = _source_menu_groups(panel)
+
+    assert list(groups) == ["Platforms", "Standards", "In this project"]
+    assert [action.text() for action in groups["In this project"].actions()] == ["SOME CUSTOM TAG"]
+
+
+def test_source_pick_fills_the_field_and_announces_a_form_change():
+    panel = ClipInspectorPanel()
+    panel.bind([FakeClip()])
+    changed = []
+    panel.formChanged.connect(lambda: changed.append(True))
+
+    panel._pick_source("JHS")
+
+    assert panel.source_edit.text() == "JHS"
+    assert changed
+
+
+def test_source_pick_replaces_the_bulk_mixed_placeholder():
+    panel = ClipInspectorPanel()
+    panel.bind([FakeClip(source="WEB-DL"), FakeClip("C:/fake/2.mp4", source="HDTV")])
+    assert panel.source_edit.text() == ""
+    assert panel.source_edit.placeholderText() == "Mixed"
+
+    panel._pick_source("ZEE5")
+
+    assert panel.collect().source == "ZEE5"
+
+
+def test_source_pick_list_is_disabled_with_no_selection():
+    panel = ClipInspectorPanel()
+    panel.bind([])
+
+    assert panel.source_menu_btn.isEnabled() is False
+
+
+def test_source_button_draws_its_own_chevron_icon():
+    from PySide6.QtCore import Qt
+
+    panel = ClipInspectorPanel()
+
+    # A native menu-indicator box would paint an unthemed light square, so the
+    # button carries a design-system chevron and no native arrow instead.
+    assert panel.source_menu_btn.arrowType() == Qt.ArrowType.NoArrow
+    assert not panel.source_menu_btn.icon().isNull()
+    assert panel.source_menu_btn.menu() is panel.source_menu

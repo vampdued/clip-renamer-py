@@ -426,6 +426,32 @@ def test_sync_video_from_row_reads_cells_back_onto_the_clip(table_controller):
     assert v1.scene_tag == "Interval"
 
 
+def test_source_cell_commit_canonicalises_and_rewrites_the_cell(table_controller):
+    v1 = VideoFile("C:/fake/path/Clip1.mp4")
+    table_controller.add_video(v1)
+
+    table = table_controller.table
+    table.item(0, table_controller.COL_SOURCE).setText("webdl")
+
+    assert v1.source == "WEB-DL"
+    assert table.item(0, table_controller.COL_SOURCE).text() == "WEB-DL"
+
+
+def test_source_cell_sync_canonicalises_a_hand_edited_cell(table_controller):
+    v1 = VideoFile("C:/fake/path/Clip1.mp4")
+    table_controller.add_video(v1)
+
+    table = table_controller.table
+    table.blockSignals(True)
+    table.item(0, table_controller.COL_SOURCE).setText("bd remux")
+    table.blockSignals(False)
+
+    table_controller.sync_video_from_row(0)
+
+    assert v1.source == "BDREMUX"
+    assert table.item(0, table_controller.COL_SOURCE).text() == "BDREMUX"
+
+
 def test_apply_renamed_operations_resolves_rows_by_path(table_controller):
     """Operations carry src/dst only — the controller maps them back to rows."""
     v1 = VideoFile("C:/fake/path/Clip1.mp4")
