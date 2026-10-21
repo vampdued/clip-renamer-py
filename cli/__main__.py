@@ -18,20 +18,57 @@ from control_plane import (
     ControlPlaneError,
     build_control_plane,
     load_plan,
+    op_clip_edit,
+    op_clips_list,
     op_codebook_add,
+    op_codebook_edit,
     op_codebook_lookup,
     op_enrich_movie,
     op_execute,
+    op_gui_snapshot,
     op_history,
+    op_instances_list,
     op_plan,
+    op_plans_saved,
     op_probe,
     op_resolve_actress,
+    op_settings_read,
+    op_template_add,
+    op_template_edit,
     op_templates,
+    op_templates_detail,
+    op_tmdb_cache,
     op_undo,
+    targeted_plane,
 )
 
 #: Error codes that mean "you asked wrong / you may not", not "something broke".
-REFUSAL_CODES = {"usage", "confirmation_required", "read_only", "not_found", "invalid_plan"}
+REFUSAL_CODES = {
+    "usage",
+    "confirmation_required",
+    "read_only",
+    "not_found",
+    "invalid_plan",
+    "ambiguous",
+    "revision_mismatch",
+    "already_undone",
+}
+
+
+def _parse_sets(pairs: List[str], *, list_fields: frozenset = frozenset()) -> Dict[str, Any]:
+    """Parse repeatable ``--set FIELD=value`` args; ``list_fields`` split on commas."""
+    fields: Dict[str, Any] = {}
+    for pair in pairs:
+        if "=" not in pair:
+            raise ControlPlaneError(f"Bad --set {pair!r}: expected FIELD=value.", code="usage")
+        key, value = pair.split("=", 1)
+        key = key.strip()
+        if not key:
+            raise ControlPlaneError(f"Bad --set {pair!r}: empty field name.", code="usage")
+        if key in list_fields:
+            value = [v.strip() for v in value.split(",") if v.strip()]
+        fields[key] = value
+    return fields
 
 
 def emit(result: Dict[str, Any], pretty: bool) -> None:
@@ -71,7 +108,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--yes",
         action="store_true",
         default=_SUPPRESS,
-        help="Confirm state-changing operations (execute, undo, codebook add).",
+        help="Confirm state-changing operations (execute, undo, codebook add/edit, clip edit, template add/edit).",
+    )
+    globals_p.add_argument(
+        "--instance-id",
+        default=_SUPPRESS,
+        help="Target a live GUI instance's data dir for this invocation "
+        "(from 'list-instances'; default: this process's data dir).",
     )
 
     p = argparse.ArgumentParser(
@@ -80,8 +123,9 @@ def build_parser() -> argparse.ArgumentParser:
         description="Headless control plane for Clip Renamer: plan, execute, undo, "
         "probe, resolve, enrich, and inspect — all as JSON. Shares the GUI's "
         "Data Directory by default.",
-        epilog="Safety: 'plan' never changes media files. 'execute', 'undo' and "
-        "'codebook add' require --yes (and are disabled entirely by --read-only).",
+        epilog="Safety: 'plan' never changes media files. 'execute', 'undo', "
+        "'codebook add/edit', 'clip edit' and 'template add/edit' require --yes "
+        "(and are disabled entirely by --read-only).",
     )
 
     sub = p.add_subparsers(dest="command", required=True, metavar="<command>")
@@ -112,8 +156,16 @@ def build_parser() -> argparse.ArgumentParser:
     mex.add_argument("--plan-file", default=None, help="Path to a plan JSON file.")
     ex.add_argument("--progress", action="store_true", help="Emit per-file progress as JSON lines on stderr.")
 
-    un = sub.add_parser("undo", help="Roll back a batch by id. Requires --yes.", parents=[globals_p])
-    un.add_argument("--batch-id", type=int, required=True, help="Stable batch id from 'history'.")
+    un = sub.add_parser("undo", help="Roll back a batch or data edit by id. Requires --yes.", parents=[globals_p])
+    un.add_argument("--batch-id", type=int, required=True, help="Stable id: a rename batch id or a data-edit id.")
+    un.add_argument(
+        "--kind",
+        choices=("batch", "data_edit"),
+        default=None,
+        help="Disambiguate the id: 'batch' for rename batches, 'data_edit' for data-edit ids "
+        "(from the edit tools' data_edit_id). Omit to auto-route; an id present in both "
+        "tables refuses as ambiguous until you pass --kind.",
+    )
 
     pr = sub.add_parser("probe", help="Inspect media files (resolution, duration, HDR class).", parents=[globals_p])
     pr.add_argument("files", nargs="+", help="Video files and/or directories.")
@@ -130,10 +182,48 @@ def build_parser() -> argparse.ArgumentParser:
     hi = sub.add_parser("history", help="List recorded rename batches (most recent first).", parents=[globals_p])
     hi.add_argument("--limit", type=int, default=50, help="Max batches (default: 50).")
 
+    sub.add_parser(
+        "list-instances",
+        help="List live GUI instances from the shared registry.",
+        parents=[globals_p],
+    )
+
+    sub.add_parser(
+        "gui-snapshot",
+        help="Read-only live GUI state: selection, open dialogs, staged edits, probe queue.",
+        parents=[globals_p],
+    )
+
     sub.add_parser("templates", help="List naming template presets.", parents=[globals_p])
 
+    tc = sub.add_parser(
+        "tmdb-cache",
+        help="Cached TMDB actress/movie entries — what the resolver would hit.",
+        parents=[globals_p],
+    )
+    tc.add_argument("--query", default=None, help="Filter people by name/alias prefix, movies by title substring.")
+    tc.add_argument("--limit", type=int, default=100, help="Max entries per section (default: 100).")
+
+    sub.add_parser(
+        "templates-detail",
+        help="Full naming-preset definitions with per-preset and whole-set revisions.",
+        parents=[globals_p],
+    )
+
+    sub.add_parser(
+        "settings-read",
+        help="Current settings, read-only, with a SHA-256 revision.",
+        parents=[globals_p],
+    )
+
+    sub.add_parser(
+        "plans-saved",
+        help="Saved plan files in the data dir, each with a SHA-256 revision.",
+        parents=[globals_p],
+    )
+
     cb = sub.add_parser("codebook", help="Actress Codebook lookup and management.", parents=[globals_p])
-    cbsub = cb.add_subparsers(dest="codebook_command", required=True, metavar="<lookup|add>")
+    cbsub = cb.add_subparsers(dest="codebook_command", required=True, metavar="<lookup|add|edit>")
     lk = cbsub.add_parser("lookup", help="Look up codebook entries by name prefix.", parents=[globals_p])
     lk.add_argument("--query", required=True, help="Name or prefix to look up.")
     lk.add_argument("--limit", type=int, default=20, help="Max entries (default: 20).")
@@ -142,6 +232,56 @@ def build_parser() -> argparse.ArgumentParser:
     ad.add_argument("--code", required=True, help="Actress code (e.g. HN42 or TMDB53975).")
     ad.add_argument("--aliases", default=None, help="Comma-separated aliases.")
     ad.add_argument("--tmdb-id", type=int, default=None, help="TMDB person id.")
+    ce = cbsub.add_parser("edit", help="Edit a codebook entry, revision-checked. Requires --yes.", parents=[globals_p])
+    cem = ce.add_mutually_exclusive_group(required=True)
+    cem.add_argument("--id", type=int, default=None, help="Entry id from 'codebook lookup'.")
+    cem.add_argument("--name", default=None, help="Canonical name (or alias) of the entry.")
+    ce.add_argument(
+        "--set",
+        dest="sets",
+        action="append",
+        default=[],
+        metavar="FIELD=value",
+        help="Field edit: name=..., code=..., aliases=a,b. Repeatable.",
+    )
+    ce.add_argument("--expected-revision", type=int, required=True, help="Integer revision from 'codebook lookup'.")
+
+    cl = sub.add_parser(
+        "clips-list",
+        help="List Clip Records with their integer revisions (the token-acquisition path for 'clip edit').",
+        parents=[globals_p],
+    )
+    cl.add_argument("--path-filter", default=None, help="Substring filter on the clip path.")
+    cl.add_argument("--limit", type=int, default=100, help="Max records (default: 100).")
+    cl.add_argument("--offset", type=int, default=0, help="Records to skip (default: 0).")
+
+    cp_ = sub.add_parser("clip", help="Clip Record revision-checked edits.", parents=[globals_p])
+    cpsub = cp_.add_subparsers(dest="clip_command", required=True, metavar="<edit>")
+    cpe = cpsub.add_parser("edit", help="Edit a clip record, revision-checked. Requires --yes.", parents=[globals_p])
+    cpem = cpe.add_mutually_exclusive_group(required=True)
+    cpem.add_argument("--src", default=None, help="Clip path (the record's identity).")
+    cpem.add_argument("--record-id", type=int, default=None, help="Stable record id from 'clips-list'.")
+    cpe.add_argument(
+        "--set",
+        dest="sets",
+        action="append",
+        default=[],
+        metavar="FIELD=value",
+        help="Field edit: title=..., year=..., cast=a,b, manual_name=.... Repeatable.",
+    )
+    cpe.add_argument("--expected-revision", type=int, required=True, help="Integer revision from 'clips-list'.")
+
+    tp = sub.add_parser("template", help="Custom template preset add/edit (revision-checked).", parents=[globals_p])
+    tpsub = tp.add_subparsers(dest="template_command", required=True, metavar="<add|edit>")
+    tpa = tpsub.add_parser("add", help="Add a custom template preset. Requires --yes.", parents=[globals_p])
+    tpa.add_argument("--name", required=True, help="Preset name (must not already exist).")
+    tpa.add_argument("--pattern", required=True, help="Naming pattern.")
+    tpe = tpsub.add_parser(
+        "edit", help="Edit a custom preset's pattern, revision-checked. Requires --yes.", parents=[globals_p]
+    )
+    tpe.add_argument("--name", required=True, help="Preset name.")
+    tpe.add_argument("--pattern", required=True, help="New naming pattern.")
+    tpe.add_argument("--expected-revision", required=True, help="64-char SHA-256 revision from 'templates-detail'.")
 
     return p
 
@@ -170,7 +310,7 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
         on_progress = emit_progress if getattr(args, "progress", False) else None
         return op_execute(cp, plan, confirmed=args.yes, on_progress=on_progress)
     if args.command == "undo":
-        return op_undo(cp, batch_id=args.batch_id, confirmed=args.yes)
+        return op_undo(cp, batch_id=args.batch_id, confirmed=args.yes, kind=args.kind)
     if args.command == "probe":
         return op_probe(cp, files=args.files, recursive=args.recursive)
     if args.command == "resolve-actress":
@@ -179,14 +319,54 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
         return op_enrich_movie(cp, query=args.query, year=args.year, limit=args.limit)
     if args.command == "history":
         return op_history(cp, limit=args.limit)
+    if args.command == "list-instances":
+        return op_instances_list(cp)
+    if args.command == "gui-snapshot":
+        return op_gui_snapshot(cp, instance_id=getattr(args, "instance_id", None))
     if args.command == "templates":
         return op_templates(cp)
+    if args.command == "tmdb-cache":
+        return op_tmdb_cache(cp, query=args.query, limit=args.limit)
+    if args.command == "templates-detail":
+        return op_templates_detail(cp)
+    if args.command == "settings-read":
+        return op_settings_read(cp)
+    if args.command == "plans-saved":
+        return op_plans_saved(cp)
     if args.command == "codebook":
         if args.codebook_command == "lookup":
             return op_codebook_lookup(cp, query=args.query, limit=args.limit)
+        if args.codebook_command == "edit":
+            sets = _parse_sets(args.sets, list_fields=frozenset({"aliases"}))
+            return op_codebook_edit(
+                cp,
+                entry_id=args.id,
+                name=args.name,
+                expected_revision=args.expected_revision,
+                fields=sets,
+                confirmed=args.yes,
+            )
         aliases = [a.strip() for a in args.aliases.split(",") if a.strip()] if args.aliases else []
         return op_codebook_add(
             cp, name=args.name, code=args.code, aliases=aliases, tmdb_id=args.tmdb_id, confirmed=args.yes
+        )
+    if args.command == "clips-list":
+        return op_clips_list(cp, path_filter=args.path_filter, limit=args.limit, offset=args.offset)
+    if args.command == "clip":
+        sets = _parse_sets(args.sets, list_fields=frozenset({"cast"}))
+        return op_clip_edit(
+            cp,
+            src=args.src,
+            record_id=args.record_id,
+            expected_revision=args.expected_revision,
+            fields=sets,
+            confirmed=args.yes,
+        )
+    if args.command == "template":
+        if args.template_command == "add":
+            return op_template_add(cp, name=args.name, pattern=args.pattern, confirmed=args.yes)
+        return op_template_edit(
+            cp, name=args.name, pattern=args.pattern, expected_revision=args.expected_revision, confirmed=args.yes
         )
     raise ControlPlaneError(f"Unknown command '{args.command}'.", code="usage")
 
@@ -201,9 +381,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     yes = getattr(args, "yes", False)
     # Stash resolved globals back for run_command.
     args.yes = yes
+    instance_id = getattr(args, "instance_id", None)
     try:
         cp = build_control_plane(data_dir=data_dir, read_only=read_only, actor=ACTOR_CLI)
-        result = run_command(cp, args)
+        # Resolve once per invocation: every command runs against the target
+        # instance's data dir, and any re-rooted plane is closed afterwards.
+        # gui-snapshot is exempt: the op resolves the instance itself through
+        # the registry and performs zero data-dir access, so wrapping it in
+        # targeted_plane would open (and first-run-seed) the target GUI's
+        # live SQLite file — lock contention plus a write on a read-only path.
+        if args.command == "gui-snapshot":
+            result = run_command(cp, args)
+        else:
+            with targeted_plane(cp, instance_id) as plane:
+                result = run_command(plane, args)
     except ControlPlaneError as exc:
         return emit_error(exc, pretty=pretty)
     except Exception as exc:  # never leak a traceback to an AI consumer; JSON instead

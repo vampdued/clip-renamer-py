@@ -134,6 +134,106 @@ def _migration_v3(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_V3)
 
 
+# Schema v4 — Activity Events, Phase 2 (unified activity feed): structured
+# attribution for Phase 4's affected-paths-only rescan.
+#   instance_id: the live-GUI instance that performed the action; NULL for
+#     CLI/MCP rows (unless the call targeted a GUI instance's data dir).
+#   affected_json: structured rescan targets — {"paths": [...]},
+#     {"codebook_ids": [...]}, {"templates": [...]}, or for execute/undo
+#     {"moves": [{"old": "...", "new": "..."}]}.
+SCHEMA_V4 = """
+ALTER TABLE activity_events ADD COLUMN instance_id TEXT;
+ALTER TABLE activity_events ADD COLUMN affected_json TEXT NOT NULL DEFAULT '{}';
+"""
+
+
+def _migration_v4(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA_V4)
+
+
+# Schema v5 — Revision columns (Phase 5 staleness tokens for Phase 6 edits).
+# Every editable table carries an explicit integer ``revision``:
+#   - DB tables (actresses, clip_records): ``revision INTEGER NOT NULL DEFAULT 1``,
+#     starting at 1 on creation, incremented on every update path by the repo
+#     layer (see ``ActressRepository.upsert`` / ``ClipRepository.upsert``).
+#   - JSON/file-backed editable data (templates, settings, saved plans):
+#     revision = SHA-256 hex of the canonical content — never a bare
+#     ``updated_at`` timestamp, which sub-second tool calls can collide on.
+# Existing rows get revision 1 via the NOT NULL DEFAULT (SQLite backfills the
+# default into pre-existing rows when adding such a column).
+# The TMDB cache is NOT agent-editable (cache-only), so it carries no revision.
+SCHEMA_V5 = """
+ALTER TABLE actresses ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE clip_records ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+"""
+
+
+def _migration_v5(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA_V5)
+
+
+# Schema v6 — Data-edit undo capture (Phase 6 capture side; Phase 7's
+# op_undo consumes these rows).
+#
+# Every agent data edit (clip.edit / codebook.edit / template.edit /
+# template.add) records one row here carrying the INVERSE payload — the
+# previous values, so applying the inverse restores the pre-edit state.
+# This is load-bearing for undo (unlike the activity feed, which is
+# observability): an edit whose capture row fails to write is rolled back
+# rather than left un-undoable.
+#
+# Row shape (the contract Phase 7 builds on):
+#   id               — the stable undo id Phase 7's undo addresses
+#                      (the "batch_id" of the plan's row-shape sketch).
+#   kind             — always 'data_edit' (the table holds only data edits;
+#                      rename batches keep living in rename_batches).
+#   operation        — 'clip.edit' | 'codebook.edit' | 'template.edit' |
+#                      'template.add'.
+#   target           — stable target identity: the clip's path_key,
+#                      'codebook:<entry id>', or 'template:<preset name>'.
+#   revision_type    — 'int' (clips, codebook) | 'sha256' (templates).
+#   revision_before  — the revision token BEFORE the edit; NULL for
+#                      template.add (nothing preceded it).
+#   revision_after   — the revision token immediately AFTER the edit.
+#                      Phase 7's out-of-order guard: undoing this row applies
+#                      the inverse with expected_revision = revision_after;
+#                      a mismatch means a later edit landed first and must be
+#                      undone first — undo is a stack per record.
+#   inverse_json     — previous values; applying them restores prior state.
+#   forward_json     — the values the edit applied (audit display).
+#   is_undone / undone_at — mirror rename_batches' undo-state columns so the
+#                      GUI History dialog can render both uniformly.
+#
+# Revisions are TEXT because templates use SHA-256 hex while DB rows use
+# integers; revision_type says how to interpret them.
+SCHEMA_V6 = """
+CREATE TABLE IF NOT EXISTS data_edit_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_uuid TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL DEFAULT 'data_edit',
+    created_at TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    target TEXT NOT NULL,
+    revision_type TEXT NOT NULL,
+    revision_before TEXT,
+    revision_after TEXT NOT NULL,
+    inverse_json TEXT NOT NULL DEFAULT '{}',
+    forward_json TEXT NOT NULL DEFAULT '{}',
+    summary TEXT NOT NULL DEFAULT '',
+    is_undone INTEGER NOT NULL DEFAULT 0,
+    undone_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_data_edit_history_target ON data_edit_history(target);
+CREATE INDEX IF NOT EXISTS idx_data_edit_history_time ON data_edit_history(created_at);
+"""
+
+
+def _migration_v6(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA_V6)
+
+
 # Schema v7 — Per-item undo state: a batch may be undone one item at a time.
 # `rename_items.undo_state` ('applied' | 'undone') records each file move
 # independently; `rename_batches.is_undone` becomes a rollup that seals a batch
@@ -162,6 +262,9 @@ MIGRATIONS: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "initial_schema", _migration_v1),
     (2, "clip_records", _migration_v2),
     (3, "activity_events", _migration_v3),
+    (4, "activity_events_phase2_columns", _migration_v4),
+    (5, "revision_columns", _migration_v5),
+    (6, "data_edit_undo_capture", _migration_v6),
     (7, "rename_item_undo_state", _migration_v7),
 ]
 

@@ -19,53 +19,79 @@ from typing import Any, Dict, List, Optional
 
 from mcp.server.mcpserver import Context, MCPServer
 
+import instance_registry
 from control_plane import (
     ACTOR_MCP,
     ControlPlane,
     ControlPlaneError,
     build_control_plane,
     load_plan,
+    op_clip_edit,
+    op_clips_list,
     op_codebook_add,
+    op_codebook_edit,
     op_codebook_lookup,
     op_enrich_movie,
     op_execute,
+    op_gui_snapshot,
     op_history,
+    op_instances_list,
     op_plan,
+    op_plans_saved,
     op_probe,
     op_resolve_actress,
+    op_settings_read,
+    op_template_add,
+    op_template_edit,
     op_templates,
+    op_templates_detail,
+    op_tmdb_cache,
     op_undo,
+    targeted_plane,
 )
 from version import __version__
 
 
-def _target(cp: ControlPlane) -> Dict[str, str]:
+def _target(cp: ControlPlane, instance_id: Optional[str] = None) -> Dict[str, str]:
     """The effective Data Directory, stamped into every MCP payload.
 
     A tool call that omits explicit targeting silently works the server's
     startup Data Directory; echoing it makes a wrong-target call visible
-    before its effects are trusted.
+    before its effects are trusted. When the call targets a live GUI
+    instance, the effective directory is that instance's — resolved through
+    the same registry lookup the op itself performs. An unknown or stale
+    instance makes the op raise before it reaches any target, so the stamp
+    falls back to the server's own directory.
     """
-    return {"data_dir": str(cp.data_dir.root)}
+    root: Any = cp.data_dir.root
+    if instance_id:
+        try:
+            entry = instance_registry.get_instance(instance_id)
+        except Exception:
+            entry = None
+        if entry is not None:
+            root = entry["data_dir"]
+    return {"data_dir": str(root)}
 
 
-def _ok(cp: ControlPlane, result: Dict[str, Any]) -> str:
-    return json.dumps({**result, **_target(cp)}, ensure_ascii=False)
+def _ok(cp: ControlPlane, result: Dict[str, Any], instance_id: Optional[str] = None) -> str:
+    return json.dumps({**result, **_target(cp, instance_id)}, ensure_ascii=False)
 
 
-def _err(cp: ControlPlane, exc: Exception) -> str:
+def _err(cp: ControlPlane, exc: Exception, instance_id: Optional[str] = None) -> str:
     if isinstance(exc, ControlPlaneError):
         payload = {"error": exc.to_dict()}
     else:
         payload = {"error": {"code": "operational", "message": f"Unexpected failure: {exc}"}}
-    return json.dumps({**payload, **_target(cp)}, ensure_ascii=False)
+    return json.dumps({**payload, **_target(cp, instance_id)}, ensure_ascii=False)
 
 
 def _call(cp: ControlPlane, fn, *args, **kwargs) -> str:
+    instance_id = kwargs.get("instance_id")
     try:
-        return _ok(cp, fn(cp, *args, **kwargs))
+        return _ok(cp, fn(cp, *args, **kwargs), instance_id=instance_id)
     except Exception as exc:
-        return _err(cp, exc)
+        return _err(cp, exc, instance_id=instance_id)
 
 
 # ---------------------------------------------------------------------------
@@ -87,8 +113,13 @@ def tool_plan(
     year: Optional[str] = None,
     recursive: bool = False,
     generate_nfo: bool = False,
+    instance_id: Optional[str] = None,
 ) -> str:
-    """Dry-run: build a Rename Plan as JSON. Saves the plan; never changes media files."""
+    """Dry-run: build a Rename Plan as JSON. Saves the plan; never changes media files.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
     return _call(
         cp,
         op_plan,
@@ -104,6 +135,7 @@ def tool_plan(
         movie=movie,
         year=year,
         recursive=recursive,
+        instance_id=instance_id,
     )
 
 
@@ -112,10 +144,14 @@ def _execute_core(
     plan_id: Optional[str],
     plan_file: Optional[str],
     confirm: bool,
+    instance_id: Optional[str] = None,
     on_progress=None,
 ) -> Dict[str, Any]:
-    plan = load_plan(cp, plan_id=plan_id, plan_file=plan_file)
-    return op_execute(cp, plan, confirmed=confirm, on_progress=on_progress)
+    # Resolve once: the plan loads from the target instance's plan store, and
+    # execute records against the target instance's feed.
+    with targeted_plane(cp, instance_id) as plane:
+        plan = load_plan(plane, plan_id=plan_id, plan_file=plan_file)
+        return op_execute(plane, plan, confirmed=confirm, on_progress=on_progress)
 
 
 def tool_execute(
@@ -123,44 +159,342 @@ def tool_execute(
     plan_id: Optional[str] = None,
     plan_file: Optional[str] = None,
     confirm: bool = False,
+    instance_id: Optional[str] = None,
 ) -> str:
-    """Execute a plan verbatim (from plan_id or plan_file). Requires confirm=true."""
-    return _call(cp, _execute_core, plan_id, plan_file, confirm, None)
+    """Execute a plan verbatim (from plan_id or plan_file). Requires confirm=true.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, _execute_core, plan_id, plan_file, confirm, instance_id=instance_id)
 
 
-def tool_undo(cp: ControlPlane, batch_id: int, confirm: bool = False) -> str:
-    """Roll back a rename batch by stable id. Requires confirm=true."""
-    return _call(cp, op_undo, batch_id, confirmed=confirm)
+def tool_undo(
+    cp: ControlPlane,
+    batch_id: int,
+    confirm: bool = False,
+    instance_id: Optional[str] = None,
+    kind: Optional[str] = None,
+) -> str:
+    """Roll back a rename batch OR a captured data edit by stable id. Requires confirm=true.
+
+    ``kind`` disambiguates the two id spaces: ``"batch"`` addresses rename
+    batches, ``"data_edit"`` addresses data-edit ids (from the edit tools'
+    ``data_edit_id``). Omit it and the id routes automatically — unless it
+    exists in both tables, in which case the call refuses as ``ambiguous``
+    and you must pass ``kind``.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_undo, batch_id, confirmed=confirm, instance_id=instance_id, kind=kind)
 
 
-def tool_probe(cp: ControlPlane, files: List[str], recursive: bool = False) -> str:
-    """Inspect media files: resolution, duration, HDR class."""
-    return _call(cp, op_probe, files, recursive=recursive)
+def tool_probe(
+    cp: ControlPlane,
+    files: List[str],
+    recursive: bool = False,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Inspect media files: resolution, duration, HDR class.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_probe, files, recursive=recursive, instance_id=instance_id)
 
 
-def tool_resolve_actress(cp: ControlPlane, names: List[str]) -> str:
-    """Resolve performer names to Actress Codes."""
-    return _call(cp, op_resolve_actress, names)
+def tool_resolve_actress(
+    cp: ControlPlane,
+    names: List[str],
+    instance_id: Optional[str] = None,
+) -> str:
+    """Resolve performer names to Actress Codes.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_resolve_actress, names, instance_id=instance_id)
 
 
-def tool_enrich_movie(cp: ControlPlane, query: str, year: Optional[str] = None, limit: int = 5) -> str:
-    """TMDB movie lookup, cache-first then network."""
-    return _call(cp, op_enrich_movie, query, year=year, limit=limit)
+def tool_enrich_movie(
+    cp: ControlPlane,
+    query: str,
+    year: Optional[str] = None,
+    limit: int = 5,
+    instance_id: Optional[str] = None,
+) -> str:
+    """TMDB movie lookup, cache-first then network.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_enrich_movie, query, year=year, limit=limit, instance_id=instance_id)
 
 
-def tool_history(cp: ControlPlane, limit: int = 50) -> str:
-    """List recorded rename batches, most recent first."""
-    return _call(cp, op_history, limit)
+def tool_history(
+    cp: ControlPlane,
+    limit: int = 50,
+    instance_id: Optional[str] = None,
+) -> str:
+    """List recorded rename batches, most recent first.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_history, limit, instance_id=instance_id)
 
 
-def tool_templates(cp: ControlPlane) -> str:
-    """List naming template presets (factory + custom) and the active one."""
-    return _call(cp, op_templates)
+def tool_instances_list(cp: ControlPlane) -> str:
+    """List live GUI instances (instance_id, pid, data dir, liveness)."""
+    return _call(cp, op_instances_list)
 
 
-def tool_codebook_lookup(cp: ControlPlane, query: str, limit: int = 20) -> str:
-    """Look up Actress Codebook entries by name prefix."""
-    return _call(cp, op_codebook_lookup, query, limit=limit)
+def tool_gui_snapshot(
+    cp: ControlPlane,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Read-only live in-memory GUI state: selection, open dialogs, staged edits, probe queue.
+
+    Observation only — never drives the UI and never writes anything. Unreachable
+    GUIs surface as a clean not_found error. ``instance_id`` targets another live
+    instance's GUI (default: the live GUI on this process's data dir).
+    """
+    return _call(cp, op_gui_snapshot, instance_id=instance_id)
+
+
+def tool_templates(
+    cp: ControlPlane,
+    instance_id: Optional[str] = None,
+) -> str:
+    """List naming template presets (factory + custom) and the active one.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_templates, instance_id=instance_id)
+
+
+def tool_codebook_lookup(
+    cp: ControlPlane,
+    query: str,
+    limit: int = 20,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Look up Actress Codebook entries by name prefix.
+
+    Each entry carries its integer ``revision`` — the staleness token for
+    Phase 6's revision-checked ``codebook.edit``.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_codebook_lookup, query, limit=limit, instance_id=instance_id)
+
+
+def tool_tmdb_cache(
+    cp: ControlPlane,
+    query: Optional[str] = None,
+    limit: int = 100,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Cached TMDB actress/movie entries — what the resolver would hit. Read-only.
+
+    The TMDB cache is not agent-editable, so entries carry no revision token.
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_tmdb_cache, query=query, limit=limit, instance_id=instance_id)
+
+
+def tool_templates_detail(
+    cp: ControlPlane,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Full naming-preset definitions: name, pattern, factory/custom, revision. Read-only.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_templates_detail, instance_id=instance_id)
+
+
+def tool_settings_read(
+    cp: ControlPlane,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Current settings — READ ONLY (no settings.edit will ever exist).
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_settings_read, instance_id=instance_id)
+
+
+def tool_plans_saved(
+    cp: ControlPlane,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Saved plan files in the data dir's plan store, each with a SHA-256 revision. Read-only.
+
+    Contents are never parsed or validated here — that is plan-load's job.
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_plans_saved, instance_id=instance_id)
+
+
+def tool_clips_list(
+    cp: ControlPlane,
+    path_filter: Optional[str] = None,
+    limit: int = 100,
+    offset: int = 0,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Clip Records with their integer revisions — the token-acquisition path for clip.edit.
+
+    Filterable by path substring, pageable (limit/offset). Read-only: never
+    requires confirmation. ``instance_id`` targets another live instance's
+    data dir (default: this process's startup data dir).
+    """
+    return _call(
+        cp,
+        op_clips_list,
+        path_filter=path_filter,
+        limit=limit,
+        offset=offset,
+        instance_id=instance_id,
+    )
+
+
+def tool_clip_edit(
+    cp: ControlPlane,
+    src: Optional[str] = None,
+    record_id: Optional[int] = None,
+    expected_revision: Optional[int] = None,
+    title: Optional[str] = None,
+    year: Optional[str] = None,
+    cast: Optional[List[str]] = None,
+    manual_name: Optional[str] = None,
+    confirm: bool = False,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Edit a clip record's fields (title/year/cast codes/manual name), revision-checked.
+
+    Address by ``src`` path XOR ``record_id`` (from clips.list).
+    ``expected_revision`` is the integer token from clips.list — a mismatch
+    refuses with the current values echoed (no last-writer-wins). Omitted
+    fields are left unchanged; ``cast`` is a list of performer names/codes
+    resolved through the shared rulebook. Requires confirm=true.
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    fields: Dict[str, Any] = {}
+    if title is not None:
+        fields["title"] = title
+    if year is not None:
+        fields["year"] = year
+    if cast is not None:
+        fields["cast"] = cast
+    if manual_name is not None:
+        fields["manual_name"] = manual_name
+    return _call(
+        cp,
+        op_clip_edit,
+        src=src,
+        record_id=record_id,
+        expected_revision=expected_revision,
+        fields=fields,
+        confirmed=confirm,
+        instance_id=instance_id,
+    )
+
+
+def tool_codebook_edit(
+    cp: ControlPlane,
+    entry_id: Optional[int] = None,
+    name: Optional[str] = None,
+    expected_revision: Optional[int] = None,
+    new_name: Optional[str] = None,
+    code: Optional[str] = None,
+    aliases: Optional[List[str]] = None,
+    confirm: bool = False,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Edit an existing codebook entry (name/aliases/code), revision-checked.
+
+    Address by ``entry_id`` XOR ``name`` (from codebook_lookup).
+    ``expected_revision`` is the integer token from codebook_lookup — a
+    mismatch refuses with the current values echoed. Emptying ``new_name`` /
+    ``code`` is rejected (that is a delete, and deletes are blocked in v1).
+    Requires confirm=true. ``instance_id`` targets another live instance's
+    data dir (default: this process's startup data dir).
+    """
+    fields: Dict[str, Any] = {}
+    if new_name is not None:
+        fields["name"] = new_name
+    if code is not None:
+        fields["code"] = code
+    if aliases is not None:
+        fields["aliases"] = aliases
+    return _call(
+        cp,
+        op_codebook_edit,
+        entry_id=entry_id,
+        name=name,
+        expected_revision=expected_revision,
+        fields=fields,
+        confirmed=confirm,
+        instance_id=instance_id,
+    )
+
+
+def tool_template_edit(
+    cp: ControlPlane,
+    name: str,
+    expected_revision: Optional[str] = None,
+    pattern: Optional[str] = None,
+    confirm: bool = False,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Edit a custom template preset's pattern, SHA-256 revision-checked.
+
+    ``expected_revision`` is the per-preset SHA-256 from templates.detail — a
+    mismatch refuses with the current definition echoed. Factory presets are
+    immutable; an empty pattern is rejected (delete-shaped). Requires
+    confirm=true. ``instance_id`` targets another live instance's data dir
+    (default: this process's startup data dir).
+    """
+    return _call(
+        cp,
+        op_template_edit,
+        name=name,
+        expected_revision=expected_revision,
+        pattern=pattern,
+        confirmed=confirm,
+        instance_id=instance_id,
+    )
+
+
+def tool_template_add(
+    cp: ControlPlane,
+    name: str,
+    pattern: Optional[str] = None,
+    confirm: bool = False,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Add a custom template preset. Refuses when the name already exists (no
+    silent overwrite). Requires confirm=true. ``instance_id`` targets another
+    live instance's data dir (default: this process's startup data dir).
+    """
+    return _call(
+        cp,
+        op_template_add,
+        name=name,
+        pattern=pattern,
+        confirmed=confirm,
+        instance_id=instance_id,
+    )
 
 
 def tool_codebook_add(
@@ -170,8 +504,13 @@ def tool_codebook_add(
     aliases: Optional[List[str]] = None,
     tmdb_id: Optional[int] = None,
     confirm: bool = False,
+    instance_id: Optional[str] = None,
 ) -> str:
-    """Add an Actress Codebook entry. Requires confirm=true."""
+    """Add an Actress Codebook entry. Requires confirm=true.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
     return _call(
         cp,
         op_codebook_add,
@@ -180,23 +519,87 @@ def tool_codebook_add(
         aliases=aliases or [],
         tmdb_id=tmdb_id,
         confirmed=confirm,
+        instance_id=instance_id,
     )
 
+
+#: Optional instance_id tail shared by every tool description that supports
+#: per-call instance targeting (all except instances.list).
+_TARGETING_TAIL = " Optional instance_id targets a live GUI instance's data dir (default: startup dir)."
 
 _TOOL_SPECS = [
     (
         "plan",
         tool_plan,
-        "Dry-run: build a Rename Plan as JSON. Saves the plan; never changes media files.",
+        "Dry-run: build a Rename Plan as JSON. Saves the plan; never changes media files." + _TARGETING_TAIL,
     ),
-    ("probe", tool_probe, "Inspect media files: resolution, duration, HDR class."),
-    ("resolve_actress", tool_resolve_actress, "Resolve performer names to Actress Codes."),
-    ("enrich_movie", tool_enrich_movie, "TMDB movie lookup, cache-first then network."),
-    ("history", tool_history, "List recorded rename batches, most recent first."),
-    ("templates", tool_templates, "List naming template presets."),
-    ("codebook_lookup", tool_codebook_lookup, "Look up Actress Codebook entries by name prefix."),
-    ("codebook_add", tool_codebook_add, "Add an Actress Codebook entry. Requires confirm=true."),
-    ("undo", tool_undo, "Roll back a rename batch by stable id. Requires confirm=true."),
+    ("probe", tool_probe, "Inspect media files: resolution, duration, HDR class." + _TARGETING_TAIL),
+    ("resolve_actress", tool_resolve_actress, "Resolve performer names to Actress Codes." + _TARGETING_TAIL),
+    ("enrich_movie", tool_enrich_movie, "TMDB movie lookup, cache-first then network." + _TARGETING_TAIL),
+    ("history", tool_history, "List recorded rename batches, most recent first." + _TARGETING_TAIL),
+    ("instances.list", tool_instances_list, "List live GUI instances (pid, data dir, liveness)."),
+    (
+        "gui.snapshot",
+        tool_gui_snapshot,
+        "Read-only live GUI state: selection, open dialogs, staged edits, probe queue. "
+        "Observation only, never drives the UI." + _TARGETING_TAIL,
+    ),
+    ("templates", tool_templates, "List naming template presets." + _TARGETING_TAIL),
+    (
+        "tmdb.cache",
+        tool_tmdb_cache,
+        "Cached TMDB actress/movie entries — what the resolver would hit. Read-only, no revisions "
+        "(cache-only, not agent-editable)." + _TARGETING_TAIL,
+    ),
+    (
+        "templates.detail",
+        tool_templates_detail,
+        "Full naming-preset definitions with per-preset and whole-set SHA-256 revisions." + _TARGETING_TAIL,
+    ),
+    (
+        "settings.read",
+        tool_settings_read,
+        "Current settings, read-only (no settings.edit will ever exist), with a SHA-256 revision." + _TARGETING_TAIL,
+    ),
+    (
+        "plans.saved",
+        tool_plans_saved,
+        "Saved plan files in the data dir, each with a SHA-256 revision. Contents never parsed." + _TARGETING_TAIL,
+    ),
+    ("codebook_lookup", tool_codebook_lookup, "Look up Actress Codebook entries by name prefix." + _TARGETING_TAIL),
+    ("codebook_add", tool_codebook_add, "Add an Actress Codebook entry. Requires confirm=true." + _TARGETING_TAIL),
+    (
+        "clips.list",
+        tool_clips_list,
+        "Clip Records with integer revisions — the token-acquisition path for clip.edit. "
+        "Read-only, filterable, pageable." + _TARGETING_TAIL,
+    ),
+    (
+        "clip.edit",
+        tool_clip_edit,
+        "Edit a clip record (title/year/cast/manual_name), revision-checked. Requires confirm=true." + _TARGETING_TAIL,
+    ),
+    (
+        "codebook.edit",
+        tool_codebook_edit,
+        "Edit a codebook entry (name/aliases/code), revision-checked. Requires confirm=true." + _TARGETING_TAIL,
+    ),
+    (
+        "template.edit",
+        tool_template_edit,
+        "Edit a custom template preset's pattern, SHA-256 revision-checked. Requires confirm=true." + _TARGETING_TAIL,
+    ),
+    (
+        "template.add",
+        tool_template_add,
+        "Add a custom template preset (refuses duplicates). Requires confirm=true." + _TARGETING_TAIL,
+    ),
+    (
+        "undo",
+        tool_undo,
+        "Roll back a rename batch or a captured data edit by stable id. Requires confirm=true. "
+        "Optional kind='batch'|'data_edit' disambiguates the two id spaces." + _TARGETING_TAIL,
+    ),
 ]
 
 
@@ -236,6 +639,7 @@ def create_server(cp: ControlPlane) -> MCPServer:
         plan_id: Optional[str] = None,
         plan_file: Optional[str] = None,
         confirm: bool = False,
+        instance_id: Optional[str] = None,
         ctx: Optional[Context] = None,
     ) -> str:
         loop = asyncio.get_running_loop()
@@ -255,14 +659,15 @@ def create_server(cp: ControlPlane) -> MCPServer:
                 plan_id,
                 plan_file,
                 confirm,
-                _on_progress if ctx is not None else None,
+                instance_id=instance_id,
+                on_progress=_on_progress if ctx is not None else None,
             ),
         )
 
     server.tool(
         name="execute",
         description="Execute a plan verbatim (from plan_id or plan_file). Requires confirm=true. "
-        "Reports per-file progress.",
+        "Reports per-file progress." + _TARGETING_TAIL,
     )(execute)
 
     return server
@@ -273,7 +678,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     parser = argparse.ArgumentParser(description="Clip Renamer MCP server (stdio transport).")
     parser.add_argument("--data-dir", default=None, help="Data Directory (default: the app's real one).")
-    parser.add_argument("--read-only", action="store_true", help="Disable execute/undo/codebook_add entirely.")
+    parser.add_argument(
+        "--read-only",
+        action="store_true",
+        help="Disable all state-changing operations (execute/undo/codebook_add and the Phase 6 edit tools) entirely.",
+    )
     args = parser.parse_args(argv)
 
     cp = build_control_plane(data_dir=args.data_dir, read_only=args.read_only, actor=ACTOR_MCP)

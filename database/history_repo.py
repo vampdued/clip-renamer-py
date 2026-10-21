@@ -1,7 +1,15 @@
-"""database/history_repo.py — Domain repository for Rename Batches and Item histories."""
+"""database/history_repo.py — Domain repository for Rename Batches and Item histories.
+
+Also owns the Phase 6 data-edit undo capture: every agent data edit
+(``clip.edit`` / ``codebook.edit`` / ``template.edit`` / ``template.add``)
+records one :class:`DataEditModel` row here carrying the inverse payload.
+Phase 7 wired ``op_undo`` to consume these rows. See ``schema.py`` v6
+for the row-shape contract.
+"""
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -80,6 +88,53 @@ class RenameBatchModel:
             "undone_items": len(undone_items),
             "safety_adjustments": 0,
             "path_too_long_skips": 0,
+        }
+
+
+@dataclass
+class DataEditModel:
+    """One captured agent data edit: the inverse payload Phase 7's undo applies.
+
+    ``id`` is the stable undo id Phase 7 addresses. ``revision_before`` /
+    ``revision_after`` are TEXT (ints for clips/codebook, SHA-256 hex for
+    templates — see ``revision_type``). ``inverse_json`` holds the previous
+    values; applying them restores the pre-edit state. ``forward_json``
+    holds the values the edit applied, for audit display.
+    """
+
+    operation: str = ""  # 'clip.edit' | 'codebook.edit' | 'template.edit' | 'template.add'
+    target: str = ""  # clip path_key | 'codebook:<id>' | 'template:<name>'
+    revision_type: str = "int"  # 'int' | 'sha256'
+    revision_after: str = ""
+    actor: str = ""
+    summary: str = ""
+    id: Optional[int] = None
+    batch_uuid: str = ""
+    kind: str = "data_edit"
+    created_at: str = ""
+    revision_before: Optional[str] = None
+    inverse: Dict[str, Any] = field(default_factory=dict)
+    forward: Dict[str, Any] = field(default_factory=dict)
+    is_undone: bool = False
+    undone_at: Optional[str] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "batch_uuid": self.batch_uuid,
+            "kind": self.kind,
+            "created_at": self.created_at,
+            "actor": self.actor,
+            "operation": self.operation,
+            "target": self.target,
+            "revision_type": self.revision_type,
+            "revision_before": self.revision_before,
+            "revision_after": self.revision_after,
+            "inverse": dict(self.inverse),
+            "forward": dict(self.forward),
+            "summary": self.summary,
+            "is_undone": self.is_undone,
+            "undone_at": self.undone_at,
         }
 
 
@@ -466,3 +521,113 @@ class HistoryRepository:
             self.mark_items_applied(applied_ids)
 
         return success_count, issues
+
+    # ------------------------------------------------------------------
+    # Data-edit undo capture (Phase 6 capture side; Phase 7 consumes)
+    # ------------------------------------------------------------------
+
+    def record_data_edit(self, edit: DataEditModel) -> DataEditModel:
+        """Persist one captured data edit; returns it with its stable id.
+
+        Raises on failure — the caller (the control-plane op) treats this as
+        load-bearing, not observability: an edit whose capture row cannot be
+        written is rolled back rather than left un-undoable.
+        """
+        if not edit.batch_uuid:
+            edit.batch_uuid = str(uuid.uuid4())
+        if not edit.created_at:
+            edit.created_at = time.strftime("%Y-%m-%dT%H:%M:%S")
+        with self.db.transaction() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO data_edit_history (
+                    batch_uuid, kind, created_at, actor, operation, target,
+                    revision_type, revision_before, revision_after,
+                    inverse_json, forward_json, summary, is_undone, undone_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    edit.batch_uuid,
+                    edit.kind,
+                    edit.created_at,
+                    edit.actor,
+                    edit.operation,
+                    edit.target,
+                    edit.revision_type,
+                    edit.revision_before,
+                    edit.revision_after,
+                    json.dumps(edit.inverse, ensure_ascii=False),
+                    json.dumps(edit.forward, ensure_ascii=False),
+                    edit.summary,
+                    1 if edit.is_undone else 0,
+                    edit.undone_at,
+                ),
+            )
+            edit.id = cur.lastrowid
+        return edit
+
+    def _data_edit_row_to_model(self, row: Any) -> DataEditModel:
+        try:
+            inverse = json.loads(row["inverse_json"] or "{}")
+        except (TypeError, ValueError):
+            inverse = {}
+        try:
+            forward = json.loads(row["forward_json"] or "{}")
+        except (TypeError, ValueError):
+            forward = {}
+        return DataEditModel(
+            id=row["id"],
+            batch_uuid=row["batch_uuid"],
+            kind=row["kind"],
+            created_at=row["created_at"],
+            actor=row["actor"],
+            operation=row["operation"],
+            target=row["target"],
+            revision_type=row["revision_type"],
+            revision_before=row["revision_before"],
+            revision_after=row["revision_after"],
+            inverse=inverse if isinstance(inverse, dict) else {},
+            forward=forward if isinstance(forward, dict) else {},
+            summary=row["summary"],
+            is_undone=bool(row["is_undone"]),
+            undone_at=row["undone_at"],
+        )
+
+    def get_data_edit(self, edit_id: int) -> Optional[DataEditModel]:
+        """Fetch one captured data edit by its stable undo id."""
+        row = self.db.fetchone("SELECT * FROM data_edit_history WHERE id = ?", (edit_id,))
+        return self._data_edit_row_to_model(row) if row else None
+
+    def list_data_edits(self, limit: int = 100) -> List[DataEditModel]:
+        """Captured data edits, most recent first (for the History dialog, Phase 7)."""
+        rows = self.db.fetchall("SELECT * FROM data_edit_history ORDER BY id DESC LIMIT ?", (max(1, limit),))
+        return [self._data_edit_row_to_model(r) for r in rows]
+
+    def mark_data_edit_undone(self, edit_id: int) -> bool:
+        """Flag a captured data edit as undone (Phase 7's undo calls this)."""
+        now = time.strftime("%Y-%m-%dT%H:%M:%S")
+        with self.db.transaction() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "UPDATE data_edit_history SET is_undone = 1, undone_at = ? WHERE id = ?",
+                (now, edit_id),
+            )
+            return cur.rowcount > 0
+
+    def newer_data_edit_for(self, target: str, revision_after: str) -> Optional[DataEditModel]:
+        """The newest non-undone data edit that moved ``target`` OFF ``revision_after``.
+
+        Phase 7's out-of-order error names this id: it is the edit that must
+        be undone first (its ``revision_before`` is the failed edit's
+        ``revision_after`` — undo is a stack per record). None when the
+        record changed outside the undoable edit stack (e.g. a direct GUI
+        edit), in which case the caller says so explicitly.
+        """
+        row = self.db.fetchone(
+            "SELECT * FROM data_edit_history"
+            " WHERE target = ? AND revision_before = ? AND is_undone = 0"
+            " ORDER BY id DESC LIMIT 1",
+            (target, revision_after),
+        )
+        return self._data_edit_row_to_model(row) if row else None
