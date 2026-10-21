@@ -63,7 +63,13 @@ from database.revisions import StaleRevisionError
 from media_utils import MediaInspector
 from rename_engine import RenameEngine, RenameOptions, RenamePlan, RenamePlanItem, VideoFile
 from settings_store import SettingsStore
-from snapshot_transport import DEFAULT_TIMEOUT_MS, SnapshotError, fetch_snapshot
+from snapshot_transport import (
+    DEFAULT_TIMEOUT_MS,
+    SCREENSHOT_TIMEOUT_MS,
+    SnapshotError,
+    fetch_screenshot,
+    fetch_snapshot,
+)
 from template_engine import FACTORY_PRESETS
 from tmdb import TmdbClient
 
@@ -431,6 +437,38 @@ def op_gui_snapshot(cp: ControlPlane, instance_id: Optional[str] = None) -> Dict
     except SnapshotError as exc:
         raise NotFoundError(
             f"GUI snapshot unreachable for instance {entry.get('instance_id')!r}: {exc.message}"
+        ) from None
+
+
+def op_gui_screenshot(cp: ControlPlane, instance_id: Optional[str] = None) -> Dict[str, Any]:
+    """A PNG capture of the live GUI's own main window (base64). Read-only.
+
+    The visual sibling of :func:`op_gui_snapshot` (Issue #2 Tier 2): same
+    registry resolution (deliberately NOT ``targeted_plane`` — zero data-dir
+    access, so the read-only contract holds), same ``not_found`` discipline.
+    The capture is structurally limited to the application window — the GUI
+    grabs its own main-window widget and no screen/desktop capture exists in
+    the path — so an agent can SEE the window during QA without any
+    possibility of observing anything outside it. Returns
+    ``{"format": "png", "encoding": "base64", "width": …, "height": …,
+    "data": …}``. The timeout is the screenshot budget, not the snapshot's:
+    a grab + PNG encode on the GUI thread legitimately takes longer than
+    serving a pre-built dict. ``instance_id`` targets another live instance
+    (default: the live GUI on this process's data dir).
+    """
+    entry = _resolve_snapshot_entry(cp, instance_id)
+    port = entry.get("snapshot_port")
+    token = entry.get("snapshot_token")
+    if not port or not token:
+        raise NotFoundError(
+            f"Instance {entry.get('instance_id')!r} has no snapshot listener: "
+            "its GUI predates the Phase 3 listener or the listener failed to bind."
+        )
+    try:
+        return fetch_screenshot("127.0.0.1", int(port), str(token), timeout_ms=SCREENSHOT_TIMEOUT_MS)
+    except SnapshotError as exc:
+        raise NotFoundError(
+            f"GUI screenshot unreachable for instance {entry.get('instance_id')!r}: {exc.message}"
         ) from None
 
 

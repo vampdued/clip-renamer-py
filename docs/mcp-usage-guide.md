@@ -37,9 +37,11 @@ into its working set.
 ## Tool reference
 
 All tools return JSON strings. Every result - success or error - echoes the effective
-`data_dir` it operated on, so a call that silently landed on the wrong Data Directory is
-visible immediately. Errors are always
-`{"error": {"code": "<code>", "message": "<text>"}, "data_dir": "<path>"}` - never tracebacks.
+target it operated on: `data_dir` (the directory the call actually ran against, so a call
+that silently landed on the wrong Data Directory is visible immediately) and `instance_id`
+(the live GUI instance the call targeted, or `null` when the call was not instance-targeted -
+the server process is not itself a registered instance). Errors are always
+`{"error": {"code": "<code>", "message": "<text>"}, "data_dir": "<path>", "instance_id": "<targeted instance id, or null>"}` - never tracebacks.
 
 ### `plan` - dry-run a rename (free, safe for media)
 

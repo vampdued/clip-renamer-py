@@ -25,6 +25,7 @@ from control_plane import (
     op_codebook_lookup,
     op_enrich_movie,
     op_execute,
+    op_gui_screenshot,
     op_gui_snapshot,
     op_history,
     op_instances_list,
@@ -194,6 +195,12 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[globals_p],
     )
 
+    sub.add_parser(
+        "gui-screenshot",
+        help="PNG capture of the live GUI's own main window (base64 JSON payload).",
+        parents=[globals_p],
+    )
+
     sub.add_parser("templates", help="List naming template presets.", parents=[globals_p])
 
     tc = sub.add_parser(
@@ -323,6 +330,8 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
         return op_instances_list(cp)
     if args.command == "gui-snapshot":
         return op_gui_snapshot(cp, instance_id=getattr(args, "instance_id", None))
+    if args.command == "gui-screenshot":
+        return op_gui_screenshot(cp, instance_id=getattr(args, "instance_id", None))
     if args.command == "templates":
         return op_templates(cp)
     if args.command == "tmdb-cache":
@@ -386,11 +395,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         cp = build_control_plane(data_dir=data_dir, read_only=read_only, actor=ACTOR_CLI)
         # Resolve once per invocation: every command runs against the target
         # instance's data dir, and any re-rooted plane is closed afterwards.
-        # gui-snapshot is exempt: the op resolves the instance itself through
-        # the registry and performs zero data-dir access, so wrapping it in
-        # targeted_plane would open (and first-run-seed) the target GUI's
-        # live SQLite file — lock contention plus a write on a read-only path.
-        if args.command == "gui-snapshot":
+        # gui-snapshot / gui-screenshot are exempt: the ops resolve the
+        # instance themselves through the registry and perform zero data-dir
+        # access, so wrapping them in targeted_plane would open (and
+        # first-run-seed) the target GUI's live SQLite file — lock contention
+        # plus a write on a read-only path.
+        if args.command in ("gui-snapshot", "gui-screenshot"):
             result = run_command(cp, args)
         else:
             with targeted_plane(cp, instance_id) as plane:

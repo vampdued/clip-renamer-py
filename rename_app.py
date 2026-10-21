@@ -1,14 +1,20 @@
 import sys
 import os
+import base64
 import subprocess
 import re
+import threading
 import logging
 from logging.handlers import RotatingFileHandler
 from typing import List, Dict, Any, Optional, Set, Tuple
 
 from PySide6.QtCore import (
     Qt,
+    Signal,
     Slot,
+    QObject,
+    QBuffer,
+    QIODevice,
     QTimer,
     QByteArray,
     QThreadPool,
@@ -203,6 +209,34 @@ def get_app_logo_pixmap(width: int = 24, height: int = 24) -> Optional[QPixmap]:
 
 
 # --- Main Application Window ---
+
+#: Longest side (px) of a served window capture; larger windows are scaled
+#: down proportionally before encoding so the base64 payload stays bounded.
+_SCREENSHOT_MAX_SIDE = 2560
+
+#: Hard cap on the base64 capture payload. The transport client refuses
+#: responses over MAX_RESPONSE_BYTES (8 MiB); stay well under it.
+_SCREENSHOT_MAX_BASE64 = 7 * 1024 * 1024
+
+#: How long the snapshot-listener thread waits for the GUI thread to answer
+#: a capture request before giving up (the client budget is 5s).
+_SCREENSHOT_HOP_TIMEOUT_S = 4.0
+
+
+class _ScreenshotBridge(QObject):
+    """Cross-thread hop for screenshot requests (Phase 3 transport, Tier 2).
+
+    The snapshot listener's handler threads must never touch widgets —
+    ``QWidget.grab()`` belongs on the GUI thread. The provider callable
+    emits :attr:`requested` (holder dict, ``threading.Event``) from a
+    handler thread; the window's slot, queued onto the GUI thread by Qt,
+    fills the holder and sets the event. A modal dialog's nested event
+    loop still delivers the slot, so captures land while dialogs are open.
+    """
+
+    requested = Signal(object, object)
+
+
 class ClipRenamerApp(QMainWindow):
     RE_STRUCTURED_FILENAME = re.compile(
         r"^(?P<movie_name_dotted>.+?)\.(?P<year>\d{4}|XXXX)\.(?P<resolution>[^.]+)\.(?P<source_format>[^.]+)\.(?P<heroines>[A-Z0-9]{3,}|HN0)((?:\.(?P<scene_tag_dotted>.+))?)\.(?P<ext>[^.]+)$",
@@ -291,6 +325,11 @@ class ClipRenamerApp(QMainWindow):
         # The loopback SnapshotServer, started by start_snapshot_listener()
         # (called from main(), not here, so tests stay listener-free).
         self._snapshot_server: Optional[SnapshotServer] = None
+        # Tier 2 screenshot hop: listener thread -> GUI thread (see
+        # _ScreenshotBridge). Created here so its thread affinity is the
+        # GUI thread's; the slot it queues to is _serve_screenshot_request.
+        self._screenshot_bridge = _ScreenshotBridge()
+        self._screenshot_bridge.requested.connect(self._serve_screenshot_request)
         self._history_dialog = None
         self._actress_dialog = None
         # TMDB deep client: encapsulates credentials, proxy, SQLite cache, and photo storage.
@@ -2128,6 +2167,97 @@ class ClipRenamerApp(QMainWindow):
                 staged[path] = diff
         return staged
 
+    # ------------------------------------------------------------------
+    # Tier 2 — main-window screenshot for visual QA (gui.screenshot)
+    # ------------------------------------------------------------------
+    # The privacy boundary is structural: the ONLY capture in this path is
+    # ``self.grab()`` on this main window. No QScreen/desktop API exists
+    # here, so nothing outside the application window can ever be served,
+    # and any failure raises instead of widening the capture. Rendering the
+    # window into a pixmap mutates no state: no DB, no registry, no widget
+    # changes — the snapshot purity guarantee is untouched. Note the
+    # capture renders the WIDGET, not the screen: visible, occluded,
+    # minimized, or not-yet-shown, it serves the window's own rendering —
+    # never a picture of what is on the desktop.
+
+    def _capture_window_payload(self) -> Dict[str, Any]:
+        """Listener-thread provider for window captures. Blocks, bounded.
+
+        Runs on a snapshot-handler thread: hands the grab to the GUI thread
+        via the bridge and waits for the answer. Raises on timeout or
+        capture failure — the transport turns that into a clean error
+        envelope; the GUI is never disturbed either way.
+        """
+        holder: Dict[str, Any] = {}
+        done = threading.Event()
+        self._screenshot_bridge.requested.emit(holder, done)
+        if not done.wait(timeout=_SCREENSHOT_HOP_TIMEOUT_S):
+            # Nobody is waiting for this capture any more: flag it so the
+            # queued slot, when the GUI thread eventually delivers it,
+            # skips the grab + PNG encode instead of burning GUI-thread
+            # time on a payload no one will read.
+            holder["abandoned"] = True
+            raise RuntimeError("the GUI thread did not answer the capture request in time")
+        if "error" in holder:
+            raise RuntimeError(holder["error"])
+        return holder["payload"]
+
+    @Slot(object, object)
+    def _serve_screenshot_request(self, holder: Dict[str, Any], done: threading.Event) -> None:
+        """GUI-thread slot: grab this window and hand the payload back."""
+        if holder.get("abandoned"):
+            # The requester already timed out and raised; do not spend
+            # GUI-thread time grabbing and encoding for no reader.
+            done.set()
+            return
+        try:
+            holder["payload"] = self._grab_window_png()
+        except Exception as exc:
+            holder["error"] = str(exc)
+        finally:
+            done.set()
+
+    def _grab_window_png(self) -> Dict[str, Any]:
+        """PNG-encode THIS window. Runs on the GUI thread."""
+        pixmap = self.grab()
+        if pixmap.isNull() or pixmap.width() <= 0 or pixmap.height() <= 0:
+            raise RuntimeError("the main window could not be rendered for capture")
+        if pixmap.width() > _SCREENSHOT_MAX_SIDE or pixmap.height() > _SCREENSHOT_MAX_SIDE:
+            pixmap = pixmap.scaled(
+                _SCREENSHOT_MAX_SIDE,
+                _SCREENSHOT_MAX_SIDE,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        data = self._encode_png_base64(pixmap)
+        if len(data) > _SCREENSHOT_MAX_BASE64:
+            # One halving retry before giving up: a dense capture at the
+            # side cap can still exceed the payload bound as PNG.
+            pixmap = pixmap.scaled(
+                max(1, pixmap.width() // 2),
+                max(1, pixmap.height() // 2),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            data = self._encode_png_base64(pixmap)
+        if len(data) > _SCREENSHOT_MAX_BASE64:
+            raise RuntimeError("the window capture exceeds the payload size bound")
+        return {
+            "format": "png",
+            "encoding": "base64",
+            "width": pixmap.width(),
+            "height": pixmap.height(),
+            "data": data,
+        }
+
+    @staticmethod
+    def _encode_png_base64(pixmap: QPixmap) -> str:
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        if not pixmap.save(buffer, "PNG"):
+            raise RuntimeError("PNG encoding of the window capture failed")
+        return base64.b64encode(bytes(buffer.data())).decode("ascii")
+
     def start_snapshot_listener(self) -> None:
         """Bind the loopback snapshot listener (best-effort; never breaks startup).
 
@@ -2137,7 +2267,10 @@ class ClipRenamerApp(QMainWindow):
         if self._snapshot_server is not None:
             return
         try:
-            server = SnapshotServer(get_snapshot=lambda: self._latest_snapshot)
+            server = SnapshotServer(
+                get_snapshot=lambda: self._latest_snapshot,
+                get_screenshot=self._capture_window_payload,
+            )
             server.start()
             self._snapshot_server = server
             self.logger.info("GUI snapshot listener on %s:%d", LOOPBACK_HOST, server.port)
