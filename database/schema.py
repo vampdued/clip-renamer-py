@@ -258,6 +258,42 @@ def _migration_v7(conn: sqlite3.Connection) -> None:
     )
 
 
+# Schema v8 — Clip identity: the durable, opaque Clip ID (``cr_`` + ten
+# lowercase Crockford Base32 chars) plus the file stats needed to reconcile a
+# moved or replaced file. Additive and idempotent on an operational database:
+#   - ``clip_records.clip_id``: the immutable alternate key. The path key stays
+#     the primary key for backwards compatibility; a rename rekeys the same row.
+#   - ``clip_records.size_bytes`` / ``mtime`` (Unix seconds): the copy-detection
+#     heuristic; no content hashing.
+#   - ``rename_items.clip_id``: keeps rename history joinable to identity after
+#     later renames.
+# A PARTIAL unique index enforces one row per non-null ID while leaving every
+# pre-migration row (NULL) untouched.
+SCHEMA_V8 = """
+CREATE UNIQUE INDEX IF NOT EXISTS idx_clip_records_clip_id
+    ON clip_records(clip_id) WHERE clip_id IS NOT NULL;
+"""
+
+
+def _migration_v8(conn: sqlite3.Connection) -> None:
+    def columns(table: str) -> set:
+        return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+    clip_columns = columns("clip_records")
+    if "clip_id" not in clip_columns:
+        conn.execute("ALTER TABLE clip_records ADD COLUMN clip_id TEXT")
+    if "size_bytes" not in clip_columns:
+        conn.execute("ALTER TABLE clip_records ADD COLUMN size_bytes INTEGER")
+    if "mtime" not in clip_columns:
+        conn.execute("ALTER TABLE clip_records ADD COLUMN mtime INTEGER")
+
+    item_columns = columns("rename_items")
+    if "clip_id" not in item_columns:
+        conn.execute("ALTER TABLE rename_items ADD COLUMN clip_id TEXT")
+
+    conn.executescript(SCHEMA_V8)
+
+
 MIGRATIONS: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "initial_schema", _migration_v1),
     (2, "clip_records", _migration_v2),
@@ -266,6 +302,7 @@ MIGRATIONS: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (5, "revision_columns", _migration_v5),
     (6, "data_edit_undo_capture", _migration_v6),
     (7, "rename_item_undo_state", _migration_v7),
+    (8, "clip_identity", _migration_v8),
 ]
 
 

@@ -20,8 +20,9 @@ Adversarial coverage for the new attack surface:
   affected shape Phase 4's dispatcher needs (the badge/toast behavior is
   Phase 4's, covered there).
 - template.add duplicate name -> clean refusal, no overwrite.
-- clips.list: the read-only token-acquisition path (revisions, path
+- clips.list: the read-only token-acquisition path (Clip IDs, stats, path
   filter, limit/offset, no confirm, works read-only).
+- clip.get: direct lookup by Clip ID or path, read-only, plus CLI and MCP.
 - instance_id targeting on the edit tools; unknown id -> not_found.
 - Schema v6: data_edit_history migrates cleanly from a v5 database.
 """
@@ -33,6 +34,7 @@ import pytest
 
 from clip_mcp.server import (
     tool_clip_edit,
+    tool_clip_get,
     tool_clips_list,
     tool_codebook_edit,
     tool_template_add,
@@ -48,6 +50,7 @@ from control_plane import (
     RevisionMismatchError,
     build_control_plane,
     op_clip_edit,
+    op_clip_get,
     op_clips_list,
     op_codebook_add,
     op_codebook_edit,
@@ -159,8 +162,8 @@ def test_migration_v5_to_v6_creates_data_edit_history(tmp_path):
 
     db = AppDatabase(path)
     try:
-        # v6 applies on reopen (alongside the main lineage's v7).
-        assert _applied_versions(db.connection) == [1, 2, 3, 4, 5, 6, 7]
+        # v6 applies on reopen (alongside the main lineage's v7 and v8).
+        assert _applied_versions(db.connection) == [1, 2, 3, 4, 5, 6, 7, 8]
         # Pre-existing clip rows survive the migration.
         row = db.fetchone("SELECT revision FROM clip_records WHERE path_key = '/tmp/old.mp4'")
         assert row["revision"] == 1
@@ -237,6 +240,87 @@ def test_clips_list_rejects_bad_limit_offset(cp):
     assert "limit" in str(exc.value)
     with pytest.raises(Exception):
         op_clips_list(cp, offset=-1)
+
+
+def test_clips_list_exposes_clip_ids_and_file_stats(cp):
+    record = _seed_clip(cp, path="/tmp/p6/stats.mp4", size_bytes=123, mtime=456)
+
+    listed = op_clips_list(cp)["clips"][0]
+
+    assert listed["clip_id"] == record.clip_id
+    assert listed["size_bytes"] == 123
+    assert listed["mtime"] == 456
+
+
+# ---------------------------------------------------------------------------
+# clip.get — direct identity lookup
+# ---------------------------------------------------------------------------
+
+
+def test_clip_get_by_id_and_path(cp):
+    record = _seed_clip(cp, path="/tmp/p6/get.mp4", movie_title="Get")
+
+    by_id = op_clip_get(cp, clip_id=record.clip_id)
+    by_path = op_clip_get(cp, path=record.path)
+
+    assert by_id["clip"]["record_id"] == record.record_id
+    assert by_id["clip"]["path"] == record.path
+    assert by_path["clip"]["clip_id"] == record.clip_id
+
+
+def test_clip_get_by_id_does_not_parse_the_filename(cp):
+    stored = _seed_clip(cp, path="/tmp/p6/Movie.cr_0000000000.mkv", clip_id="cr_1111111111")
+
+    assert op_clip_get(cp, clip_id="cr_1111111111")["clip"]["record_id"] == stored.record_id
+    # The filename's token is not an identity: only the stored key resolves.
+    with pytest.raises(NotFoundError):
+        op_clip_get(cp, clip_id="cr_0000000000")
+
+
+def test_clip_get_needs_exactly_one_identity(cp):
+    with pytest.raises(ControlPlaneError) as exc:
+        op_clip_get(cp)
+    assert exc.value.code == "usage"
+
+    with pytest.raises(ControlPlaneError) as exc:
+        op_clip_get(cp, clip_id="cr_1111111111", path="/tmp/p6/a.mp4")
+    assert exc.value.code == "usage"
+
+
+def test_clip_get_rejects_a_malformed_id(cp):
+    with pytest.raises(ControlPlaneError) as exc:
+        op_clip_get(cp, clip_id="Movie.cr_1111111111.mkv")
+    assert exc.value.code == "usage"
+
+
+def test_clip_get_unknown_identity_is_not_found(cp):
+    with pytest.raises(NotFoundError):
+        op_clip_get(cp, clip_id="cr_1111111111")
+    with pytest.raises(NotFoundError):
+        op_clip_get(cp, path="/tmp/p6/missing.mp4")
+
+
+def test_clip_get_and_list_work_read_only(cp, ro_cp):
+    record = _seed_clip(cp, path="/tmp/p6/ro.mp4")
+
+    assert op_clip_get(ro_cp, clip_id=record.clip_id)["clip"]["record_id"] == record.record_id
+    assert json.loads(tool_clip_get(ro_cp, path=record.path))["clip"]["clip_id"] == record.clip_id
+    assert op_clips_list(ro_cp)["clips"][0]["clip_id"] == record.clip_id
+
+
+def test_clip_get_targets_another_instance(two_data_dirs, instance_b):
+    cp, _dir_a, dir_b = two_data_dirs
+    other = build_control_plane(data_dir=str(dir_b), actor=ACTOR_MCP)
+    try:
+        record = other.clip_repo.upsert(ClipRecordModel(path="/tmp/b/target.mp4"))
+    finally:
+        other.db.close()
+
+    by_id = op_clip_get(cp, clip_id=record.clip_id, instance_id=instance_b)
+    by_path = op_clip_get(cp, path="/tmp/b/target.mp4", instance_id=instance_b)
+
+    assert by_id["clip"]["path"] == "/tmp/b/target.mp4"
+    assert by_path["clip"]["clip_id"] == record.clip_id
 
 
 # ---------------------------------------------------------------------------
@@ -818,6 +902,32 @@ def test_cli_clips_list_and_clip_edit_round_trip(cp, tmp_path, monkeypatch):
         cli_main(["clip", "edit", "--src", "/tmp/p6/cli.mp4", "--set", "title=X", "--expected-revision", "1", "--yes"])
         == 2
     )
+
+
+def test_cli_clip_list_and_get_round_trip(cp, monkeypatch, capsys):
+    from cli.__main__ import main as cli_main
+
+    monkeypatch.setenv("CLIP_RENAMER_DATA_DIR", str(cp.data_dir.root))
+    record = _seed_clip(cp, path="/tmp/p6/cli-get.mp4", movie_title="CLI Get")
+
+    assert cli_main(["clip", "list", "--path-filter", "/tmp/p6/cli-get", "--pretty"]) == 0
+    listed = json.loads(capsys.readouterr().out)
+    assert listed["clips"][0]["clip_id"] == record.clip_id
+
+    assert cli_main(["clip", "get", "--clip-id", record.clip_id, "--pretty"]) == 0
+    assert json.loads(capsys.readouterr().out)["clip"]["path"] == record.path
+
+    assert cli_main(["--read-only", "clip", "get", "--path", record.path, "--pretty"]) == 0
+    assert json.loads(capsys.readouterr().out)["clip"]["clip_id"] == record.clip_id
+
+    # The backward-compatible alias stays on the same contract.
+    assert cli_main(["clips-list", "--path-filter", "/tmp/p6/cli-get"]) == 0
+    assert json.loads(capsys.readouterr().out)["clips"][0]["clip_id"] == record.clip_id
+
+    # A valid but unknown ID is a clean refusal (exit 2), not a crash.
+    assert cli_main(["clip", "get", "--clip-id", "cr_1111111111"]) == 2
+    error = json.loads(capsys.readouterr().err)
+    assert error["error"]["code"] == "not_found"
 
 
 def test_cli_codebook_edit_and_template_verbs(cp, tmp_path, monkeypatch):

@@ -12,6 +12,7 @@ import pytest
 from clip_mcp.server import (
     create_server,
     tool_clip_edit,
+    tool_clip_get,
     tool_clips_list,
     tool_codebook_add,
     tool_codebook_lookup,
@@ -31,6 +32,7 @@ from clip_mcp.server import (
     tool_undo,
 )
 from control_plane import ACTOR_MCP, build_control_plane
+from database.clip_repo import ClipRecordModel
 from version import __version__
 
 
@@ -84,6 +86,29 @@ def test_new_tools_echo_effective_data_dir(cp):
     assert loads_json(tool_clips_list(cp))["data_dir"] == str(cp.data_dir.root)
     assert loads_json(tool_settings_read(cp))["data_dir"] == str(cp.data_dir.root)
     assert loads_json(tool_tmdb_cache(cp))["data_dir"] == str(cp.data_dir.root)
+
+
+def test_tool_clip_get_by_id_and_path(cp):
+    record = cp.clip_repo.upsert(ClipRecordModel(path="/tmp/mcp/get.mp4", movie_title="Get"))
+
+    by_id = loads_json(tool_clip_get(cp, clip_id=record.clip_id))
+    by_path = loads_json(tool_clip_get(cp, path=record.path))
+
+    assert by_id["clip"]["record_id"] == record.record_id
+    assert by_id["clip"]["path"] == "/tmp/mcp/get.mp4"
+    assert by_path["clip"]["clip_id"] == record.clip_id
+    assert by_id["data_dir"] == str(cp.data_dir.root)
+    assert by_id["instance_id"] is None
+
+
+def test_tool_clip_get_errors_are_clean_and_echo_the_target(cp):
+    payload = loads_json(tool_clip_get(cp))
+    assert payload["error"]["code"] == "usage"
+    assert payload["data_dir"] == str(cp.data_dir.root)
+
+    payload = loads_json(tool_clip_get(cp, clip_id="cr_1111111111"))
+    assert payload["error"]["code"] == "not_found"
+    assert payload["instance_id"] is None
 
 
 def test_new_tool_errors_echo_effective_data_dir(cp):
@@ -391,6 +416,7 @@ def test_stdio_wire_lists_all_tools(tmp_path):
                 "settings.read",
                 "plans.saved",
                 "clips.list",
+                "clip.get",
                 "clip.edit",
                 "codebook.edit",
                 "template.edit",
@@ -416,6 +442,7 @@ def test_stdio_wire_lists_all_tools(tmp_path):
             assert schemas[tool_name]["confirm"], tool_name
             assert "instance_id" in schemas[tool_name], tool_name
         assert "instance_id" in schemas["clips.list"]
+        assert set(schemas["clip.get"]) == {"clip_id", "path", "instance_id"}
         # The revision token is a first-class wire parameter on the edits.
         assert "expected_revision" in schemas["clip.edit"]
         assert "expected_revision" in schemas["codebook.edit"]

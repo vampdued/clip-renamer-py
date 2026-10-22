@@ -19,6 +19,7 @@ from control_plane import (
     build_control_plane,
     load_plan,
     op_clip_edit,
+    op_clip_get,
     op_clips_list,
     op_codebook_add,
     op_codebook_edit,
@@ -255,15 +256,34 @@ def build_parser() -> argparse.ArgumentParser:
 
     cl = sub.add_parser(
         "clips-list",
-        help="List Clip Records with their integer revisions (the token-acquisition path for 'clip edit').",
+        help="List Clip Records with Clip IDs and revisions (alias of 'clip list').",
         parents=[globals_p],
     )
     cl.add_argument("--path-filter", default=None, help="Substring filter on the clip path.")
     cl.add_argument("--limit", type=int, default=100, help="Max records (default: 100).")
     cl.add_argument("--offset", type=int, default=0, help="Records to skip (default: 0).")
 
-    cp_ = sub.add_parser("clip", help="Clip Record revision-checked edits.", parents=[globals_p])
-    cpsub = cp_.add_subparsers(dest="clip_command", required=True, metavar="<edit>")
+    cp_ = sub.add_parser("clip", help="Clip Record queries and revision-checked edits.", parents=[globals_p])
+    cpsub = cp_.add_subparsers(dest="clip_command", required=True, metavar="<list|get|edit>")
+
+    cll = cpsub.add_parser(
+        "list",
+        help="List Clip Records with Clip IDs, paths, titles, years, stats, and revisions. Read-only.",
+        parents=[globals_p],
+    )
+    cll.add_argument("--path-filter", default=None, help="Substring filter on the clip path.")
+    cll.add_argument("--limit", type=int, default=100, help="Max records (default: 100).")
+    cll.add_argument("--offset", type=int, default=0, help="Records to skip (default: 0).")
+
+    clg = cpsub.add_parser(
+        "get",
+        help="Get one Clip Record by immutable Clip ID or current path. Read-only.",
+        parents=[globals_p],
+    )
+    clgm = clg.add_mutually_exclusive_group(required=True)
+    clgm.add_argument("--clip-id", default=None, help="Immutable Clip ID (cr_ plus ten Crockford Base32 chars).")
+    clgm.add_argument("--path", default=None, help="Current clip path.")
+
     cpe = cpsub.add_parser("edit", help="Edit a clip record, revision-checked. Requires --yes.", parents=[globals_p])
     cpem = cpe.add_mutually_exclusive_group(required=True)
     cpem.add_argument("--src", default=None, help="Clip path (the record's identity).")
@@ -362,6 +382,10 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
     if args.command == "clips-list":
         return op_clips_list(cp, path_filter=args.path_filter, limit=args.limit, offset=args.offset)
     if args.command == "clip":
+        if args.clip_command == "list":
+            return op_clips_list(cp, path_filter=args.path_filter, limit=args.limit, offset=args.offset)
+        if args.clip_command == "get":
+            return op_clip_get(cp, clip_id=args.clip_id, path=args.path)
         sets = _parse_sets(args.sets, list_fields=frozenset({"cast"}))
         return op_clip_edit(
             cp,

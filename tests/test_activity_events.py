@@ -103,8 +103,8 @@ def test_migration_v3_to_v5_upgrade_preserves_rows(tmp_path):
     try:
         versions = [r[0] for r in db.fetchall("SELECT version FROM schema_migrations ORDER BY version")]
         # v4 lands alongside v5 (revision columns), v6 (data-edit undo
-        # capture) and the main lineage's v7 (rename_item_undo_state).
-        assert versions == [1, 2, 3, 4, 5, 6, 7]
+        # capture), v7 (rename_item_undo_state) and v8 (clip identity).
+        assert versions == [1, 2, 3, 4, 5, 6, 7, 8]
         rows = db.fetchall("SELECT summary, instance_id, affected_json FROM activity_events ORDER BY id")
         assert [r["summary"] for r in rows] == [f"old row {i}" for i in range(3)]
         assert all(r["instance_id"] is None for r in rows)
@@ -116,7 +116,7 @@ def test_migration_v3_to_v5_upgrade_preserves_rows(tmp_path):
     db = AppDatabase(db_path)
     try:
         versions = [r[0] for r in db.fetchall("SELECT version FROM schema_migrations ORDER BY version")]
-        assert versions == [1, 2, 3, 4, 5, 6, 7]
+        assert versions == [1, 2, 3, 4, 5, 6, 7, 8]
         rows = db.fetchall("SELECT summary, instance_id, affected_json FROM activity_events ORDER BY id")
         assert len(rows) == 3
         assert all(r["instance_id"] is None and r["affected_json"] == "{}" for r in rows)

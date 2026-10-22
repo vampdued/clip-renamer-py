@@ -27,6 +27,7 @@ from control_plane import (
     build_control_plane,
     load_plan,
     op_clip_edit,
+    op_clip_get,
     op_clips_list,
     op_codebook_add,
     op_codebook_edit,
@@ -386,7 +387,7 @@ def tool_clips_list(
     offset: int = 0,
     instance_id: Optional[str] = None,
 ) -> str:
-    """Clip Records with their integer revisions — the token-acquisition path for clip.edit.
+    """Clip Records with Clip IDs, stats, and integer revisions — the token-acquisition path for clip.edit.
 
     Filterable by path substring, pageable (limit/offset). Read-only: never
     requires confirmation. ``instance_id`` targets another live instance's
@@ -398,6 +399,27 @@ def tool_clips_list(
         path_filter=path_filter,
         limit=limit,
         offset=offset,
+        instance_id=instance_id,
+    )
+
+
+def tool_clip_get(
+    cp: ControlPlane,
+    clip_id: Optional[str] = None,
+    path: Optional[str] = None,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Get one Clip Record by Clip ID XOR path. Read-only, no filename parsing for an ID.
+
+    ``clip_id`` is the immutable ``cr_`` id from clips.list; ``path`` is the
+    record's current path. Exactly one must be supplied. ``instance_id`` targets
+    another live instance's data dir (default: this process's startup data dir).
+    """
+    return _call(
+        cp,
+        op_clip_get,
+        clip_id=clip_id,
+        path=path,
         instance_id=instance_id,
     )
 
@@ -612,8 +634,14 @@ _TOOL_SPECS = [
     (
         "clips.list",
         tool_clips_list,
-        "Clip Records with integer revisions — the token-acquisition path for clip.edit. "
+        "Clip Records with Clip IDs, stats, and integer revisions — the token-acquisition path for clip.edit. "
         "Read-only, filterable, pageable." + _TARGETING_TAIL,
+    ),
+    (
+        "clip.get",
+        tool_clip_get,
+        "Get one Clip Record by immutable Clip ID XOR current path. Read-only, no filename parsing for an ID."
+        + _TARGETING_TAIL,
     ),
     (
         "clip.edit",
