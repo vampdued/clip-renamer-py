@@ -44,6 +44,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Union
 
+import clip_identity
 import instance_registry
 from data_directory import (
     DATABASE_NAME,
@@ -1789,11 +1790,13 @@ def op_clips_list(
 ) -> Dict[str, Any]:
     """Agent-facing Clip Record read: the token-acquisition path for ``clip.edit``.
 
-    Returns clip records with their integer ``revision`` — the staleness token
-    a ``clip.edit`` call must spend — plus each record's stable ``record_id``.
-    Filterable by path substring, pageable via limit/offset. Read-only: never
-    requires confirmation and never writes. ``instance_id`` targets another
-    live instance's data dir (default: this process's startup data dir).
+    Returns clip records with their immutable ``clip_id``, current path, title,
+    year, file ``size_bytes``/``mtime``, their integer ``revision`` — the
+    staleness token a ``clip.edit`` call must spend — plus each record's stable
+    ``record_id``. Filterable by path substring, pageable via limit/offset.
+    Read-only: never requires confirmation and never writes. ``instance_id``
+    targets another live instance's data dir (default: this process's startup
+    data dir).
     """
     if isinstance(limit, bool) or not isinstance(limit, int):
         raise ControlPlaneError(f"clips.list: limit must be an integer, got {limit!r}.", code="usage")
@@ -1811,6 +1814,48 @@ def op_clips_list(
             "limit": limit,
             "offset": offset,
         }
+
+
+def op_clip_get(
+    cp: ControlPlane,
+    *,
+    clip_id: Optional[str] = None,
+    path: Optional[str] = None,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Read one Clip Record by immutable Clip ID XOR current path.
+
+    A Clip ID lookup is a direct unique-key query — no filename is parsed and
+    the path does not have to exist. A path lookup keeps the historical
+    path-keyed behaviour (normalised, case-folded where the filesystem is).
+    Read-only: works in read-only mode and never requires confirmation.
+    ``instance_id`` targets another live instance's data dir exactly like
+    ``clips.list``.
+    """
+    if (clip_id is None) == (path is None):
+        raise ControlPlaneError(
+            "clip.get: address the record with exactly one of 'clip_id' or 'path'.",
+            code="usage",
+        )
+    with targeted_plane(cp, instance_id) as plane:
+        if clip_id is not None:
+            normalized = clip_identity.normalize_clip_id(clip_id)
+            if normalized is None:
+                raise ControlPlaneError(
+                    f"clip.get: {clip_id!r} is not a Clip ID (expected 'cr_' plus ten Crockford Base32 chars).",
+                    code="usage",
+                )
+            record = plane.clip_repo.get_by_clip_id(normalized)
+            identity = f"clip_id {normalized}"
+        else:
+            wanted = str(path).strip()
+            if not wanted:
+                raise ControlPlaneError("clip.get: 'path' must be a non-empty path.", code="usage")
+            record = plane.clip_repo.get(wanted)
+            identity = f"path {wanted!r}"
+        if record is None:
+            raise NotFoundError(f"clip.get: no clip record for {identity}.")
+        return {"clip": record.to_dict()}
 
 
 # ---------------------------------------------------------------------------

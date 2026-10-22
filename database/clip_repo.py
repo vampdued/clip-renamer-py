@@ -23,15 +23,22 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sqlite3
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+import clip_identity
 from .connection import AppDatabase
 from .revisions import StaleRevisionError
 from actress_resolver import ActressResolver
 
 logger = logging.getLogger(__name__)
+
+#: How many fresh IDs the repository will try when a mint collides. A collision
+#: is astronomically unlikely (~50 bits), but the operational failure mode must
+#: be a retry, never a duplicate or a crash.
+_MAX_MINT_ATTEMPTS = 10
 
 
 def _now() -> str:
@@ -68,6 +75,9 @@ class ClipRecordModel:
     """The resolved identity of one clip, as it stands now."""
 
     path: str
+    #: The immutable Clip ID (``cr_`` + ten Crockford Base32 chars), minted on
+    #: the first write and never changed by an update or a rekey.
+    clip_id: Optional[str] = None
     original_path: str = ""
     filename: str = ""
     movie_title: str = ""
@@ -80,6 +90,10 @@ class ClipRecordModel:
     source: str = ""
     scene_tag: str = ""
     cast: List[CastMember] = field(default_factory=list)
+    #: File size in bytes and modification time in Unix seconds. Used by the
+    #: future library publisher to reconcile a moved or replaced file.
+    size_bytes: Optional[int] = None
+    mtime: Optional[int] = None
     renamed_at: Optional[str] = None
     last_seen_at: str = ""
     updated_at: str = ""
@@ -93,6 +107,7 @@ class ClipRecordModel:
     def to_dict(self) -> Dict[str, Any]:
         return {
             "record_id": self.record_id,
+            "clip_id": self.clip_id,
             "path": self.path,
             "original_path": self.original_path,
             "filename": self.filename,
@@ -106,6 +121,8 @@ class ClipRecordModel:
             "source": self.source,
             "scene_tag": self.scene_tag,
             "cast": [member.to_dict() for member in self.cast],
+            "size_bytes": self.size_bytes,
+            "mtime": self.mtime,
             "renamed_at": self.renamed_at,
             "last_seen_at": self.last_seen_at,
             "updated_at": self.updated_at,
@@ -140,6 +157,7 @@ class ClipRepository:
             record_id = row["record_id"]
         return ClipRecordModel(
             record_id=record_id,
+            clip_id=row["clip_id"],
             path=row["path"],
             original_path=row["original_path"],
             filename=row["filename"],
@@ -153,6 +171,8 @@ class ClipRepository:
             source=row["source"],
             scene_tag=row["scene_tag"],
             cast=[CastMember.from_dict(entry) for entry in cast_data if isinstance(entry, dict)],
+            size_bytes=row["size_bytes"],
+            mtime=row["mtime"],
             renamed_at=row["renamed_at"],
             last_seen_at=row["last_seen_at"],
             updated_at=row["updated_at"],
@@ -167,6 +187,21 @@ class ClipRepository:
     def get(self, path: str) -> Optional[ClipRecordModel]:
         """Retrieve the Clip Record for a file path, or None."""
         row = self.db.fetchone("SELECT rowid AS record_id, * FROM clip_records WHERE path_key = ?", (path_key(path),))
+        return self._row_to_model(row) if row else None
+
+    def get_by_clip_id(self, clip_id: Optional[str]) -> Optional[ClipRecordModel]:
+        """Retrieve a Clip Record by its immutable Clip ID, or None.
+
+        The lookup is case-insensitive and uses the unique alternate key, so it
+        never parses a filename. An invalid/non-string id is simply "not found".
+        """
+        normalized = clip_identity.normalize_clip_id(clip_id)
+        if normalized is None:
+            return None
+        row = self.db.fetchone(
+            "SELECT rowid AS record_id, * FROM clip_records WHERE clip_id = ?",
+            (normalized,),
+        )
         return self._row_to_model(row) if row else None
 
     def get_by_record_id(self, record_id: int) -> Optional[ClipRecordModel]:
@@ -325,18 +360,64 @@ class ClipRepository:
             ).fetchone()
         return self._row_to_model(row)
 
-    def upsert(self, record: ClipRecordModel) -> ClipRecordModel:
-        """Insert or replace a Clip Record in place, keyed by its normalised path.
+    @staticmethod
+    def _validated_clip_id(record: ClipRecordModel) -> Optional[str]:
+        """The incoming Clip ID, normalized; ``None`` when the record has none."""
+        if not record.clip_id:
+            return None
+        normalized = clip_identity.normalize_clip_id(record.clip_id)
+        if normalized is None:
+            raise ValueError(f"Not a valid Clip ID: {record.clip_id!r}")
+        return normalized
 
-        The revision bump lives here and ONLY here (explicit repo code, not a
-        DB trigger — triggers are invisible to tests): the INSERT side leaves
-        ``revision`` to its column default (1); the ``ON CONFLICT DO UPDATE``
-        side runs ``revision = clip_records.revision + 1`` evaluated at write
-        time, so two concurrent writers can never lose a bump. Every writer
-        funnels through this method — :meth:`ClipRecorder.record` is the only
-        caller (the GUI's recorder and the Phase 6 ``clip.edit`` op both use
-        it). ``RETURNING`` feeds the post-write revision back into the model.
+    @staticmethod
+    def _is_clip_id_collision(exc: sqlite3.IntegrityError) -> bool:
+        return "clip_id" in str(exc).lower()
+
+    @staticmethod
+    def _merge_destination_row(conn: sqlite3.Connection, dest: Any, source_id: int, effective_id: str) -> None:
+        """Remove an untracked destination row before rekeying a Clip ID over it.
+
+        A path-keyed legacy row may occupy the destination without an ID. The
+        ID-bearing row is canonical, so the untracked duplicate is deleted
+        rather than left as an orphan. Two different IDs are never merged: that
+        is the overwrite-with-different-clip case and must be refused.
         """
+        if dest is None or int(dest["record_id"]) == source_id:
+            return
+        dest_id = dest["clip_id"]
+        if dest_id and dest_id != effective_id:
+            raise ValueError(
+                f"Cannot rekey clip {effective_id!r} onto path {dest['path']!r}: that path belongs to clip {dest_id!r}."
+            )
+        conn.execute("DELETE FROM clip_records WHERE rowid = ?", (dest["record_id"],))
+
+    def upsert(self, record: ClipRecordModel) -> ClipRecordModel:
+        """Insert or update a Clip Record, resolving identity by Clip ID first.
+
+        Resolution order is the identity contract:
+
+        1. an explicitly supplied ``clip_id`` that already exists -> update that
+           row and rekey it to ``record.path`` (never insert a duplicate);
+        2. the normalised path key -> update that row and carry its existing
+           ID, because an ID is immutable;
+        3. otherwise insert a new row and **mint** a fresh ID.
+
+        Records without an ID keep the historical path-keyed behaviour and gain
+        an ID on this write (lazy migration). A mint collision retries with a
+        fresh ID; the database's partial unique index is the backstop.
+
+        The revision bump lives here and ONLY here for identity writes (explicit
+        repo code, not a DB trigger — triggers are invisible to tests): the
+        INSERT side leaves ``revision`` to its column default (1); the UPDATE
+        side runs ``revision = revision + 1`` evaluated at write time, so two
+        concurrent writers can never lose a bump. Every identity write funnels
+        through this method — :meth:`ClipRecorder.record` is the caller.
+        Revision-checked field edits use :meth:`update_checked` /
+        :meth:`undo_checked`, which write one statement each. ``RETURNING``
+        feeds the post-write revision back into the model.
+        """
+        incoming = self._validated_clip_id(record)
         key = path_key(record.path)
         cast_json = json.dumps([member.to_dict() for member in record.cast], ensure_ascii=False)
         now = _now()
@@ -345,61 +426,221 @@ class ClipRepository:
         if not record.updated_at:
             record.updated_at = now
 
-        with self.db.transaction() as conn:
-            cur = conn.execute(
-                """
-                INSERT INTO clip_records (
-                    path_key, path, original_path, filename, movie_title, year,
-                    tmdb_movie_id, media_type, resolution, media_format, duration,
-                    source, scene_tag, cast_json, renamed_at, last_seen_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(path_key) DO UPDATE SET
-                    path = excluded.path,
-                    original_path = excluded.original_path,
-                    filename = excluded.filename,
-                    movie_title = excluded.movie_title,
-                    year = excluded.year,
-                    tmdb_movie_id = excluded.tmdb_movie_id,
-                    media_type = excluded.media_type,
-                    resolution = excluded.resolution,
-                    media_format = excluded.media_format,
-                    duration = excluded.duration,
-                    source = excluded.source,
-                    scene_tag = excluded.scene_tag,
-                    cast_json = excluded.cast_json,
-                    renamed_at = excluded.renamed_at,
-                    last_seen_at = excluded.last_seen_at,
-                    updated_at = excluded.updated_at,
-                    revision = clip_records.revision + 1
-                RETURNING rowid AS record_id, revision
-                """,
-                (
-                    key,
-                    record.path,
-                    record.original_path,
-                    record.filename,
-                    record.movie_title,
-                    record.year,
-                    record.tmdb_movie_id,
-                    record.media_type,
-                    record.resolution,
-                    record.media_format,
-                    record.duration,
-                    record.source,
-                    record.scene_tag,
-                    cast_json,
-                    record.renamed_at,
-                    record.last_seen_at,
-                    record.updated_at,
-                ),
-            )
-            bumped = cur.fetchone()
-            if bumped:
-                record.record_id = int(bumped[0])
-                record.revision = int(bumped[1])
-            else:
-                record.revision = 1
-        return record
+        for attempt in range(_MAX_MINT_ATTEMPTS):
+            minted = False
+            try:
+                with self.db.transaction() as conn:
+                    row = None
+                    if incoming:
+                        row = conn.execute(
+                            "SELECT rowid AS record_id, * FROM clip_records WHERE clip_id = ?",
+                            (incoming,),
+                        ).fetchone()
+                    if row is None:
+                        row = conn.execute(
+                            "SELECT rowid AS record_id, * FROM clip_records WHERE path_key = ?",
+                            (key,),
+                        ).fetchone()
+
+                    row_id = int(row["record_id"]) if row is not None else None
+                    existing_id = row["clip_id"] if row is not None else None
+                    if existing_id and incoming and existing_id != incoming:
+                        raise ValueError(
+                            f"Path {record.path!r} already belongs to clip {existing_id!r}; "
+                            f"refusing to replace it with {incoming!r}."
+                        )
+
+                    effective_id = existing_id or incoming
+                    if not effective_id:
+                        effective_id = clip_identity.mint_clip_id()
+                        minted = True
+
+                    if row is not None and row["path_key"] != key:
+                        # The ID resolved to a row at an older path: rekey that
+                        # row in place, removing any untracked path duplicate.
+                        dest = conn.execute(
+                            "SELECT rowid AS record_id, * FROM clip_records WHERE path_key = ?",
+                            (key,),
+                        ).fetchone()
+                        self._merge_destination_row(conn, dest, row_id, effective_id)
+
+                    if row is None:
+                        cur = conn.execute(
+                            """
+                            INSERT INTO clip_records (
+                                path_key, path, original_path, filename, movie_title, year,
+                                tmdb_movie_id, media_type, resolution, media_format, duration,
+                                source, scene_tag, cast_json, clip_id, size_bytes, mtime,
+                                renamed_at, last_seen_at, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            RETURNING rowid AS record_id, revision
+                            """,
+                            (
+                                key,
+                                record.path,
+                                record.original_path,
+                                record.filename,
+                                record.movie_title,
+                                record.year,
+                                record.tmdb_movie_id,
+                                record.media_type,
+                                record.resolution,
+                                record.media_format,
+                                record.duration,
+                                record.source,
+                                record.scene_tag,
+                                cast_json,
+                                effective_id,
+                                record.size_bytes,
+                                record.mtime,
+                                record.renamed_at,
+                                record.last_seen_at,
+                                record.updated_at,
+                            ),
+                        )
+                    else:
+                        cur = conn.execute(
+                            """
+                            UPDATE clip_records SET
+                                path_key = ?, path = ?, original_path = ?, filename = ?,
+                                movie_title = ?, year = ?, tmdb_movie_id = ?, media_type = ?,
+                                resolution = ?, media_format = ?, duration = ?, source = ?,
+                                scene_tag = ?, cast_json = ?, clip_id = ?,
+                                size_bytes = COALESCE(?, size_bytes),
+                                mtime = COALESCE(?, mtime),
+                                renamed_at = ?, last_seen_at = ?, updated_at = ?,
+                                revision = revision + 1
+                            WHERE rowid = ?
+                            RETURNING rowid AS record_id, revision
+                            """,
+                            (
+                                key,
+                                record.path,
+                                record.original_path,
+                                record.filename,
+                                record.movie_title,
+                                record.year,
+                                record.tmdb_movie_id,
+                                record.media_type,
+                                record.resolution,
+                                record.media_format,
+                                record.duration,
+                                record.source,
+                                record.scene_tag,
+                                cast_json,
+                                effective_id,
+                                record.size_bytes,
+                                record.mtime,
+                                record.renamed_at,
+                                record.last_seen_at,
+                                record.updated_at,
+                                row_id,
+                            ),
+                        )
+
+                    written = cur.fetchone()
+                    record.record_id = int(written[0])
+                    record.revision = int(written[1])
+                    record.clip_id = effective_id
+                return record
+            except sqlite3.IntegrityError as exc:
+                if minted and self._is_clip_id_collision(exc) and attempt + 1 < _MAX_MINT_ATTEMPTS:
+                    logger.info("Clip ID mint collided; retrying with a fresh ID.")
+                    continue
+                raise
+
+    def rekey(
+        self,
+        old_path: str,
+        new_path: str,
+        *,
+        filename: Optional[str] = None,
+        size_bytes: Optional[int] = None,
+        mtime: Optional[int] = None,
+        renamed_at: Optional[str] = None,
+        clip_id: Optional[str] = None,
+    ) -> Optional[ClipRecordModel]:
+        """Move a Clip Record from ``old_path`` to ``new_path`` in place.
+
+        The row keeps its Clip ID, cast, TMDB identity, and original path; only
+        the current path, filename, rename timestamp, last-seen timestamp, and
+        (when supplied) the stat fields change. Exactly one row remains: an
+        untracked destination row is removed, while a destination belonging to
+        a *different* Clip ID is refused rather than silently merged.
+
+        ``clip_id`` is a fallback locator when the old path no longer matches
+        (for example after an external move). Returns ``None`` when no record
+        exists at either identity; callers then create a minimal record.
+
+        This is the repository primitive ticket #15's rename execution and
+        ticket #16's undo/re-apply build on.
+        """
+        record = self.get(old_path) if old_path else None
+        fallback_id = clip_identity.normalize_clip_id(clip_id) if clip_id else None
+        if clip_id and fallback_id is None:
+            raise ValueError(f"Not a valid Clip ID: {clip_id!r}")
+        if record is None and fallback_id:
+            record = self.get_by_clip_id(fallback_id)
+        if record is None:
+            return None
+        if fallback_id and record.clip_id and record.clip_id != fallback_id:
+            raise ValueError(f"Path {old_path!r} belongs to clip {record.clip_id!r}, not {fallback_id!r}.")
+        source_id = int(record.record_id)
+        key = path_key(new_path)
+        now = _now()
+
+        for attempt in range(_MAX_MINT_ATTEMPTS):
+            minted = False
+            try:
+                with self.db.transaction() as conn:
+                    row = conn.execute(
+                        "SELECT rowid AS record_id, * FROM clip_records WHERE rowid = ?",
+                        (source_id,),
+                    ).fetchone()
+                    if row is None:  # deleted between the lookup and the write
+                        return None
+
+                    effective_id = row["clip_id"] or fallback_id
+                    if not effective_id:
+                        effective_id = clip_identity.mint_clip_id()
+                        minted = True
+
+                    dest = conn.execute(
+                        "SELECT rowid AS record_id, * FROM clip_records WHERE path_key = ?",
+                        (key,),
+                    ).fetchone()
+                    self._merge_destination_row(conn, dest, source_id, effective_id)
+
+                    updated = conn.execute(
+                        """
+                        UPDATE clip_records SET
+                            path_key = ?, path = ?, filename = ?,
+                            size_bytes = COALESCE(?, size_bytes),
+                            mtime = COALESCE(?, mtime),
+                            clip_id = ?, renamed_at = ?, last_seen_at = ?, updated_at = ?,
+                            revision = revision + 1
+                        WHERE rowid = ?
+                        RETURNING rowid AS record_id, *
+                        """,
+                        (
+                            key,
+                            new_path,
+                            filename or os.path.basename(new_path),
+                            size_bytes,
+                            mtime,
+                            effective_id,
+                            renamed_at or now,
+                            now,
+                            now,
+                            source_id,
+                        ),
+                    ).fetchone()
+                return self._row_to_model(updated)
+            except sqlite3.IntegrityError as exc:
+                if minted and self._is_clip_id_collision(exc) and attempt + 1 < _MAX_MINT_ATTEMPTS:
+                    logger.info("Clip ID mint collided during rekey; retrying with a fresh ID.")
+                    continue
+                raise
 
     def stale_since(self, cutoff: str) -> List[ClipRecordModel]:
         """Clip Records last seen at or before ``cutoff`` (an ISO timestamp)."""
@@ -450,12 +691,37 @@ class ClipRecorder:
         ``year``/``media_type``); when absent the clip's own fields are used and
         no TMDB identity is claimed. ``renamed`` marks the moment the clip's file
         moved, which is preserved across later re-resolutions.
+
+        The projection **merges** into the existing record rather than replacing
+        it blindly: a poorer observation (no TMDB match, no cast, no probed
+        media fields, an empty original path) keeps the values already known.
+        An existing Clip ID always wins, so re-resolving a clip can never
+        re-mint its identity. When the clip moved, the record found at
+        ``original_path`` supplies both the ID and the metadata, and
+        :meth:`ClipRepository.upsert` rekeys that same row to ``current_path``.
         """
         path = str(current_path or getattr(clip, "filepath", "") or "")
         existing = self.clip_repo.get(path) if path else None
+        if existing is None and original_path:
+            # Post-rename projection: the durable record still sits at the
+            # source path until this write rekeys it. Carrying its ID here is
+            # what stops a rename from orphaning the old row.
+            existing = self.clip_repo.get(str(original_path))
+        now = self._clock()
+        if existing is not None and not existing.clip_id and path and path_key(existing.path) != path_key(path):
+            # A legacy record at the source path has no ID yet, so upsert
+            # cannot find it by identity. Rekey it first: that mints its ID
+            # and leaves exactly one row at the new path.
+            moved = self.clip_repo.rekey(
+                existing.path,
+                path,
+                filename=os.path.basename(path),
+                renamed_at=now if renamed else existing.renamed_at,
+            )
+            if moved is not None:
+                existing = moved
         media = getattr(clip, "media_info", None) or {}
         movie = movie or {}
-        now = self._clock()
 
         tmdb_movie_id = movie.get("id")
         if tmdb_movie_id is not None:
@@ -463,23 +729,67 @@ class ClipRecorder:
                 tmdb_movie_id = int(tmdb_movie_id)
             except (TypeError, ValueError):
                 tmdb_movie_id = None
+        if tmdb_movie_id is None and existing is not None:
+            tmdb_movie_id = existing.tmdb_movie_id
+
+        incoming_names = getattr(clip, "heroines", None)
+        incoming_cast = self._resolve_cast(incoming_names or [])
+        cast = incoming_cast or (existing.cast if existing else [])
+
+        incoming_clip_id = clip_identity.normalize_clip_id(getattr(clip, "clip_id", None))
+        if incoming_clip_id is None:
+            incoming_clip_id = clip_identity.extract_clip_id(getattr(clip, "filename", "") or "")
+        if incoming_clip_id is None:
+            incoming_clip_id = clip_identity.extract_clip_id(path)
+
+        incoming_title = str(movie.get("title") or getattr(clip, "movie_name", "") or "").strip()
+        incoming_year = str(movie.get("year") or getattr(clip, "year", "") or "").strip()
+
+        incoming_filename = str(getattr(clip, "filename", "") or "")
+        if renamed and path:
+            incoming_filename = os.path.basename(path)
+        if not incoming_filename:
+            incoming_filename = os.path.basename(path)
+
+        size_bytes = getattr(clip, "size_bytes", None)
+        mtime = getattr(clip, "mtime", None)
+        if path:
+            try:
+                stat = os.stat(path)
+                if size_bytes is None:
+                    size_bytes = stat.st_size
+                if mtime is None:
+                    mtime = int(stat.st_mtime)
+            except OSError:
+                pass
+        if existing is not None:
+            if size_bytes is None:
+                size_bytes = existing.size_bytes
+            if mtime is None:
+                mtime = existing.mtime
 
         record = ClipRecordModel(
             path=path,
+            clip_id=(existing.clip_id if existing and existing.clip_id else incoming_clip_id),
+            # Provenance is first-seen: once known, a later rename (whose
+            # ``original_path`` is merely the previous location) must not
+            # overwrite it.
             original_path=str(
-                original_path or (existing.original_path if existing and existing.original_path else path)
+                (existing.original_path if existing and existing.original_path else "") or original_path or path
             ),
-            filename=str(getattr(clip, "filename", "") or os.path.basename(path)),
-            movie_title=str(movie.get("title") or getattr(clip, "movie_name", "") or "").strip(),
-            year=str(movie.get("year") or getattr(clip, "year", "") or "").strip(),
+            filename=incoming_filename or (existing.filename if existing else ""),
+            movie_title=incoming_title or (existing.movie_title if existing else ""),
+            year=incoming_year or (existing.year if existing else ""),
             tmdb_movie_id=tmdb_movie_id,
-            media_type=str(movie.get("media_type") or ""),
-            resolution=str(media.get("resolution") or ""),
-            media_format=str(media.get("media_format") or ""),
-            duration=str(media.get("duration") or ""),
-            source=str(getattr(clip, "source", "") or ""),
-            scene_tag=str(getattr(clip, "scene_tag", "") or ""),
-            cast=self._resolve_cast(getattr(clip, "heroines", None) or []),
+            media_type=str(movie.get("media_type") or "") or (existing.media_type if existing else ""),
+            resolution=str(media.get("resolution") or "").strip() or (existing.resolution if existing else ""),
+            media_format=str(media.get("media_format") or "").strip() or (existing.media_format if existing else ""),
+            duration=str(media.get("duration") or "").strip() or (existing.duration if existing else ""),
+            source=str(getattr(clip, "source", "") or "") or (existing.source if existing else ""),
+            scene_tag=str(getattr(clip, "scene_tag", "") or "") or (existing.scene_tag if existing else ""),
+            cast=cast,
+            size_bytes=size_bytes,
+            mtime=mtime,
             renamed_at=now if renamed else (existing.renamed_at if existing else None),
             last_seen_at=now,
             updated_at=now,

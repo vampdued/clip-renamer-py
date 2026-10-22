@@ -176,6 +176,30 @@ user files are touched. Feed the chosen title/year into `plan`'s `movie`/`year` 
 
 Newest first: batch id, timestamp, file count, undone status.
 
+### `clips.list` / `clip.get` - clip identity (free, safe)
+
+Clip Records carry an immutable **Clip ID** (`cr_` plus ten lowercase Crockford Base32
+characters) minted the first time a clip is recorded. The ID survives renames: a move
+rekeys the same row instead of inserting a second one. It is the join key for the future
+V.FaP library and for agents that must not parse a filename.
+
+```json
+{"path_filter": "D:/clips", "limit": 50, "offset": 0}
+```
+
+`clips.list` returns `clips` with `clip_id`, `path`, `original_path`, `filename`, movie/cast
+metadata, `size_bytes`, `mtime`, and the integer `revision` used by `clip.edit`. It is
+read-only, pageable, and works in `--read-only` mode.
+
+```json
+{"clip_id": "cr_7k3m2q9xrt"}
+```
+
+or `{"path": "D:/clips/Dune.2021.2160p.NF.HDR.Scene.cr_7k3m2q9xrt.mkv"}`. Exactly one of
+`clip_id` or `path` is required; an ID lookup is a direct unique-key query and never parses
+the path. Both tools accept `instance_id` to target a live GUI instance's Data Directory.
+CLI equivalents: `clip list --path-filter ...` and `clip get --clip-id ...` / `clip get --path ...`.
+
 ### `templates` - list naming presets (free, safe)
 
 Returns the preset profiles and their patterns. Apply one with `plan`'s `template` parameter.
@@ -186,25 +210,11 @@ Returns the preset profiles and their patterns. Apply one with `plan`'s `templat
 `codebook_add`: inserts an entry - **confirm-gated** like `execute`, and the code must match
 `HN<number>` or `TMDB<number>`.
 
-## Clip identity (contract, not yet a tool)
-
-Every clip will carry a durable **Clip ID** - `cr_` followed by ten lowercase Crockford
-Base32 characters. It is minted once, when the clip first gets a **Clip Record**, and never
-changes across rename, undo, or re-apply. In a filename it is the last dot-separated token of
-the stem, but the filename only links a file to its record: lookup by Clip ID is a direct
-database query, never a filename parse.
-
-This is the identity contract recorded in [ADR-0012](adr/0012-clip-id-as-durable-identity.md).
-The current tools do not expose Clip IDs yet; read-only clip lookup/list and the
-confirmation-gated publish are planned for a later ticket, and the plan JSON contract will
-carry each item's Clip ID when those tools arrive. Until then, do not infer identity from a
-filename or report a lookup that no tool performed.
-
 ## Safety model (the short version)
 
 | | No confirmation | With confirmation | `--read-only` mode |
 |---|---|---|---|
-| plan, probe, resolve, enrich, history, templates, lookup | runs | runs | runs |
+| plan, probe, resolve, enrich, history, templates, lookup, clips.list, clip.get | runs | runs | runs |
 | execute, undo, codebook_add | refuses, touches nothing | runs | refuses, touches nothing |
 
 - `execute` runs the **exact** plan from `plan` (by `plan_id` or `plan_file`); it never

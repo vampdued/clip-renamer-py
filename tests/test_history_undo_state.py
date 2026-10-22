@@ -52,12 +52,13 @@ def test_undo_state_migration_backfills_sealed_batches(tmp_path):
 
     conn = sqlite3.connect(db_path)
     # Merged chain: a v3-era database is also missing v4 (activity columns),
-    # v5 (revision columns) and v6 (data-edit capture) — all four apply; the
-    # v7 backfill assertions below are the substance of this test.
-    assert MigrationEngine.apply_all(conn) == 4
+    # v5 (revision columns), v6 (data-edit capture), v7 (per-item undo state)
+    # and v8 (clip identity) — all five apply; the v7 backfill assertions
+    # below are the substance of this test.
+    assert MigrationEngine.apply_all(conn) == 5
     rows = conn.execute("SELECT batch_id, undo_state FROM rename_items ORDER BY id").fetchall()
     ledger = conn.execute("SELECT version, name FROM schema_migrations ORDER BY version").fetchall()
-    assert ledger[-1] == (7, "rename_item_undo_state")
+    assert ledger[-1] == (8, "clip_identity")
     assert MigrationEngine.apply_all(conn) == 0  # already recorded: second open is a no-op
     conn.close()
     assert rows == [(1, "undone"), (2, "applied")]
@@ -98,9 +99,9 @@ def test_diverged_branch_ledger_still_applies_and_reads(tmp_path):
     # By-name matching: (5, 'revision_columns') and (6, 'data_edit_undo_capture')
     # satisfy the merged v5/v6, but version 4 was recorded under a foreign
     # name ('proposals'), so the merged v4 'activity_events_phase2_columns'
-    # applies too — alongside this branch's v7. Both are bare, idempotent-
-    # safe steps on tables that already exist.
-    assert MigrationEngine.apply_all(conn) == 2
+    # applies too — alongside this branch's v7 and v8. All three are bare,
+    # idempotent-safe steps on tables that already exist.
+    assert MigrationEngine.apply_all(conn) == 3
     conn.close()
 
     db = AppDatabase(db_path)
