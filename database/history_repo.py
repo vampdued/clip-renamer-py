@@ -146,8 +146,85 @@ class DataEditModel:
 class HistoryRepository:
     """Data Access Layer for batch rename history and undo tracking."""
 
-    def __init__(self, db: AppDatabase) -> None:
+    def __init__(self, db: AppDatabase, clip_repo: Any = None) -> None:
         self.db = db
+        #: When wired, undo and re-apply rekey the Clip Record alongside the
+        #: file move, so identity survives both directions. Optional so the
+        #: repository can be exercised on its own.
+        self.clip_repo = clip_repo
+
+    # ------------------------------------------------------------------
+    # Clip identity across undo / re-apply
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _item_clip_id(item: RenameItemModel, path_hint: str = "") -> Optional[str]:
+        """The identity to carry, from the batch item or the filename token."""
+        import clip_identity
+
+        clip_id = clip_identity.normalize_clip_id(item.clip_id)
+        if clip_id is not None:
+            return clip_id
+        return clip_identity.extract_clip_id(path_hint)
+
+    def _clip_conflict(self, path: str, clip_id: Optional[str]) -> Optional[str]:
+        """The different Clip ID occupying ``path``, if any.
+
+        Undo/re-apply must never silently merge two clips: if the path is owned
+        by a different identity, the move is refused and reported.
+        """
+        if not path or not clip_id:
+            return None
+        if self.clip_repo is not None:
+            try:
+                occupant = self.clip_repo.get(path)
+            except Exception:
+                occupant = None
+            if occupant is not None and occupant.clip_id:
+                return occupant.clip_id if occupant.clip_id != clip_id else None
+        import clip_identity
+
+        named = clip_identity.extract_clip_id(path)
+        if named is not None and named != clip_id:
+            return named
+        return None
+
+    def _rekey_clip(self, old_path: str, new_path: str, clip_id: Optional[str]) -> None:
+        """Move the Clip Record with the file, preserving identity and metadata.
+
+        When the batch predates identity (or the record was pruned), a minimal
+        record is created rather than leaving the moved file unidentified.
+        """
+        if self.clip_repo is None:
+            return
+        from .clip_repo import ClipRecordModel
+
+        now = time.strftime("%Y-%m-%dT%H:%M:%S")
+        try:
+            moved = self.clip_repo.rekey(
+                old_path,
+                new_path,
+                filename=os.path.basename(new_path),
+                renamed_at=now,
+                clip_id=clip_id,
+            )
+            if moved is not None:
+                return
+            if not clip_id:
+                return
+            self.clip_repo.upsert(
+                ClipRecordModel(
+                    path=new_path,
+                    clip_id=clip_id,
+                    original_path=old_path,
+                    filename=os.path.basename(new_path),
+                    renamed_at=now,
+                    last_seen_at=now,
+                    updated_at=now,
+                )
+            )
+        except Exception as exc:
+            raise RuntimeError(str(exc)) from exc
 
     def count(self) -> int:
         """Returns total count of rename batches in the database."""
@@ -438,8 +515,13 @@ class HistoryRepository:
                 continue
             src = item.src_path
             dst = item.dst_path
+            clip_id = self._item_clip_id(item, dst)
 
             try:
+                conflict = self._clip_conflict(src, clip_id) or self._clip_conflict(dst, clip_id)
+                if conflict is not None:
+                    issues.append(f"Refusing to undo {os.path.basename(dst)}: a path belongs to clip {conflict}.")
+                    continue
                 if os.path.exists(dst):
                     if not os.path.exists(src):
                         shutil.move(dst, src)
@@ -452,6 +534,13 @@ class HistoryRepository:
                         src_nfo = os.path.splitext(src)[0] + ".nfo"
                         if os.path.exists(dst_nfo) and not os.path.exists(src_nfo):
                             shutil.move(dst_nfo, src_nfo)
+
+                        # Identity follows the file back. The row keeps its Clip
+                        # ID, cast, TMDB identity, original path, and stats.
+                        try:
+                            self._rekey_clip(dst, src, clip_id)
+                        except Exception as exc:
+                            issues.append(f"Moved {os.path.basename(dst)} but could not rekey its Clip Record: {exc}")
 
                         # Clean up created subfolder if it is now empty
                         dst_dir = os.path.dirname(dst)
@@ -501,8 +590,13 @@ class HistoryRepository:
         for item in candidates:
             src = item.src_path
             dst = item.dst_path
+            clip_id = self._item_clip_id(item, src)
 
             try:
+                conflict = self._clip_conflict(dst, clip_id) or self._clip_conflict(src, clip_id)
+                if conflict is not None:
+                    issues.append(f"Refusing to re-apply {os.path.basename(src)}: a path belongs to clip {conflict}.")
+                    continue
                 if os.path.exists(dst):
                     issues.append(f"Renamed file already exists: {os.path.basename(dst)}")
                     continue
@@ -522,6 +616,12 @@ class HistoryRepository:
                 dst_nfo = item.nfo_path or (os.path.splitext(dst)[0] + ".nfo")
                 if os.path.exists(src_nfo) and not os.path.exists(dst_nfo):
                     shutil.move(src_nfo, dst_nfo)
+
+                # Identity follows the file forward again.
+                try:
+                    self._rekey_clip(src, dst, clip_id)
+                except Exception as exc:
+                    issues.append(f"Moved {os.path.basename(src)} but could not rekey its Clip Record: {exc}")
             except Exception as e:
                 issues.append(f"Failed to re-apply {os.path.basename(src)}: {e}")
 

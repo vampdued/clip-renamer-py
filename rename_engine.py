@@ -22,6 +22,7 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Set
 
 from actress_resolver import ActressResolver
+import clip_identity
 
 logger = logging.getLogger("rename_engine")
 
@@ -64,7 +65,14 @@ class VideoFile:
         self.filename: str = os.path.basename(filepath)
         self.directory: str = os.path.dirname(filepath)
         self.ext: str = os.path.splitext(filepath)[1].lower()
-        self.original_basename_no_ext: str = os.path.splitext(self.filename)[0]
+        # The durable Clip ID, when the filename already carries one. The
+        # plan resolves this from the filename, then the Clip Record, then a
+        # fresh mint; a clip parsed from an identified filename keeps its ID.
+        self.clip_id: Optional[str] = clip_identity.extract_clip_id(self.filename)
+        # "From Filename" provenance and the initial movie/year parse must not
+        # treat the identity token as part of the human-readable name.
+        parse_filename = clip_identity.strip_clip_id(self.filename)
+        self.original_basename_no_ext: str = os.path.splitext(parse_filename)[0]
         self.media_info: Dict[str, Any] = {}
         self.thumbnail_path: Optional[str] = None
         self.movie_name: str = ""
@@ -76,12 +84,12 @@ class VideoFile:
         # File is not present at filepath (kept for relink); planning flags it.
         self.missing: bool = False
 
-        # Initial parsing of filename
-        year_match = re.search(r'\b(19[5-9]\d|20\d{2})\b', self.filename)
+        # Initial parsing of filename (the ID token is already stripped).
+        year_match = re.search(r'\b(19[5-9]\d|20\d{2})\b', parse_filename)
         if year_match:
             self.year = year_match.group()
 
-        base_name = os.path.splitext(self.filename)[0]
+        base_name = os.path.splitext(parse_filename)[0]
         name_no_year = re.sub(r'\b(19[5-9]\d|20\d{2})\b', '', base_name).strip()
         self.movie_name = ' '.join(re.sub(r'[._-]+', ' ', name_no_year).split()).strip()
 
@@ -115,6 +123,10 @@ class RenameOptions:
     include_media_format: bool = True
     max_path_len: int = MAX_PATH_LEN
     template_pattern: Optional[str] = None
+    #: Overwriting a destination that belongs to a *different* Clip ID merges
+    #: two distinct clips. It is refused unless this is explicitly set (CLI/MCP
+    #: ``force``, GUI's confirmed overwrite of an identified file).
+    force_overwrite_different_clip: bool = False
 
 
 @dataclass
@@ -259,8 +271,14 @@ def format_filename(
     ext: str,
     media_format: str = "",
     include_media_format: bool = True,
+    clip_id: str = "",
 ) -> str:
-    """Formats all elements into a sanitized, Windows-safe filename string."""
+    """Formats all elements into a sanitized, Windows-safe filename string.
+
+    ``clip_id`` is appended as the last stem token when supplied. The modern
+    path is the template engine (which enforces this unconditionally); this
+    legacy formatter stays for direct callers and tests.
+    """
     movie_clean = sanitize_token(movie, "MovieName", is_movie_title=True)
     year_clean = sanitize_token(year if year else "XXXX", "Year", max_len=4)
     res_clean = sanitize_token(resolution if resolution and resolution.strip() else "Res", "Res", max_len=10)
@@ -301,6 +319,9 @@ def format_filename(
     filename_final = filename_final.rstrip(' .')
     if not filename_final or filename_final == ext_lower:
         filename_final = "RENAMED" + ext_lower
+
+    if clip_id:
+        filename_final = clip_identity.insert_clip_id(filename_final, clip_id)
 
     return filename_final
 
@@ -346,14 +367,42 @@ class RenameEngine:
         tmdb_cache: Any = None,
         actress_repo: Any = None,
         history_repo: Any = None,
+        clip_repo: Any = None,
     ):
         self.actress_repo = actress_repo
         self.history_repo = history_repo
+        self.clip_repo = clip_repo
         self.tmdb_cache = tmdb_cache
         self.resolver = ActressResolver(
             tmdb_cache=self.tmdb_cache,
             actress_repo=self.actress_repo,
         )
+
+    def resolve_clip_id(self, video: VideoFile) -> str:
+        """Resolve the identity a plan item will carry, in the contract order.
+
+        Existing filename token, then the durable Clip Record at the current
+        path, then a fresh mint. The resolved ID is stored on the clip so the
+        preview, the plan JSON, and execution all name the same identity. This
+        is a read-only resolution: writing the Clip Record happens on execute
+        (headless) or when the GUI adds the clip (which mints eagerly).
+        """
+        existing = clip_identity.normalize_clip_id(getattr(video, "clip_id", None))
+        if existing is None:
+            existing = clip_identity.extract_clip_id(getattr(video, "filename", "") or "")
+        if existing is None:
+            existing = clip_identity.extract_clip_id(getattr(video, "filepath", "") or "")
+        if existing is None and self.clip_repo is not None:
+            try:
+                record = self.clip_repo.get(video.filepath)
+            except Exception:
+                record = None
+            if record is not None:
+                existing = clip_identity.normalize_clip_id(record.clip_id)
+        if existing is None:
+            existing = clip_identity.mint_clip_id()
+        video.clip_id = existing
+        return existing
 
     def format_filename(
         self,
@@ -367,8 +416,10 @@ class RenameEngine:
         media_format: str = "",
         include_media_format: bool = True,
         template_pattern: Optional[str] = None,
+        clip_id: str = "",
     ) -> str:
         """Exposes canonical filename formatting, delegating to TemplateEngine if template specified."""
+        effective_clip_id = clip_identity.normalize_clip_id(clip_id) or clip_identity.mint_clip_id()
         if template_pattern:
             from template_engine import TemplateEngine
 
@@ -382,6 +433,7 @@ class RenameEngine:
                 scene_tag=scene_tag,
                 ext=ext,
                 media_format=media_format if include_media_format else "",
+                clip_id=effective_clip_id,
             )
         return format_filename(
             movie=movie,
@@ -393,6 +445,7 @@ class RenameEngine:
             ext=ext,
             media_format=media_format,
             include_media_format=include_media_format,
+            clip_id=effective_clip_id,
         )
 
     def match_heroines(self, input_names: List[str]) -> List[str]:
@@ -407,6 +460,7 @@ class RenameEngine:
 
         for video in files:
             heroine_codes = self.match_heroines(video.heroines)
+            clip_id = self.resolve_clip_id(video)
             proposed = self.format_filename(
                 movie=video.movie_name,
                 year=video.year,
@@ -418,6 +472,7 @@ class RenameEngine:
                 media_format=video.media_info.get('media_format', ''),
                 include_media_format=opts.include_media_format,
                 template_pattern=opts.template_pattern,
+                clip_id=clip_id,
             )
 
             current_path = video.filepath
@@ -448,6 +503,106 @@ class RenameEngine:
             )
 
         return RenamePlan(items=plan_items)
+
+    def _destination_clip_id(self, path: str) -> Optional[str]:
+        """The identity already occupying ``path``, from the DB then the name.
+
+        A destination with no identity (a legacy file) is not a conflict: there
+        is nothing to merge. Two different IDs are.
+        """
+        if self.clip_repo is not None:
+            try:
+                record = self.clip_repo.get(path)
+            except Exception:
+                record = None
+            if record is not None and record.clip_id:
+                return clip_identity.normalize_clip_id(record.clip_id)
+        return clip_identity.extract_clip_id(path)
+
+    def _project_renamed_clip(
+        self,
+        item: RenamePlanItem,
+        src_path: str,
+        final_dst_path: str,
+        *,
+        replace_destination: bool = False,
+    ) -> Optional[str]:
+        """Rekey (or create) the Clip Record after a successful move.
+
+        The record found at the source path is moved in place, preserving the
+        Clip ID, cast, TMDB identity, original path, and revision history. When
+        no record exists — a rename that started outside the GUI — a minimal
+        record is created with the plan's ID, closing the headless gap. A
+        projection failure is logged and never fails the rename itself.
+
+        Returns the identity written, or ``None`` when no repository is wired.
+
+        ``replace_destination`` is set only when the user explicitly forced an
+        overwrite across identities. The overwritten clip no longer exists, so
+        its stale record is removed before the source identity takes the path.
+        """
+        if self.clip_repo is None:
+            return None
+        video = item.video
+        if replace_destination:
+            try:
+                self.clip_repo.delete(final_dst_path)
+            except Exception as exc:
+                logger.warning("Could not remove overwritten Clip Record at %s: %s", final_dst_path, exc)
+        clip_id = clip_identity.normalize_clip_id(getattr(video, "clip_id", None))
+        if clip_id is None:
+            clip_id = clip_identity.extract_clip_id(final_dst_path)
+        now = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+        size_bytes: Optional[int] = None
+        mtime: Optional[int] = None
+        try:
+            stat = os.stat(final_dst_path)
+            size_bytes = stat.st_size
+            mtime = int(stat.st_mtime)
+        except OSError:
+            pass
+        try:
+            moved = self.clip_repo.rekey(
+                src_path,
+                final_dst_path,
+                filename=os.path.basename(final_dst_path),
+                size_bytes=size_bytes,
+                mtime=mtime,
+                renamed_at=now,
+                clip_id=clip_id,
+            )
+            if moved is not None:
+                video.clip_id = moved.clip_id
+                return moved.clip_id
+            # No record existed: execution itself creates one (headless
+            # renames must be first-class, not a path with no identity).
+            from database.clip_repo import ClipRecordModel
+
+            media = getattr(video, "media_info", None) or {}
+            record = ClipRecordModel(
+                path=final_dst_path,
+                clip_id=clip_id,
+                original_path=src_path,
+                filename=os.path.basename(final_dst_path),
+                movie_title=str(getattr(video, "movie_name", "") or ""),
+                year=str(getattr(video, "year", "") or ""),
+                resolution=str(media.get("resolution") or ""),
+                media_format=str(media.get("media_format") or ""),
+                duration=str(media.get("duration") or ""),
+                source=str(getattr(video, "source", "") or ""),
+                scene_tag=str(getattr(video, "scene_tag", "") or ""),
+                size_bytes=size_bytes,
+                mtime=mtime,
+                renamed_at=now,
+                last_seen_at=now,
+                updated_at=now,
+            )
+            written = self.clip_repo.upsert(record)
+            video.clip_id = written.clip_id
+            return written.clip_id
+        except Exception as exc:
+            logger.warning("Could not project Clip Record %s -> %s: %s", src_path, final_dst_path, exc)
+            return None
 
     def execute_plan(
         self,
@@ -480,6 +635,7 @@ class RenameEngine:
                 "dst": item.dst_path,
                 "original_name": item.original_name,
                 "new_name": os.path.basename(item.dst_path),
+                "clip_id": clip_identity.normalize_clip_id(getattr(item.video, "clip_id", None)),
                 "status": status,
             }
             if reason:
@@ -494,6 +650,7 @@ class RenameEngine:
             dst_path = item.dst_path
             video = item.video
             final_dst_path = dst_path
+            replace_destination = False
 
             try:
                 # Collision handling
@@ -513,14 +670,35 @@ class RenameEngine:
                         result.operations.append(_outcome(item, "skipped", reason="destination exists"))
                         continue
                     elif strategy == "suffix":
-                        base, ext = os.path.splitext(dst_path)
                         counter = 1
                         while os.path.exists(final_dst_path):
-                            final_dst_path = f"{base} ({counter}){ext}"
+                            final_dst_path = os.path.join(
+                                os.path.dirname(dst_path),
+                                clip_identity.add_collision_suffix(os.path.basename(dst_path), counter),
+                            )
                             counter += 1
                         result.collisions += 1
                     elif strategy == "overwrite":
-                        pass  # Proceed directly
+                        destination_id = self._destination_clip_id(dst_path)
+                        source_id = clip_identity.normalize_clip_id(getattr(video, "clip_id", None))
+                        if destination_id and source_id and destination_id != source_id:
+                            if not opts.force_overwrite_different_clip:
+                                result.skipped += 1
+                                result.operations.append(
+                                    _outcome(
+                                        item,
+                                        "skipped",
+                                        reason=(
+                                            f"destination belongs to clip {destination_id!r}, not {source_id!r}; "
+                                            "refusing to merge two clips without force"
+                                        ),
+                                    )
+                                )
+                                continue
+                            # Explicitly forced: the other clip is being
+                            # replaced, so its record must not survive at the
+                            # path with stale metadata.
+                            replace_destination = True
                     else:
                         result.skipped += 1
                         result.operations.append(
@@ -528,19 +706,46 @@ class RenameEngine:
                         )
                         continue
 
-                # Windows MAX_PATH protection
+                # Windows MAX_PATH protection. The Clip ID and the extension are
+                # reserved first; only the human-readable stem is shortened, and
+                # the result still ends with the same identity.
                 if len(final_dst_path) > opts.max_path_len:
                     base_dir = os.path.dirname(final_dst_path)
                     base_name = os.path.basename(final_dst_path)
-                    name_no_ext, extn = os.path.splitext(base_name)
-                    allowed_len = opts.max_path_len - len(base_dir) - len(extn) - 1
-                    if allowed_len < 10:
-                        result.path_too_long_skips += 1
-                        raise OSError(
-                            f"Destination path exceeds {opts.max_path_len} chars and cannot be safely truncated."
-                        )
-                    truncated = name_no_ext[:allowed_len]
-                    final_dst_path = os.path.join(base_dir, truncated + extn)
+                    extn = os.path.splitext(base_name)[1]
+                    identity = clip_identity.extract_clip_id(base_name)
+                    if identity:
+                        identity_suffix = f".{identity}"
+                        human = clip_identity.strip_clip_id(base_name)
+                        human_stem = os.path.splitext(human)[0]
+                        allowed_len = opts.max_path_len - len(base_dir) - len(extn) - len(identity_suffix) - 1
+                        truncated = human_stem[: max(0, allowed_len)].rstrip(" .")
+                        candidate = os.path.join(base_dir, f"{truncated}{identity_suffix}{extn}")
+                        if allowed_len < 1 or not truncated or len(candidate) > opts.max_path_len:
+                            result.path_too_long_skips += 1
+                            result.skipped += 1
+                            result.operations.append(
+                                _outcome(
+                                    item,
+                                    "skipped",
+                                    reason=(
+                                        f"destination path exceeds {opts.max_path_len} chars and the "
+                                        "Clip ID and extension cannot fit"
+                                    ),
+                                )
+                            )
+                            continue
+                        final_dst_path = candidate
+                    else:
+                        name_no_ext, extn = os.path.splitext(base_name)
+                        allowed_len = opts.max_path_len - len(base_dir) - len(extn) - 1
+                        if allowed_len < 10:
+                            result.path_too_long_skips += 1
+                            raise OSError(
+                                f"Destination path exceeds {opts.max_path_len} chars and cannot be safely truncated."
+                            )
+                        truncated = name_no_ext[:allowed_len]
+                        final_dst_path = os.path.join(base_dir, truncated + extn)
                     result.safety_adjustments += 1
 
                 # Ensure destination directory exists (for subfolder naming templates)
@@ -556,6 +761,22 @@ class RenameEngine:
                 # import provenance for the "From Filename" scene source and
                 # deliberately survives renames (see VideoFile.retarget).
                 video.retarget(final_dst_path)
+
+                # Identity follows the file: rekey the existing Clip Record (or
+                # create the minimal one a headless rename never had). The ID is
+                # immutable, so this updates one row instead of inserting another.
+                clip_id = self._project_renamed_clip(
+                    item,
+                    src_path,
+                    final_dst_path,
+                    replace_destination=replace_destination,
+                )
+                if clip_id is None:
+                    # Reporting identity must not depend on a repository being
+                    # wired: the plan already resolved it.
+                    clip_id = clip_identity.normalize_clip_id(getattr(video, "clip_id", None)) or (
+                        clip_identity.extract_clip_id(final_dst_path)
+                    )
 
                 # Optional Kodi NFO generation
                 nfo_path: Optional[str] = None
@@ -587,6 +808,7 @@ class RenameEngine:
                     'dst': final_dst_path,
                     'original_name': os.path.basename(src_path),
                     'new_name': os.path.basename(final_dst_path),
+                    'clip_id': clip_id,
                     'status': 'renamed',
                     'nfo_path': nfo_path,
                 }
@@ -603,6 +825,7 @@ class RenameEngine:
                     'dst': '',
                     'original_name': os.path.basename(src_path),
                     'new_name': '',
+                    'clip_id': clip_identity.normalize_clip_id(getattr(video, "clip_id", None)),
                     'status': 'error',
                     'error': err_msg,
                 }
@@ -622,6 +845,7 @@ class RenameEngine:
                             dst_path=op.get("dst", ""),
                             status=op.get("status", "success"),
                             nfo_path=op.get("nfo_path"),
+                            clip_id=op.get("clip_id"),
                         )
                         for op in current_batch_ops
                         # History is the undo store: only applied renames become

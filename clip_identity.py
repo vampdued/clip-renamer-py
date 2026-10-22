@@ -150,12 +150,29 @@ def insert_clip_id(value: object, clip_id: object) -> str:
     return f"{stem}{suffix}{extension}"
 
 
+def add_collision_suffix(value: object, counter: int) -> str:
+    """Return ``value`` with `` (counter)`` inserted *before* its Clip ID.
+
+    The identity must remain the last stem token, so
+    ``Movie.cr_7k3m2q9xrt.mkv`` becomes ``Movie (1).cr_7k3m2q9xrt.mkv`` rather
+    than ``Movie.cr_7k3m2q9xrt (1).mkv``. A filename without an ID is suffixed
+    normally. Idempotence is not promised here: the counter is caller-owned.
+    """
+    text = str(value or "")
+    clip_id = extract_clip_id(text)
+    base = strip_clip_id(text) if clip_id else text
+    stem, extension = os.path.splitext(base)
+    suffixed = f"{stem} ({int(counter)}){extension}"
+    return insert_clip_id(suffixed, clip_id) if clip_id else suffixed
+
+
 __all__ = [
     "CLIP_ID_ALPHABET",
     "CLIP_ID_LENGTH",
     "CLIP_ID_PREFIX",
     "CLIP_ID_RANDOM_LENGTH",
     "CLIP_ID_RE",
+    "add_collision_suffix",
     "clip_id_suffix",
     "extract_clip_id",
     "insert_clip_id",

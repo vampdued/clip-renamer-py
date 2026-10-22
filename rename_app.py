@@ -77,6 +77,7 @@ from design_system import DSTableWidget, DSButton, DSSearchInput, DSMenu, ThemeM
 from design_system.icons import get_icon
 from design_system.tokens import active_tokens
 from version import __version__
+import clip_identity
 import tmdb
 from database import (
     get_database,
@@ -292,8 +293,8 @@ class ClipRenamerApp(QMainWindow):
         # Database & Data Access Layer
         self.db = get_database(self.database_path)
         self.actress_repo = ActressRepository(self.db)
-        self.history_repo = HistoryRepository(self.db)
         self.clip_repo = ClipRepository(self.db)
+        self.history_repo = HistoryRepository(self.db, clip_repo=self.clip_repo)
         # First-run actress seeding when the database is unpopulated.
         LegacyDataMigrator(
             self.db,
@@ -340,7 +341,10 @@ class ClipRenamerApp(QMainWindow):
         )
         self.tmdb_cache = self.tmdb_client.cache
         self.rename_engine = RenameEngine(
-            tmdb_cache=self.tmdb_cache, actress_repo=self.actress_repo, history_repo=self.history_repo
+            tmdb_cache=self.tmdb_cache,
+            actress_repo=self.actress_repo,
+            history_repo=self.history_repo,
+            clip_repo=self.clip_repo,
         )
         # Projects each clip's resolved identity into a durable Clip Record.
         self.clip_recorder = ClipRecorder(self.clip_repo, self.actress_repo, tmdb_cache=self.tmdb_cache)
@@ -1518,6 +1522,10 @@ class ClipRenamerApp(QMainWindow):
         for filepath in files_to_process:
             if os.path.splitext(filepath)[1].lower() in VIDEO_EXTS:
                 video = VideoFile(filepath)
+                # Identity is resolved on add and made durable immediately, so
+                # previews, edits, and later renames all name the same record.
+                self.rename_engine.resolve_clip_id(video)
+                self._record_clip(video, current_path=video.filepath)
                 # Placeholder media info
                 video.media_info = {
                     'width': 0,
@@ -2548,6 +2556,7 @@ class ClipRenamerApp(QMainWindow):
             edit.scene_tag,
             video.ext,
             video.media_info.get('media_format', ''),
+            clip_id=self.rename_engine.resolve_clip_id(video),
         )
         self.inspector_panel.set_raw_preview(new_filename)
 
@@ -2619,6 +2628,7 @@ class ClipRenamerApp(QMainWindow):
         scene_tag: str,
         ext: str,
         media_format: str = "",
+        clip_id: str = "",
     ) -> str:
         """Preview the filename these fields would produce under the current policy."""
         options = self._rename_options()
@@ -2633,6 +2643,7 @@ class ClipRenamerApp(QMainWindow):
             media_format=media_format,
             include_media_format=options.include_media_format,
             template_pattern=options.template_pattern,
+            clip_id=clip_id,
         )
 
     def _selected_rows(self) -> List[int]:
@@ -2683,6 +2694,9 @@ class ClipRenamerApp(QMainWindow):
                 QMessageBox.StandardButton.No,
             )
             if overwrite_reply == QMessageBox.StandardButton.Yes:
+                # The user explicitly confirmed replacing this destination;
+                # that consent also covers a destination with another Clip ID.
+                options.force_overwrite_different_clip = True
                 return 'overwrite'
             elif overwrite_reply == QMessageBox.StandardButton.Cancel:
                 return 'cancel'
@@ -3365,7 +3379,7 @@ class ClipRenamerApp(QMainWindow):
                 # A relink swaps the backing file, not just its location, so
                 # refresh the "From Filename" provenance from the new name.
                 video.retarget(replacement)
-                video.original_basename_no_ext = os.path.splitext(video.filename)[0]
+                video.original_basename_no_ext = os.path.splitext(clip_identity.strip_clip_id(video.filename))[0]
 
         for video in videos:
             if os.path.normcase(os.path.normpath(video.filepath)) in removed_norm:

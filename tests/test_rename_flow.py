@@ -16,7 +16,9 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 app = QApplication.instance() or QApplication([])
 
+import clip_identity
 import rename_app as rename_app_module
+from database.actress_repo import ActressModel
 from rename_app import ClipRenamerApp, VideoFile
 from rename_engine import RenamePlan
 
@@ -82,7 +84,7 @@ def test_rename_files_plans_once_then_moves_the_file(renamer_app, no_modals, tmp
     renamer_app.rename_files()
 
     assert len(calls) == 1, "the direct rename path must plan exactly once"
-    expected = tmp_path / "My.Movie.2024.1080p.SRC.HN0.mp4"
+    expected = tmp_path / f"My.Movie.2024.1080p.SRC.{video.clip_id}.mp4"
     assert expected.exists()
     assert video.filepath == str(expected)
     assert not (tmp_path / "rough cut.mp4").exists()
@@ -129,7 +131,7 @@ def test_dry_run_executes_the_very_plan_it_showed(renamer_app, no_modals, monkey
     assert isinstance(shown_plan, RenamePlan)
     assert executed == [shown_plan], "the plan shown must be the plan executed"
 
-    expected = tmp_path / "My.Movie.2024.1080p.SRC.HN0.mp4"
+    expected = tmp_path / f"My.Movie.2024.1080p.SRC.{video.clip_id}.mp4"
     assert video.filepath == str(expected)
     assert expected.exists()
     # Approving a dry run must not rewrite the table selection.
@@ -150,3 +152,47 @@ def test_build_rename_plan_scopes_to_selection_or_all_rows(renamer_app, tmp_path
 
     everything = renamer_app.build_rename_plan(False)
     assert [item.video for item in everything.items] == [first, second]
+
+
+def test_adding_a_clip_mints_a_durable_clip_record(renamer_app, tmp_path):
+    path = tmp_path / "rough cut.mkv"
+    path.write_text("video")
+
+    renamer_app.process_selected_files([str(path)])
+
+    video = renamer_app.table_controller.clips[0]
+    assert clip_identity.is_valid_clip_id(video.clip_id)
+    record = renamer_app.clip_repo.get(str(path))
+    assert record is not None
+    assert record.clip_id == video.clip_id
+    # The preview already carries the enforced identity suffix.
+    assert video.new_filename.endswith(f".{video.clip_id}.mkv")
+
+
+def test_gui_rename_keeps_one_enriched_record_with_the_same_id(renamer_app, no_modals, tmp_path):
+    renamer_app.actress_repo.upsert(ActressModel(canonical_name="Jane Doe", code="HN77"))
+    path = tmp_path / "rough cut.mkv"
+    path.write_text("video")
+
+    renamer_app.process_selected_files([str(path)])
+    video = renamer_app.table_controller.clips[0]
+    clip_id = video.clip_id
+    row = video._table_row
+    renamer_app.file_table.item(row, renamer_app.COL_MOVIE).setText("My Movie")
+    renamer_app.file_table.item(row, renamer_app.COL_YEAR).setText("2024")
+    renamer_app.file_table.item(row, renamer_app.COL_SOURCE).setText("SRC")
+    renamer_app.file_table.item(row, renamer_app.COL_HEROINES).setText("Jane Doe")
+    renamer_app.file_table.selectRow(row)
+
+    renamer_app.rename_files()
+
+    assert not path.exists()
+    assert video.filepath != str(path)
+    assert video.clip_id == clip_id
+    assert renamer_app.clip_repo.count() == 1
+    record = renamer_app.clip_repo.get(video.filepath)
+    assert record is not None
+    assert record.clip_id == clip_id
+    assert record.movie_title == "My Movie"
+    assert [member.code for member in record.cast] == ["HN77"]
+    assert clip_identity.extract_clip_id(video.filename) == clip_id

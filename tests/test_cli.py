@@ -5,7 +5,9 @@ import os
 
 import pytest
 
+import clip_identity
 from cli.__main__ import main as cli_main
+from control_plane import ACTOR_CLI, build_control_plane
 
 
 @pytest.fixture
@@ -259,3 +261,30 @@ def test_enrich_movie_without_token_and_cache_is_json_error(workdir, capsys, mon
     # No token and nothing cached: a JSON error, never a traceback.
     assert code in (1, 2)
     assert "error" in json.loads(err)
+
+
+def test_cli_execute_projects_clip_identity_and_rekeys_the_record(workdir, capsys):
+    """The CLI rename path leaves one Clip Record at the final path."""
+    clips, data = workdir
+    src = make_clip(clips)
+    _, plan, _ = run_cli(
+        ["--data-dir", str(data), "plan", str(clips), "--movie", "Test Movie", "--year", "2022"],
+        capsys,
+    )
+    clip_id = plan["items"][0]["clip_id"]
+    assert clip_identity.is_valid_clip_id(clip_id)
+
+    code, result, _ = run_cli(["--data-dir", str(data), "execute", "--plan-id", plan["plan_id"], "--yes"], capsys)
+    assert code == 0
+    operation = result["operations"][0]
+    assert operation["clip_id"] == clip_id
+    dst = operation["dst"]
+
+    plane = build_control_plane(data_dir=str(data), actor=ACTOR_CLI)
+    try:
+        assert plane.clip_repo.get(src) is None
+        record = plane.clip_repo.get(dst)
+        assert record is not None and record.clip_id == clip_id
+        assert plane.clip_repo.count() == 1
+    finally:
+        plane.db.close()

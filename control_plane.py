@@ -229,7 +229,7 @@ def build_control_plane(
     db = get_database(database_path)
     actress_repo = ActressRepository(db)
     clip_repo = ClipRepository(db)
-    history_repo = HistoryRepository(db)
+    history_repo = HistoryRepository(db, clip_repo=clip_repo)
     activity_repo = ActivityRepository(db)
 
     # First-run actress seeding, exactly as the GUI does on startup.
@@ -245,6 +245,7 @@ def build_control_plane(
         tmdb_cache=tmdb_client.cache,
         actress_repo=actress_repo,
         history_repo=history_repo,
+        clip_repo=clip_repo,
     )
     plans_dir = dd.file(PLANS_DIRNAME)
     plans_dir.mkdir(parents=True, exist_ok=True)
@@ -610,6 +611,7 @@ def plan_to_dict(
                 "status": item.status,
                 "original_name": item.original_name,
                 "proposed_name": item.proposed_name,
+                "clip_id": video.clip_id or clip_identity.extract_clip_id(item.dst_path),
                 "movie": video.movie_name,
                 "year": video.year,
                 "heroines": list(video.heroines),
@@ -682,8 +684,26 @@ def plan_from_dict(d: Dict[str, Any]) -> tuple[RenamePlan, RenameOptions]:
                 f"Invalid plan item status {status!r} for {src!r}: refusing to execute.",
                 code="invalid_plan",
             )
+        if "clip_id" not in entry:
+            raise ControlPlaneError(
+                f"Plan item for {src!r} has no Clip ID: this plan predates Clip ID support. Re-plan the rename.",
+                code="invalid_plan",
+            )
+        clip_id = clip_identity.normalize_clip_id(entry.get("clip_id"))
+        if clip_id is None:
+            raise ControlPlaneError(
+                f"Invalid Clip ID {entry.get('clip_id')!r} for {src!r}: expected 'cr_' plus ten Crockford Base32 chars.",
+                code="invalid_plan",
+            )
+        destination_id = clip_identity.extract_clip_id(dst)
+        if destination_id != clip_id:
+            raise ControlPlaneError(
+                f"Plan item for {src!r} does not end with its Clip ID {clip_id!r} (destination: {dst!r}). Re-plan.",
+                code="invalid_plan",
+            )
         _check_plan_item_bounds(src, dst)
         video = VideoFile(src)
+        video.clip_id = clip_id
         video.movie_name = entry.get("movie", "")
         video.year = entry.get("year", "")
         video.heroines = list(entry.get("heroines", []))
@@ -801,6 +821,7 @@ def op_execute(
     confirmed: bool = False,
     on_progress: Optional[Callable[[int, int, str], None]] = None,
     instance_id: Optional[str] = None,
+    force: bool = False,
 ) -> Dict[str, Any]:
     """Execute a Rename Plan verbatim. Destructive: requires confirmed=True.
 
@@ -810,6 +831,10 @@ def op_execute(
     the engine fires it outside its per-item error handling. ``instance_id``
     targets another live instance's data dir; the activity event is recorded
     against the *target* instance's feed.
+
+    ``force`` permits overwriting a destination that carries a *different*
+    Clip ID. Without it the item is skipped and the refusal is reported, so two
+    distinct clips are never silently merged.
     """
     with targeted_plane(cp, instance_id) as plane:
         _require_writable(plane, confirmed, "execute")
@@ -817,6 +842,7 @@ def op_execute(
         # "ask" can never be honored non-interactively; fail loudly instead of hanging.
         if options.collision_strategy == "ask":
             options.collision_strategy = "skip"
+        options.force_overwrite_different_clip = bool(force)
 
         def _guarded_progress(current: int, total: int, filename: str) -> None:
             try:

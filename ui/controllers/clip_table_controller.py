@@ -738,6 +738,7 @@ class ClipTableController(QObject):
             media_format=video.media_info.get("media_format", ""),
             include_media_format=inc_fmt,
             template_pattern=pattern,
+            clip_id=self.rename_engine.resolve_clip_id(video),
         )
         video.new_filename = new_name
 
@@ -773,6 +774,7 @@ class ClipTableController(QObject):
                 media_format=video.media_info.get("media_format", ""),
                 include_media_format=inc_fmt,
                 template_pattern=pattern,
+                clip_id=self.rename_engine.resolve_clip_id(video),
             )
             video.new_filename = new_name
             if 0 <= video._table_row < self.table.rowCount():
