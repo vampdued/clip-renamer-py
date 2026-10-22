@@ -34,6 +34,11 @@ Keep business logic headless and decoupled from Qt GUI:
 - `design_system/`: Modular PySide6 design tokens and LCD-calibrated components (`DSTableWidget`, `DSButton`, `DSLineEdit`, `DSSearchInput`, `DSCard`, `DSBadge`, `DSMenu`).
 - `rename_app.py`: PySide6 GUI window delegating planning, probing, caching, persistence, and presentation to the above packages.
 
+Planned for later Clip ID tickets (contract: [`docs/adr/0012-clip-id-as-durable-identity.md`](docs/adr/0012-clip-id-as-durable-identity.md); none of these modules exists yet):
+- `clip_identity.py`: the pure Clip ID primitive — mint, validate, and extract the `cr_` plus ten lowercase Crockford Base32 format, with no database or filesystem I/O.
+- `library_publisher.py`: the headless publisher from the operational database to V.FaP's **Library Store**, writing SQLite directly so no PHP process is required; idempotent and best-effort, with a failed publish logged rather than failing a rename.
+- V.FaP PHP `lib/` resolution seam (for example `lib/clip_lookup.php`; separate repository): the consumer's single lookup rulebook — Clip ID first, then legacy video path, then size and modification time — adopting an ID from a legacy path-only filename and marking missing files rather than deleting them.
+
 ## Architectural References
 - **Terminology & Domain Models:** Consult [`GLOSSARY.md`](GLOSSARY.md) for domain concepts (*Movie Enrichment*, *Cast Bridge*, *Quick-Add Cast Chips*, *Semantic Natural Sorting*, *Cluster Selection*, *Radius Role-Map*, *Junction Hairline*).
 - **Architecture Decisions:** Consult [`docs/adr/`](docs/adr/) for ADR records.
