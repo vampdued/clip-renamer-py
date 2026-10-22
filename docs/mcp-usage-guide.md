@@ -200,6 +200,21 @@ or `{"path": "D:/clips/Dune.2021.2160p.NF.HDR.Scene.cr_7k3m2q9xrt.mkv"}`. Exactl
 the path. Both tools accept `instance_id` to target a live GUI instance's Data Directory.
 CLI equivalents: `clip list --path-filter ...` and `clip get --clip-id ...` / `clip get --path ...`.
 
+### `clip.publish` - publish to the V.FaP library (confirm-gated, best-effort)
+
+Projects one Clip Record into V.FaP's `catalogue.sqlite`: one title and one scene
+carrying the Clip ID, idempotently. A legacy scene (same path, no ID yet) adopts the
+ID; a path already carrying a *different* Clip ID is skipped and reported, never
+merged. Omit `library_path` and the publish is a no-op.
+
+```json
+{"clip_id": "cr_7k3m2q9xrt", "library_path": "D:/v-fap/data/catalogue.sqlite", "confirm": true}
+```
+
+A failed publish is recorded in the activity feed and returned as
+`{"published": false, "reason": "error", ...}` — it never raises, so it can never
+fail a rename. CLI equivalent: `clip publish --clip-id ... --library ... --yes`.
+
 ### `templates` - list naming presets (free, safe)
 
 Returns the preset profiles and their patterns. Apply one with `plan`'s `template` parameter.
@@ -215,7 +230,7 @@ Returns the preset profiles and their patterns. Apply one with `plan`'s `templat
 | | No confirmation | With confirmation | `--read-only` mode |
 |---|---|---|---|
 | plan, probe, resolve, enrich, history, templates, lookup, clips.list, clip.get | runs | runs | runs |
-| execute, undo, codebook_add | refuses, touches nothing | runs | refuses, touches nothing |
+| execute, undo, codebook_add, clip.publish | refuses, touches nothing | runs | refuses, touches nothing |
 
 - `execute` runs the **exact** plan from `plan` (by `plan_id` or `plan_file`); it never
   re-derives destinations. Preview and run cannot disagree.

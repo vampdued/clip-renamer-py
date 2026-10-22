@@ -82,6 +82,7 @@ is how `execute` can address the plan by `plan_id`.
 | `templates` | List naming presets | No |
 | `codebook_lookup` | Prefix search the Actress Codebook | No |
 | `codebook_add` | Add an Actress Codebook entry | `confirm: true` |
+| `clip.publish` | Publish a Clip Record to the V.FaP library catalogue (idempotent, best-effort) | `confirm: true` |
 
 ## Gotchas
 
