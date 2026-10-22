@@ -511,10 +511,9 @@ class RenameEngine:
         is nothing to merge. Two different IDs are.
         """
         if self.clip_repo is not None:
-            try:
-                record = self.clip_repo.get(path)
-            except Exception:
-                record = None
+            # Identity arbitration needs the database: a lookup failure must
+            # surface rather than degrade to parsing the filename.
+            record = self.clip_repo.get(path)
             if record is not None and record.clip_id:
                 return clip_identity.normalize_clip_id(record.clip_id)
         return clip_identity.extract_clip_id(path)
@@ -703,6 +702,26 @@ class RenameEngine:
                         result.skipped += 1
                         result.operations.append(
                             _outcome(item, "skipped", reason=f"unsupported collision strategy: {strategy}")
+                        )
+                        continue
+
+                # The source's durable owner wins over a filename token. A plan
+                # whose ID disagrees with the record at the source path would
+                # otherwise move the file and orphan/replace the wrong row.
+                if self.clip_repo is not None:
+                    source_id = clip_identity.normalize_clip_id(getattr(video, "clip_id", None))
+                    owner = self._destination_clip_id(src_path)
+                    if owner and source_id and owner != source_id:
+                        result.skipped += 1
+                        result.operations.append(
+                            _outcome(
+                                item,
+                                "skipped",
+                                reason=(
+                                    f"source path belongs to clip {owner!r}, not {source_id!r}; "
+                                    "re-plan to use the record's identity"
+                                ),
+                            )
                         )
                         continue
 

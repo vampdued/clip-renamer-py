@@ -236,6 +236,10 @@ def test_custom_pattern_that_omits_or_misplaces_the_id_is_normalized():
     assert misplaced == "{movie:dot}.{year}.{clip_id}{ext}"
     duplicate = normalize_pattern("{movie}.{clip_id}.{year}.{clip_id:upper}{ext}")
     assert duplicate == "{movie}.{year}.{clip_id}{ext}"
+    after_ext = normalize_pattern("{movie}{ext}{year}")
+    assert after_ext == "{movie}{year}.{clip_id}{ext}"
+    literal_ext = normalize_pattern("{movie}.mkv")
+    assert literal_ext == "{movie}.{clip_id}.mkv"
 
     rendered = TemplateEngine.render(
         pattern="{clip_id}/{movie:dot}.{year}{ext}",
@@ -246,6 +250,25 @@ def test_custom_pattern_that_omits_or_misplaces_the_id_is_normalized():
     )
     assert rendered == f"War.2.2025.{CLIP_ID}.mkv"
     assert rendered.count(CLIP_ID) == 1
+
+    moved_ext = TemplateEngine.render(
+        pattern="{movie:dot}.{ext}{year}",
+        movie="War 2",
+        year=2025,
+        ext=".mkv",
+        clip_id=CLIP_ID,
+    )
+    assert moved_ext == f"War.2.2025.{CLIP_ID}.mkv"
+    assert clip_identity.extract_clip_id(moved_ext) == CLIP_ID
+
+    literal = TemplateEngine.render(
+        pattern="{movie:dot}.mkv",
+        movie="War 2",
+        ext=".mkv",
+        clip_id=CLIP_ID,
+    )
+    assert literal == f"War.2.{CLIP_ID}.mkv"
+    assert clip_identity.extract_clip_id(literal) == CLIP_ID
 
 
 def test_clip_id_casing_modifier_never_uppercases_identity():

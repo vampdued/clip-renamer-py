@@ -2686,10 +2686,23 @@ class ClipRenamerApp(QMainWindow):
         options = self._rename_options()
 
         def on_collision_prompt(src_path: str, dst_path: str) -> str:
+            owner = None
+            try:
+                record = self.clip_repo.get(dst_path)
+                owner = record.clip_id if record and record.clip_id else clip_identity.extract_clip_id(dst_path)
+            except Exception:
+                owner = None
+            if owner:
+                message = (
+                    f"File '{os.path.basename(dst_path)}' already belongs to clip {owner}.\n"
+                    "Overwriting replaces that clip's file; its identity will not be merged.\n\nOverwrite?"
+                )
+            else:
+                message = f"File '{os.path.basename(dst_path)}' already exists.\nOverwrite?"
             overwrite_reply = QMessageBox.warning(
                 self,
                 "File Exists",
-                f"File '{os.path.basename(dst_path)}' already exists.\nOverwrite?",
+                message,
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.No,
             )

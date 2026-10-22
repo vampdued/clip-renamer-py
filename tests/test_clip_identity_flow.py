@@ -452,3 +452,52 @@ def test_history_details_show_each_items_clip_id():
     }
     html = RenameHistoryDialog._batch_details_html(Dummy(), entry)
     assert "cr_7k3m2q9xrt" in html
+
+
+def test_execute_refuses_a_plan_id_that_disagrees_with_the_source_record(tmp_path):
+    """The durable owner wins over a filename token; no file moves."""
+    filename_id = "cr_aaaaaaaaaa"
+    record_id = "cr_bbbbbbbbbb"
+    video = make_video(tmp_path, filename_id)
+    engine, clip_repo, db = _engine_with_clip_repo(tmp_path)
+    try:
+        clip_repo.upsert(ClipRecordModel(path=video.filepath, clip_id=record_id))
+        options = RenameOptions(template_pattern=CANONICAL)
+        plan = engine.plan_batch([video], options)
+
+        result = engine.execute_plan(plan, options)
+
+        assert result.renamed == 0
+        assert result.skipped == 1
+        assert record_id in result.operations[0]["reason"]
+        assert os.path.exists(str(tmp_path / "Clip.mkv"))
+        assert clip_repo.get(str(tmp_path / "Clip.mkv")).clip_id == record_id
+    finally:
+        db.close()
+
+
+def test_recreated_records_keep_the_original_path_as_provenance(tmp_path):
+    clip_id = "cr_aaaaaaaaaa"
+    video = make_video(tmp_path, clip_id)
+    engine, clip_repo, history_repo, db = _engine_with_history(tmp_path)
+    try:
+        options = RenameOptions(template_pattern=CANONICAL)
+        result = engine.execute_plan(engine.plan_batch([video], options), options)
+        renamed_path = video.filepath
+        original_path = str(tmp_path / "Clip.mkv")
+
+        # Simulate a pruned record before undo.
+        clip_repo.delete(renamed_path)
+        assert engine.undo_batch(result.batch_id).success_count == 1
+        recreated = clip_repo.get(original_path)
+        assert recreated.clip_id == clip_id
+        assert recreated.original_path == original_path
+
+        # ...and again before re-apply.
+        clip_repo.delete(original_path)
+        assert engine.reapply_batch(result.batch_id).success_count == 1
+        recreated = clip_repo.get(renamed_path)
+        assert recreated.clip_id == clip_id
+        assert recreated.original_path == original_path
+    finally:
+        db.close()

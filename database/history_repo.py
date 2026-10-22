@@ -176,10 +176,9 @@ class HistoryRepository:
         if not path or not clip_id:
             return None
         if self.clip_repo is not None:
-            try:
-                occupant = self.clip_repo.get(path)
-            except Exception:
-                occupant = None
+            # A lookup failure must refuse the move, not silently fall back to
+            # filename parsing: identity arbitration needs the database.
+            occupant = self.clip_repo.get(path)
             if occupant is not None and occupant.clip_id:
                 return occupant.clip_id if occupant.clip_id != clip_id else None
         import clip_identity
@@ -189,7 +188,14 @@ class HistoryRepository:
             return named
         return None
 
-    def _rekey_clip(self, old_path: str, new_path: str, clip_id: Optional[str]) -> None:
+    def _rekey_clip(
+        self,
+        old_path: str,
+        new_path: str,
+        clip_id: Optional[str],
+        *,
+        original_path: str = "",
+    ) -> None:
         """Move the Clip Record with the file, preserving identity and metadata.
 
         When the batch predates identity (or the record was pruned), a minimal
@@ -216,7 +222,9 @@ class HistoryRepository:
                 ClipRecordModel(
                     path=new_path,
                     clip_id=clip_id,
-                    original_path=old_path,
+                    # Undo passes the batch's original path: the record is being
+                    # re-created, and the renamed path is not provenance.
+                    original_path=original_path or new_path,
                     filename=os.path.basename(new_path),
                     renamed_at=now,
                     last_seen_at=now,
@@ -538,7 +546,7 @@ class HistoryRepository:
                         # Identity follows the file back. The row keeps its Clip
                         # ID, cast, TMDB identity, original path, and stats.
                         try:
-                            self._rekey_clip(dst, src, clip_id)
+                            self._rekey_clip(dst, src, clip_id, original_path=src)
                         except Exception as exc:
                             issues.append(f"Moved {os.path.basename(dst)} but could not rekey its Clip Record: {exc}")
 
@@ -619,7 +627,7 @@ class HistoryRepository:
 
                 # Identity follows the file forward again.
                 try:
-                    self._rekey_clip(src, dst, clip_id)
+                    self._rekey_clip(src, dst, clip_id, original_path=src)
                 except Exception as exc:
                     issues.append(f"Moved {os.path.basename(src)} but could not rekey its Clip Record: {exc}")
             except Exception as e:

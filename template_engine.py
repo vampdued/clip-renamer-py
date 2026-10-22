@@ -98,13 +98,26 @@ def normalize_pattern(pattern: Optional[str]) -> str:
     filename = re.sub(r"\.{2,}", ".", filename)
 
     if "{ext}" in filename:
+        # ``{ext}`` is the extension placeholder and must stay terminal, even
+        # if a hand-written template put another token after it. Move any such
+        # tail before the extension, then the ID immediately before it.
         head, _, tail = filename.partition("{ext}")
-        insert = "" if head == "" or head.endswith(".") else "."
-        filename = f"{head}{insert}{CLIP_ID_TOKEN}{{ext}}{tail}"
-    elif filename == "":
-        filename = CLIP_ID_TOKEN
+        stem = re.sub(r"\.{2,}", ".", f"{head}{tail.replace('{ext}', '')}")
+        insert = "" if stem == "" or stem.endswith(".") else "."
+        filename = f"{stem}{insert}{CLIP_ID_TOKEN}{{ext}}"
     else:
-        filename = f"{filename}.{CLIP_ID_TOKEN}"
+        # No extension placeholder: protect a literal extension when present
+        # (``{movie}.mkv``), so the ID lands in the stem rather than becoming
+        # the extension itself.
+        literal_ext = re.search(r"\.[A-Za-z0-9]{1,6}$", filename)
+        if literal_ext:
+            stem = re.sub(r"\.{2,}", ".", filename[: literal_ext.start()])
+            insert = "" if stem == "" or stem.endswith(".") else "."
+            filename = f"{stem}{insert}{CLIP_ID_TOKEN}{literal_ext.group(0)}"
+        elif filename == "":
+            filename = CLIP_ID_TOKEN
+        else:
+            filename = f"{filename}.{CLIP_ID_TOKEN}"
     return f"{directory}{filename}"
 
 
