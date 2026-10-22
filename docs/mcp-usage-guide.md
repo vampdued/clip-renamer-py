@@ -186,6 +186,20 @@ Returns the preset profiles and their patterns. Apply one with `plan`'s `templat
 `codebook_add`: inserts an entry - **confirm-gated** like `execute`, and the code must match
 `HN<number>` or `TMDB<number>`.
 
+## Clip identity (contract, not yet a tool)
+
+Every clip will carry a durable **Clip ID** - `cr_` followed by ten lowercase Crockford
+Base32 characters. It is minted once, when the clip first gets a **Clip Record**, and never
+changes across rename, undo, or re-apply. In a filename it is the last dot-separated token of
+the stem, but the filename only links a file to its record: lookup by Clip ID is a direct
+database query, never a filename parse.
+
+This is the identity contract recorded in [ADR-0012](adr/0012-clip-id-as-durable-identity.md).
+The current tools do not expose Clip IDs yet; read-only clip lookup/list and the
+confirmation-gated publish are planned for a later ticket, and the plan JSON contract will
+carry each item's Clip ID when those tools arrive. Until then, do not infer identity from a
+filename or report a lookup that no tool performed.
+
 ## Safety model (the short version)
 
 | | No confirmation | With confirmation | `--read-only` mode |
