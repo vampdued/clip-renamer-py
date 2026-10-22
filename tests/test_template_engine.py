@@ -5,11 +5,13 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+import clip_identity
 from template_engine import (
     TemplateEngine,
     FACTORY_PRESETS,
     apply_modifier,
     clean_smart_separators,
+    normalize_pattern,
     sanitize_path_component,
 )
 from rename_engine import (
@@ -89,6 +91,9 @@ def test_sanitize_path_component():
 # ---------------------------------------------------------------- TemplateEngine Render Tests ---
 
 
+CLIP_ID = "cr_7k3m2q9xrt"
+
+
 def test_render_canonical_matches_default():
     rendered = TemplateEngine.render(
         pattern=FACTORY_PRESETS["Canonical (Default)"],
@@ -100,8 +105,9 @@ def test_render_canonical_matches_default():
         scene_tag="Climax",
         ext=".mkv",
         media_format="DOVI",
+        clip_id=CLIP_ID,
     )
-    assert rendered == "War.2.2025.2160p.NF.HN7.Climax.DOVI.mkv"
+    assert rendered == f"War.2.2025.2160p.NF.DOVI.Climax.{CLIP_ID}.mkv"
 
 
 def test_render_canonical_with_empty_scene_and_format():
@@ -115,8 +121,9 @@ def test_render_canonical_with_empty_scene_and_format():
         scene_tag="",
         ext=".mkv",
         media_format="",
+        clip_id=CLIP_ID,
     )
-    assert rendered == "War.2.2025.2160p.NF.HN7.mkv"
+    assert rendered == f"War.2.2025.2160p.NF.{CLIP_ID}.mkv"
 
 
 def test_render_plex_movie_library():
@@ -129,8 +136,9 @@ def test_render_plex_movie_library():
         heroine_codes=["HN7"],
         scene_tag="Kiara Intro",
         ext=".mkv",
+        clip_id=CLIP_ID,
     )
-    expected = os.path.normpath("War 2 (2025)/War 2 (2025) - Kiara Intro [2160p NF HN7].mkv")
+    expected = os.path.normpath(f"War 2 (2025)/War 2 (2025) - Kiara Intro [2160p NF].{CLIP_ID}.mkv")
     assert os.path.normpath(rendered) == expected
 
 
@@ -144,8 +152,9 @@ def test_render_jellyfin_scene_collection():
         heroine_codes=["HN12"],
         scene_tag="Hallway Fight",
         ext=".mp4",
+        clip_id=CLIP_ID,
     )
-    expected = os.path.normpath("Inception (2010)/Inception.2010.1080p.HN12.Hallway.Fight.mp4")
+    expected = os.path.normpath(f"Inception (2010)/Inception.2010.1080p.Hallway.Fight.{CLIP_ID}.mp4")
     assert os.path.normpath(rendered) == expected
 
 
@@ -159,8 +168,9 @@ def test_render_scene_first():
         heroine_codes=["HN12"],
         scene_tag="Dream sequence",
         ext=".mkv",
+        clip_id=CLIP_ID,
     )
-    assert rendered == "Dream sequence - Inception (2010) [1080p - HN12].mkv"
+    assert rendered == f"Dream sequence - Inception (2010) [1080p].{CLIP_ID}.mkv"
 
 
 def test_render_clean_space():
@@ -173,8 +183,135 @@ def test_render_clean_space():
         heroine_codes=["HN12"],
         scene_tag="Dream",
         ext=".mkv",
+        clip_id=CLIP_ID,
     )
-    assert rendered == "Inception (2010) - HN12 - Dream [1080p].mkv"
+    assert rendered == f"Inception (2010) - Dream [1080p].{CLIP_ID}.mkv"
+
+
+# ---------------------------------------------------------------- Clip ID Tests ---
+
+
+def test_canonical_preview_without_id_mints_a_valid_terminal_id():
+    rendered = TemplateEngine.render(
+        pattern=FACTORY_PRESETS["Canonical (Default)"],
+        movie="War 2",
+        year=2025,
+        resolution="2160p",
+        source="NF",
+        scene_tag="Climax",
+        ext=".mkv",
+        media_format="DOVI",
+    )
+    minted = clip_identity.extract_clip_id(rendered)
+    assert minted is not None
+    assert clip_identity.is_valid_clip_id(minted)
+    assert rendered.rsplit(".", 2)[1] == minted
+
+
+def test_every_factory_preset_places_the_id_last_and_drops_heroines():
+    for name, pattern in FACTORY_PRESETS.items():
+        assert "{clip_id}" in pattern, name
+        assert "{heroines}" not in pattern, name
+        rendered = TemplateEngine.render(
+            pattern=pattern,
+            movie="War 2",
+            year=2025,
+            resolution="2160p",
+            source="NF",
+            heroine_codes=["HN7"],
+            scene_tag="Climax",
+            ext=".mkv",
+            media_format="DOVI",
+            clip_id=CLIP_ID,
+        )
+        stem = os.path.splitext(os.path.basename(rendered))[0]
+        assert stem.rsplit(".", 1)[-1] == CLIP_ID, (name, rendered)
+        assert "HN7" not in rendered, name
+
+
+def test_custom_pattern_that_omits_or_misplaces_the_id_is_normalized():
+    omitted = normalize_pattern("{movie:dot}.{year}{ext}")
+    assert omitted == "{movie:dot}.{year}.{clip_id}{ext}"
+    misplaced = normalize_pattern("{clip_id}/{movie:dot}.{year}{ext}")
+    assert misplaced == "{movie:dot}.{year}.{clip_id}{ext}"
+    duplicate = normalize_pattern("{movie}.{clip_id}.{year}.{clip_id:upper}{ext}")
+    assert duplicate == "{movie}.{year}.{clip_id}{ext}"
+    after_ext = normalize_pattern("{movie}{ext}{year}")
+    assert after_ext == "{movie}{year}.{clip_id}{ext}"
+    literal_ext = normalize_pattern("{movie}.mkv")
+    assert literal_ext == "{movie}.{clip_id}.mkv"
+
+    rendered = TemplateEngine.render(
+        pattern="{clip_id}/{movie:dot}.{year}{ext}",
+        movie="War 2",
+        year=2025,
+        ext=".mkv",
+        clip_id=CLIP_ID,
+    )
+    assert rendered == f"War.2.2025.{CLIP_ID}.mkv"
+    assert rendered.count(CLIP_ID) == 1
+
+    moved_ext = TemplateEngine.render(
+        pattern="{movie:dot}.{ext}{year}",
+        movie="War 2",
+        year=2025,
+        ext=".mkv",
+        clip_id=CLIP_ID,
+    )
+    assert moved_ext == f"War.2.2025.{CLIP_ID}.mkv"
+    assert clip_identity.extract_clip_id(moved_ext) == CLIP_ID
+
+    literal = TemplateEngine.render(
+        pattern="{movie:dot}.mkv",
+        movie="War 2",
+        ext=".mkv",
+        clip_id=CLIP_ID,
+    )
+    assert literal == f"War.2.{CLIP_ID}.mkv"
+    assert clip_identity.extract_clip_id(literal) == CLIP_ID
+
+
+def test_clip_id_casing_modifier_never_uppercases_identity():
+    rendered = TemplateEngine.render(
+        pattern="{movie:dot}.{clip_id:upper}{ext}",
+        movie="War 2",
+        ext=".mkv",
+        clip_id=CLIP_ID,
+    )
+    assert rendered == f"War.2.{CLIP_ID}.mkv"
+
+
+def test_heroines_token_still_works_but_renders_empty_without_cast():
+    rendered = TemplateEngine.render(
+        pattern="{movie}.{heroines}.{scene}{ext}",
+        movie="Movie",
+        heroine_codes=[],
+        scene_tag="Scene",
+        ext=".mkv",
+        clip_id=CLIP_ID,
+    )
+    assert rendered == f"Movie.Scene.{CLIP_ID}.mkv"
+
+    with_cast = TemplateEngine.render(
+        pattern="{movie}.{heroines}.{scene}{ext}",
+        movie="Movie",
+        heroine_codes=["HN7"],
+        scene_tag="Scene",
+        ext=".mkv",
+        clip_id=CLIP_ID,
+    )
+    assert with_cast == f"Movie.HN7.Scene.{CLIP_ID}.mkv"
+
+
+def test_existing_identity_is_parsed_out_of_the_movie_and_provenance(tmp_path):
+    path = tmp_path / f"War.2.2024.2160p.NF.{CLIP_ID}.mkv"
+    path.write_text("video")
+    video = VideoFile(str(path))
+    assert video.clip_id == CLIP_ID
+    assert video.original_basename_no_ext == "War.2.2024.2160p.NF"
+    assert CLIP_ID not in video.movie_name
+    assert "2024" not in video.movie_name
+    assert video.movie_name == "War 2 2160p NF"
 
 
 # ---------------------------------------------------------------- RenameEngine Batch Integration Tests ---
@@ -209,7 +346,11 @@ def test_rename_engine_subfolder_creation_and_undo(tmp_path):
 
     plan = engine.plan_batch([video], opts)
     assert len(plan.items) == 1
-    expected_subpath = os.path.normpath(os.path.join(str(src_dir), "Interstellar (2014)", "Interstellar - Docking.mkv"))
+    clip_id = video.clip_id
+    assert clip_identity.is_valid_clip_id(clip_id)
+    expected_subpath = os.path.normpath(
+        os.path.join(str(src_dir), "Interstellar (2014)", f"Interstellar - Docking.{clip_id}.mkv")
+    )
     assert os.path.normpath(plan.items[0].dst_path) == expected_subpath
 
     # Execute batch

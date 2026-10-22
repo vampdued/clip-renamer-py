@@ -193,11 +193,13 @@ def test_execute_records_affected_moves(cp, tmp_path):
     op_execute(cp, plan, confirmed=True)
     event = cp.activity_repo.since(0)[0]
     moves = event.affected["moves"]
-    # Both clips plan to the same target name, so the second is skipped by
-    # the collision strategy: only the renamed one is an affected move.
-    assert len(moves) == 1
+    # Each clip carries its own minted identity, so both plan to distinct
+    # names and both are affected moves.
+    assert len(moves) == 2
     assert moves[0]["old"] == str(tmp_path / "clips" / "clip00.mp4")
     assert "Test.Movie.2022" in moves[0]["new"]
+    assert moves[0]["new"].endswith(".mp4")
+    assert all(move["new"] != moves[0]["new"] for move in moves[1:])
     # No instance targeting on this plane: stamped None.
     assert event.instance_id is None
 
@@ -329,7 +331,7 @@ def test_gui_poll_rebuilds_history_on_execute_and_undo(tmp_path):
 
         gui._poll_activity_events()
         assert len(gui.rename_history) == 1
-        assert "[mcp] Renamed 1 file(s)" in gui.statusBar().currentMessage()
+        assert "[mcp] Renamed 2 file(s)" in gui.statusBar().currentMessage()
 
         # Polling again with no new events changes nothing.
         gui._poll_activity_events()

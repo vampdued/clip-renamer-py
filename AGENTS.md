@@ -11,8 +11,8 @@ Run all Python scripts, tools, and test suites with `uv run`:
 
 ## Architecture Map (Deep Headless Modules & UI Packages)
 Keep business logic headless and decoupled from Qt GUI:
-- `rename_engine.py`: Canonical `VideoFile`, filename formatting, Windows reserved names protection, collision handling (`ask`, `skip`, `suffix`, `overwrite`), `RenamePlan` construction plus the single plan executor (`execute_plan`, which records each item's NFO path), Kodi `.nfo` generation, and batch undo/re-apply (`undo_batch` / `reapply_batch`).
-- `template_engine.py`: `TemplateEngine` pattern tokenizer, tag modifiers (`:upper`, `:lower`, `:dots`, `:dash`), smart separator cleaner, and subfolder routing.
+- `rename_engine.py`: Canonical `VideoFile` (which parses an existing Clip ID out of the filename), filename formatting, Windows reserved names protection, collision handling (`ask`, `skip`, `suffix`, `overwrite` with identity-safe suffixing and truncation), `RenamePlan` construction plus the single plan executor (`execute_plan`, which rekeys the Clip Record to the final path and records each item's NFO path), Kodi `.nfo` generation, and batch undo/re-apply (`undo_batch` / `reapply_batch`, which rekey identity both ways and refuse cross-ID merges).
+- `template_engine.py`: `TemplateEngine` pattern tokenizer, tag modifiers (`:upper`, `:lower`, `:dots`, `:dash`), the enforced terminal `{clip_id}` token (`normalize_pattern`), smart separator cleaner, and subfolder routing.
 - `media_utils.py`: `MediaInspector` encapsulating `ffprobe`/`ffmpeg` detection, HDR classification (`HDR10+`, `DoVi`), resolution categorization, and `probe_media()`.
 - `tmdb.py`: `TmdbClient` managing OS keyring tokens, the Cloudflare Worker gateway, SQLite `tmdb_cache.db`, photo downloads, typo-tolerant person search (bounded fuzzy/cache correction with a `close match` flag), and `enrich_person()`.
 - `cloudflare-worker/worker.js`: Transparent TMDB gateway (`/proxy/*` API mirror, `/image/*` portrait proxy, `/health`); injects `TMDB_TOKEN`, edge-caches responses, and deliberately contains no ranking/filtering logic. All TMDB business logic stays in `tmdb.py`.

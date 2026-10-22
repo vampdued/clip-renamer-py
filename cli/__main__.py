@@ -157,6 +157,11 @@ def build_parser() -> argparse.ArgumentParser:
     mex.add_argument("--plan-id", default=None, help="Plan id from a previous 'plan' call.")
     mex.add_argument("--plan-file", default=None, help="Path to a plan JSON file.")
     ex.add_argument("--progress", action="store_true", help="Emit per-file progress as JSON lines on stderr.")
+    ex.add_argument(
+        "--force",
+        action="store_true",
+        help="Allow overwriting a destination that carries a different Clip ID (never merges identities).",
+    )
 
     un = sub.add_parser("undo", help="Roll back a batch or data edit by id. Requires --yes.", parents=[globals_p])
     un.add_argument("--batch-id", type=int, required=True, help="Stable id: a rename batch id or a data-edit id.")
@@ -335,7 +340,13 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
     if args.command == "execute":
         plan = load_plan(cp, plan_id=args.plan_id, plan_file=args.plan_file)
         on_progress = emit_progress if getattr(args, "progress", False) else None
-        return op_execute(cp, plan, confirmed=args.yes, on_progress=on_progress)
+        return op_execute(
+            cp,
+            plan,
+            confirmed=args.yes,
+            on_progress=on_progress,
+            force=getattr(args, "force", False),
+        )
     if args.command == "undo":
         return op_undo(cp, batch_id=args.batch_id, confirmed=args.yes, kind=args.kind)
     if args.command == "probe":

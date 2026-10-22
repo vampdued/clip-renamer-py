@@ -433,7 +433,7 @@ def test_stdio_wire_lists_all_tools(tmp_path):
         # the SDK build schemas from the unbound function with `cp` required).
         for tool_name, props in schemas.items():
             assert "cp" not in props, f"internal cp leaked into {tool_name}"
-        assert set(schemas["execute"]) == {"plan_id", "plan_file", "confirm", "instance_id"}
+        assert set(schemas["execute"]) == {"plan_id", "plan_file", "confirm", "force", "instance_id"}
         # The Phase 5 read tools carry the same optional instance_id knob.
         for tool_name in ("tmdb.cache", "templates.detail", "settings.read", "plans.saved"):
             assert "instance_id" in schemas[tool_name], tool_name
@@ -454,3 +454,23 @@ def test_stdio_wire_lists_all_tools(tmp_path):
     finally:
         proc.kill()
         proc.wait(timeout=10)
+
+
+def test_mcp_execute_projects_clip_identity_and_rekeys_the_record(clips, cp):
+    """The MCP rename path leaves one Clip Record at the final path."""
+    import clip_identity
+
+    plan = loads_json(tool_plan(cp, [str(clips)], movie="Test Movie", year="2022"))
+    clip_id = plan["items"][0]["clip_id"]
+    assert clip_identity.is_valid_clip_id(clip_id)
+
+    result = loads_json(tool_execute(cp, plan_id=plan["plan_id"], confirm=True))
+    operation = result["operations"][0]
+    assert operation["clip_id"] == clip_id
+    dst = operation["dst"]
+
+    src = str(clips / "Show.S01E01.1080p.mp4")
+    assert cp.clip_repo.get(src) is None
+    record = cp.clip_repo.get(dst)
+    assert record is not None and record.clip_id == clip_id
+    assert cp.clip_repo.count() == 1

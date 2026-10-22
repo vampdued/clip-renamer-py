@@ -167,12 +167,13 @@ def _execute_core(
     confirm: bool,
     instance_id: Optional[str] = None,
     on_progress=None,
+    force: bool = False,
 ) -> Dict[str, Any]:
     # Resolve once: the plan loads from the target instance's plan store, and
     # execute records against the target instance's feed.
     with targeted_plane(cp, instance_id) as plane:
         plan = load_plan(plane, plan_id=plan_id, plan_file=plan_file)
-        return op_execute(plane, plan, confirmed=confirm, on_progress=on_progress)
+        return op_execute(plane, plan, confirmed=confirm, on_progress=on_progress, force=force)
 
 
 def tool_execute(
@@ -180,14 +181,18 @@ def tool_execute(
     plan_id: Optional[str] = None,
     plan_file: Optional[str] = None,
     confirm: bool = False,
+    force: bool = False,
     instance_id: Optional[str] = None,
 ) -> str:
     """Execute a plan verbatim (from plan_id or plan_file). Requires confirm=true.
 
+    ``force=true`` permits overwriting a destination that carries a different
+    Clip ID; without it the item is skipped and the refusal reported.
+
     ``instance_id`` targets another live instance's data dir (default: this
     process's startup data dir).
     """
-    return _call(cp, _execute_core, plan_id, plan_file, confirm, instance_id=instance_id)
+    return _call(cp, _execute_core, plan_id, plan_file, confirm, instance_id=instance_id, force=force)
 
 
 def tool_undo(
@@ -708,6 +713,7 @@ def create_server(cp: ControlPlane) -> MCPServer:
         plan_id: Optional[str] = None,
         plan_file: Optional[str] = None,
         confirm: bool = False,
+        force: bool = False,
         instance_id: Optional[str] = None,
         ctx: Optional[Context] = None,
     ) -> str:
@@ -730,12 +736,14 @@ def create_server(cp: ControlPlane) -> MCPServer:
                 confirm,
                 instance_id=instance_id,
                 on_progress=_on_progress if ctx is not None else None,
+                force=force,
             ),
         )
 
     server.tool(
         name="execute",
         description="Execute a plan verbatim (from plan_id or plan_file). Requires confirm=true. "
+        "force=true permits overwriting a destination that carries a different Clip ID. "
         "Reports per-file progress." + _TARGETING_TAIL,
     )(execute)
 

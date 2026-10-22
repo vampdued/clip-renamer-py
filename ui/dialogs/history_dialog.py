@@ -242,9 +242,10 @@ class RenameHistoryDialog(DSDialog):
         details_lines = [f"<b>Timestamp:</b> {entry.get('timestamp', 'N/A')}<br>"]
         for op in entry.get("renames", []):
             suffix = " <i>(undone)</i>" if op.get("undo_state") == "undone" else ""
+            identity = f" <i>({op['clip_id']})</i>" if op.get("clip_id") else ""
             details_lines.append(
                 f"<code>{os.path.basename(op.get('src', '?'))}</code> → "
-                f"<code>{os.path.basename(op.get('dst', '?'))}</code>{suffix}<br>"
+                f"<code>{os.path.basename(op.get('dst', '?'))}</code>{identity}{suffix}<br>"
             )
 
         applied, undone = self._counts(entry)
