@@ -127,6 +127,45 @@ class PublishResult:
         return payload
 
 
+def auto_publish_record(clip_repo: Any, library_path: Any, path: str) -> Optional[PublishResult]:
+    """Best-effort publish of one clip, for the GUI's auto-publish (#23).
+
+    Called after a successful rename when a library catalogue is configured.
+    Returns None when no library is configured or no Clip Record exists for
+    the path. A publish failure is returned as a ``PublishResult`` with
+    ``reason="error"`` so the caller can surface it in activity. Never raises:
+    a failed publish must not roll back the rename.
+    """
+    if not (str(library_path or "").strip()):
+        return None
+    try:
+        record = clip_repo.get(path)
+    except Exception as exc:
+        logger.debug("Auto-publish skipped for %s: %s", path, exc)
+        return None
+    if record is None:
+        return None
+    clip_id = clip_identity.normalize_clip_id(record.clip_id) or ""
+    try:
+        return publish_clip_record(record, library_path)
+    except LibraryPublishError as exc:
+        logger.warning("Auto-publish failed for %s: %s", clip_id, exc)
+        return PublishResult(
+            clip_id=clip_id,
+            published=False,
+            reason="error",
+            error=str(exc),
+        )
+    except Exception as exc:  # pragma: no cover - defensive, publish_clip_record wraps its own errors
+        logger.warning("Auto-publish failed for %s: %s", clip_id, exc)
+        return PublishResult(
+            clip_id=clip_id,
+            published=False,
+            reason="error",
+            error=str(exc),
+        )
+
+
 def check_library_schema(conn: sqlite3.Connection) -> None:
     """Raise :class:`LibraryPublishError` unless the catalogue can take a publish.
 

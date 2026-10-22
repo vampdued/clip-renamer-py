@@ -121,3 +121,21 @@ def test_get_set_update(tmp_path):
     assert store_check.get("theme") == "nord"
     assert store_check.get("collision_strategy") == "overwrite"
     assert store_check.get("custom_flag") == 42
+
+
+def test_library_catalogue_path_roundtrip(tmp_path):
+    """#23: the library catalogue path persists across restarts."""
+    settings_file = str(tmp_path / "settings.json")
+    store = SettingsStore(settings_file)
+
+    assert AppConfig().library_catalogue_path is None
+
+    cfg = AppConfig(library_catalogue_path="D:/v-fap/data/catalogue.sqlite")
+    assert store.save(cfg) is True
+
+    loaded = SettingsStore(settings_file).load()
+    assert loaded.library_catalogue_path == "D:/v-fap/data/catalogue.sqlite"
+
+    # Clearing the path persists as unconfigured, not as a stale value.
+    store.update(library_catalogue_path=None)
+    assert SettingsStore(settings_file).load().library_catalogue_path is None

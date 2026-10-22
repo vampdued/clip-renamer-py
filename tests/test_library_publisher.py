@@ -883,3 +883,62 @@ def test_missing_file_marked_and_later_cleared(tmp_path):
     assert cleared["file_missing"] is False
     row = library_query(lib, "SELECT missing_since FROM scenes WHERE id = ?", (cleared["scene_id"],))[0]
     assert row["missing_since"] is None
+
+
+# ---------------------------------------------------------------------------
+# #23: auto-publish after rename (best-effort, never rolls back the rename)
+# ---------------------------------------------------------------------------
+
+
+def test_auto_publish_without_library_path_is_a_noop(tmp_path):
+    plane = make_plane(tmp_path)
+    record = make_record(plane, tmp_path / "clip.mp4")
+
+    for library_path in (None, "", "   "):
+        assert library_publisher.auto_publish_record(plane.clip_repo, library_path, record.path) is None
+
+
+def test_auto_publish_without_a_record_is_a_noop(tmp_path):
+    plane = make_plane(tmp_path)
+    lib = make_library(tmp_path)
+
+    assert library_publisher.auto_publish_record(plane.clip_repo, lib, str(tmp_path / "ghost.mp4")) is None
+
+
+def test_auto_publish_publishes_the_record(tmp_path):
+    plane = make_plane(tmp_path)
+    lib = make_library(tmp_path)
+    record = make_record(plane, tmp_path / "clip.mp4")
+
+    result = library_publisher.auto_publish_record(plane.clip_repo, lib, record.path)
+
+    assert result is not None
+    assert result.published is True
+    assert result.reason == "published"
+    assert result.clip_id == record.clip_id
+
+
+def test_auto_publish_failure_never_raises(tmp_path):
+    plane = make_plane(tmp_path)
+    record = make_record(plane, tmp_path / "clip.mp4")
+    bad_lib = str(tmp_path / "not-a-database.sqlite")
+    with open(bad_lib, "w") as fh:
+        fh.write("this is not sqlite")
+
+    result = library_publisher.auto_publish_record(plane.clip_repo, bad_lib, record.path)
+
+    assert result is not None
+    assert result.published is False
+    assert result.reason == "error"
+    assert result.error
+    assert result.clip_id == record.clip_id
+
+
+def test_auto_publish_survives_a_broken_repo(tmp_path):
+    lib = make_library(tmp_path)
+
+    class BrokenRepo:
+        def get(self, path):
+            raise RuntimeError("database is gone")
+
+    assert library_publisher.auto_publish_record(BrokenRepo(), lib, "/x/clip.mp4") is None
