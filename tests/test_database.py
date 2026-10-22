@@ -1,6 +1,7 @@
 """tests/test_database.py — Unit and integration tests for SQLite persistence and Repository layer."""
 
 import os
+import sqlite3
 import sys
 import tempfile
 import pytest
@@ -9,8 +10,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from database.connection import AppDatabase
 from database.actress_repo import ActressModel, ActressRepository
+from database.clip_repo import ClipRecordModel, ClipRepository
 from database.history_repo import HistoryRepository, RenameBatchModel, RenameItemModel
 from database.migration import LegacyDataMigrator
+from database.schema import MIGRATIONS
 
 
 @pytest.fixture
@@ -45,13 +48,14 @@ def test_database_initialization_and_pragmas(temp_db):
     # Check migration ledger
     mig_rows = temp_db.fetchall("SELECT version, name FROM schema_migrations ORDER BY version")
     # Versions are spread across feature branches; the ledger applies by name.
-    assert [row["version"] for row in mig_rows] == [1, 2, 3, 4, 5, 6, 7]
+    assert [row["version"] for row in mig_rows] == [1, 2, 3, 4, 5, 6, 7, 8]
     assert mig_rows[0]["name"] == "initial_schema"
     assert mig_rows[1]["name"] == "clip_records"
     assert mig_rows[3]["name"] == "activity_events_phase2_columns"
     assert mig_rows[4]["name"] == "revision_columns"
     assert mig_rows[5]["name"] == "data_edit_undo_capture"
     assert mig_rows[6]["name"] == "rename_item_undo_state"
+    assert mig_rows[7]["name"] == "clip_identity"
 
 
 def test_database_transaction_rollback(temp_db):
@@ -303,3 +307,132 @@ def test_legacy_data_migrator_seeds_actresses(temp_db):
     summary2 = migrator.run_auto_migration_if_needed()
     assert summary2.actresses_imported == 0
     assert actress_repo.count() == 113
+
+
+# --- Clip identity migration ----------------------------------------------
+
+
+def _build_v7_database(path):
+    """Create a database at the pre-Clip-ID schema, with one legacy row."""
+    conn = sqlite3.connect(path)
+    try:
+        for version, name, migrate in MIGRATIONS[:7]:
+            with conn:
+                migrate(conn)
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+                    (version, name, "2026-01-01T00:00:00"),
+                )
+        with conn:
+            conn.execute(
+                "INSERT INTO clip_records (path_key, path, last_seen_at, updated_at)"
+                " VALUES ('/tmp/legacy.mp4', '/tmp/legacy.mp4', '2026-01-01T00:00:00', '2026-01-01T00:00:00')"
+            )
+            conn.execute(
+                "INSERT INTO rename_batches (batch_uuid, timestamp, total_files, strategy_used)"
+                " VALUES ('legacy-batch', '2026-01-01T00:00:00', 1, 'ask')"
+            )
+            conn.execute(
+                "INSERT INTO rename_items (batch_id, src_path, dst_path, status)"
+                " VALUES (1, '/tmp/from.mp4', '/tmp/legacy.mp4', 'success')"
+            )
+    finally:
+        conn.close()
+
+
+def test_clip_identity_migration_is_additive_and_idempotent(tmp_path):
+    path = str(tmp_path / "v7.db")
+    _build_v7_database(path)
+
+    db = AppDatabase(path)
+    try:
+        clip_columns = {row[1] for row in db.fetchall("PRAGMA table_info(clip_records)")}
+        assert {"clip_id", "size_bytes", "mtime"} <= clip_columns
+        item_columns = {row[1] for row in db.fetchall("PRAGMA table_info(rename_items)")}
+        assert "clip_id" in item_columns
+
+        # Pre-migration rows survive untouched and keep a NULL identity.
+        legacy = db.fetchone("SELECT clip_id, path FROM clip_records WHERE path = '/tmp/legacy.mp4'")
+        assert legacy["path"] == "/tmp/legacy.mp4"
+        assert legacy["clip_id"] is None
+        assert db.fetchone("SELECT clip_id FROM rename_items WHERE id = 1")["clip_id"] is None
+
+        index = db.fetchone("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_clip_records_clip_id'")
+        assert index is not None and "WHERE clip_id IS NOT NULL" in index["sql"]
+        assert [row[0] for row in db.fetchall("SELECT version FROM schema_migrations ORDER BY version")] == [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+        ]
+    finally:
+        db.close()
+
+    # Re-applying the migration body (or reopening through the engine) is a no-op.
+    conn = sqlite3.connect(path)
+    try:
+        migrate = MIGRATIONS[7][2]
+        migrate(conn)
+        migrate(conn)
+        with conn:
+            conn.execute(
+                "INSERT INTO clip_records (path_key, path, last_seen_at, updated_at) VALUES (?, ?, '', '')",
+                ("/tmp/another.mp4", "/tmp/another.mp4"),
+            )
+    finally:
+        conn.close()
+
+    reopened = AppDatabase(path)
+    try:
+        assert reopened.fetchone("SELECT COUNT(*) AS n FROM clip_records")["n"] == 2
+        assert reopened.fetchone("SELECT COUNT(*) AS n FROM schema_migrations WHERE version = 8")["n"] == 1
+    finally:
+        reopened.close()
+
+
+def test_clip_id_index_is_partial_and_unique(temp_db):
+    """Many NULL identities coexist; a duplicate non-null ID is rejected."""
+    clip_repo = ClipRepository(temp_db)
+    with temp_db.transaction() as conn:
+        for index in range(2):
+            conn.execute(
+                "INSERT INTO clip_records (path_key, path, last_seen_at, updated_at) VALUES (?, ?, '', '')",
+                (f"/tmp/legacy{index}.mp4", f"/tmp/legacy{index}.mp4"),
+            )
+    assert clip_repo.count() == 2  # both NULL IDs allowed
+
+    first = clip_repo.upsert(ClipRecordModel(path=os.path.abspath("first.mp4")))
+    with pytest.raises(sqlite3.IntegrityError):
+        with temp_db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO clip_records (path_key, path, clip_id, last_seen_at, updated_at)"
+                " VALUES ('/tmp/duplicate.mp4', '/tmp/duplicate.mp4', ?, '', '')",
+                (first.clip_id,),
+            )
+
+
+def test_rename_history_round_trips_the_clip_id(temp_db):
+    repo = HistoryRepository(temp_db)
+    batch = RenameBatchModel(
+        timestamp="2026-10-20T10:00:00",
+        total_files=1,
+        items=[
+            RenameItemModel(
+                src_path="/tmp/from.mp4",
+                dst_path="/tmp/legacy.mp4",
+                status="success",
+                clip_id="cr_7k3m2q9xrt",
+            )
+        ],
+    )
+
+    saved = repo.record_batch(batch)
+    fetched = repo.get_batch(saved.id)
+
+    assert fetched.items[0].clip_id == "cr_7k3m2q9xrt"
+    assert fetched.items[0].to_legacy_dict()["clip_id"] == "cr_7k3m2q9xrt"
+    assert repo.as_legacy_history()[0]["renames"][0]["clip_id"] == "cr_7k3m2q9xrt"

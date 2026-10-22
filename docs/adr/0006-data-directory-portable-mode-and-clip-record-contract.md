@@ -1,6 +1,6 @@
 # Data Directory, Portable Mode, and the Clip Record publication contract
 
-Status: accepted
+Status: accepted — superseded in part by ADR-0012 (Clip ID as durable identity): the path-identity clause is retired; the Data Directory and Portable Mode decisions stand.
 
 Every durable artefact the application owns is currently resolved relative to the launch directory — `clip_renamer.db`, `tmdb_cache.db`, `heroine_codes.json`, `settings.json`, `app.log`, and `.thumbnails/`. Where a user's data lands therefore depends on where the executable happened to be started from, which happens to make the app feel portable but makes the data undiscoverable to anything but the app itself. At the same time an external consumer — a media server — needs each clip's resolved identity as structured data, and that identity does not exist anywhere on disk: `rename_items` records the move plus technical facts (`status`, `file_size`, `duration`, `resolution`, `media_format`) and drops the movie, the year, the TMDB ids, the cast, and the scene tag. After a rename the only durable link from a clip to its movie and actresses is the filename it produced.
 

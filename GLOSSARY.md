@@ -27,6 +27,8 @@ A structured pattern string defining the destination filename and folder hierarc
   - `:clean` — removes illegal filesystem characters (`<>:"/\\|?*`).
   - `:upper` / `:lower` / `:title` — casing control.
 - **Preset Profile:** A named, persistent configuration storing a template pattern (e.g., *Canonical (Default)*, *Plex Movie Library*, *Jellyfin Scene Collection*).
+- **Filename Budget:** The filename space reserved for identity before any length truncation — thirteen characters for the **Clip ID**, plus its leading dot and the extension. The human-readable portion is shortened first, a collision suffix is inserted before the ID, and if the ID and extension cannot fit, the item is skipped as path-too-long rather than renamed without identity. Every future filename token must account for this reservation.
+  _Avoid_: name limit, truncation rule, MAX_PATH rule.
 
 ### 4. Rename Plan (`RenamePlan`)
 A dry-run simulation of all pending filesystem modifications across candidate clips before any disk operations occur.
@@ -49,10 +51,18 @@ Asynchronous technical inspection of video streams via `ffprobe`/`ffmpeg`.
 - **`ActressRepository`:** CRUD and prefix/alias search for actresses.
 - **`HistoryRepository`:** Transactional batch recording and item-level undo state tracking.
 - **`SettingsStore`:** Typed `AppConfig` persistence with atomic file writes (`.tmp` ➔ `os.replace`), automatic backup recovery, and preservation of unknown keys across distinct subsystems.
-- **Clip Record:** The durable, current-state projection of a Clip — its resolved identity (movie, year, TMDB movie id and media type, resolution, media format, duration, source, scene tag, **Clip Cast Assignment**) together with the filename it resolved to. One record per clip, replaced in place as the clip is re-resolved. Distinct from a rename event, which records that a file moved.
+- **Clip ID:** The durable, opaque identity a clip carries across renames — `cr_` followed by ten lowercase Crockford Base32 characters (`0-9`, `a-h`, `j-k`, `m-n`, `p-t`, `v-z`), thirteen characters in total. It is minted once, when the clip first gets a **Clip Record**, and never re-minted by rename, undo, re-apply, relink, or re-resolution. In a renamed filename it is the last dot-separated token of the stem; that token exists to link a file back to its record, not to recover metadata by parsing. The database is authoritative.
+  _Avoid_: filename id, TMDB id, cast code, content hash.
+- **Clip Record:** The durable, current-state projection of a Clip — stored under its current path and carrying its immutable **Clip ID** as the durable key. It holds the resolved identity (movie, year, TMDB movie id and media type, resolution, media format, duration, source, scene tag, **Clip Cast Assignment**), the provenance (original path and filename, current filename), and the file stats `size_bytes` and `mtime`. One record per clip, updated in place — a rename rekeys the same row rather than inserting a second one, and undo/re-apply preserve the ID. Distinct from a rename event, which records that a file moved.
   _Avoid_: history entry, metadata row, media item.
 - **Clip Cast Assignment:** The performers belonging to one specific trimmed clip, held as Actress Codes. A clip's assignment is a subset of the cast of the Movie it was taken from; it is never inferred wholesale from that cast.
   _Avoid_: cast list, actress tags, cast array.
+- **Library Store:** V.FaP's catalogue database (`catalogue.sqlite`), the consumer-side projection of Clip Records. Clip Renamer is the producer: it mints Clip IDs, owns the authoritative record, and publishes idempotently when a catalogue path is configured. V.FaP is the consumer: it stores and serves the library but never mints an ID or renames a file. No third database exists; the operational database remains authoritative and the library can be rebuilt by republishing.
+  _Avoid_: library DB, media server database, second database.
+- **Canonical Copy:** The oldest-seen scene for a physical clip when more than one copy shares a `(size_bytes, mtime)` signature. The canonical scene keeps its Clip ID and remains the reference; later copies are marked **Duplicate Pending** and point at it with `duplicate_of`. Canonical status is a review anchor, not a merge — nothing is deleted or folded together.
+  _Avoid_: master file, primary record, winner.
+- **Duplicate Pending:** A library scene flagged `duplicate_pending` because its file matches an older scene's size and modification time but carries a different Clip ID. It names the **Canonical Copy** in `duplicate_of`; both IDs, rows, and files survive until a human resolves the duplicate. Publication never overwrites identity to make a duplicate disappear.
+  _Avoid_: duplicate (unqualified), merged conflict, copy (unqualified).
 - **Data Directory:** The single directory owning every durable artefact — Clip Records, the actress database (the Codebook, seeded from `database/seed.py`), the Movie Enrichment cache, settings, thumbnails, and logs — so no component depends on the working directory. It is either the per-user default location or, in **Portable Mode**, a directory the user chooses to keep beside the application.
   _Avoid_: data folder, app data path, config dir.
 - **Portable Mode:** A Data Directory chosen by the user to travel with the application, so the whole installation can be moved or carried as one unit. Credentials are not part of it.

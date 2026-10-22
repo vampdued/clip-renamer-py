@@ -37,6 +37,10 @@ class RenameItemModel:
     duration: Optional[str] = None
     resolution: Optional[str] = None
     media_format: Optional[str] = None
+    #: The clip's immutable Clip ID, so history remains joinable to identity
+    #: after later renames. NULL for items recorded before the identity
+    #: migration or for plans without an ID.
+    clip_id: Optional[str] = None
     # Per-item undo state: 'applied' while the file sits at dst_path,
     # 'undone' once it has been moved back to src_path. A batch is sealed
     # (is_undone) only when every successful item is undone.
@@ -49,6 +53,7 @@ class RenameItemModel:
             "dst": self.dst_path,
             "original_name": os.path.basename(self.src_path),
             "new_name": os.path.basename(self.dst_path) if self.dst_path else "",
+            "clip_id": self.clip_id,
             "undo_state": self.undo_state,
         }
         if self.status not in ("success", "renamed"):
@@ -181,8 +186,8 @@ class HistoryRepository:
                     """
                     INSERT INTO rename_items (
                         batch_id, src_path, dst_path, nfo_path, status,
-                        file_size, duration, resolution, media_format, undo_state
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        file_size, duration, resolution, media_format, clip_id, undo_state
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         batch.id,
@@ -194,6 +199,7 @@ class HistoryRepository:
                         item.duration,
                         item.resolution,
                         item.media_format,
+                        item.clip_id,
                         item.undo_state,
                     ),
                 )
@@ -220,6 +226,7 @@ class HistoryRepository:
                 duration=r["duration"],
                 resolution=r["resolution"],
                 media_format=r["media_format"],
+                clip_id=r["clip_id"],
                 undo_state=r["undo_state"],
             )
             for r in item_rows
@@ -262,6 +269,7 @@ class HistoryRepository:
                     duration=r["duration"],
                     resolution=r["resolution"],
                     media_format=r["media_format"],
+                    clip_id=r["clip_id"],
                     undo_state=r["undo_state"],
                 )
                 for r in item_rows

@@ -8,6 +8,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+import clip_identity
 from database.actress_repo import ActressModel, ActressRepository
 from database.clip_repo import (
     CastMember,
@@ -74,6 +75,78 @@ def test_path_key_folds_case_on_windows():
     assert path_key("C:/Movies/Clip.MP4") == path_key("c:\\movies\\clip.mp4")
 
 
+# --- Clip ID primitive -----------------------------------------------------
+
+
+def test_mint_clip_id_is_canonical_and_random():
+    minted = {clip_identity.mint_clip_id() for _ in range(200)}
+
+    assert len(minted) == 200
+    assert all(clip_identity.is_valid_clip_id(value) for value in minted)
+    assert all(len(value) == clip_identity.CLIP_ID_LENGTH for value in minted)
+    assert all(value.startswith(clip_identity.CLIP_ID_PREFIX) for value in minted)
+    assert all(set(value[3:]) <= set(clip_identity.CLIP_ID_ALPHABET) for value in minted)
+
+
+def test_is_valid_clip_id_is_anchored_and_lowercase_only():
+    assert clip_identity.is_valid_clip_id("cr_7k3m2q9xrt")
+    assert not clip_identity.is_valid_clip_id("CR_7K3M2Q9XRT")
+    assert not clip_identity.is_valid_clip_id("cr_7k3m2q9xrt.mkv")
+    assert not clip_identity.is_valid_clip_id("xcr_7k3m2q9xrt")
+    assert not clip_identity.is_valid_clip_id("cr_7k3m2q9xr")
+    assert not clip_identity.is_valid_clip_id("cr_7k3m2q9xrtt")
+    assert not clip_identity.is_valid_clip_id("cr_7k3m2q9xri")  # 'i' is not Crockford
+    assert not clip_identity.is_valid_clip_id(None)
+    assert not clip_identity.is_valid_clip_id(123)
+
+
+def test_normalize_clip_id_forgives_case_and_whitespace():
+    assert clip_identity.normalize_clip_id("  CR_7K3M2Q9XRT ") == "cr_7k3m2q9xrt"
+    assert clip_identity.normalize_clip_id("not-an-id") is None
+
+
+def test_extract_clip_id_uses_only_the_last_stem_token():
+    expected = "cr_7k3m2q9xrt"
+    assert clip_identity.extract_clip_id(f"Movie.2024.2160p.NF.HDR10.Scene.{expected}.mkv") == expected
+    assert clip_identity.extract_clip_id(f"C:\\Movies\\Movie.{expected}.mkv") == expected
+    assert clip_identity.extract_clip_id(f"/movies/Movie.{expected.upper()}.MP4") == expected
+    assert clip_identity.extract_clip_id(f"{expected}.mkv") == expected
+    # A middle token, a directory token, and a plain filename are not IDs.
+    assert clip_identity.extract_clip_id(f"Movie.{expected}.Scene.mkv") is None
+    assert clip_identity.extract_clip_id(f"/movies/{expected}/clip.mkv") is None
+    assert clip_identity.extract_clip_id("Movie.2024.mkv") is None
+    assert clip_identity.extract_clip_id(None) is None
+    assert clip_identity.extract_clip_id(123) is None
+
+
+def test_strip_clip_id_preserves_directory_and_extension():
+    expected = "cr_7k3m2q9xrt"
+    assert clip_identity.strip_clip_id(f"/movies/Movie.2024.{expected}.mkv") == "/movies/Movie.2024.mkv"
+    assert clip_identity.strip_clip_id(f"C:\\Movies\\Movie.{expected}.mkv") == "C:\\Movies\\Movie.mkv"
+    assert clip_identity.strip_clip_id(f"Movie.{expected}.mkv") == "Movie.mkv"
+    assert clip_identity.strip_clip_id("Movie.2024.mkv") == "Movie.2024.mkv"
+
+
+def test_insert_clip_id_appends_the_id_and_is_idempotent():
+    expected = "cr_7k3m2q9xrt"
+    inserted = clip_identity.insert_clip_id("/movies/Movie.2024.mkv", expected)
+
+    assert inserted == f"/movies/Movie.2024.{expected}.mkv"
+    assert clip_identity.insert_clip_id(inserted, expected) == inserted
+    assert clip_identity.extract_clip_id(inserted) == expected
+
+    replaced = clip_identity.insert_clip_id(inserted, "cr_0000000000")
+    assert replaced == "/movies/Movie.2024.cr_0000000000.mkv"
+    assert clip_identity.extract_clip_id(replaced) == "cr_0000000000"
+
+
+def test_clip_id_suffix_rejects_a_non_id():
+    with pytest.raises(ValueError):
+        clip_identity.clip_id_suffix("7k3m2q9xrt")
+    with pytest.raises(ValueError):
+        clip_identity.insert_clip_id("Movie.mkv", "not-an-id")
+
+
 # --- Repository ------------------------------------------------------------
 
 
@@ -118,6 +191,198 @@ def test_upsert_replaces_in_place_keyed_by_path(clip_repo):
 
 def test_get_returns_none_for_unknown_path(clip_repo):
     assert clip_repo.get(os.path.abspath("nope.mp4")) is None
+
+
+# --- Clip identity in the repository ---------------------------------------
+
+
+def test_upsert_mints_a_distinct_canonical_id_for_each_new_record(clip_repo):
+    first = clip_repo.upsert(ClipRecordModel(path=os.path.abspath("one.mp4")))
+    second = clip_repo.upsert(ClipRecordModel(path=os.path.abspath("two.mp4")))
+
+    assert clip_identity.is_valid_clip_id(first.clip_id)
+    assert clip_identity.is_valid_clip_id(second.clip_id)
+    assert first.clip_id != second.clip_id
+    assert clip_repo.get(first.path).clip_id == first.clip_id
+
+
+def test_upsert_keeps_the_id_when_the_same_path_is_rewritten(clip_repo):
+    path = os.path.abspath("movies/clip.mp4")
+    first = clip_repo.upsert(ClipRecordModel(path=path, movie_title="First"))
+    second = clip_repo.upsert(ClipRecordModel(path=path, movie_title="Second"))
+
+    assert second.clip_id == first.clip_id
+    assert second.record_id == first.record_id
+    assert second.revision == first.revision + 1
+    assert clip_repo.count() == 1
+
+
+def test_upsert_resolves_by_clip_id_and_rekeys_the_row(clip_repo):
+    old_path = os.path.abspath("movies/old.mp4")
+    new_path = os.path.abspath("movies/new.mp4")
+    first = clip_repo.upsert(
+        ClipRecordModel(path=old_path, original_path=os.path.abspath("incoming/source.mp4"), movie_title="Keep")
+    )
+
+    moved = clip_repo.upsert(ClipRecordModel(path=new_path, clip_id=first.clip_id, movie_title="Keep"))
+
+    assert moved.record_id == first.record_id
+    assert moved.clip_id == first.clip_id
+    assert moved.path == new_path
+    assert moved.movie_title == "Keep"
+    assert clip_repo.count() == 1
+    assert clip_repo.get(old_path) is None
+
+
+def test_upsert_refuses_to_merge_two_different_clip_ids(clip_repo):
+    first = clip_repo.upsert(ClipRecordModel(path=os.path.abspath("one.mp4")))
+    second = clip_repo.upsert(ClipRecordModel(path=os.path.abspath("two.mp4")))
+
+    with pytest.raises(ValueError):
+        clip_repo.upsert(ClipRecordModel(path=second.path, clip_id=first.clip_id))
+
+    assert clip_repo.count() == 2
+    assert clip_repo.get(first.path).clip_id == first.clip_id
+    assert clip_repo.get(second.path).clip_id == second.clip_id
+
+
+def test_upsert_rejects_a_malformed_clip_id(clip_repo):
+    with pytest.raises(ValueError):
+        clip_repo.upsert(ClipRecordModel(path=os.path.abspath("clip.mp4"), clip_id="not-a-clip-id"))
+
+
+def test_mint_collision_is_retried_with_a_fresh_id(clip_repo, monkeypatch):
+    first = clip_repo.upsert(ClipRecordModel(path=os.path.abspath("one.mp4")))
+    sequence = iter([first.clip_id, "cr_1111111111"])
+    monkeypatch.setattr(clip_identity, "mint_clip_id", lambda: next(sequence))
+
+    second = clip_repo.upsert(ClipRecordModel(path=os.path.abspath("two.mp4")))
+
+    assert second.clip_id == "cr_1111111111"
+    assert clip_repo.count() == 2
+
+
+def test_get_by_clip_id_normalizes_case_and_whitespace(clip_repo):
+    record = clip_repo.upsert(ClipRecordModel(path=os.path.abspath("clip.mp4")))
+
+    assert clip_repo.get_by_clip_id(record.clip_id.upper()).record_id == record.record_id
+    assert clip_repo.get_by_clip_id(f"  {record.clip_id} ").record_id == record.record_id
+    assert clip_repo.get_by_clip_id("not-an-id") is None
+    assert clip_repo.get_by_clip_id(None) is None
+
+
+def test_record_round_trips_size_and_mtime(clip_repo):
+    path = os.path.abspath("clip.mp4")
+    clip_repo.upsert(ClipRecordModel(path=path, size_bytes=12345, mtime=1700000000))
+
+    fetched = clip_repo.get(path)
+    assert fetched.size_bytes == 12345
+    assert fetched.mtime == 1700000000
+    assert fetched.to_dict()["clip_id"] == fetched.clip_id
+
+
+def test_rekey_moves_one_row_and_preserves_identity_and_metadata(clip_repo):
+    old_path = os.path.abspath("movies/old.mp4")
+    new_path = os.path.abspath("movies/new.mp4")
+    source = os.path.abspath("incoming/source.mp4")
+    created = clip_repo.upsert(
+        ClipRecordModel(
+            path=old_path,
+            original_path=source,
+            movie_title="Keep",
+            tmdb_movie_id=42,
+            cast=[CastMember(code="HN26", name="Rashmika Mandanna", tmdb_person_id=1723113)],
+            size_bytes=10,
+            mtime=20,
+        )
+    )
+
+    moved = clip_repo.rekey(old_path, new_path, size_bytes=100, mtime=200)
+
+    assert moved.record_id == created.record_id
+    assert moved.clip_id == created.clip_id
+    assert moved.path == new_path
+    assert moved.filename == "new.mp4"
+    assert moved.original_path == source
+    assert moved.movie_title == "Keep"
+    assert moved.tmdb_movie_id == 42
+    assert moved.cast == created.cast
+    assert moved.size_bytes == 100
+    assert moved.mtime == 200
+    assert moved.revision == created.revision + 1
+    assert clip_repo.count() == 1
+    assert clip_repo.get(old_path) is None
+
+
+def test_rekey_removes_an_untracked_destination_duplicate(clip_repo, temp_db):
+    old_path = os.path.abspath("movies/old.mp4")
+    new_path = os.path.abspath("movies/new.mp4")
+    created = clip_repo.upsert(ClipRecordModel(path=old_path))
+    # A legacy path-only row (NULL ID) already occupies the destination.
+    with temp_db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO clip_records (path_key, path, last_seen_at, updated_at) VALUES (?, ?, '', '')",
+            (path_key(new_path), new_path),
+        )
+
+    moved = clip_repo.rekey(old_path, new_path)
+
+    assert moved.clip_id == created.clip_id
+    assert clip_repo.count() == 1
+    assert clip_repo.get(new_path).clip_id == created.clip_id
+
+
+def test_rekey_refuses_to_overwrite_a_different_clip(clip_repo):
+    first = clip_repo.upsert(ClipRecordModel(path=os.path.abspath("one.mp4")))
+    second = clip_repo.upsert(ClipRecordModel(path=os.path.abspath("two.mp4")))
+
+    with pytest.raises(ValueError):
+        clip_repo.rekey(first.path, second.path)
+
+    assert clip_repo.count() == 2
+    assert clip_repo.get(second.path).clip_id == second.clip_id
+
+
+def test_rekey_returns_none_when_nothing_matches(clip_repo):
+    assert clip_repo.rekey(os.path.abspath("missing.mp4"), os.path.abspath("new.mp4")) is None
+
+
+def test_rekey_can_locate_by_clip_id_when_the_old_path_is_unknown(clip_repo):
+    record = clip_repo.upsert(ClipRecordModel(path=os.path.abspath("moved-externally.mp4")))
+    new_path = os.path.abspath("found-again.mp4")
+
+    moved = clip_repo.rekey("", new_path, clip_id=record.clip_id)
+
+    assert moved.clip_id == record.clip_id
+    assert moved.path == new_path
+    assert clip_repo.count() == 1
+
+
+def test_rekey_refuses_a_clip_id_that_does_not_match_the_old_path(clip_repo):
+    first = clip_repo.upsert(ClipRecordModel(path=os.path.abspath("one.mp4")))
+    second = clip_repo.upsert(ClipRecordModel(path=os.path.abspath("two.mp4")))
+
+    with pytest.raises(ValueError):
+        clip_repo.rekey(first.path, os.path.abspath("renamed.mp4"), clip_id=second.clip_id)
+
+    assert clip_repo.count() == 2
+    assert clip_repo.get(first.path).clip_id == first.clip_id
+
+
+def test_rekey_lazily_mints_an_id_for_a_legacy_row(clip_repo, temp_db):
+    old_path = os.path.abspath("legacy.mp4")
+    new_path = os.path.abspath("renamed.mp4")
+    with temp_db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO clip_records (path_key, path, last_seen_at, updated_at) VALUES (?, ?, '', '')",
+            (path_key(old_path), old_path),
+        )
+
+    moved = clip_repo.rekey(old_path, new_path)
+
+    assert clip_identity.is_valid_clip_id(moved.clip_id)
+    assert moved.path == new_path
+    assert clip_repo.count() == 1
 
 
 def test_cast_round_trips_through_json(clip_repo):
@@ -363,3 +628,95 @@ def test_recorder_rejects_a_non_numeric_tmdb_movie_id(clip_repo):
 
     assert record.tmdb_movie_id is None
     assert record.movie_title == "X"
+
+
+# --- Clip identity through the recorder ------------------------------------
+
+
+def test_recorder_merges_a_poorer_observation_without_losing_identity_or_metadata(clip_repo, actress_repo):
+    path = os.path.abspath("movies/clip.mp4")
+    first = ClipRecorder(clip_repo, actress_repo, clock=lambda: "2026-10-17T10:00:00").record(
+        FakeClip(path),
+        movie={"id": 693134, "title": "Pushpa: The Rise", "year": "2021", "media_type": "movie"},
+    )
+
+    poorer = FakeClip(path, heroines=[], media_info={}, movie_name="", year="", source="", scene_tag="")
+    second = ClipRecorder(clip_repo, actress_repo, clock=lambda: "2026-10-18T10:00:00").record(poorer)
+
+    assert second.clip_id == first.clip_id
+    assert second.record_id == first.record_id
+    assert second.tmdb_movie_id == 693134
+    assert second.movie_title == "Pushpa: The Rise"
+    assert second.year == "2021"
+    assert second.media_type == "movie"
+    assert second.resolution == "1080p"
+    assert second.media_format == "SDR"
+    assert second.duration == "412"
+    assert second.cast == first.cast
+    assert second.original_path == first.original_path
+    assert second.scene_tag == "Climax"
+    assert clip_repo.count() == 1
+
+
+def test_recorder_keeps_identity_and_provenance_across_two_renames(clip_repo):
+    imported = os.path.abspath("incoming/Original.mkv")
+    first_rename = os.path.abspath("movies/First.Name.mkv")
+    second_rename = os.path.abspath("movies/Second.Name.mkv")
+    first = ClipRecorder(clip_repo, clock=lambda: "2026-10-17T10:00:00").record(
+        FakeClip(first_rename), original_path=imported, renamed=True
+    )
+
+    second = ClipRecorder(clip_repo, clock=lambda: "2026-10-18T10:00:00").record(
+        FakeClip(second_rename), original_path=first_rename, renamed=True
+    )
+
+    assert second.clip_id == first.clip_id
+    assert second.record_id == first.record_id
+    assert second.path == second_rename
+    assert second.original_path == imported
+    assert second.renamed_at == "2026-10-18T10:00:00"
+    assert clip_repo.count() == 1
+    assert clip_repo.get(first_rename) is None
+
+
+def test_recorder_rekeys_a_legacy_record_found_by_original_path(clip_repo, temp_db):
+    old_path = os.path.abspath("incoming/Legacy.mkv")
+    new_path = os.path.abspath("movies/Renamed.mkv")
+    with temp_db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO clip_records "
+            "(path_key, path, original_path, filename, movie_title, last_seen_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, '', '')",
+            (path_key(old_path), old_path, old_path, "Legacy.mkv", "Legacy"),
+        )
+    legacy_id = temp_db.fetchone("SELECT rowid FROM clip_records WHERE path_key = ?", (path_key(old_path),))[0]
+
+    record = ClipRecorder(clip_repo).record(FakeClip(new_path), original_path=old_path, renamed=True)
+
+    assert clip_identity.is_valid_clip_id(record.clip_id)
+    assert record.record_id == legacy_id
+    assert record.original_path == old_path
+    assert record.movie_title == "Pushpa The Rise"
+    assert clip_repo.count() == 1
+    assert clip_repo.get(old_path) is None
+    assert clip_repo.get(new_path).clip_id == record.clip_id
+
+
+def test_recorder_extracts_an_id_from_the_filename(clip_repo):
+    expected = "cr_7k3m2q9xrt"
+    path = os.path.abspath(os.path.join("movies", f"Movie.2024.{expected}.mkv"))
+
+    record = ClipRecorder(clip_repo).record(FakeClip(path))
+
+    assert record.clip_id == expected
+    assert clip_repo.get_by_clip_id(expected).record_id == record.record_id
+
+
+def test_recorder_records_file_stats(clip_repo, tmp_path):
+    media = tmp_path / "clip.mkv"
+    media.write_bytes(b"abcde")
+
+    record = ClipRecorder(clip_repo).record(FakeClip(str(media)))
+
+    assert record.size_bytes == 5
+    assert record.mtime == int(os.stat(media).st_mtime)
