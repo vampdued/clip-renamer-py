@@ -1,9 +1,14 @@
-"""Library publisher: Clip Records -> V.FaP's catalogue.sqlite (#21).
+"""Library publisher: Clip Records -> V.FaP's catalogue.sqlite (#21, #22).
 
 The publisher is the producer side of the Clip ID contract: it projects the
 operational Clip Record into the library catalogue idempotently, adopting
 legacy path-only scenes and refusing path conflicts, and it never fails a
 rename — failures are recorded as activity and returned, not raised.
+
+#22 completes the projection: cast upserted by TMDB person ID then name with
+the scene's Clip Cast Assignment replaced, the TMDB movie link refreshed
+(manually managed links untouched), same-file copies marked duplicate_pending
+against the oldest scene, and the missing marker following the file.
 """
 
 import json
@@ -25,10 +30,12 @@ from control_plane import (
     build_control_plane,
     op_clip_publish,
 )
-from database.clip_repo import ClipRecordModel
+from database.clip_repo import CastMember, ClipRecordModel
 
 #: The library schema the publisher writes: titles plus the scenes table with
-#: V.FaP's 0002_clip_identity columns.
+#: V.FaP's 0002_clip_identity columns, and the actresses / scene_cast /
+#: scene_links tables the #22 projection writes to (DDL mirrors V.FaP's
+#: migrate_baseline + migrate_clip_identity at v-fap@56929c3).
 LIBRARY_SCHEMA = """
 CREATE TABLE titles (
     id INTEGER PRIMARY KEY,
@@ -62,6 +69,29 @@ CREATE TABLE scenes (
     duplicate_of INTEGER REFERENCES scenes(id) ON DELETE SET NULL
 );
 CREATE UNIQUE INDEX idx_scenes_clip_id ON scenes(clip_id) WHERE clip_id IS NOT NULL;
+CREATE TABLE actresses (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    tmdb_id INTEGER,
+    profile_path TEXT,
+    biography TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE scene_cast (
+    scene_id INTEGER NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
+    actress_id INTEGER NOT NULL REFERENCES actresses(id) ON DELETE CASCADE,
+    PRIMARY KEY (scene_id, actress_id)
+);
+CREATE TABLE scene_links (
+    id INTEGER PRIMARY KEY,
+    scene_id INTEGER NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    url TEXT NOT NULL,
+    label TEXT,
+    created_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX idx_scene_links_unique ON scene_links(scene_id, kind, url);
 """
 
 
@@ -71,7 +101,7 @@ def make_plane(tmp_path):
     return build_control_plane(data_dir=str(data), actor=ACTOR_MCP)
 
 
-def make_record(plane, path, movie_title="Test Movie", year="2022"):
+def make_record(plane, path, movie_title="Test Movie", year="2022", cast=None, tmdb_movie_id=None):
     return plane.clip_repo.upsert(
         ClipRecordModel(
             path=str(path),
@@ -79,12 +109,18 @@ def make_record(plane, path, movie_title="Test Movie", year="2022"):
             filename=os.path.basename(str(path)),
             movie_title=movie_title,
             year=year,
+            tmdb_movie_id=tmdb_movie_id,
             resolution="1080p",
             source="WEB-DL",
+            cast=list(cast or []),
             size_bytes=1234,
             mtime=1700000000,
         )
     )
+
+
+def make_cast_member(code="", name="", tmdb_person_id=None):
+    return CastMember(code=code, name=name, tmdb_person_id=tmdb_person_id)
 
 
 def make_library(tmp_path, name="catalogue.sqlite"):
@@ -344,6 +380,12 @@ def test_publish_refuses_a_pre_clip_id_schema(tmp_path):
             "CREATE TABLE scenes (id INTEGER PRIMARY KEY, title_id INTEGER NOT NULL, "
             "title TEXT NOT NULL, video_path TEXT NOT NULL)"
         )
+        conn.execute("CREATE TABLE actresses (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)")
+        conn.execute("CREATE TABLE scene_cast (scene_id INTEGER NOT NULL, actress_id INTEGER NOT NULL)")
+        conn.execute(
+            "CREATE TABLE scene_links (id INTEGER PRIMARY KEY, scene_id INTEGER NOT NULL, "
+            "kind TEXT NOT NULL, url TEXT NOT NULL)"
+        )
         conn.commit()
     finally:
         conn.close()
@@ -552,3 +594,292 @@ def test_mcp_publish_tool_blocked_in_read_only(tmp_path):
 def test_publisher_module_is_importable_without_qt():
     assert library_publisher.LibraryPublishError is not None
     assert callable(library_publisher.publish_clip_record)
+
+
+# ---------------------------------------------------------------------------
+# #22: cast, links, duplicates, and missing state
+# ---------------------------------------------------------------------------
+
+
+def library_query(lib, sql, args=()):
+    conn = sqlite3.connect(str(lib))
+    try:
+        conn.row_factory = sqlite3.Row
+        return [dict(row) for row in conn.execute(sql, args).fetchall()]
+    finally:
+        conn.close()
+
+
+def library_execute(lib, sql, args=()):
+    conn = sqlite3.connect(str(lib))
+    try:
+        conn.execute(sql, args)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_cast_upsert_prefers_tmdb_person_id_over_name(tmp_path):
+    plane = make_plane(tmp_path)
+    lib = make_library(tmp_path)
+    library_execute(
+        lib,
+        "INSERT INTO actresses (name, tmdb_id, created_at, updated_at) VALUES (?, ?, ?, ?)",
+        ("Catalogue Name", 4242, 1, 1),
+    )
+    record = make_record(
+        plane,
+        tmp_path / "clip.mp4",
+        cast=[make_cast_member(code="HN1", name="Wrong Name", tmdb_person_id=4242)],
+    )
+
+    result = op_clip_publish(plane, clip_id=record.clip_id, library_path=lib, confirmed=True)
+
+    assert result["published"] is True
+    assert result["cast_count"] == 1
+    # The TMDB hit wins: no new actress row, and the scene points at the
+    # existing one despite the different name.
+    assert library_query(lib, "SELECT COUNT(*) AS n FROM actresses")[0]["n"] == 1
+    cast = library_query(lib, "SELECT actress_id FROM scene_cast WHERE scene_id = ?", (result["scene_id"],))
+    assert [row["actress_id"] for row in cast] == [1]
+
+
+def test_cast_upsert_by_name_adopts_tmdb_id(tmp_path):
+    plane = make_plane(tmp_path)
+    lib = make_library(tmp_path)
+    library_execute(
+        lib,
+        "INSERT INTO actresses (name, tmdb_id, created_at, updated_at) VALUES (?, ?, ?, ?)",
+        ("Pooja Hegde", None, 1, 1),
+    )
+    record = make_record(
+        plane,
+        tmp_path / "clip.mp4",
+        cast=[make_cast_member(code="HN7", name="Pooja Hegde", tmdb_person_id=987)],
+    )
+
+    op_clip_publish(plane, clip_id=record.clip_id, library_path=lib, confirmed=True)
+
+    rows = library_query(lib, "SELECT id, tmdb_id FROM actresses")
+    assert len(rows) == 1
+    assert rows[0]["tmdb_id"] == 987
+
+
+def test_cast_upsert_by_name_never_overwrites_a_different_tmdb_id(tmp_path):
+    plane = make_plane(tmp_path)
+    lib = make_library(tmp_path)
+    library_execute(
+        lib,
+        "INSERT INTO actresses (name, tmdb_id, created_at, updated_at) VALUES (?, ?, ?, ?)",
+        ("Pooja Hegde", 111, 1, 1),
+    )
+    record = make_record(
+        plane,
+        tmp_path / "clip.mp4",
+        cast=[make_cast_member(code="HN7", name="Pooja Hegde", tmdb_person_id=222)],
+    )
+
+    op_clip_publish(plane, clip_id=record.clip_id, library_path=lib, confirmed=True)
+
+    rows = library_query(lib, "SELECT id, tmdb_id FROM actresses")
+    assert len(rows) == 1
+    assert rows[0]["tmdb_id"] == 111  # two identities are never merged
+
+
+def test_scene_cast_matches_the_producers_set(tmp_path):
+    plane = make_plane(tmp_path)
+    lib = make_library(tmp_path)
+    record = make_record(
+        plane,
+        tmp_path / "clip.mp4",
+        cast=[
+            make_cast_member(code="HN1", name="Actress One", tmdb_person_id=1),
+            make_cast_member(code="HN2", name="Actress Two", tmdb_person_id=2),
+        ],
+    )
+    first = op_clip_publish(plane, clip_id=record.clip_id, library_path=lib, confirmed=True)
+    assert first["cast_count"] == 2
+
+    # Re-resolve with a different cast: the junction is replaced, not appended.
+    plane.clip_repo.upsert(
+        ClipRecordModel(
+            path=record.path,
+            clip_id=record.clip_id,
+            original_path=record.original_path,
+            filename=record.filename,
+            movie_title=record.movie_title,
+            year=record.year,
+            cast=[make_cast_member(code="HN3", name="Actress Three", tmdb_person_id=3)],
+            size_bytes=record.size_bytes,
+            mtime=record.mtime,
+        )
+    )
+    second = op_clip_publish(plane, clip_id=record.clip_id, library_path=lib, confirmed=True)
+
+    assert second["cast_count"] == 1
+    names = library_query(
+        lib,
+        "SELECT a.name FROM scene_cast sc JOIN actresses a ON a.id = sc.actress_id "
+        "WHERE sc.scene_id = ? ORDER BY a.name",
+        (second["scene_id"],),
+    )
+    assert [row["name"] for row in names] == ["Actress Three"]
+
+
+def test_tmdb_link_written_when_movie_id_known(tmp_path):
+    plane = make_plane(tmp_path)
+    lib = make_library(tmp_path)
+    record = make_record(plane, tmp_path / "clip.mp4", tmdb_movie_id=550)
+
+    result = op_clip_publish(plane, clip_id=record.clip_id, library_path=lib, confirmed=True)
+
+    assert result["tmdb_linked"] is True
+    links = library_query(lib, "SELECT kind, url, label FROM scene_links WHERE scene_id = ?", (result["scene_id"],))
+    assert links == [{"kind": "tmdb", "url": "https://www.themoviedb.org/movie/550", "label": "Test Movie"}]
+    # Re-publishing is idempotent: still exactly one TMDB link.
+    op_clip_publish(plane, clip_id=record.clip_id, library_path=lib, confirmed=True)
+    assert library_query(lib, "SELECT COUNT(*) AS n FROM scene_links")[0]["n"] == 1
+
+
+def test_manual_links_are_never_touched(tmp_path):
+    plane = make_plane(tmp_path)
+    lib = make_library(tmp_path)
+    record = make_record(plane, tmp_path / "clip.mp4", tmdb_movie_id=550)
+    first = op_clip_publish(plane, clip_id=record.clip_id, library_path=lib, confirmed=True)
+
+    library_execute(
+        lib,
+        "INSERT INTO scene_links (scene_id, kind, url, label, created_at) VALUES (?, ?, ?, ?, ?)",
+        (first["scene_id"], "official", "https://example.com/official", "Official site", 1),
+    )
+
+    # A later publish without a movie ID drops the TMDB link but keeps the manual one.
+    plane.clip_repo.upsert(
+        ClipRecordModel(
+            path=record.path,
+            clip_id=record.clip_id,
+            original_path=record.original_path,
+            filename=record.filename,
+            movie_title=record.movie_title,
+            year=record.year,
+            cast=[],
+            size_bytes=record.size_bytes,
+            mtime=record.mtime,
+        )
+    )
+    second = op_clip_publish(plane, clip_id=record.clip_id, library_path=lib, confirmed=True)
+
+    assert second["tmdb_linked"] is False
+    links = library_query(
+        lib, "SELECT kind, url FROM scene_links WHERE scene_id = ? ORDER BY kind", (second["scene_id"],)
+    )
+    assert links == [{"kind": "official", "url": "https://example.com/official"}]
+
+
+def test_duplicate_copy_marked_against_oldest_scene_by_time(tmp_path):
+    plane = make_plane(tmp_path)
+    lib = make_library(tmp_path)
+    first = make_record(plane, tmp_path / "a.mp4")
+    second = make_record(plane, tmp_path / "b.mp4")  # same size_bytes + mtime
+
+    published_first = op_clip_publish(plane, clip_id=first.clip_id, library_path=lib, confirmed=True)
+    published_second = op_clip_publish(plane, clip_id=second.clip_id, library_path=lib, confirmed=True)
+
+    assert published_first["duplicate_pending"] is False
+    assert published_second["duplicate_pending"] is True
+    row = library_query(
+        lib, "SELECT duplicate_pending, duplicate_of FROM scenes WHERE id = ?", (published_second["scene_id"],)
+    )[0]
+    assert row["duplicate_pending"] == 1
+    assert row["duplicate_of"] == published_first["scene_id"]
+
+    # Hand-age the second scene: oldest by *time* wins even with the larger id,
+    # dethroning the earlier publish across the whole group.
+    library_execute(
+        lib, "UPDATE scenes SET created_at = created_at - 100000 WHERE id = ?", (published_second["scene_id"],)
+    )
+    dethroned = op_clip_publish(plane, clip_id=first.clip_id, library_path=lib, confirmed=True)
+
+    assert dethroned["duplicate_pending"] is True
+    rows = {
+        row["id"]: row for row in library_query(lib, "SELECT id, duplicate_pending, duplicate_of, clip_id FROM scenes")
+    }
+    assert (
+        rows[published_second["scene_id"]]["duplicate_pending"],
+        rows[published_second["scene_id"]]["duplicate_of"],
+    ) == (0, None)
+    assert rows[published_first["scene_id"]]["duplicate_pending"] == 1
+    assert rows[published_first["scene_id"]]["duplicate_of"] == published_second["scene_id"]
+    # Both Clip IDs survive the duplicate decision.
+    assert rows[published_first["scene_id"]]["clip_id"] == first.clip_id
+    assert rows[published_second["scene_id"]]["clip_id"] == second.clip_id
+
+
+def test_oldest_scene_clears_a_stale_duplicate_flag(tmp_path):
+    plane = make_plane(tmp_path)
+    lib = make_library(tmp_path)
+    first = make_record(plane, tmp_path / "a.mp4")
+    second = make_record(plane, tmp_path / "b.mp4")
+    published_first = op_clip_publish(plane, clip_id=first.clip_id, library_path=lib, confirmed=True)
+    published_second = op_clip_publish(plane, clip_id=second.clip_id, library_path=lib, confirmed=True)
+
+    # Simulate a stale flag left by an earlier run: the oldest scene claims to
+    # be a pending duplicate of its own copy.
+    library_execute(
+        lib,
+        "UPDATE scenes SET duplicate_pending = 1, duplicate_of = ? WHERE id = ?",
+        (published_second["scene_id"], published_first["scene_id"]),
+    )
+    # Re-publishing the oldest copy clears its own flag and re-marks the peer.
+    again = op_clip_publish(plane, clip_id=first.clip_id, library_path=lib, confirmed=True)
+    assert again["duplicate_pending"] is False
+    rows = {row["id"]: row for row in library_query(lib, "SELECT id, duplicate_pending, duplicate_of FROM scenes")}
+    assert (
+        rows[published_first["scene_id"]]["duplicate_pending"],
+        rows[published_first["scene_id"]]["duplicate_of"],
+    ) == (0, None)
+    assert (
+        rows[published_second["scene_id"]]["duplicate_pending"],
+        rows[published_second["scene_id"]]["duplicate_of"],
+    ) == (
+        1,
+        published_first["scene_id"],
+    )
+
+
+def test_no_duplicate_marking_without_file_stats(tmp_path):
+    plane = make_plane(tmp_path)
+    lib = make_library(tmp_path)
+    first = plane.clip_repo.upsert(ClipRecordModel(path=str(tmp_path / "a.mp4")))
+    second = plane.clip_repo.upsert(ClipRecordModel(path=str(tmp_path / "b.mp4")))
+
+    op_clip_publish(plane, clip_id=first.clip_id, library_path=lib, confirmed=True)
+    result = op_clip_publish(plane, clip_id=second.clip_id, library_path=lib, confirmed=True)
+
+    assert result["duplicate_pending"] is False
+
+
+def test_missing_file_marked_and_later_cleared(tmp_path):
+    plane = make_plane(tmp_path)
+    lib = make_library(tmp_path)
+    missing_path = tmp_path / "gone.mp4"
+    record = make_record(plane, missing_path)
+
+    marked = op_clip_publish(plane, clip_id=record.clip_id, library_path=lib, confirmed=True)
+    assert marked["file_missing"] is True
+    row = library_query(lib, "SELECT missing_since FROM scenes WHERE id = ?", (marked["scene_id"],))[0]
+    first_stamp = row["missing_since"]
+    assert first_stamp is not None
+
+    # A second publish while the file is still missing keeps the first stamp:
+    # the marker is never bumped on re-publish.
+    op_clip_publish(plane, clip_id=record.clip_id, library_path=lib, confirmed=True)
+    row = library_query(lib, "SELECT missing_since FROM scenes WHERE id = ?", (marked["scene_id"],))[0]
+    assert row["missing_since"] == first_stamp
+
+    # The file comes back: the marker clears, never deleted rows.
+    missing_path.write_bytes(b"x")
+    cleared = op_clip_publish(plane, clip_id=record.clip_id, library_path=lib, confirmed=True)
+    assert cleared["file_missing"] is False
+    row = library_query(lib, "SELECT missing_since FROM scenes WHERE id = ?", (cleared["scene_id"],))[0]
+    assert row["missing_since"] is None

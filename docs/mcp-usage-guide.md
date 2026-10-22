@@ -205,7 +205,11 @@ CLI equivalents: `clip list --path-filter ...` and `clip get --clip-id ...` / `c
 Projects one Clip Record into V.FaP's `catalogue.sqlite`: one title and one scene
 carrying the Clip ID, idempotently. A legacy scene (same path, no ID yet) adopts the
 ID; a path already carrying a *different* Clip ID is skipped and reported, never
-merged. Omit `library_path` and the publish is a no-op.
+merged. The full projection also upserts the cast (TMDB person ID first, then name),
+replaces the scene's Clip Cast Assignment, refreshes the TMDB movie link when a movie
+ID is known (manually managed links untouched), marks same-file copies
+`duplicate_pending` against the oldest scene, and tracks `missing_since`. Omit
+`library_path` and the publish is a no-op.
 
 ```json
 {"clip_id": "cr_7k3m2q9xrt", "library_path": "D:/v-fap/data/catalogue.sqlite", "confirm": true}
