@@ -2190,6 +2190,150 @@ def op_clip_publish(
         return result.to_dict()
 
 
+def op_clip_backfill(
+    cp: ControlPlane,
+    *,
+    apply: bool = False,
+    rename: bool = False,
+    publish: bool = False,
+    library_path: Optional[str] = None,
+    confirmed: bool = False,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Backfill Clip IDs for existing Clip Records. Dry-run by default.
+
+    The dry-run reports what would change without changing anything. With
+    ``apply=True`` (requires ``confirmed=True``): mints IDs only where missing
+    — an existing ID is never re-minted — optionally renames files so the
+    filename carries the ID, and optionally publishes each record to the
+    library catalogue. The rename goes through the rename engine, so history
+    and undo keep working; publishing is best-effort per record and never
+    fails the backfill. Rename and publish are idempotent: a second apply run
+    changes nothing.
+
+    ``instance_id`` targets another live instance's data dir exactly like
+    ``clips.list``.
+    """
+    with targeted_plane(cp, instance_id) as plane:
+        if apply:
+            _require_writable(plane, confirmed, "clip backfill")
+        records = plane.clip_repo.get_all()
+        missing = [r for r in records if not clip_identity.normalize_clip_id(r.clip_id)]
+
+        if not apply:
+            to_mint = [{"path": r.path} for r in missing]
+            to_rename: List[Dict[str, Any]] = []
+            to_publish: List[Dict[str, Any]] = []
+            if rename:
+                for r in records:
+                    cid = clip_identity.normalize_clip_id(r.clip_id)
+                    if not r.path or not os.path.exists(r.path):
+                        continue
+                    if cid and clip_identity.extract_clip_id(os.path.basename(r.path)) == cid:
+                        continue
+                    # Without an ID the exact new name is unknowable until the
+                    # mint; the dry-run reports the intent, not the filename.
+                    new_name = os.path.basename(clip_identity.insert_clip_id(r.path, cid)) if cid else None
+                    to_rename.append({"old": r.path, "new": new_name})
+            if publish and (library_path or "").strip():
+                to_publish = [{"path": r.path, "clip_id": clip_identity.normalize_clip_id(r.clip_id)} for r in records]
+            return {
+                "dry_run": True,
+                "scanned": len(records),
+                "to_mint": to_mint,
+                "to_rename": to_rename,
+                "to_publish": to_publish,
+            }
+
+        minted: List[Dict[str, Any]] = []
+        for record in missing:
+            fresh = plane.clip_repo.upsert(record)
+            minted.append({"path": fresh.path, "clip_id": fresh.clip_id})
+
+        renamed: List[Dict[str, Any]] = []
+        batch_id: Optional[int] = None
+        if rename:
+            current = plane.clip_repo.get_all()
+            items: List[Dict[str, Any]] = []
+            for record in current:
+                cid = clip_identity.normalize_clip_id(record.clip_id)
+                if not cid or not record.path or not os.path.exists(record.path):
+                    continue
+                base = os.path.basename(record.path)
+                if clip_identity.extract_clip_id(base) == cid:
+                    continue
+                new_base = os.path.basename(clip_identity.insert_clip_id(record.path, cid))
+                dst = os.path.join(os.path.dirname(record.path), new_base)
+                if dst == record.path:
+                    continue
+                items.append(
+                    {
+                        "src": record.path,
+                        "dst": dst,
+                        "status": "will-rename",
+                        "clip_id": cid,
+                        "original_name": base,
+                        "proposed_name": new_base,
+                    }
+                )
+            if items:
+                rename_plan, options = plan_from_dict({"items": items, "collision_strategy": "skip"})
+                batch_result = plane.engine.execute_plan(rename_plan, options)
+                batch_id = batch_result.batch_id
+                renamed = [
+                    {"old": op.get("src", ""), "new": op.get("dst", "")}
+                    for op in (batch_result.operations or [])
+                    if op.get("status") in ("renamed", "success")
+                ]
+
+        published: List[Dict[str, Any]] = []
+        publish_errors = 0
+        library = (library_path or "").strip()
+        if publish and library:
+            for record in plane.clip_repo.get_all():
+                try:
+                    result = library_publisher.publish_clip_record(record, library)
+                except Exception as exc:
+                    publish_errors += 1
+                    published.append(
+                        {
+                            "clip_id": clip_identity.normalize_clip_id(record.clip_id),
+                            "published": False,
+                            "reason": "error",
+                            "error": str(exc),
+                        }
+                    )
+                    continue
+                published.append(result.to_dict())
+
+        published_ok = sum(1 for entry in published if entry.get("published"))
+        summary = (
+            f"Backfill: minted {len(minted)} Clip ID(s), renamed {len(renamed)} file(s), "
+            f"published {published_ok} of {len(published)} record(s) ({publish_errors} error(s))"
+        )
+        _record_activity(
+            plane,
+            "clip.backfill",
+            summary,
+            {
+                "minted": len(minted),
+                "renamed": len(renamed),
+                "published": len(published),
+                "publish_errors": publish_errors,
+                "batch_id": batch_id,
+            },
+        )
+        return {
+            "dry_run": False,
+            "scanned": len(records),
+            "minted": minted,
+            "renamed": renamed,
+            "batch_id": batch_id,
+            "published": published,
+            "publish_errors": publish_errors,
+        }
+
+
 # ---------------------------------------------------------------------------
 # codebook.edit
 # ---------------------------------------------------------------------------

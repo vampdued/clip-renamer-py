@@ -28,7 +28,10 @@ from control_plane import (
     NotFoundError,
     ReadOnlyError,
     build_control_plane,
+    op_clip_backfill,
     op_clip_publish,
+    op_execute,
+    op_undo,
 )
 from database.clip_repo import CastMember, ClipRecordModel
 
@@ -942,3 +945,182 @@ def test_auto_publish_survives_a_broken_repo(tmp_path):
             raise RuntimeError("database is gone")
 
     assert library_publisher.auto_publish_record(BrokenRepo(), lib, "/x/clip.mp4") is None
+
+
+# ---------------------------------------------------------------------------
+# #24: backfill Clip IDs + the full loop
+# ---------------------------------------------------------------------------
+
+
+def make_legacy_record(plane, path):
+    """A pre-Clip-ID row, as the lazy migration would find it (NULL clip_id)."""
+    from database.clip_repo import path_key
+
+    with plane.clip_repo.db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO clip_records (path_key, path, filename, last_seen_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            (
+                path_key(str(path)),
+                str(path),
+                os.path.basename(str(path)),
+                "2026-01-01T00:00:00",
+                "2026-01-01T00:00:00",
+            ),
+        )
+
+
+def test_backfill_dry_run_reports_without_changing(tmp_path):
+    plane = make_plane(tmp_path)
+    clip = tmp_path / "plain.mp4"
+    clip.write_bytes(b"x")
+    make_legacy_record(plane, clip)
+
+    result = op_clip_backfill(plane, rename=True, publish=True, library_path=str(tmp_path / "c.sqlite"))
+
+    assert result["dry_run"] is True
+    assert result["scanned"] == 1
+    assert [r["path"] for r in result["to_mint"]] == [str(clip)]
+    assert [r["old"] for r in result["to_rename"]] == [str(clip)]
+    assert len(result["to_publish"]) == 1
+    # Nothing changed: still no ID, the file is untouched, no catalogue exists.
+    assert plane.clip_repo.get(str(clip)).clip_id is None
+    assert clip.exists()
+    assert not (tmp_path / "c.sqlite").exists()
+
+
+def test_backfill_apply_mints_only_missing_ids(tmp_path):
+    plane = make_plane(tmp_path)
+    legacy = tmp_path / "legacy.mp4"
+    legacy.write_bytes(b"x")
+    modern = tmp_path / "modern.mp4"
+    modern.write_bytes(b"x")
+    make_legacy_record(plane, legacy)
+    modern_rec = make_record(plane, modern)
+
+    result = op_clip_backfill(plane, apply=True, confirmed=True)
+
+    assert result["dry_run"] is False
+    assert [m["path"] for m in result["minted"]] == [str(legacy)]
+    assert plane.clip_repo.get(str(legacy)).clip_id is not None
+    # The modern record kept its ID: never re-minted.
+    assert plane.clip_repo.get(str(modern)).clip_id == modern_rec.clip_id
+
+
+def test_backfill_apply_requires_confirmation(tmp_path):
+    plane = make_plane(tmp_path)
+    with pytest.raises(ConfirmationRequiredError):
+        op_clip_backfill(plane, apply=True, confirmed=False)
+
+
+def test_backfill_apply_blocked_in_read_only(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    plane = build_control_plane(data_dir=str(data), actor=ACTOR_MCP, read_only=True)
+    with pytest.raises(ReadOnlyError):
+        op_clip_backfill(plane, apply=True, confirmed=True)
+    # The dry-run stays available in read-only mode.
+    assert op_clip_backfill(plane)["dry_run"] is True
+
+
+def test_backfill_rename_and_publish_are_idempotent(tmp_path):
+    plane = make_plane(tmp_path)
+    clip = tmp_path / "plain.mp4"
+    clip.write_bytes(b"x")
+    make_legacy_record(plane, clip)
+    lib = make_library(tmp_path)
+
+    first = op_clip_backfill(plane, apply=True, rename=True, publish=True, library_path=lib, confirmed=True)
+    assert len(first["minted"]) == 1
+    assert len(first["renamed"]) == 1
+    assert first["batch_id"] is not None
+    assert first["publish_errors"] == 0
+    new_path = first["renamed"][0]["new"]
+    assert clip_identity.extract_clip_id(os.path.basename(new_path)) == first["minted"][0]["clip_id"]
+
+    second = op_clip_backfill(plane, apply=True, rename=True, publish=True, library_path=lib, confirmed=True)
+    assert second["minted"] == []
+    assert second["renamed"] == []
+    assert second["batch_id"] is None
+    assert second["publish_errors"] == 0
+    # One scene per Clip ID after two full applies.
+    assert library_query(lib, "SELECT COUNT(*) AS n FROM scenes")[0]["n"] == 1
+
+
+def test_full_loop_rename_record_catalogue_php_undo(tmp_path):
+    """The whole #11 loop: plan, rename, record, catalogue, PHP lookup, undo."""
+    import shutil
+    import subprocess
+
+    plane = make_plane(tmp_path)
+    clip = tmp_path / "Dune.2021.2160p.mkv"
+    clip.write_bytes(b"fake-video-bytes")
+
+    # Plan a rename appending the minted ID, then execute it.
+    record = plane.clip_repo.upsert(
+        ClipRecordModel(path=str(clip), filename=clip.name, movie_title="Dune", year="2021")
+    )
+    clip_id = record.clip_id
+    assert clip_id
+    dst = clip.with_name(clip_identity.insert_clip_id(clip.name, clip_id))
+    executed = op_execute(
+        plane,
+        {
+            "items": [
+                {
+                    "src": str(clip),
+                    "dst": str(dst),
+                    "status": "will-rename",
+                    "clip_id": clip_id,
+                    "original_name": clip.name,
+                    "proposed_name": dst.name,
+                }
+            ],
+            "collision_strategy": "skip",
+        },
+        confirmed=True,
+    )
+    assert executed["renamed"] == 1
+
+    # One Clip Record: the same ID at the new path.
+    reread = plane.clip_repo.get(str(dst))
+    assert reread is not None
+    assert reread.clip_id == clip_id
+
+    # The library catalogue carries the scene.
+    lib = make_library(tmp_path)
+    published = op_clip_publish(plane, clip_id=clip_id, library_path=lib, confirmed=True)
+    assert published["published"] is True
+
+    # PHP looks the clip up by filename through the real consumer rulebook.
+    vfap = os.environ.get("VFAP_LIB_DIR")
+    php = shutil.which("php")
+    if not vfap or not php:
+        pytest.skip("full-loop PHP lookup needs VFAP_LIB_DIR and a php binary")
+    script = tmp_path / "lookup.php"
+    script.write_text(
+        "<?php\n"
+        "require $argv[1] . '/lib/db.php';\n"
+        "require $argv[1] . '/lib/clip_lookup.php';\n"
+        "$pdo = new PDO('sqlite:' . $argv[2]);\n"
+        "$pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);\n"
+        "$found = clip_find($pdo, ['video_path' => $argv[3]]);\n"
+        "if (!$found) { fwrite(STDERR, \"clip not found\\n\"); exit(1); }\n"
+        "echo $found['clip_id'], \"\\n\";\n"
+    )
+    out = subprocess.run(
+        [php, str(script), vfap, lib, str(dst)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == clip_id
+
+    # Undo the batch: the file returns, and the Clip ID survives.
+    undone = op_undo(plane, executed["batch_id"], confirmed=True, kind="batch")
+    assert undone["success_count"] == 1
+    assert clip.exists()
+    assert not dst.exists()
+    final = plane.clip_repo.get(str(clip))
+    assert final is not None
+    assert final.clip_id == clip_id

@@ -288,3 +288,32 @@ def test_cli_execute_projects_clip_identity_and_rekeys_the_record(workdir, capsy
         assert plane.clip_repo.count() == 1
     finally:
         plane.db.close()
+
+
+def test_cli_backfill_dry_run_then_apply(workdir, capsys):
+    """'clip backfill' dry-runs by default and mints with --apply --yes."""
+    import clip_identity
+    from database.clip_repo import path_key
+
+    clips, data = workdir
+    src = make_clip(clips, name="plain.mp4")
+    plane = build_control_plane(data_dir=str(data), actor=ACTOR_CLI)
+    try:
+        with plane.clip_repo.db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO clip_records (path_key, path, filename, last_seen_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                (path_key(src), src, "plain.mp4", "2026-01-01T00:00:00", "2026-01-01T00:00:00"),
+            )
+    finally:
+        plane.db.close()
+
+    code, payload, _ = run_cli(["--data-dir", str(data), "clip", "backfill"], capsys)
+    assert code == 0
+    assert payload["dry_run"] is True
+    assert [r["path"] for r in payload["to_mint"]] == [src]
+
+    code, payload, _ = run_cli(["--data-dir", str(data), "clip", "backfill", "--apply", "--yes"], capsys)
+    assert code == 0
+    assert payload["dry_run"] is False
+    assert len(payload["minted"]) == 1
+    assert clip_identity.is_valid_clip_id(payload["minted"][0]["clip_id"])
