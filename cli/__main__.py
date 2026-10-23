@@ -112,7 +112,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--yes",
         action="store_true",
         default=_SUPPRESS,
-        help="Confirm state-changing operations (execute, undo, codebook add/edit, clip edit/publish/backfill, template add/edit).",
+        help="Confirm state-changing operations (execute, undo, codebook add/edit, clip edit/publish, backfill --apply, template add/edit).",
     )
     globals_p.add_argument(
         "--instance-id",
@@ -128,8 +128,8 @@ def build_parser() -> argparse.ArgumentParser:
         "probe, resolve, enrich, and inspect — all as JSON. Shares the GUI's "
         "Data Directory by default.",
         epilog="Safety: 'plan' never changes media files. 'execute', 'undo', "
-        "'codebook add/edit', 'clip edit/publish/backfill' and 'template add/edit' require --yes "
-        "(and are disabled entirely by --read-only).",
+        "'codebook add/edit', 'clip edit/publish', 'backfill --apply' and 'template add/edit' require --yes "
+        "(and are disabled entirely by --read-only). 'backfill' without --apply is a dry-run.",
     )
 
     sub = p.add_subparsers(dest="command", required=True, metavar="<command>")

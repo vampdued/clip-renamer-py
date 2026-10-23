@@ -2421,6 +2421,22 @@ class ClipRenamerApp(QMainWindow):
                 affected={"clip_id": result.clip_id, "path": current_path, "error": result.error},
             )
             self.statusBar().showMessage(summary, 6000)
+        elif result.reason == "conflict":
+            summary = (
+                f"Library publish skipped for {os.path.basename(current_path)}: "
+                f"the path already carries a different Clip ID ({result.conflict_clip_id})"
+            )
+            self.logger.warning("Library auto-publish conflict for %s: %s", result.clip_id, result.conflict_clip_id)
+            self._record_user_activity(
+                "library.publish.conflict",
+                summary,
+                affected={
+                    "clip_id": result.clip_id,
+                    "path": current_path,
+                    "conflict_clip_id": result.conflict_clip_id,
+                },
+            )
+            self.statusBar().showMessage(summary, 6000)
         else:
             self.logger.info(
                 "Library auto-publish: %s -> scene %s (%s)",

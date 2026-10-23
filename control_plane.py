@@ -2231,10 +2231,15 @@ def op_clip_backfill(
                         continue
                     if cid and clip_identity.extract_clip_id(os.path.basename(r.path)) == cid:
                         continue
-                    # Without an ID the exact new name is unknowable until the
-                    # mint; the dry-run reports the intent, not the filename.
-                    new_name = os.path.basename(clip_identity.insert_clip_id(r.path, cid)) if cid else None
-                    to_rename.append({"old": r.path, "new": new_name})
+                    # A record without an ID gets a preview ID so the dry-run can
+                    # show the shape of the proposed filename. The apply mints a
+                    # different ID; this one is never persisted.
+                    preview_id = cid or clip_identity.mint_clip_id()
+                    new_name = os.path.basename(clip_identity.insert_clip_id(r.path, preview_id))
+                    entry: Dict[str, Any] = {"old": r.path, "new": new_name}
+                    if cid is None:
+                        entry["preview_clip_id"] = preview_id
+                    to_rename.append(entry)
             if publish and (library_path or "").strip():
                 to_publish = [{"path": r.path, "clip_id": clip_identity.normalize_clip_id(r.clip_id)} for r in records]
             return {
@@ -2311,6 +2316,7 @@ def op_clip_backfill(
             f"Backfill: minted {len(minted)} Clip ID(s), renamed {len(renamed)} file(s), "
             f"published {published_ok} of {len(published)} record(s) ({publish_errors} error(s))"
         )
+        affected_paths = sorted({entry["path"] for entry in minted} | {entry["new"] for entry in renamed})
         _record_activity(
             plane,
             "clip.backfill",
@@ -2322,6 +2328,7 @@ def op_clip_backfill(
                 "publish_errors": publish_errors,
                 "batch_id": batch_id,
             },
+            affected={"moves": renamed, "paths": affected_paths},
         )
         return {
             "dry_run": False,

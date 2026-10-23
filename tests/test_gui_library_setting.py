@@ -7,6 +7,8 @@ lands in the activity feed without touching the rename.
 
 import pytest
 
+import clip_identity
+import library_publisher
 from data_directory import DataDirectory
 from database.clip_repo import ClipRecordModel
 from rename_app import ClipRenamerApp
@@ -59,6 +61,35 @@ def test_auto_publish_failure_is_visible_in_activity(gui_app, tmp_path):
     assert affected["clip_id"] == record.clip_id
     assert affected["path"] == clip_path
     assert affected["error"]
+
+
+def test_auto_publish_conflict_is_visible_in_activity(gui_app, tmp_path, monkeypatch):
+    clip_path = str(tmp_path / "clip.mp4")
+    record = gui_app.clip_repo.upsert(ClipRecordModel(path=clip_path))
+    gui_app.library_catalogue_path = str(tmp_path / "catalogue.sqlite")
+    other_id = clip_identity.mint_clip_id()
+    conflict = library_publisher.PublishResult(
+        clip_id=record.clip_id or "",
+        published=False,
+        reason="conflict",
+        scene_id=7,
+        conflict_clip_id=other_id,
+        file_missing=False,
+    )
+    monkeypatch.setattr(library_publisher, "auto_publish_record", lambda *args, **kwargs: conflict)
+
+    seen = []
+    gui_app._record_user_activity = lambda operation, summary, affected=None: seen.append(
+        (operation, summary, affected)
+    )
+
+    gui_app._auto_publish_after_rename(clip_path)  # must not raise
+
+    assert len(seen) == 1
+    operation, summary, affected = seen[0]
+    assert operation == "library.publish.conflict"
+    assert "different Clip ID" in summary
+    assert affected == {"clip_id": record.clip_id, "path": clip_path, "conflict_clip_id": other_id}
 
 
 def test_auto_publish_skipped_when_not_configured(gui_app, tmp_path):

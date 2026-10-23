@@ -3,7 +3,7 @@
 ## Tooling & Commands
 Run all Python scripts, tools, and test suites with `uv run`:
 - Pre-push gate — mirrors the CI "Lint, Format & Test" job (`.github/workflows/ci.yml`), in order: `uv run ruff check .` → `uv run ruff format --check .` → `uv run pytest`, plus the Worker Gateway Tests job: `cd cloudflare-worker && node --test worker.test.js`
-- The full-loop test (`tests/test_library_publisher.py::test_full_loop_rename_record_catalogue_php_undo`) proves the Python→PHP Clip ID contract against the real `clip_lookup.php`; it needs `VFAP_LIB_DIR` pointing at a v-fap checkout and a `php` binary, and skips cleanly without them (so the gate stays green in CI).
+- The full-loop test (`tests/test_library_publisher.py::test_full_loop_rename_record_catalogue_php_undo`) always runs the Python path (plan, rename, record, catalogue, undo, same Clip ID); the PHP consumer lookup additionally needs `VFAP_LIB_DIR` pointing at a v-fap checkout and a `php` binary.
 - Run fast unit tests: `uv run pytest tests/test_rename_engine.py tests/test_template_engine.py tests/test_database.py tests/test_undo_stack.py tests/test_history_undo_state.py`
 - Run controller tests: `uv run pytest tests/test_controllers.py`
 - Run Worker gateway tests: `cd cloudflare-worker; node --test worker.test.js` (Node 20+, no npm install required)
@@ -36,9 +36,6 @@ Keep business logic headless and decoupled from Qt GUI:
   - `ui/inspector_panel.py`: `ClipInspectorPanel` — the clip-edit seam: `bind(clips)` picks single/bulk/empty mode and flags mixed values, `collect()`/`ClipEdit` is the single field→clip mapping, and `editsApplied`/`formChanged` carry edits out to the window. Also owns the metadata pills, cast chips, and syntax-highlighted live preview.
 - `design_system/`: Modular PySide6 design tokens and LCD-calibrated components (`DSTableWidget`, `DSButton`, `DSLineEdit`, `DSSearchInput`, `DSCard`, `DSBadge`, `DSMenu`).
 - `rename_app.py`: PySide6 GUI window delegating planning, probing, caching, persistence, and presentation to the above packages.
-
-Planned for later Clip ID tickets (contract: [`docs/adr/0012-clip-id-as-durable-identity.md`](docs/adr/0012-clip-id-as-durable-identity.md)):
-- Cast/links/duplicates/missing projection (#22), the GUI library setting with auto-publish after rename (#23), and the opt-in backfill plus full-loop verification (#24).
 
 The V.FaP consumer seam (`lib/clip_lookup.php`, separate repository) implements the lookup rulebook — Clip ID first, then legacy video path, then size and modification time — adopting an ID from a legacy path-only filename and marking missing files rather than deleting them.
 
