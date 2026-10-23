@@ -10,8 +10,8 @@ process is required. The publisher agrees with the consumer rulebook in V.FaP's
 - skip and report a path that already carries a *different* Clip ID;
 - project the record's cast (actresses upserted by TMDB person ID, then name)
   and replace the scene's Clip Cast Assignment with the producer's set;
-- refresh the TMDB movie link when a movie ID is known, leaving manually
-  managed links untouched;
+- write or update the TMDB movie link when a movie ID is known, and never
+  delete a scene link;
 - mark same-file copies ``duplicate_pending`` against the oldest scene, with
   both Clip IDs surviving;
 - track ``missing_since`` from the file's presence: set when the file is gone,
@@ -131,24 +131,15 @@ class PublishResult:
         return payload
 
 
-def auto_publish_record(clip_repo: Any, library_path: Any, path: str) -> Optional[PublishResult]:
-    """Best-effort publish of one clip, for the GUI's auto-publish (#23).
+def publish_record_best_effort(record: ClipRecordModel, library_path: Any) -> PublishResult:
+    """Publish one already-resolved record without ever raising.
 
-    Called after a successful rename when a library catalogue is configured.
-    Returns None when no library is configured or no Clip Record exists for
-    the path. A publish failure is returned as a ``PublishResult`` with
-    ``reason="error"`` so the caller can surface it in activity. Never raises:
-    a failed publish must not roll back the rename.
+    The GUI resolves the Clip Record on the main thread, then hands this
+    function to a worker thread. That keeps the operational SQLite connection
+    on its owning thread while the potentially slow library write runs off the
+    GUI thread. A failure is returned as ``reason="error"`` so the caller can
+    surface it in activity; it can never roll back or fail the rename.
     """
-    if not (str(library_path or "").strip()):
-        return None
-    try:
-        record = clip_repo.get(path)
-    except Exception as exc:
-        logger.debug("Auto-publish skipped for %s: %s", path, exc)
-        return None
-    if record is None:
-        return None
     clip_id = clip_identity.normalize_clip_id(record.clip_id) or ""
     try:
         return publish_clip_record(record, library_path)
@@ -168,6 +159,31 @@ def auto_publish_record(clip_repo: Any, library_path: Any, path: str) -> Optiona
             reason="error",
             error=str(exc),
         )
+
+
+def auto_publish_record(clip_repo: Any, library_path: Any, path: str) -> Optional[PublishResult]:
+    """Best-effort publish of one clip, for callers that hold a ClipRepository.
+
+    Called after a successful rename when a library catalogue is configured.
+    Returns None when no library is configured or no Clip Record exists for
+    the path. A publish failure is returned as a ``PublishResult`` with
+    ``reason="error"`` so the caller can surface it in activity. Never raises:
+    a failed publish must not roll back the rename.
+
+    The GUI uses :func:`publish_record_best_effort` instead because its
+    repository connection belongs to the GUI thread; this convenience wrapper
+    remains for synchronous callers and tests.
+    """
+    if not (str(library_path or "").strip()):
+        return None
+    try:
+        record = clip_repo.get(path)
+    except Exception as exc:
+        logger.debug("Auto-publish skipped for %s: %s", path, exc)
+        return None
+    if record is None:
+        return None
+    return publish_record_best_effort(record, library_path)
 
 
 def check_library_schema(conn: sqlite3.Connection) -> None:
@@ -326,10 +342,11 @@ def publish_clip_record(record: ClipRecordModel, library_path: Any) -> PublishRe
 
     The full projection then runs: the scene's Clip Cast Assignment is replaced
     with the record's cast (actresses upserted by TMDB person ID, then name),
-    the TMDB movie link is refreshed when a movie ID is known (manually managed
-    links untouched), a same-file copy is marked ``duplicate_pending`` against
-    the oldest scene, and the missing marker follows the file's presence —
-    set when the file is gone, cleared when it is back. Rows are never deleted.
+    the TMDB movie link is written or updated when a movie ID is known, a
+    same-file copy is marked ``duplicate_pending`` against the oldest scene, and
+    the missing marker follows the file's presence — set when the file is gone,
+    cleared when it is back. Scene links are never deleted: a changed movie ID
+    adds its link without destroying a link the user added by hand.
     """
     clip_id = clip_identity.normalize_clip_id(record.clip_id)
     if clip_id is None:
@@ -539,24 +556,34 @@ def _project_cast(conn: sqlite3.Connection, scene_id: int, cast: Optional[Iterab
 
 
 def _project_tmdb_link(conn: sqlite3.Connection, scene_id: int, tmdb_movie_id: Any, label: str, now: int) -> bool:
-    """Refresh the scene's TMDB movie link; manually managed links are untouched.
+    """Write or update the scene's TMDB movie link without deleting any link.
 
-    The publisher owns only ``kind='tmdb'`` rows: they are replaced wholesale
-    so the link always matches the record's movie. Links of any other kind —
-    added by hand in V.FaP — are never deleted. Returns True when a link was
-    written.
+    A link is identified by ``(scene_id, kind, url)``. Publishing the same
+    movie twice updates that row's label instead of inserting a duplicate; a
+    changed movie ID adds its link and leaves the old one alone. This is
+    deliberately non-destructive: V.FaP's scene editor lets a human add a
+    ``tmdb`` link too, and the publisher has no provenance column with which to
+    tell the two apart. Returns True when the record has a movie ID to write.
     """
-    conn.execute(
-        "DELETE FROM scene_links WHERE scene_id = ? AND kind = ?",
-        (scene_id, _TMDB_LINK_KIND),
-    )
     movie_id = _coerce_int(tmdb_movie_id)
     if movie_id is None:
         return False
-    conn.execute(
-        "INSERT INTO scene_links (scene_id, kind, url, label, created_at) VALUES (?, ?, ?, ?, ?)",
-        (scene_id, _TMDB_LINK_KIND, _TMDB_MOVIE_URL.format(movie_id), (label or "").strip() or None, now),
-    )
+    url = _TMDB_MOVIE_URL.format(movie_id)
+    link_label = (label or "").strip() or None
+    existing = conn.execute(
+        "SELECT id FROM scene_links WHERE scene_id = ? AND kind = ? AND url = ?",
+        (scene_id, _TMDB_LINK_KIND, url),
+    ).fetchone()
+    if existing is not None:
+        conn.execute(
+            "UPDATE scene_links SET label = ? WHERE id = ?",
+            (link_label, int(existing["id"])),
+        )
+    else:
+        conn.execute(
+            "INSERT INTO scene_links (scene_id, kind, url, label, created_at) VALUES (?, ?, ?, ?, ?)",
+            (scene_id, _TMDB_LINK_KIND, url, link_label, now),
+        )
     return True
 
 

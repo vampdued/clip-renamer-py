@@ -26,6 +26,7 @@ from control_plane import (
     ControlPlaneError,
     build_control_plane,
     load_plan,
+    op_clip_backfill,
     op_clip_edit,
     op_clip_get,
     op_clip_publish,
@@ -477,25 +478,59 @@ def tool_clip_publish(
     cp: ControlPlane,
     clip_id: Optional[str] = None,
     path: Optional[str] = None,
+    all_clips: bool = False,
     library_path: Optional[str] = None,
     confirm: bool = False,
     instance_id: Optional[str] = None,
 ) -> str:
-    """Publish one Clip Record to the V.FaP library catalogue (idempotent, best-effort).
+    """Publish one Clip Record, or every Clip Record, to the V.FaP catalogue.
 
-    Address by ``clip_id`` XOR ``path`` (from clips.list). ``library_path`` is
-    V.FaP's ``catalogue.sqlite``; omitted, the publish is a no-op. A legacy
-    library scene (same path, no Clip ID) adopts the ID; a path carrying a
-    different ID is skipped and reported. Failures are returned, never raised,
-    so a publish can never fail a rename. Requires confirm=true.
-    ``instance_id`` targets another live instance's data dir (default: this
-    process's startup data dir).
+    Address one record by ``clip_id`` XOR ``path`` (from clips.list), or set
+    ``all_clips=true`` to publish every record. ``library_path`` is V.FaP's
+    ``catalogue.sqlite``; omitted, the publish is a no-op. A legacy library
+    scene (same path, no Clip ID) adopts the ID; a path carrying a different
+    ID is skipped and reported. Failures are returned, never raised, so a
+    publish can never fail a rename. ``all_clips`` returns a summary plus a
+    per-record ``results`` list. Requires confirm=true. ``instance_id`` targets
+    another live instance's data dir (default: this process's startup data dir).
     """
     return _call(
         cp,
         op_clip_publish,
         clip_id=clip_id,
         path=path,
+        all_clips=all_clips,
+        library_path=library_path,
+        confirmed=confirm,
+        instance_id=instance_id,
+    )
+
+
+def tool_clip_backfill(
+    cp: ControlPlane,
+    apply: bool = False,
+    rename: bool = False,
+    publish: bool = False,
+    library_path: Optional[str] = None,
+    confirm: bool = False,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Backfill missing Clip IDs; dry-run by default, apply requires confirm=true.
+
+    The dry-run reports ``to_mint``, ``to_rename`` (with preview filenames), and
+    ``to_publish`` without changing anything. With ``apply=true`` and
+    ``confirm=true`` it mints IDs only where missing (never re-mints), optionally
+    renames files so the filename carries the ID, and optionally publishes each
+    record to ``library_path``. Rename and publish are idempotent; publishing is
+    best-effort per record. ``instance_id`` targets another live instance's data
+    dir (default: this process's startup data dir).
+    """
+    return _call(
+        cp,
+        op_clip_backfill,
+        apply=apply,
+        rename=rename,
+        publish=publish,
         library_path=library_path,
         confirmed=confirm,
         instance_id=instance_id,
@@ -686,8 +721,14 @@ _TOOL_SPECS = [
     (
         "clip.publish",
         tool_clip_publish,
-        "Publish a Clip Record to the V.FaP library catalogue (idempotent, best-effort). "
+        "Publish one or all Clip Records to the V.FaP library catalogue (idempotent, best-effort). "
         "Requires confirm=true." + _TARGETING_TAIL,
+    ),
+    (
+        "clip.backfill",
+        tool_clip_backfill,
+        "Backfill missing Clip IDs; dry-run by default, apply requires confirm=true. "
+        "Optionally renames files and publishes to the library." + _TARGETING_TAIL,
     ),
     (
         "codebook.edit",
@@ -715,8 +756,9 @@ _TOOL_SPECS = [
 
 _SERVER_INSTRUCTIONS = (
     "Clip Renamer MCP server. Plan first, show the plan to the human, and call execute only "
-    "after explicit approval of that exact plan. execute, undo, and codebook_add require "
-    "confirm=true. This server works on folders on disk, not the GUI's open project. "
+    "after explicit approval of that exact plan. Mutations — execute, undo, codebook_add, "
+    "clip.publish, clip.backfill apply, and the revision-checked clip/codebook/template edits "
+    "— require confirm=true. This server works on folders on disk, not the GUI's open project. "
     "See docs/mcp-usage-guide.md for the full workflow."
 )
 

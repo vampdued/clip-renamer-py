@@ -160,6 +160,7 @@ def test_list_skips_corrupt_file_without_deleting(registry_home):
 # --- POSIX liveness ------------------------------------------------------------
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX PID liveness; Windows uses creation-time matching")
 def test_posix_liveness_of_own_and_dead_pid():
     assert is_pid_alive(os.getpid(), time.time()) is True
     assert is_pid_alive(_dead_pid(), time.time()) is False

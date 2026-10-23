@@ -419,6 +419,7 @@ def test_stdio_wire_lists_all_tools(tmp_path):
                 "clip.get",
                 "clip.edit",
                 "clip.publish",
+                "clip.backfill",
                 "codebook.edit",
                 "template.edit",
                 "template.add",
@@ -439,11 +440,33 @@ def test_stdio_wire_lists_all_tools(tmp_path):
         for tool_name in ("tmdb.cache", "templates.detail", "settings.read", "plans.saved"):
             assert "instance_id" in schemas[tool_name], tool_name
         # The Phase 6 edit tools: confirm-gated, instance-targetable.
-        for tool_name in ("clip.edit", "clip.publish", "codebook.edit", "template.edit", "template.add"):
+        for tool_name in (
+            "clip.edit",
+            "clip.publish",
+            "clip.backfill",
+            "codebook.edit",
+            "template.edit",
+            "template.add",
+        ):
             assert schemas[tool_name]["confirm"], tool_name
             assert "instance_id" in schemas[tool_name], tool_name
         assert "library_path" in schemas["clip.publish"]
-        assert set(schemas["clip.publish"]) == {"clip_id", "path", "library_path", "confirm", "instance_id"}
+        assert set(schemas["clip.publish"]) == {
+            "clip_id",
+            "path",
+            "all_clips",
+            "library_path",
+            "confirm",
+            "instance_id",
+        }
+        assert set(schemas["clip.backfill"]) == {
+            "apply",
+            "rename",
+            "publish",
+            "library_path",
+            "confirm",
+            "instance_id",
+        }
         assert "instance_id" in schemas["clips.list"]
         assert set(schemas["clip.get"]) == {"clip_id", "path", "instance_id"}
         # The revision token is a first-class wire parameter on the edits.

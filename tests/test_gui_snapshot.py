@@ -90,10 +90,15 @@ def _two_mock_instances(tmp_path, monkeypatch, payload_a, payload_b, dir_a="dir_
     ``register_instance`` derives the id from ``<pid>-<started_at seconds>``,
     so two same-second registrations from one process would collide and the
     second would overwrite the first's file. Distinct fake clocks keep the
-    ids (and files) apart; POSIX liveness only checks the PID itself.
+    ids (and files) apart. The registry's liveness probe is stubbed because
+    these are transport/targeting tests, not liveness tests: on Windows the
+    fake clock would look like a recycled PID, while POSIX only checks the
+    PID itself. The Windows creation-time path has its own tests in
+    ``test_instance_registry.py``.
     """
     ticks = iter([1_700_000_000.0, 1_700_000_001.0])
     monkeypatch.setattr(instance_registry, "_current_process_start_epoch", lambda: next(ticks))
+    monkeypatch.setattr(instance_registry, "is_pid_alive", lambda pid, started_at: True)
     first = _mock_instance(tmp_path, payload_a, dir_a)
     second = _mock_instance(tmp_path, payload_b, dir_b)
     return first, second

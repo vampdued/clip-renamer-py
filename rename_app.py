@@ -78,6 +78,7 @@ from design_system.icons import get_icon
 from design_system.tokens import active_tokens
 from version import __version__
 import clip_identity
+import library_publisher
 import tmdb
 from database import (
     get_database,
@@ -239,6 +240,10 @@ class _ScreenshotBridge(QObject):
 
 
 class ClipRenamerApp(QMainWindow):
+    #: Emitted on the GUI thread after a background auto-publish finishes.
+    #: (current path, PublishResult) — tests and status surfaces can await it.
+    library_publish_finished = Signal(str, object)
+
     RE_STRUCTURED_FILENAME = re.compile(
         r"^(?P<movie_name_dotted>.+?)\.(?P<year>\d{4}|XXXX)\.(?P<resolution>[^.]+)\.(?P<source_format>[^.]+)\.(?P<heroines>[A-Z0-9]{3,}|HN0)((?:\.(?P<scene_tag_dotted>.+))?)\.(?P<ext>[^.]+)$",
         re.IGNORECASE,
@@ -2396,21 +2401,46 @@ class ClipRenamerApp(QMainWindow):
         self.statusBar().showMessage("Library catalogue cleared: auto-publish disabled.", 4000)
 
     def _auto_publish_after_rename(self, current_path: str) -> None:
-        """Publish one renamed clip to the library, best-effort (#23).
+        """Start a background publish for one renamed clip, best-effort (#23).
 
-        A failure is visible in the activity feed and the status bar; it never
+        The Clip Record is read on the GUI thread (its SQLite connection is
+        owned there), then the library write runs on a worker thread. A locked
+        or offline library can therefore never freeze the rename loop. A
+        failure is visible in the activity feed and the status bar; it never
         rolls back the rename that just succeeded.
         """
         library_path = (getattr(self, "library_catalogue_path", None) or "").strip()
         if not library_path:
             return
         try:
-            import library_publisher
-
-            result = library_publisher.auto_publish_record(self.clip_repo, library_path, current_path)
+            record = self.clip_repo.get(current_path)
         except Exception as exc:  # never let the publish path break the rename flow
-            self.logger.warning("Library auto-publish failed for %s: %s", current_path, exc)
+            self.logger.warning("Library auto-publish skipped for %s: %s", current_path, exc)
             return
+        if record is None:
+            return
+
+        signals = SeqSignals(self)
+        signals.done.connect(lambda _seq, result: self._finish_auto_publish(current_path, result))
+        signals.failed.connect(
+            lambda _seq, error: self._finish_auto_publish(
+                current_path,
+                library_publisher.PublishResult(
+                    clip_id=record.clip_id or "",
+                    published=False,
+                    reason="error",
+                    error=error,
+                ),
+            )
+        )
+        start_seq_job(
+            0,
+            lambda: library_publisher.publish_record_best_effort(record, library_path),
+            signals,
+        )
+
+    def _finish_auto_publish(self, current_path: str, result) -> None:
+        """Surface one background publish result on the GUI thread."""
         if result is None:
             return
         if result.reason == "error":
@@ -2444,6 +2474,7 @@ class ClipRenamerApp(QMainWindow):
                 result.scene_id,
                 result.reason,
             )
+        self.library_publish_finished.emit(current_path, result)
 
     def _resolve_codebook_key(self, name: str) -> Optional[str]:
         """Canonical Codebook key for a name that may be an alias spelling."""

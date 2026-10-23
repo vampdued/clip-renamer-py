@@ -309,12 +309,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     clp = cpsub.add_parser(
         "publish",
-        help="Publish a Clip Record to the V.FaP library catalogue (idempotent, best-effort). Requires --yes.",
+        help="Publish one or all Clip Records to the V.FaP library catalogue "
+        "(idempotent, best-effort). Requires --yes.",
         parents=[globals_p],
     )
-    clpm = clp.add_mutually_exclusive_group(required=True)
+    clpm = clp.add_mutually_exclusive_group(required=False)
     clpm.add_argument("--clip-id", default=None, help="Immutable Clip ID (cr_ plus ten Crockford Base32 chars).")
     clpm.add_argument("--path", default=None, help="Current clip path.")
+    clpm.add_argument(
+        "--all",
+        dest="all_clips",
+        action="store_true",
+        help="Publish every Clip Record. Cannot be combined with --clip-id/--path.",
+    )
     clp.add_argument(
         "--library",
         default=None,
@@ -434,6 +441,7 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
                 cp,
                 clip_id=args.clip_id,
                 path=args.path,
+                all_clips=getattr(args, "all_clips", False),
                 library_path=args.library,
                 confirmed=args.yes,
             )
