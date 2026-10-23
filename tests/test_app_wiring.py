@@ -156,10 +156,11 @@ def test_probing_waits_for_a_real_tool_check(renamer_app, monkeypatch, tmp_path)
     Reading a not-yet-detected flag looks like "ffmpeg is missing", which once
     skipped probing and raised a false "Missing Tools" alert.
     """
-    import rename_app as rename_app_module
     from media_utils import ToolAvailability
 
-    monkeypatch.setattr(rename_app_module, "check_tools", lambda: ToolAvailability(ffmpeg=True, ffprobe=True))
+    monkeypatch.setattr(
+        renamer_app._media_inspector, "check_tools", lambda: ToolAvailability(ffmpeg=True, ffprobe=True)
+    )
 
     captured = {}
     monkeypatch.setattr(renamer_app.probe_queue, "enqueue_batch", lambda filepaths, **kwargs: captured.update(kwargs))
@@ -215,7 +216,9 @@ def test_startup_tool_detection_warns_without_blocking(renamer_app, monkeypatch)
         def warning(*args, **kwargs):
             shown.append(args)
 
-    monkeypatch.setattr(rename_app_module, "check_tools", lambda: ToolAvailability(ffmpeg=False, ffprobe=False))
+    monkeypatch.setattr(
+        renamer_app._media_inspector, "check_tools", lambda: ToolAvailability(ffmpeg=False, ffprobe=False)
+    )
     monkeypatch.setattr(rename_app_module, "QMessageBox", StubMessageBox)
 
     renamer_app._tools_detected = False

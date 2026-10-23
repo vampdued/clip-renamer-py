@@ -9,7 +9,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
 
-from media_utils import ToolAvailability, probe_media
+from media_utils import MediaInspector, ToolAvailability
 
 
 class ProbeWorkerSignals(QObject):
@@ -19,7 +19,7 @@ class ProbeWorkerSignals(QObject):
 
 
 class BoundedProbeRunnable(QRunnable):
-    """QRunnable wrapping probe_media with cooperative cancellation token."""
+    """QRunnable wrapping MediaInspector.probe_media with cooperative cancellation."""
 
     def __init__(
         self,
@@ -31,6 +31,7 @@ class BoundedProbeRunnable(QRunnable):
         cache_dir: Optional[str],
         tools: Optional[ToolAvailability],
         cancel_token: threading.Event,
+        inspector: Optional[MediaInspector] = None,
     ) -> None:
         super().__init__()
         self.filepath = filepath
@@ -41,6 +42,7 @@ class BoundedProbeRunnable(QRunnable):
         self.cache_dir = cache_dir
         self.tools = tools
         self.cancel_token = cancel_token
+        self.inspector = inspector or MediaInspector()
         self.signals = ProbeWorkerSignals()
 
     def run(self) -> None:
@@ -48,7 +50,7 @@ class BoundedProbeRunnable(QRunnable):
         if self.cancel_token.is_set():
             return
 
-        result = probe_media(
+        result = self.inspector.probe_media(
             filepath=self.filepath,
             cache_dir=self.cache_dir,
             probe_enabled=self.probe_enabled,
@@ -101,6 +103,7 @@ class MediaProbeQueue(QObject):
 
         self._total_in_batch: int = 0
         self._completed_in_batch: int = 0
+        self._inspector = MediaInspector()
 
     @property
     def max_workers(self) -> int:
@@ -224,6 +227,7 @@ class MediaProbeQueue(QObject):
                 cache_dir=c_dir,
                 tools=tools,
                 cancel_token=token,
+                inspector=self._inspector,
             )
             # Route completion signal back through main thread
             worker.signals.finished.connect(self._on_worker_finished)

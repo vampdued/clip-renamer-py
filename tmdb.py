@@ -28,6 +28,9 @@ from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
+from actress_resolver import _to_int_or_none
+from version import __version__
+
 try:
     import requests
     from requests.adapters import HTTPAdapter
@@ -55,6 +58,24 @@ PHOTO_DIR = "tmdb_photos"
 THUMB_DIRNAME = ".thumbs"
 
 _REQUEST_TIMEOUT = 12
+
+
+def _with_identity_keys(item: Dict[str, Any]) -> Dict[str, Any]:
+    """Ensure a TMDB movie dict carries both ``id`` and ``tmdb_id`` (F-024).
+
+    The TMDB API speaks ``id``; the cache and our vocabulary speak
+    ``tmdb_id``. Normalize once at the boundary so consumers can use either
+    key. Both keys are kept: ``save_movie`` reads ``id`` and the agent
+    vocabulary reads ``tmdb_id``.
+    """
+    ident = item.get("tmdb_id")
+    if ident is None:
+        ident = item.get("id")
+    if ident is not None:
+        item["id"] = item["tmdb_id"] = ident
+    return item
+
+
 # A Worker is allowed a short health probe before the first network call when
 # both a Worker URL and a local token are configured (the fallback decision).
 _WORKER_HEALTH_TIMEOUT = 5.0
@@ -110,6 +131,18 @@ class TmdbWorkerConfigError(TmdbError):
 # ---------------------------------------------------------------- token ---
 
 
+def _raw_token_read() -> Optional[str]:
+    """The single OS-keyring read behind both token contracts.
+
+    Returns the stored token, or None when the backend is missing or empty.
+    Backend exceptions propagate for the wrappers to interpret.
+    """
+
+    if keyring is None:
+        return None
+    return keyring.get_password(SERVICE_NAME, ACCOUNT_NAME) or None
+
+
 def _read_token_strict() -> Optional[str]:
     """Read the token while preserving keyring failures for callers that save.
 
@@ -120,7 +153,7 @@ def _read_token_strict() -> Optional[str]:
     if keyring is None:
         raise TmdbError("OS keyring is not available on this machine.")
     try:
-        return keyring.get_password(SERVICE_NAME, ACCOUNT_NAME) or None
+        return _raw_token_read()
     except Exception:
         # Do not include backend exception text: some keyring implementations
         # can include account or credential material in their messages.
@@ -136,10 +169,8 @@ def _get_token() -> Optional[str]:
 
     Private: reach it through ``TmdbClient.get_token``.
     """
-    if keyring is None:
-        return None
     try:
-        return keyring.get_password(SERVICE_NAME, ACCOUNT_NAME) or None
+        return _raw_token_read()
     except Exception:
         return None
 
@@ -312,11 +343,9 @@ def _get_session() -> Any:
             _SESSION.mount("http://", adapter)
         _SESSION.headers.update(
             {
-                "User-Agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) "
-                    "Chrome/124.0.0.0 Safari/537.36 ClipRenamer/1.0"
-                )
+                # Honest UA (F-048): TMDB's Bearer-token API needs no browser
+                # masquerade, and no bot-blocking is documented.
+                "User-Agent": f"ClipRenamer/{__version__}",
             }
         )
     return _SESSION
@@ -451,7 +480,7 @@ def _search_person(
     data = _request_json(
         _search_url(proxy_url),
         _auth_token(token, proxy_url),
-        {"query": query, "q": query, "page": page, "include_adult": "false"},
+        {"query": query, "page": page, "include_adult": "false"},
         timeout=timeout,
         via_proxy=bool(proxy_url),
     )
@@ -500,7 +529,7 @@ def _search_media(
     data = _request_json(
         url,
         _auth_token(token, proxy_url),
-        {"query": query, "q": query, "page": page, "include_adult": "false"},
+        {"query": query, "page": page, "include_adult": "false"},
         via_proxy=bool(proxy_url),
     )
     raw_results = data.get("results", []) or []
@@ -516,16 +545,18 @@ def _search_media(
         tmdb_id = item.get("id")
         web_url = f"https://www.themoviedb.org/{m_type}/{tmdb_id}" if tmdb_id else ""
         results.append(
-            {
-                "id": tmdb_id,
-                "title": title,
-                "year": year,
-                "media_type": m_type,
-                "poster_path": item.get("poster_path"),
-                "overview": item.get("overview", "") or "",
-                "popularity": float(item.get("popularity") or 0.0),
-                "url": web_url,
-            }
+            _with_identity_keys(
+                {
+                    "id": tmdb_id,
+                    "title": title,
+                    "year": year,
+                    "media_type": m_type,
+                    "poster_path": item.get("poster_path"),
+                    "overview": item.get("overview", "") or "",
+                    "popularity": float(item.get("popularity") or 0.0),
+                    "url": web_url,
+                }
+            )
         )
     return results
 
@@ -756,13 +787,6 @@ def _has_strong_person_match(items: List[Dict[str, Any]]) -> bool:
     return any(item.get("_match_kind") in ("exact", "prefix", "close") for item in items)
 
 
-def _safe_int(value: Any) -> Optional[int]:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
 def _sort_person_results(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return sorted(
         items,
@@ -926,7 +950,7 @@ def _search_person_with_fallback(
 
     merged: Dict[int, Dict[str, Any]] = {}
     for item in annotated:
-        tid = _safe_int(item.get("id"))
+        tid = _to_int_or_none(item.get("id"))
         if tid is not None:
             merged[tid] = item
 
@@ -971,7 +995,7 @@ def _search_person_with_fallback(
 
         extra_annotated = [_annotate_person(person, query) for person in extra if isinstance(person, dict)]
         for item in extra_annotated:
-            tid = _safe_int(item.get("id"))
+            tid = _to_int_or_none(item.get("id"))
             if tid is None:
                 continue
             existing = merged.get(tid)
@@ -1096,7 +1120,7 @@ def _search_or_lookup_person(
                 if not page_results:
                     break
                 for person in page_results:
-                    tid = _safe_int(person.get("id"))
+                    tid = _to_int_or_none(person.get("id"))
                     if tid is None or tid in seen_ids:
                         continue
                     seen_ids.add(tid)
@@ -1121,7 +1145,7 @@ def _search_or_lookup_person(
                     # Unknown-gender entries are only a useful fallback when
                     # explicit female results are scarce.
                     continue
-            tid = _safe_int(person.get("id"))
+            tid = _to_int_or_none(person.get("id"))
             if tid is None:
                 continue
 
@@ -1445,7 +1469,7 @@ class TmdbCache:
     @staticmethod
     def _row_to_movie_record(row: sqlite3.Row) -> Dict[str, Any]:
         rec = dict(row)
-        rec["id"] = rec["tmdb_id"]
+        _with_identity_keys(rec)
         try:
             rec["cast"] = json.loads(rec.get("cast_json") or "[]")
         except ValueError:
@@ -1655,6 +1679,7 @@ class TmdbClient:
         token: Optional[str] = None,
         page: int = 1,
         timeout: Optional[float] = None,
+        existing_heroines: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
         proxy, tok = self._network_target(token)
         return _search_person_with_fallback(
@@ -1664,6 +1689,7 @@ class TmdbClient:
             proxy_url=proxy,
             cache=self.cache,
             timeout=timeout,
+            existing_heroines=existing_heroines,
         )
 
     def get_person_details(self, tmdb_id: int, token: Optional[str] = None) -> Dict[str, Any]:

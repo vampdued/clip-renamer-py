@@ -8,25 +8,28 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from media_utils import (
     MediaInspector,
     ToolAvailability,
-    get_standard_resolution,
-    probe_media,
-    check_tools,
 )
 
 
+def _inspector() -> MediaInspector:
+    return MediaInspector()
+
+
 def test_standard_resolution_exact():
-    assert get_standard_resolution(3840, 2160) == "2160p"
-    assert get_standard_resolution(1920, 1080) == "1080p"
-    assert get_standard_resolution(1280, 720) == "720p"
-    assert get_standard_resolution(854, 480) == "480p"
-    assert get_standard_resolution(640, 360) == "360p"
-    assert get_standard_resolution(0, 0) == "Unknown"
+    inspector = _inspector()
+    assert inspector.get_standard_resolution(3840, 2160) == "2160p"
+    assert inspector.get_standard_resolution(1920, 1080) == "1080p"
+    assert inspector.get_standard_resolution(1280, 720) == "720p"
+    assert inspector.get_standard_resolution(854, 480) == "480p"
+    assert inspector.get_standard_resolution(640, 360) == "360p"
+    assert inspector.get_standard_resolution(0, 0) == "Unknown"
 
 
 def test_standard_resolution_aspect_ratio_tolerance():
+    inspector = _inspector()
     # 2.39:1 scope aspect ratios (e.g., 1920x800, 3840x1600)
-    assert get_standard_resolution(1920, 804) == "1080p"
-    assert get_standard_resolution(3840, 1608) == "2160p"
+    assert inspector.get_standard_resolution(1920, 804) == "1080p"
+    assert inspector.get_standard_resolution(3840, 1608) == "2160p"
 
 
 def test_determine_media_format():
@@ -54,7 +57,7 @@ def test_determine_media_format():
 
 
 def test_probe_media_nonexistent_file(tmp_path):
-    result = probe_media(str(tmp_path / "does_not_exist.mkv"), cache_dir=str(tmp_path))
+    result = _inspector().probe_media(str(tmp_path / "does_not_exist.mkv"), cache_dir=str(tmp_path))
     assert result.media_info.get("width") == 0
     assert result.media_info.get("video_codec") == "N/A"
     assert result.thumbnail_path is None
@@ -62,7 +65,7 @@ def test_probe_media_nonexistent_file(tmp_path):
 
 
 def test_check_tools_returns_status():
-    tools = check_tools()
+    tools = _inspector().check_tools()
     assert isinstance(tools, ToolAvailability)
     assert isinstance(tools.ffmpeg, bool)
     assert isinstance(tools.ffprobe, bool)

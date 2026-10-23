@@ -24,6 +24,7 @@ from enum import Enum
 from typing import Iterable, List, Optional, Sequence, Tuple
 
 import clip_identity
+from clip_enrichment import ENRICHMENT_FIELDS
 from database.clip_repo import CastMember, ClipRecordModel, ClipRepository
 from rename_engine import VideoFile
 
@@ -124,26 +125,29 @@ def changed_fields(video: VideoFile, record: ClipRecordModel) -> Tuple[str, ...]
     enough to mark a row, but showing *what* differs makes the explicit
     refresh understandable. Empty record values never count as a difference
     (they carry no evidence to overwrite a working-set value).
+
+    Field extraction is driven by the canonical ENRICHMENT_FIELDS table
+    (F-033/F-050); the comparison predicate itself is intentionally distinct
+    from enrichment's ``_same`` (proposal triage strips whitespace and has no
+    empty-skip rule) — unifying the predicates would change stale-badge
+    behavior, so the difference is documented here instead of merged.
     """
     differences: List[str] = []
     if record.clip_id and video.clip_id and record.clip_id != video.clip_id:
         differences.append("clip_id")
-    for field_name, record_value, video_value in (
-        ("title", record.movie_title, getattr(video, "movie_name", "")),
-        ("year", record.year, getattr(video, "year", "")),
-        ("tmdb_movie_id", record.tmdb_movie_id, getattr(video, "tmdb_movie_id", None)),
-        ("media_type", record.media_type, getattr(video, "media_type", "")),
-        ("content_type", record.content_type, getattr(video, "content_type", "")),
-        ("source", record.source, getattr(video, "source", "")),
-        ("scene", record.scene_tag, getattr(video, "scene_tag", "")),
-        ("resolution", record.resolution, _media_value(video, "resolution")),
-        ("media_format", record.media_format, _media_value(video, "media_format")),
-        ("duration", record.duration, _media_value(video, "duration")),
-    ):
+    for spec in ENRICHMENT_FIELDS:
+        if spec.name == "cast":
+            continue  # compared by name list below, as before
+        record_value = getattr(record, spec.record_attr)
+        if spec.video_attr is not None:
+            video_value = getattr(video, spec.video_attr, "")
+        else:
+            # Probe-derived fields (resolution/media_format/duration) live in media_info.
+            video_value = _media_value(video, spec.media_info_key or "")
         if record_value in (None, "", []):
             continue
         if str(record_value) != str(video_value or ""):
-            differences.append(field_name)
+            differences.append(spec.name)
     record_cast = _cast_names(record.cast)
     video_cast = [str(name) for name in (getattr(video, "heroines", None) or []) if str(name)]
     if record_cast and record_cast != video_cast:
@@ -222,38 +226,34 @@ class ClipMetadataReconciler:
         value carries no evidence and must not wipe a working-set override.
         This is the single field mapping shared by recovery auto-hydration,
         the explicit stale-row refresh, and live-rescan hydration.
+        Field mapping comes from the canonical ENRICHMENT_FIELDS table
+        (F-033); the two special cases below preserve the historical
+        semantics exactly (tmdb_movie_id hydrates on ``is not None`` rather
+        than truthiness; cast hydrates by performer name list).
         """
         video.record_revision = int(record.revision or 0)
         if record.clip_id:
             video.clip_id = record.clip_id
-        if record.movie_title:
-            video.movie_name = record.movie_title
-        if record.year:
-            video.year = record.year
-        if record.tmdb_movie_id is not None:
-            video.tmdb_movie_id = record.tmdb_movie_id
-        if record.media_type:
-            video.media_type = record.media_type
-        if record.content_type:
-            video.content_type = record.content_type
-        if record.source:
-            video.source = record.source
-        if record.scene_tag:
-            video.scene_tag = record.scene_tag
-        cast_names = _cast_names(record.cast)
-        if cast_names:
-            video.heroines = cast_names
         media = getattr(video, "media_info", None)
         if not isinstance(media, dict):
             media = {}
             video.media_info = media
-        for key, value in (
-            ("resolution", record.resolution),
-            ("media_format", record.media_format),
-            ("duration", record.duration),
-        ):
-            if value:
-                media[key] = value
+        for spec in ENRICHMENT_FIELDS:
+            if spec.name == "cast":
+                cast_names = _cast_names(record.cast)
+                if cast_names:
+                    video.heroines = cast_names
+            elif spec.name == "tmdb_movie_id":
+                if record.tmdb_movie_id is not None:
+                    video.tmdb_movie_id = record.tmdb_movie_id
+            elif spec.video_attr is not None:
+                value = getattr(record, spec.record_attr)
+                if value:
+                    setattr(video, spec.video_attr, value)
+            elif spec.media_info_key is not None:
+                value = getattr(record, spec.record_attr)
+                if value:
+                    media[spec.media_info_key] = value
 
     def refresh(
         self,

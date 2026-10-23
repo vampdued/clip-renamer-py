@@ -44,6 +44,10 @@ from design_system import DSButton
 from design_system.icons import get_icon
 from design_system.tokens import active_tokens, SpatialTokens
 
+# The single video-extension vocabulary (F-069): every drop handler and file
+# filter in the app reads this instead of keeping a local copy.
+VIDEO_EXTENSIONS = (".mp4", ".mkv", ".avi", ".mov", ".webm")
+
 
 class CollapsibleSection(QWidget):
     toggled = Signal(bool)
@@ -452,7 +456,7 @@ class EmptyDropZoneOverlay(QWidget):
         self.card.style().unpolish(self.card)
         self.card.style().polish(self.card)
 
-        video_extensions = ('.mp4', '.mkv', '.avi', '.mov', '.webm')
+        video_extensions = VIDEO_EXTENSIONS
         files = []
         if event.mimeData().hasUrls():
             for url in event.mimeData().urls():

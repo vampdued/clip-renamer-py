@@ -52,6 +52,8 @@ from PySide6.QtWidgets import (
 
 # Presentation layer (modular ui package)
 from ui import (
+    FIELD_ATTRS,
+    VIDEO_EXTENSIONS,
     ClipEdit,
     ClipInspectorPanel,
     ClipTableController,
@@ -98,9 +100,8 @@ from rename_engine import (
     MAX_PATH_LEN,
 )
 from media_utils import (
+    MediaInspector,
     ToolAvailability,
-    check_tools,
-    get_standard_resolution,
 )
 from settings_store import SettingsStore
 from template_engine import FACTORY_PRESETS
@@ -141,8 +142,7 @@ from project_store import (
 from ui.controllers.project_session import ProjectLockedError, ProjectSession
 from ui.dialogs.relink_dialog import RelinkDialog
 
-# Supported video extensions
-VIDEO_EXTS = {'.mp4', '.mkv', '.avi', '.mov', '.webm'}
+# Supported video extensions — single source: ui.widgets.modern_widgets.VIDEO_EXTENSIONS (F-069).
 logger = logging.getLogger(__name__)
 FFMPEG_PATH = 'ffmpeg'  # Assume in PATH or set absolute path
 FFPROBE_PATH = 'ffprobe'  # Assume in PATH or set absolute path
@@ -261,15 +261,6 @@ class ClipRenamerApp(QMainWindow):
     COL_DURATION = 8
     COL_NEW_NAME = 9
     TOTAL_COLUMNS = 10
-
-    # Which table column mirrors each inspector edit field (c4 seam).
-    EDIT_FIELD_COLUMNS = {
-        "movie": COL_MOVIE,
-        "year": COL_YEAR,
-        "source": COL_SOURCE,
-        "heroines": COL_HEROINES,
-        "scene_tag": COL_SCENE,
-    }
 
     # Human labels for the same fields (used in Undo/Redo command labels).
     EDIT_FIELD_LABELS = {
@@ -392,6 +383,7 @@ class ClipRenamerApp(QMainWindow):
         self.ffmpeg_available = False
         self.ffprobe_available = False
         self._tools_detected = False
+        self._media_inspector = MediaInspector()
         # Initialize logging (after basic attributes exist)
         self.logger = configure_logging(self.log_path)
         self.logger.info('Application startup sequence initiated.')
@@ -495,7 +487,7 @@ class ClipRenamerApp(QMainWindow):
         """Detect availability of ffmpeg/ffprobe once at startup and inform user if missing."""
         if self._tools_detected:
             return
-        tools = check_tools()
+        tools = self._media_inspector.check_tools()
         self.ffmpeg_available = tools.ffmpeg
         self.ffprobe_available = tools.ffprobe
         self._tools_detected = True
@@ -1397,15 +1389,8 @@ class ClipRenamerApp(QMainWindow):
         The single applier behind every ClipFieldsCommand (cell edits,
         inspector applies, cast chips).
         """
-        attrs = {
-            "movie": "movie_name",
-            "year": "year",
-            "source": "source",
-            "heroines": "heroines",
-            "scene_tag": "scene_tag",
-        }
         for name, value in fields.items():
-            attr = attrs.get(name)
+            attr = FIELD_ATTRS.get(name)
             if attr is None:
                 continue
             setattr(video, attr, list(value) if name == "heroines" else value)
@@ -1478,7 +1463,7 @@ class ClipRenamerApp(QMainWindow):
     def dragEnterEvent(self, event: QDragEnterEvent):
         if event.mimeData().hasUrls():
             urls = event.mimeData().urls()
-            if any(url.toLocalFile().lower().endswith(tuple(VIDEO_EXTS)) for url in urls if url.isLocalFile()):
+            if any(url.toLocalFile().lower().endswith(VIDEO_EXTENSIONS) for url in urls if url.isLocalFile()):
                 event.acceptProposedAction()
             else:
                 event.ignore()
@@ -1494,12 +1479,12 @@ class ClipRenamerApp(QMainWindow):
             for url in event.mimeData().urls():
                 if url.isLocalFile():
                     path = url.toLocalFile()
-                    if os.path.isfile(path) and path.lower().endswith(tuple(VIDEO_EXTS)):
+                    if os.path.isfile(path) and path.lower().endswith(VIDEO_EXTENSIONS):
                         files_to_process.append(path)
                     elif os.path.isdir(path):
                         for root, _, filenames in os.walk(path):
                             for filename in filenames:
-                                if filename.lower().endswith(tuple(VIDEO_EXTS)):
+                                if filename.lower().endswith(VIDEO_EXTENSIONS):
                                     files_to_process.append(os.path.join(root, filename))
 
             if files_to_process:
@@ -1539,7 +1524,7 @@ class ClipRenamerApp(QMainWindow):
         valid_fps_to_probe = []
         added_entries: List[Tuple[int, VideoFile]] = []
         for filepath in files_to_process:
-            if os.path.splitext(filepath)[1].lower() in VIDEO_EXTS:
+            if os.path.splitext(filepath)[1].lower() in VIDEO_EXTENSIONS:
                 video = VideoFile(filepath)
                 # Identity is resolved on add and made durable immediately, so
                 # previews, edits, and later renames all name the same record.
@@ -2674,7 +2659,7 @@ class ClipRenamerApp(QMainWindow):
                 self,
                 "Select Video Files",
                 self.last_selected_dir,
-                f"Video Files ({' '.join(['*' + ext for ext in VIDEO_EXTS])});;All Files (*.*)",
+                f"Video Files ({' '.join(['*' + ext for ext in VIDEO_EXTENSIONS])});;All Files (*.*)",
             )
             if filepaths:
                 self.process_selected_files(filepaths)
@@ -2757,7 +2742,7 @@ class ClipRenamerApp(QMainWindow):
 
         after = self._snapshot_fields(video)
         changed = self._changed_fields(before, after)
-        self.table_controller.set_field_cells(selected_row, video, set(self.EDIT_FIELD_COLUMNS))
+        self.table_controller.set_field_cells(selected_row, video, set(self.table_controller.EDIT_FIELD_COLUMNS))
         self.table_controller.update_preview_for_video(video)
         if changed:
             before_subset = {name: before[name] for name in changed}
@@ -3037,7 +3022,9 @@ class ClipRenamerApp(QMainWindow):
                 and video.media_info['height'] > 0
             ):
                 w, h = video.media_info['width'], video.media_info['height']
-                new_res_str = get_standard_resolution(w, h) if self.res_action.isChecked() else f"{h}p"
+                new_res_str = (
+                    self._media_inspector.get_standard_resolution(w, h) if self.res_action.isChecked() else f"{h}p"
+                )
 
                 video.media_info['resolution'] = new_res_str
                 self.table_controller.refresh_row(row)

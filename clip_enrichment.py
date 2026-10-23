@@ -48,22 +48,6 @@ from source_tags import normalize_source
 
 logger = logging.getLogger(__name__)
 
-#: Fields an enrichment proposal may carry. The names are the agent-facing
-#: ``clip.edit`` vocabulary plus ``cast`` (JSON) and ``content_type``.
-EDIT_FIELDS = (
-    "title",
-    "year",
-    "cast",
-    "tmdb_movie_id",
-    "media_type",
-    "content_type",
-    "resolution",
-    "media_format",
-    "duration",
-    "source",
-    "scene",
-)
-
 _PLACEHOLDERS = {"", "unknown", "n/a", "na", "unk", ".", "none", "null"}
 _MEDIA_FORMATS = {"SDR", "HDR", "HDR10", "HDR10+", "DoVi", "HLG"}
 _YEAR_RE = re.compile(r"^(19[5-9]\d|20\d{2}|2100)$")
@@ -198,18 +182,79 @@ def validate_scene(value: Any) -> str:
     return _text(value)
 
 
+@dataclass(frozen=True)
+class EnrichmentField:
+    """One canonical enrichment field (F-033).
+
+    ``name`` is the agent-facing vocabulary (``"title"``); ``record_attr`` the
+    ClipRecordModel attribute (``"movie_title"``); ``video_attr`` /
+    ``media_info_key`` locate the value on a working-set VideoFile
+    (``"movie_name"`` / ``"resolution"``); ``column`` is the clip_records DB
+    column; ``validator`` validates a proposed value (None for ``cast``,
+    whose payload is normalized by the ``_cast_payload`` method);
+    ``override_aliases`` are accepted spellings in ``overrides``;
+    ``current_fn`` overrides the plain ``getattr`` for ``_current_value``.
+    """
+
+    name: str
+    record_attr: str
+    video_attr: Optional[str]
+    media_info_key: Optional[str]
+    column: str
+    validator: Optional[Callable[[Any], Any]]
+    override_aliases: Tuple[str, ...] = ()
+    current_fn: Optional[Callable[[ClipRecordModel], Any]] = None
+
+
+def _cast_current(record: ClipRecordModel) -> Any:
+    return [member.to_dict() for member in record.cast]
+
+
+def _content_type_current(record: ClipRecordModel) -> Any:
+    return derive_content_type(record.media_type, record.tmdb_movie_id, record.content_type)
+
+
+#: The single source of truth for the enrichment vocabulary. EDIT_FIELDS,
+#: _VALIDATORS, the override aliases, _current_value, _edit_fields,
+#: _columns_for, and the reconciler's changed_fields/hydrate are all derived
+#: from this table — add a field here and nowhere else.
+ENRICHMENT_FIELDS: Tuple[EnrichmentField, ...] = (
+    EnrichmentField("title", "movie_title", "movie_name", None, "movie_title", validate_title, ("movie_title",)),
+    EnrichmentField("year", "year", "year", None, "year", validate_year),
+    EnrichmentField("cast", "cast", "heroines", None, "cast_json", None, ("cast_names",), _cast_current),
+    EnrichmentField(
+        "tmdb_movie_id", "tmdb_movie_id", "tmdb_movie_id", None, "tmdb_movie_id", validate_tmdb_id, ("tmdb_id",)
+    ),
+    EnrichmentField("media_type", "media_type", "media_type", None, "media_type", validate_media_type),
+    EnrichmentField(
+        "content_type",
+        "content_type",
+        "content_type",
+        None,
+        "content_type",
+        validate_content_type,
+        (),
+        _content_type_current,
+    ),
+    EnrichmentField("resolution", "resolution", None, "resolution", "resolution", validate_resolution),
+    EnrichmentField("media_format", "media_format", None, "media_format", "media_format", validate_media_format),
+    EnrichmentField("duration", "duration", None, "duration", "duration", validate_duration),
+    EnrichmentField("source", "source", "source", None, "source", validate_source),
+    EnrichmentField("scene", "scene_tag", "scene_tag", None, "scene_tag", validate_scene, ("scene_tag",)),
+)
+
+_FIELD_BY_NAME: Dict[str, EnrichmentField] = {spec.name: spec for spec in ENRICHMENT_FIELDS}
+
+#: Fields an enrichment proposal may carry. The names are the agent-facing
+#: ``clip.edit`` vocabulary plus ``cast`` (JSON) and ``content_type``.
+EDIT_FIELDS: Tuple[str, ...] = tuple(spec.name for spec in ENRICHMENT_FIELDS)
+
 _VALIDATORS: Dict[str, Callable[[Any], Any]] = {
-    "title": validate_title,
-    "year": validate_year,
-    "tmdb_movie_id": validate_tmdb_id,
-    "media_type": validate_media_type,
-    "content_type": validate_content_type,
-    "resolution": validate_resolution,
-    "media_format": validate_media_format,
-    "duration": validate_duration,
-    "source": validate_source,
-    "scene": validate_scene,
+    spec.name: spec.validator for spec in ENRICHMENT_FIELDS if spec.validator is not None
 }
+
+#: Accepted override spellings -> canonical field name.
+_OVERRIDE_ALIASES: Dict[str, str] = {alias: spec.name for spec in ENRICHMENT_FIELDS for alias in spec.override_aliases}
 
 
 def _normalize_title(value: Any) -> str:
@@ -788,14 +833,8 @@ class ClipEnrichment:
         overrides: Mapping[str, Any],
         warnings: List[ProposalWarning],
     ) -> None:
-        aliases = {
-            "movie_title": "title",
-            "tmdb_id": "tmdb_movie_id",
-            "scene_tag": "scene",
-            "cast_names": "cast",
-        }
         for raw_name, raw_value in (overrides or {}).items():
-            name = aliases.get(_text(raw_name), _text(raw_name))
+            name = _OVERRIDE_ALIASES.get(_text(raw_name), _text(raw_name))
             if name not in EDIT_FIELDS:
                 warnings.append(
                     ProposalWarning("unknown_override", f"Unknown override field {raw_name!r}.", _text(raw_name))
@@ -854,29 +893,12 @@ class ClipEnrichment:
 
     @staticmethod
     def _current_value(record: ClipRecordModel, name: str) -> Any:
-        if name == "title":
-            return record.movie_title
-        if name == "year":
-            return record.year
-        if name == "cast":
-            return [member.to_dict() for member in record.cast]
-        if name == "tmdb_movie_id":
-            return record.tmdb_movie_id
-        if name == "media_type":
-            return record.media_type
-        if name == "content_type":
-            return derive_content_type(record.media_type, record.tmdb_movie_id, record.content_type)
-        if name == "resolution":
-            return record.resolution
-        if name == "media_format":
-            return record.media_format
-        if name == "duration":
-            return record.duration
-        if name == "source":
-            return record.source
-        if name == "scene":
-            return record.scene_tag
-        return ""
+        spec = _FIELD_BY_NAME.get(name)
+        if spec is None:
+            return ""
+        if spec.current_fn is not None:
+            return spec.current_fn(record)
+        return getattr(record, spec.record_attr)
 
     # ----------------------------------------------------------------- apply ---
     def apply(
@@ -1003,7 +1025,8 @@ class ClipEnrichment:
         result: Dict[str, Any] = {}
         for change in accepted:
             if change.field == "cast":
-                result["cast"] = self._cast_payload(change.proposed or [])
+                # Normalized once at proposal build (F-034); pass through unchanged.
+                result["cast"] = change.proposed or []
             else:
                 result[change.field] = change.proposed
         return result
@@ -1011,31 +1034,15 @@ class ClipEnrichment:
     def _columns_for(self, edit_fields: Mapping[str, Any]) -> Dict[str, Any]:
         columns: Dict[str, Any] = {}
         for name, value in edit_fields.items():
-            if name == "title":
-                columns["movie_title"] = validate_title(value)
-            elif name == "year":
-                columns["year"] = validate_year(value)
-            elif name == "cast":
-                payload = self._cast_payload(value or [])
-                columns["cast_json"] = json.dumps(payload, ensure_ascii=False)
-            elif name == "tmdb_movie_id":
-                columns["tmdb_movie_id"] = validate_tmdb_id(value)
-            elif name == "media_type":
-                columns["media_type"] = validate_media_type(value)
-            elif name == "content_type":
-                columns["content_type"] = validate_content_type(value)
-            elif name == "resolution":
-                columns["resolution"] = validate_resolution(value)
-            elif name == "media_format":
-                columns["media_format"] = validate_media_format(value)
-            elif name == "duration":
-                columns["duration"] = validate_duration(value)
-            elif name == "source":
-                columns["source"] = validate_source(value)
-            elif name == "scene":
-                columns["scene_tag"] = validate_scene(value)
-            else:
+            if name == "cast":
+                # The payload was normalized at proposal build (F-034); _cast_payload
+                # is idempotent on payloads, so serialize directly.
+                columns["cast_json"] = json.dumps(value or [], ensure_ascii=False)
+                continue
+            spec = _FIELD_BY_NAME.get(name)
+            if spec is None or spec.validator is None:
                 raise EnrichmentValidationError(f"unsupported enrichment field {name!r}")
+            columns[spec.column] = spec.validator(value)
         return columns
 
 

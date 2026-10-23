@@ -18,8 +18,9 @@ from ui.dialogs import (
     TmdbImportDialog,
     TmdbTokenDialog,
 )
-from ui.inspector_panel import ClipEdit, ClipInspectorPanel, display_value, highlight_filename_syntax
+from ui.inspector_panel import FIELD_ATTRS, ClipEdit, ClipInspectorPanel, display_value, highlight_filename_syntax
 from ui.widgets import (
+    VIDEO_EXTENSIONS,
     BadgeItemDelegate,
     CollapsibleSection,
     CommandToolBar,
@@ -37,6 +38,8 @@ from ui.controllers import (
 )
 
 __all__ = [
+    "FIELD_ATTRS",
+    "VIDEO_EXTENSIONS",
     "ClipTableController",
     "MediaProbeQueue",
     "MovieEnrichment",

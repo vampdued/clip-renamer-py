@@ -34,15 +34,27 @@ class ToolAvailability:
 
 @dataclass
 class MediaProbeResult:
-    """Consolidated media probing and thumbnail output."""
+    """Consolidated media probing and thumbnail output.
+
+    Tool state has one representation (F-039): ``tools``. The ``*_missing``
+    flags are derived properties so call sites read whichever form fits
+    without a second source of truth.
+    """
 
     filepath: str
     media_info: Dict[str, Any] = field(default_factory=dict)
     thumbnail_path: Optional[str] = None
     warnings: List[str] = field(default_factory=list)
     errors: List[str] = field(default_factory=list)
-    ffmpeg_missing: bool = False
-    ffprobe_missing: bool = False
+    tools: ToolAvailability = field(default_factory=ToolAvailability)
+
+    @property
+    def ffmpeg_missing(self) -> bool:
+        return not self.tools.ffmpeg
+
+    @property
+    def ffprobe_missing(self) -> bool:
+        return not self.tools.ffprobe
 
 
 class MediaInspector:
@@ -93,10 +105,9 @@ class MediaInspector:
         if side_data_list:
             for side_data in side_data_list:
                 side_type = side_data.get('side_data_type', '')
+                # Case-insensitive: 'DOVI'/'Dolby' are subsumed by the .lower() checks (F-041).
                 if (
-                    'DOVI' in side_type
-                    or 'dovi' in side_type.lower()
-                    or 'Dolby' in side_type
+                    'dovi' in side_type.lower()
                     or 'dolby' in side_type.lower()
                     or side_data.get('dv_profile') is not None
                 ):
@@ -107,6 +118,8 @@ class MediaInspector:
             return "DoVi"
 
         # 3. HDR10 / HDR10+ / HLG color transfer curves
+        # 'smpt2084' is kept as tolerance for a misspelled transfer value (F-041:
+        # likely a typo of 'smpte2084', but dropping it would change behavior).
         if color_transfer and color_transfer.lower() in ['smpte2084', 'smpte-st-2084', 'pq', 'smpt2084']:
             if re.search(r'(?i)\bHDR10\+(?=[._\s-]|$)', os.path.basename(filepath)):
                 return "HDR10+"
@@ -134,10 +147,10 @@ class MediaInspector:
         if width == 0 or height == 0:
             return "Unknown"
 
-        for std_w, std_h, lbl in standard_resolutions:
-            if width == std_w and height == std_h:
-                return lbl
-
+        # The exact-match loop is subsumed by the fuzzy loop below (F-042):
+        # an exact (w, h) pair always satisfies abs(w-std_w)<=40 with the
+        # height window, at the same table entry (nearest other width is
+        # >200px away), so the first loop could never return differently.
         for std_w, std_h, lbl in standard_resolutions:
             if abs(width - std_w) <= 40:
                 if (height <= std_h + 20 and height >= std_h * 0.70) or (
@@ -344,8 +357,7 @@ class MediaInspector:
             thumbnail_path=thumb_path,
             warnings=warnings,
             errors=errors,
-            ffmpeg_missing=not tool_status.ffmpeg,
-            ffprobe_missing=not tool_status.ffprobe,
+            tools=tool_status,
         )
 
     def _get_startupinfo(self) -> Optional[Any]:
@@ -355,14 +367,3 @@ class MediaInspector:
             startupinfo.wShowWindow = subprocess.SW_HIDE
             return startupinfo
         return None
-
-
-# Module-level singleton and facades
-_default_inspector = MediaInspector()
-
-check_tools = _default_inspector.check_tools
-probe_media = _default_inspector.probe_media
-get_media_info = _default_inspector.get_media_info
-generate_thumbnail = _default_inspector.generate_thumbnail
-get_standard_resolution = _default_inspector.get_standard_resolution
-determine_media_format = _default_inspector.determine_media_format

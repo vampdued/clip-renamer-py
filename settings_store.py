@@ -16,6 +16,7 @@ import os
 import shutil
 import threading
 from dataclasses import dataclass, field
+from dataclasses import fields as dataclass_fields
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -48,24 +49,19 @@ class AppConfig:
     extra: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
-        """Convert to dict, merging extra unmodeled keys at top-level."""
-        data = {
-            "theme": self.theme,
-            "last_dir": self.last_dir,
-            "collision_strategy": self.collision_strategy,
-            "generate_nfo": self.generate_nfo,
-            "tmdb_proxy_url": self.tmdb_proxy_url,
-            "library_catalogue_path": self.library_catalogue_path,
-            "win_geometry": self.win_geometry,
-            "win_state": self.win_state,
-            "horizontal_splitter_state": self.horizontal_splitter_state,
-            "sidebar_visible": self.sidebar_visible,
-            "column_widths": self.column_widths,
-            "visible_columns": self.visible_columns,
-            "active_template_preset": self.active_template_preset,
-            "custom_naming_presets": self.custom_naming_presets,
-            "recent_projects": list(self.recent_projects),
-        }
+        """Convert to dict, merging extra unmodeled keys at top-level.
+
+        Field list derived from the dataclass (F-045) so adding a field
+        needs no second edit here.
+        """
+        data: Dict[str, Any] = {}
+        for f in dataclass_fields(self):
+            if f.name == "extra":
+                continue
+            value = getattr(self, f.name)
+            if f.name == "recent_projects":
+                value = list(value)
+            data[f.name] = value
         # Merge unmodeled keys without overwriting explicit fields
         for k, v in self.extra.items():
             if k not in data:
@@ -76,23 +72,7 @@ class AppConfig:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> AppConfig:
         """Construct AppConfig from dict, capturing any unrecognized keys into extra."""
-        known_keys = {
-            "theme",
-            "last_dir",
-            "collision_strategy",
-            "generate_nfo",
-            "tmdb_proxy_url",
-            "library_catalogue_path",
-            "win_geometry",
-            "win_state",
-            "horizontal_splitter_state",
-            "sidebar_visible",
-            "column_widths",
-            "visible_columns",
-            "active_template_preset",
-            "custom_naming_presets",
-            "recent_projects",
-        }
+        known_keys = {f.name for f in dataclass_fields(cls)} - {"extra"}
         kwargs: Dict[str, Any] = {}
         extra: Dict[str, Any] = {}
 

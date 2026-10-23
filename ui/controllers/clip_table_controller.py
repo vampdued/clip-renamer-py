@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from design_system import DSTableWidget
 from rename_engine import RenameEngine, VideoFile
+from ui.inspector_panel import FIELD_ATTRS
 from ui.widgets.modern_widgets import BadgeItemDelegate, MonospaceItemDelegate
 
 
@@ -278,13 +279,7 @@ class ClipTableController(QObject):
 
     @staticmethod
     def _field_display_value(name: str, video: VideoFile) -> str:
-        attr = {
-            "movie": "movie_name",
-            "year": "year",
-            "source": "source",
-            "heroines": "heroines",
-            "scene_tag": "scene_tag",
-        }[name]
+        attr = FIELD_ATTRS[name]
         value = getattr(video, attr, "")
         if isinstance(value, (list, tuple)):
             return ", ".join(str(v) for v in value)
@@ -293,13 +288,7 @@ class ClipTableController(QObject):
     @staticmethod
     def _field_model_value(name: str, video: VideoFile) -> Any:
         """A mapped field's current value in domain form (cast stays a list)."""
-        attr = {
-            "movie": "movie_name",
-            "year": "year",
-            "source": "source",
-            "heroines": "heroines",
-            "scene_tag": "scene_tag",
-        }[name]
+        attr = FIELD_ATTRS[name]
         value = getattr(video, attr, "")
         return list(value) if isinstance(value, (list, tuple)) else value
 

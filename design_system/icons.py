@@ -63,6 +63,20 @@ def _current_device_pixel_ratio() -> float:
     return float(screen.devicePixelRatio()) if screen is not None else 1.0
 
 
+# The single icon-alias vocabulary (F-129): fallback names for icons that
+# exist in SVG_REGISTRY under a different key. Shared by get_icon() and
+# get_qss_icon_path() so the two can never drift apart.
+ICON_ALIASES = {
+    "edit": "pencil",
+    "delete": "trash",
+    "remove": "trash",
+    "add": "plus",
+    "dismiss": "close",
+    "inspector": "sidebar",
+    "panel": "sidebar",
+}
+
+
 class IconRegistry:
     """Manages creation, tinting, and caching of QIcons from raw SVG vectors."""
 
@@ -83,17 +97,8 @@ class IconRegistry:
 
         svg = SVG_REGISTRY.get(name)
         if not svg:
-            # Fallback aliases
-            aliases = {
-                "edit": "pencil",
-                "delete": "trash",
-                "remove": "trash",
-                "add": "plus",
-                "dismiss": "close",
-                "inspector": "sidebar",
-                "panel": "sidebar",
-            }
-            svg = SVG_REGISTRY.get(aliases.get(name, ""))
+            # Fallback aliases (shared ICON_ALIASES table, F-129).
+            svg = SVG_REGISTRY.get(ICON_ALIASES.get(name, ""))
 
         if not svg:
             return QIcon()
@@ -178,8 +183,7 @@ def get_qss_icon_path(name: str, color: str = "#57606a") -> str:
 
     svg = SVG_REGISTRY.get(name)
     if not svg:
-        aliases = {"edit": "pencil", "delete": "trash", "add": "plus"}
-        svg = SVG_REGISTRY.get(aliases.get(name, ""))
+        svg = SVG_REGISTRY.get(ICON_ALIASES.get(name, ""))
 
     if svg:
         svg_colored = svg.replace('stroke="currentColor"', f'stroke="{color}"')
