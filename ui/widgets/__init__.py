@@ -8,7 +8,6 @@ from ui.widgets.modern_widgets import (
     EmptyDropZoneOverlay,
     MonospaceItemDelegate,
     ResponsiveThumbnailLabel,
-    SearchLineEdit,
 )
 from ui.widgets.tmdb_widgets import TmdbHeroineEdit
 from ui.widgets.tmdb_worker import TmdbEnrichmentWorker
@@ -21,7 +20,6 @@ __all__ = [
     "EmptyDropZoneOverlay",
     "MonospaceItemDelegate",
     "ResponsiveThumbnailLabel",
-    "SearchLineEdit",
     "TmdbHeroineEdit",
     "TmdbEnrichmentWorker",
 ]

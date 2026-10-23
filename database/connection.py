@@ -14,8 +14,6 @@ from .schema import MigrationEngine
 logger = logging.getLogger(__name__)
 
 _DEFAULT_DB_NAME = "clip_renamer.db"
-_GLOBAL_DB_INSTANCE: Optional[AppDatabase] = None
-_INSTANCE_LOCK = threading.Lock()
 
 
 class AppDatabase:
@@ -110,21 +108,11 @@ class AppDatabase:
                 logger.debug("Database close error: %s", e)
 
 
-def get_database(db_path: Optional[str] = None) -> AppDatabase:
-    """Returns a singleton or configured AppDatabase instance."""
-    global _GLOBAL_DB_INSTANCE
-    with _INSTANCE_LOCK:
-        if db_path is not None:
-            return AppDatabase(db_path)
-        if _GLOBAL_DB_INSTANCE is None:
-            _GLOBAL_DB_INSTANCE = AppDatabase(_DEFAULT_DB_NAME)
-        return _GLOBAL_DB_INSTANCE
+def get_database(db_path: str) -> AppDatabase:
+    """Returns a fresh AppDatabase for the given path.
 
-
-def reset_database_instance() -> None:
-    """Closes and resets the singleton instance (useful for testing)."""
-    global _GLOBAL_DB_INSTANCE
-    with _INSTANCE_LOCK:
-        if _GLOBAL_DB_INSTANCE is not None:
-            _GLOBAL_DB_INSTANCE.close()
-            _GLOBAL_DB_INSTANCE = None
+    There is deliberately no singleton: every caller passes an explicit path
+    and owns its instance's lifecycle (F-097). The old global instance and
+    reset_database_instance were unreachable from app code.
+    """
+    return AppDatabase(db_path)

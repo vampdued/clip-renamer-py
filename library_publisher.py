@@ -161,31 +161,6 @@ def publish_record_best_effort(record: ClipRecordModel, library_path: Any) -> Pu
         )
 
 
-def auto_publish_record(clip_repo: Any, library_path: Any, path: str) -> Optional[PublishResult]:
-    """Best-effort publish of one clip, for callers that hold a ClipRepository.
-
-    Called after a successful rename when a library catalogue is configured.
-    Returns None when no library is configured or no Clip Record exists for
-    the path. A publish failure is returned as a ``PublishResult`` with
-    ``reason="error"`` so the caller can surface it in activity. Never raises:
-    a failed publish must not roll back the rename.
-
-    The GUI uses :func:`publish_record_best_effort` instead because its
-    repository connection belongs to the GUI thread; this convenience wrapper
-    remains for synchronous callers and tests.
-    """
-    if not (str(library_path or "").strip()):
-        return None
-    try:
-        record = clip_repo.get(path)
-    except Exception as exc:
-        logger.debug("Auto-publish skipped for %s: %s", path, exc)
-        return None
-    if record is None:
-        return None
-    return publish_record_best_effort(record, library_path)
-
-
 def check_library_schema(conn: sqlite3.Connection) -> None:
     """Raise :class:`LibraryPublishError` unless the catalogue can take a publish.
 

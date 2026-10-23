@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .connection import AppDatabase, get_database, reset_database_instance
+from .connection import AppDatabase, get_database
 from .schema import MigrationEngine
 from .actress_repo import ActressModel, ActressRepository
 from .history_repo import DataEditModel, HistoryRepository, RenameBatchModel, RenameItemModel
@@ -15,7 +15,6 @@ from .activity_repo import ActivityEvent, ActivityRepository
 __all__ = [
     "AppDatabase",
     "get_database",
-    "reset_database_instance",
     "MigrationEngine",
     "ActressModel",
     "ActressRepository",

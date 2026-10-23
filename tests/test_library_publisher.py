@@ -13,8 +13,10 @@ marker following the file.
 """
 
 import json
+import logging
 import os
 import sqlite3
+from typing import Any, Optional
 
 import pytest
 
@@ -36,6 +38,29 @@ from control_plane import (
     op_undo,
 )
 from database.clip_repo import CastMember, ClipRecordModel
+from library_publisher import PublishResult, publish_record_best_effort
+
+logger = logging.getLogger(__name__)
+
+
+def _auto_publish_record(clip_repo: Any, library_path: Any, path: str) -> Optional[PublishResult]:
+    """Test-only helper (moved from library_publisher per F-015).
+
+    Best-effort publish of one clip for callers holding a ClipRepository.
+    Returns None when no library is configured or no Clip Record exists for
+    the path; never raises. Production code uses publish_record_best_effort.
+    """
+    if not (str(library_path or "").strip()):
+        return None
+    try:
+        record = clip_repo.get(path)
+    except Exception as exc:
+        logger.debug("Auto-publish skipped for %s: %s", path, exc)
+        return None
+    if record is None:
+        return None
+    return publish_record_best_effort(record, library_path)
+
 
 #: The library schema the publisher writes: titles plus the scenes table with
 #: V.FaP's 0002_clip_identity columns, and the actresses / scene_cast /
@@ -1126,14 +1151,14 @@ def test_auto_publish_without_library_path_is_a_noop(tmp_path):
     record = make_record(plane, tmp_path / "clip.mp4")
 
     for library_path in (None, "", "   "):
-        assert library_publisher.auto_publish_record(plane.clip_repo, library_path, record.path) is None
+        assert _auto_publish_record(plane.clip_repo, library_path, record.path) is None
 
 
 def test_auto_publish_without_a_record_is_a_noop(tmp_path):
     plane = make_plane(tmp_path)
     lib = make_library(tmp_path)
 
-    assert library_publisher.auto_publish_record(plane.clip_repo, lib, str(tmp_path / "ghost.mp4")) is None
+    assert _auto_publish_record(plane.clip_repo, lib, str(tmp_path / "ghost.mp4")) is None
 
 
 def test_auto_publish_publishes_the_record(tmp_path):
@@ -1141,7 +1166,7 @@ def test_auto_publish_publishes_the_record(tmp_path):
     lib = make_library(tmp_path)
     record = make_record(plane, tmp_path / "clip.mp4")
 
-    result = library_publisher.auto_publish_record(plane.clip_repo, lib, record.path)
+    result = _auto_publish_record(plane.clip_repo, lib, record.path)
 
     assert result is not None
     assert result.published is True
@@ -1156,7 +1181,7 @@ def test_auto_publish_failure_never_raises(tmp_path):
     with open(bad_lib, "w") as fh:
         fh.write("this is not sqlite")
 
-    result = library_publisher.auto_publish_record(plane.clip_repo, bad_lib, record.path)
+    result = _auto_publish_record(plane.clip_repo, bad_lib, record.path)
 
     assert result is not None
     assert result.published is False
@@ -1172,7 +1197,7 @@ def test_auto_publish_survives_a_broken_repo(tmp_path):
         def get(self, path):
             raise RuntimeError("database is gone")
 
-    assert library_publisher.auto_publish_record(BrokenRepo(), lib, "/x/clip.mp4") is None
+    assert _auto_publish_record(BrokenRepo(), lib, "/x/clip.mp4") is None
 
 
 # ---------------------------------------------------------------------------

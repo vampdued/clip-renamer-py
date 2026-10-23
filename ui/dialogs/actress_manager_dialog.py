@@ -43,9 +43,9 @@ import tmdb
 from ui.dialogs.tmdb_import_dialog import TmdbImportDialog
 from ui.widgets.tmdb_worker import TmdbEnrichmentWorker
 from design_system import DSButton
+from design_system.components.input import DSSearchInput
 from design_system.icons import get_icon
 from design_system.tokens import active_tokens, SpatialTokens
-from ui.widgets.modern_widgets import SearchLineEdit
 
 logger = logging.getLogger(__name__)
 
@@ -388,7 +388,7 @@ class ManageActressesDialog(QDialog):
         top_bar = QHBoxLayout()
         top_bar.setSpacing(10)
 
-        self.filter_edit = SearchLineEdit()
+        self.filter_edit = DSSearchInput()
         self.filter_edit.setObjectName("PillSearch")
         self.filter_edit.setPlaceholderText("Filter by name, code, alias, or tag…")
         self.filter_edit.textChanged.connect(self.filter_rows)

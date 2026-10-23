@@ -1025,8 +1025,6 @@ def _search_or_lookup_person(
         tid = parsed["value"]
         try:
             details = _get_person_details(tid, token, proxy_url)
-        except (TmdbAuthError, TmdbWorkerConfigError):
-            raise
         except TmdbError:
             raise
         except Exception:

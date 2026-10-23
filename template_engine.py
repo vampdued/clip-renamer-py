@@ -50,18 +50,6 @@ FACTORY_PRESETS: Dict[str, str] = {
     "Clean Space": "{movie:space} ({year}) - {scene:space} [{resolution}].{clip_id}{ext}",
 }
 
-TOKEN_DESCRIPTIONS: Dict[str, str] = {
-    "{movie}": "Movie or series title",
-    "{year}": "Release year (e.g. 2024)",
-    "{resolution}": "Video resolution (e.g. 2160p, 1080p)",
-    "{source}": "Media source/standard (e.g. WEB-DL, JHS, BDREMUX)",
-    "{heroines}": "Matched heroine codes (e.g. HN26, TMDB53975)",
-    "{scene}": "Scene tag or title",
-    "{media_format}": "HDR format (e.g. DOVI, HDR10+)",
-    "{clip_id}": "Immutable Clip ID (always last; not affected by casing modifiers)",
-    "{ext}": "File extension (e.g. .mkv)",
-}
-
 
 def _split_pattern(pattern: str) -> tuple[str, str]:
     """Split a pattern into its directory prefix and its filename component."""

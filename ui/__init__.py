@@ -27,7 +27,6 @@ from ui.widgets import (
     EmptyDropZoneOverlay,
     MonospaceItemDelegate,
     ResponsiveThumbnailLabel,
-    SearchLineEdit,
     TmdbEnrichmentWorker,
     TmdbHeroineEdit,
 )
@@ -60,7 +59,6 @@ __all__ = [
     "EmptyDropZoneOverlay",
     "MonospaceItemDelegate",
     "ResponsiveThumbnailLabel",
-    "SearchLineEdit",
     "TmdbEnrichmentWorker",
     "TmdbHeroineEdit",
 ]

@@ -8,10 +8,8 @@ legacy history import anymore.
 from __future__ import annotations
 
 import logging
-import os
 from dataclasses import dataclass
 
-from .actress_repo import ActressRepository
 from .connection import AppDatabase
 from .seed import ensure_seed_actresses
 
@@ -37,10 +35,8 @@ class LegacyDataMigrator:
         db: AppDatabase,
         tmdb_cache_path: str = "tmdb_cache.db",
     ) -> None:
+        # tmdb_cache_path is retained for caller compatibility; nothing reads it.
         self.db = db
-        self.tmdb_cache_path = os.path.abspath(tmdb_cache_path)
-
-        self.actress_repo = ActressRepository(db)
 
     def run_auto_migration_if_needed(self) -> MigrationSummary:
         """

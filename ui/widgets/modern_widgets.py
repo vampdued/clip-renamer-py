@@ -4,7 +4,6 @@ Reusable widgets that provide a modern, compact, productivity-focused UI layer.
 Provided components:
  - CollapsibleSection: A group of widgets that can collapse/expand with animation.
  - CommandToolBar: Horizontal bar for primary actions with consistent styling.
- - SearchLineEdit: Line edit with embedded clear + search icon.
 """
 
 from __future__ import annotations
@@ -133,16 +132,6 @@ class CommandToolBar(QWidget):
             btn.setProperty("class", "primary-action")
         self._layout.addWidget(btn)
         return btn
-
-
-from design_system.components.input import DSSearchInput
-
-
-class SearchLineEdit(DSSearchInput):
-    """Line edit with built-in clear button and search icon padding (subclass of DSSearchInput)."""
-
-    def __init__(self, parent: Optional[QWidget] = None):
-        super().__init__(placeholder="Search…", parent=parent)
 
 
 class ResponsiveThumbnailLabel(QLabel):
@@ -462,8 +451,6 @@ class EmptyDropZoneOverlay(QWidget):
         self.card.setProperty("dragActive", False)
         self.card.style().unpolish(self.card)
         self.card.style().polish(self.card)
-
-        import os
 
         video_extensions = ('.mp4', '.mkv', '.avi', '.mov', '.webm')
         files = []

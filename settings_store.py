@@ -228,11 +228,3 @@ def get_settings_store(filepath: Optional[str] = None) -> SettingsStore:
         if path not in _STORES:
             _STORES[path] = SettingsStore(path)
         return _STORES[path]
-
-
-def load_settings(filepath: Optional[str] = None) -> AppConfig:
-    return get_settings_store(filepath).load()
-
-
-def save_settings(config: AppConfig, filepath: Optional[str] = None) -> bool:
-    return get_settings_store(filepath).save(config)
