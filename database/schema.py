@@ -294,6 +294,22 @@ def _migration_v8(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_V8)
 
 
+# Schema v9 - Enrichment content type. The Clip Record is canonical for the
+# clip's durable metadata; ``content_type`` is the minimal movie/tv/other
+# discriminator the enrichment flow sets from a TMDB match or an explicit
+# override. Existing rows keep the empty default and the repository derives a
+# value on read, so the migration is additive and never guesses destructively.
+SCHEMA_V9 = """
+ALTER TABLE clip_records ADD COLUMN content_type TEXT NOT NULL DEFAULT '';
+"""
+
+
+def _migration_v9(conn: sqlite3.Connection) -> None:
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(clip_records)")}
+    if "content_type" not in columns:
+        conn.executescript(SCHEMA_V9)
+
+
 MIGRATIONS: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "initial_schema", _migration_v1),
     (2, "clip_records", _migration_v2),
@@ -303,6 +319,7 @@ MIGRATIONS: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (6, "data_edit_undo_capture", _migration_v6),
     (7, "rename_item_undo_state", _migration_v7),
     (8, "clip_identity", _migration_v8),
+    (9, "content_type", _migration_v9),
 ]
 
 

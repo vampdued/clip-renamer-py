@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+import clip_identity
 from rename_engine import VideoFile
 
 logger = logging.getLogger(__name__)
@@ -385,9 +386,17 @@ def clip_to_dict(video: VideoFile) -> Dict[str, Any]:
     return {
         "path": _as_str(video.filepath),
         "file_size": _safe_file_size(video.filepath),
+        "clip_id": _as_str(getattr(video, "clip_id", "")) or None,
+        # 0 = unknown (old project, legacy row, or unrecorded clip). Never
+        # infer this from a timestamp: an exact token is what makes stale and
+        # conflict distinguishable.
+        "record_revision": _as_revision(getattr(video, "record_revision", 0)),
         "original_basename_no_ext": _as_str(getattr(video, "original_basename_no_ext", "")),
         "movie_name": _as_str(getattr(video, "movie_name", "")),
         "year": _as_str(getattr(video, "year", "")),
+        "tmdb_movie_id": _as_optional_int(getattr(video, "tmdb_movie_id", None)),
+        "media_type": _as_str(getattr(video, "media_type", "")),
+        "content_type": _as_str(getattr(video, "content_type", "")),
         "source": _as_str(getattr(video, "source", "")),
         "scene_tag": _as_str(getattr(video, "scene_tag", "")),
         "heroines": [_as_str(h) for h in (getattr(video, "heroines", None) or [])],
@@ -399,6 +408,12 @@ def clip_to_dict(video: VideoFile) -> Dict[str, Any]:
 def clip_from_dict(data: Mapping[str, Any]) -> VideoFile:
     """Rebuild a VideoFile from a durable clip record."""
     video = VideoFile(_as_str(data.get("path")))
+    # Older project files predate these fields; the path-derived identity and
+    # revision 0 (unknown) remain the safe defaults.
+    stored_clip_id = clip_identity.normalize_clip_id(data.get("clip_id"))
+    if stored_clip_id is not None:
+        video.clip_id = stored_clip_id
+    video.record_revision = _as_revision(data.get("record_revision"))
     # Older project files predate the field: fall back to the path-derived name.
     # A non-string value is corrupt, not provenance: never stringify it.
     original_basename = data.get("original_basename_no_ext")
@@ -406,6 +421,9 @@ def clip_from_dict(data: Mapping[str, Any]) -> VideoFile:
         video.original_basename_no_ext = original_basename
     video.movie_name = _as_str(data.get("movie_name"))
     video.year = _as_str(data.get("year"))
+    video.tmdb_movie_id = _as_optional_int(data.get("tmdb_movie_id"))
+    video.media_type = _as_str(data.get("media_type"))
+    video.content_type = _as_str(data.get("content_type"))
     video.source = _as_str(data.get("source"))
     video.scene_tag = _as_str(data.get("scene_tag"))
     heroines = data.get("heroines")
@@ -518,6 +536,26 @@ def push_recent(recent: Sequence[str], path: str, limit: int = 5) -> List[str]:
 
 def _as_str(value: Any) -> str:
     return "" if value is None else str(value)
+
+
+def _as_revision(value: Any) -> int:
+    """Non-negative integer revision; anything unknown/corrupt becomes 0."""
+    if isinstance(value, bool):
+        return 0
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, number)
+
+
+def _as_optional_int(value: Any) -> Optional[int]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _norm(path: Optional[str]) -> str:

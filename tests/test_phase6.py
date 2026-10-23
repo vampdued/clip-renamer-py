@@ -162,8 +162,8 @@ def test_migration_v5_to_v6_creates_data_edit_history(tmp_path):
 
     db = AppDatabase(path)
     try:
-        # v6 applies on reopen (alongside the main lineage's v7 and v8).
-        assert _applied_versions(db.connection) == [1, 2, 3, 4, 5, 6, 7, 8]
+        # v6 applies on reopen (alongside the main lineage's v7/v8 and v9).
+        assert _applied_versions(db.connection) == [1, 2, 3, 4, 5, 6, 7, 8, 9]
         # Pre-existing clip rows survive the migration.
         row = db.fetchone("SELECT revision FROM clip_records WHERE path_key = '/tmp/old.mp4'")
         assert row["revision"] == 1
@@ -339,6 +339,31 @@ def test_clip_edit_happy_path_bumps_revision(cp):
     assert out["edited"]["revision"] == 2
     # And the token moved: clips.list now reports rev 2.
     assert op_clips_list(cp)["clips"][0]["revision"] == 2
+
+
+def test_clip_edit_metadata_fields(cp):
+    """Source/scene/resolution/media_format/duration fill the Clip Record."""
+    rec = _seed_clip(cp, movie_title="Old")
+    out = op_clip_edit(
+        cp,
+        src=rec.path,
+        expected_revision=1,
+        fields={
+            "source": "webdl",
+            "scene": "Hookah Bar",
+            "resolution": "1080p",
+            "media_format": "SDR",
+            "duration": "04:12",
+        },
+        confirmed=True,
+    )
+    edited = out["edited"]
+    assert edited["source"] == "WEB-DL"  # canonicalised at the op boundary
+    assert edited["scene_tag"] == "Hookah Bar"
+    assert edited["resolution"] == "1080p"
+    assert edited["media_format"] == "SDR"
+    assert edited["duration"] == "04:12"
+    assert edited["revision"] == 2
 
 
 def test_clip_edit_by_record_id(cp):
@@ -902,6 +927,71 @@ def test_cli_clips_list_and_clip_edit_round_trip(cp, tmp_path, monkeypatch):
         cli_main(["clip", "edit", "--src", "/tmp/p6/cli.mp4", "--set", "title=X", "--expected-revision", "1", "--yes"])
         == 2
     )
+
+
+def test_cli_clip_enrich_alias_proposes_then_applies(cp, monkeypatch, capsys):
+    from cli.__main__ import main as cli_main
+
+    monkeypatch.setenv("CLIP_RENAMER_DATA_DIR", str(cp.data_dir.root))
+    record = _seed_clip(cp, path="/tmp/p6/enrich.mp4", movie_title="")
+
+    assert (
+        cli_main(
+            [
+                "--read-only",
+                "clip-enrich",
+                "--record-id",
+                str(record.record_id),
+                "--override",
+                "title=CLI Enriched",
+                "--pretty",
+            ]
+        )
+        == 0
+    )
+    proposal = json.loads(capsys.readouterr().out)
+    assert proposal["applied"] is False
+    assert proposal["proposals"][0]["status"] == "ready"
+    assert proposal["proposals"][0]["accepted_fields"] == ["title"]
+    assert cp.clip_repo.get(record.path).movie_title == ""
+
+    assert (
+        cli_main(
+            [
+                "clip",
+                "enrich",
+                "--record-id",
+                str(record.record_id),
+                "--override",
+                "title=CLI Enriched",
+                "--apply",
+            ]
+        )
+        == 2
+    )
+    assert json.loads(capsys.readouterr().err)["error"]["code"] == "confirmation_required"
+    assert cp.clip_repo.get(record.path).revision == record.revision
+
+    assert (
+        cli_main(
+            [
+                "clip",
+                "enrich",
+                "--record-id",
+                str(record.record_id),
+                "--override",
+                "title=CLI Enriched",
+                "--apply",
+                "--yes",
+                "--pretty",
+            ]
+        )
+        == 0
+    )
+    applied = json.loads(capsys.readouterr().out)
+    assert applied["applied_count"] == 1
+    assert applied["results"][0]["status"] == "applied"
+    assert cp.clip_repo.get(record.path).movie_title == "CLI Enriched"
 
 
 def test_cli_clip_list_and_get_round_trip(cp, monkeypatch, capsys):

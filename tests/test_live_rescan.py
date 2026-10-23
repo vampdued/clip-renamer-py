@@ -3,8 +3,9 @@
 The GUI's 1s activity poll detects execute/undo/data-edit events from OTHER
 instances and refreshes only what changed:
 
-- instance_id filtering: own-instance event -> no rescan; other-instance
-  (CLI/MCP, or another GUI even with actor="user") -> rescan
+- instance_id filtering: own-instance *user* event -> no rescan; targeted
+  CLI/MCP rows (which carry the target's instance_id) and other-instance
+  user events -> rescan
 - moves: the row's path reference is swapped old->new BEFORE re-probing (the
   old src path no longer exists on disk — never marked "missing"); undo
   moves apply reversed
@@ -28,7 +29,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from PySide6.QtWidgets import QApplication
 
+from control_plane import ACTOR_MCP, build_control_plane, op_execute, op_plan
 from data_directory import DataDirectory
+from database.clip_repo import CastMember, ClipRecordModel
+from instance_registry import register_instance, unregister_instance
 from rename_app import ClipRenamerApp
 from rename_engine import VideoFile
 
@@ -63,6 +67,9 @@ class _ProbeStub:
 
     def active_filepaths(self):
         return []
+
+    def cancel_all(self):
+        pass
 
 
 @pytest.fixture
@@ -125,6 +132,42 @@ def test_cli_execute_event_rescans(gui_window, probe_stub):
     assert _probed_paths(probe_stub) == [os.path.normpath("/tmp/live_b.mp4")]
 
 
+def test_targeted_mcp_execute_event_rescans(gui_window, probe_stub):
+    """A CLI/MCP call that targets this GUI stamps its instance_id on the feed.
+
+    That must not make the target GUI treat the external rename as an
+    already-applied local action: only actor="user" rows are local.
+    """
+    video = _add_clip(gui_window, "/tmp/live_a.mp4")
+    _record(
+        gui_window,
+        "mcp",
+        "execute",
+        {"moves": [{"old": "/tmp/live_a.mp4", "new": "/tmp/live_b.mp4"}]},
+        instance_id="gui-1",
+    )
+    gui_window._poll_activity_events()
+
+    assert video.filepath == os.path.normpath("/tmp/live_b.mp4")
+    assert _probed_paths(probe_stub) == [os.path.normpath("/tmp/live_b.mp4")]
+
+
+def test_targeted_cli_clip_edit_event_rescans(gui_window, probe_stub):
+    """The same target-instance rule applies to data-edit path events."""
+    _add_clip(gui_window, "/tmp/live_a.mp4")
+    _record(
+        gui_window,
+        "cli",
+        "clip.edit",
+        {"paths": ["/tmp/live_a.mp4"]},
+        instance_id="gui-1",
+    )
+    gui_window._poll_activity_events()
+
+    assert _probed_paths(probe_stub) == [os.path.normpath("/tmp/live_a.mp4")]
+    assert not gui_window.table_controller.is_row_stale(0)
+
+
 def test_rescan_probe_reports_ffprobe_availability_not_ffmpeg(gui_window, probe_stub):
     """Regression pin (reviewer SHOULD-FIX): _enqueue_rescan_probe built its
     ToolAvailability with ffprobe copied from ffmpeg_available, so on a
@@ -168,6 +211,53 @@ def test_other_gui_user_event_rescans(gui_window, probe_stub):
 
     assert video.filepath == os.path.normpath("/tmp/live_b.mp4")
     assert _probed_paths(probe_stub) == [os.path.normpath("/tmp/live_b.mp4")]
+
+
+def test_targeted_control_plane_execute_refreshes_target_gui(tmp_path, monkeypatch):
+    """End-to-end: an MCP execute targeting this GUI's instance must rescan it.
+
+    This is the real shape of the bug: ``op_execute(..., instance_id=target)``
+    records the event in the target's feed stamped with the target's own id.
+    The poll must still treat it as external work (actor != "user").
+    """
+    home = tmp_path / "xdg"
+    home.mkdir()
+    monkeypatch.setenv("XDG_DATA_HOME", str(home))
+    # Windows' default_root() reads APPDATA, not XDG_DATA_HOME; set both so
+    # the registry used by register_instance() is hermetic on every platform.
+    monkeypatch.setenv("APPDATA", str(home))
+    target_dir = tmp_path / "target"
+    caller_dir = tmp_path / "caller"
+    target_dir.mkdir()
+    caller_dir.mkdir()
+    src = target_dir / "old.mp4"
+    src.write_text("x", encoding="utf-8")
+
+    instance_id = register_instance(data_dir=target_dir, argv_label="gui")
+    cp = build_control_plane(data_dir=str(caller_dir), actor=ACTOR_MCP)
+    gui = None
+    try:
+        gui = ClipRenamerApp(data_dir=DataDirectory(target_dir))
+        gui.gui_instance_id = instance_id
+        stub = _ProbeStub()
+        monkeypatch.setattr(gui, "probe_queue", stub)
+        monkeypatch.setattr(gui, "_ensure_backend_tools_detected", lambda: None)
+        video = _add_clip(gui, str(src))
+
+        plan = op_plan(cp, [str(src)], movie="Targeted", year="2026")
+        result = op_execute(cp, plan, confirmed=True, instance_id=instance_id)
+        assert result["renamed"] == 1
+        new_path = os.path.normpath(result["operations"][0]["dst"])
+
+        gui._poll_activity_events()
+
+        assert video.filepath == new_path
+        assert _probed_paths(stub) == [new_path]
+    finally:
+        if gui is not None:
+            gui.close()
+        cp.db.close()
+        unregister_instance(instance_id)
 
 
 def test_undo_moves_apply_reversed(gui_window, probe_stub):
@@ -368,6 +458,82 @@ def test_paths_event_reprobes(gui_window, probe_stub):
 
     assert _probed_paths(probe_stub) == [os.path.normpath("/tmp/live_a.mp4")]
     assert not gui_window.table_controller.is_row_stale(0)
+
+
+def test_paths_event_hydrates_clip_record_metadata(gui_window, probe_stub):
+    """The feed carries paths only; the row must reload the edited record."""
+    video = _add_clip(gui_window, "/tmp/live_record.mp4", movie="Old")
+    gui_window.clip_repo.upsert(
+        ClipRecordModel(
+            path="/tmp/live_record.mp4",
+            filename="live_record.mp4",
+            movie_title="Fidaa",
+            year="2017",
+            source="WEB-DL",
+            scene_tag="Vachinde",
+            resolution="1080p",
+            media_format="SDR",
+            duration="04:40",
+            cast=[CastMember(code="TMDB1473119", name="Sai Pallavi", tmdb_person_id=1473119)],
+        )
+    )
+    _record(
+        gui_window,
+        "mcp",
+        "clip.edit",
+        {"paths": ["/tmp/live_record.mp4"]},
+        instance_id=None,
+    )
+    gui_window._poll_activity_events()
+
+    assert video.movie_name == "Fidaa"
+    assert video.year == "2017"
+    assert video.source == "WEB-DL"
+    assert video.scene_tag == "Vachinde"
+    assert video.heroines == ["Sai Pallavi"]
+    assert video.media_info["resolution"] == "1080p"
+    assert video.media_info["media_format"] == "SDR"
+    assert video.media_info["duration"] == "04:40"
+    assert _probed_paths(probe_stub) == [os.path.normpath("/tmp/live_record.mp4")]
+    assert not gui_window.table_controller.is_row_stale(0)
+
+
+def test_project_reconciliation_badges_stale_and_hydrates_recovery(gui_window):
+    """Saved projects defer refresh; recovery hydrates; conflicts are refused."""
+    path = "/tmp/live_project_reconcile.mp4"
+    record = gui_window.clip_repo.upsert(ClipRecordModel(path=path, movie_title="V1"))
+    record = gui_window.clip_repo.update_checked(path, record.revision, {"movie_title": "V2"})
+    record = gui_window.clip_repo.update_checked(path, record.revision, {"movie_title": "Record Title"})
+
+    saved = VideoFile(path)
+    saved.clip_id = record.clip_id
+    saved.record_revision = 2
+    saved.movie_name = "Saved Override"
+    report = gui_window._reconcile_project_videos([saved], recovery=False)
+
+    assert report["stale_paths"] == [path]
+    assert report["hydrated"] == 0
+    assert saved.movie_name == "Saved Override"
+
+    recovered = VideoFile(path)
+    recovered.clip_id = record.clip_id
+    recovered.record_revision = 2
+    recovered.movie_name = "Saved Override"
+    recovery_report = gui_window._reconcile_project_videos([recovered], recovery=True)
+
+    assert recovery_report["hydrated"] == 1
+    assert recovered.movie_name == "Record Title"
+    assert recovered.record_revision == 3
+
+    conflict = VideoFile(path)
+    conflict.clip_id = record.clip_id
+    conflict.record_revision = 4
+    conflict.movie_name = "Conflict Override"
+    conflict_report = gui_window._reconcile_project_videos([conflict], recovery=True)
+
+    assert conflict_report["conflict"] == 1
+    assert conflict_report["hydrated"] == 0
+    assert conflict.movie_name == "Conflict Override"
 
 
 # ---------------------------------------------------------------------------

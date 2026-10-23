@@ -411,8 +411,9 @@ class ClipTableController(QObject):
         stale = self.is_row_stale(row)
         brush = QBrush(self.STALE_ROW_WASH) if stale else QBrush()
         tip = (
-            "Stale: changed by another instance — your unsaved edits were kept. "
-            "Click \u2018Reload stale rows\u2019 in the status bar to refresh."
+            "Stale: the Clip Record moved on after this project was saved - "
+            "your saved edits were kept. Click \u2018Refresh from records\u2019 "
+            "in the status bar to hydrate this row."
             if stale
             else ""
         )

@@ -50,6 +50,34 @@ def path_key(path: str) -> str:
     return os.path.normcase(os.path.normpath(str(path)))
 
 
+#: The minimal content discriminator the enrichment flow writes. ``other`` is
+#: the honest default when neither TMDB nor an explicit override has spoken.
+CONTENT_TYPES = ("movie", "tv", "other")
+
+
+def derive_content_type(
+    media_type: Optional[str] = None,
+    tmdb_movie_id: Optional[int] = None,
+    existing: Optional[str] = None,
+) -> str:
+    """Return the Clip Record's content type from the evidence available.
+
+    Compatibility rule (Q18): the stored value wins when it is one of the
+    enum members; otherwise a TMDB ``media_type``/id derives movie/tv, and an
+    unevidenced legacy row derives ``other``. Enrichment only writes a
+    *different* value from a TMDB match or an explicit override.
+    """
+    current = str(existing or "").strip().lower()
+    if current in CONTENT_TYPES:
+        return current
+    media = str(media_type or "").strip().lower()
+    if media == "tv":
+        return "tv"
+    if media == "movie" or tmdb_movie_id is not None:
+        return "movie"
+    return "other"
+
+
 @dataclass
 class CastMember:
     """One performer in a clip's Clip Cast Assignment."""
@@ -84,6 +112,7 @@ class ClipRecordModel:
     year: str = ""
     tmdb_movie_id: Optional[int] = None
     media_type: str = ""
+    content_type: str = ""
     resolution: str = ""
     media_format: str = ""
     duration: str = ""
@@ -115,6 +144,7 @@ class ClipRecordModel:
             "year": self.year,
             "tmdb_movie_id": self.tmdb_movie_id,
             "media_type": self.media_type,
+            "content_type": self.content_type,
             "resolution": self.resolution,
             "media_format": self.media_format,
             "duration": self.duration,
@@ -155,6 +185,9 @@ class ClipRepository:
             keys = ()
         if "record_id" in keys:
             record_id = row["record_id"]
+        # ``content_type`` arrived in schema v9. A raw projection that predates
+        # it (or a hand-built test row) derives the value rather than crashing.
+        raw_content_type = row["content_type"] if "content_type" in keys else ""
         return ClipRecordModel(
             record_id=record_id,
             clip_id=row["clip_id"],
@@ -165,6 +198,11 @@ class ClipRepository:
             year=row["year"],
             tmdb_movie_id=row["tmdb_movie_id"],
             media_type=row["media_type"],
+            content_type=derive_content_type(
+                row["media_type"],
+                row["tmdb_movie_id"],
+                raw_content_type,
+            ),
             resolution=row["resolution"],
             media_format=row["media_format"],
             duration=row["duration"],
@@ -222,7 +260,22 @@ class ClipRepository:
     #: control-plane op maps the agent-facing field names onto these; the
     #: allowlist here is defense in depth — no other column can be smuggled
     #: through the checked path.
-    _EDITABLE_COLUMNS = frozenset({"movie_title", "year", "filename", "cast_json"})
+    _EDITABLE_COLUMNS = frozenset(
+        {
+            "movie_title",
+            "year",
+            "filename",
+            "cast_json",
+            "tmdb_movie_id",
+            "media_type",
+            "content_type",
+            "source",
+            "scene_tag",
+            "resolution",
+            "media_format",
+            "duration",
+        }
+    )
 
     def list_records(
         self,
@@ -469,10 +522,10 @@ class ClipRepository:
                             """
                             INSERT INTO clip_records (
                                 path_key, path, original_path, filename, movie_title, year,
-                                tmdb_movie_id, media_type, resolution, media_format, duration,
+                                tmdb_movie_id, media_type, content_type, resolution, media_format, duration,
                                 source, scene_tag, cast_json, clip_id, size_bytes, mtime,
                                 renamed_at, last_seen_at, updated_at
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             RETURNING rowid AS record_id, revision
                             """,
                             (
@@ -484,6 +537,7 @@ class ClipRepository:
                                 record.year,
                                 record.tmdb_movie_id,
                                 record.media_type,
+                                record.content_type,
                                 record.resolution,
                                 record.media_format,
                                 record.duration,
@@ -504,7 +558,7 @@ class ClipRepository:
                             UPDATE clip_records SET
                                 path_key = ?, path = ?, original_path = ?, filename = ?,
                                 movie_title = ?, year = ?, tmdb_movie_id = ?, media_type = ?,
-                                resolution = ?, media_format = ?, duration = ?, source = ?,
+                                content_type = ?, resolution = ?, media_format = ?, duration = ?, source = ?,
                                 scene_tag = ?, cast_json = ?, clip_id = ?,
                                 size_bytes = COALESCE(?, size_bytes),
                                 mtime = COALESCE(?, mtime),
@@ -522,6 +576,7 @@ class ClipRepository:
                                 record.year,
                                 record.tmdb_movie_id,
                                 record.media_type,
+                                record.content_type,
                                 record.resolution,
                                 record.media_format,
                                 record.duration,
@@ -731,6 +786,32 @@ class ClipRecorder:
                 tmdb_movie_id = None
         if tmdb_movie_id is None and existing is not None:
             tmdb_movie_id = existing.tmdb_movie_id
+        incoming_media_type = (
+            str(movie.get("media_type") or "")
+            or str(getattr(clip, "media_type", "") or "")
+            or (existing.media_type if existing else "")
+        )
+        # ``other`` is the unevidenced fallback, not durable evidence. When a
+        # TMDB/probe observation now supplies a media type, it must be able to
+        # upgrade a legacy row (whose stored column was empty and whose read
+        # value is derived ``other``) rather than being blocked by that default.
+        preferred_content_type = ""
+        for candidate in (
+            str(getattr(clip, "content_type", "") or ""),
+            existing.content_type if existing else "",
+        ):
+            text = candidate.strip().lower()
+            if not text:
+                continue
+            if text == "other" and (incoming_media_type or tmdb_movie_id is not None):
+                continue
+            preferred_content_type = text
+            break
+        incoming_content_type = derive_content_type(
+            incoming_media_type,
+            tmdb_movie_id,
+            preferred_content_type,
+        )
 
         incoming_names = getattr(clip, "heroines", None)
         incoming_cast = self._resolve_cast(incoming_names or [])
@@ -781,7 +862,8 @@ class ClipRecorder:
             movie_title=incoming_title or (existing.movie_title if existing else ""),
             year=incoming_year or (existing.year if existing else ""),
             tmdb_movie_id=tmdb_movie_id,
-            media_type=str(movie.get("media_type") or "") or (existing.media_type if existing else ""),
+            media_type=incoming_media_type,
+            content_type=incoming_content_type,
             resolution=str(media.get("resolution") or "").strip() or (existing.resolution if existing else ""),
             media_format=str(media.get("media_format") or "").strip() or (existing.media_format if existing else ""),
             duration=str(media.get("duration") or "").strip() or (existing.duration if existing else ""),

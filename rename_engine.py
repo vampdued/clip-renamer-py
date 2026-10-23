@@ -70,6 +70,11 @@ class VideoFile:
         # plan resolves this from the filename, then the Clip Record, then a
         # fresh mint; a clip parsed from an identified filename keeps its ID.
         self.clip_id: Optional[str] = clip_identity.extract_clip_id(self.filename)
+        #: The Clip Record revision this working-set row was read from or last
+        #: wrote. 0 means "unknown" - an old project, a legacy row, or an
+        #: unrecorded clip. The reconciler uses it to distinguish stale from
+        #: conflict; it is never inferred from a timestamp.
+        self.record_revision: int = 0
         # "From Filename" provenance and the initial movie/year parse must not
         # treat the identity token as part of the human-readable name.
         parse_filename = clip_identity.strip_clip_id(self.filename)
@@ -78,6 +83,9 @@ class VideoFile:
         self.thumbnail_path: Optional[str] = None
         self.movie_name: str = ""
         self.year: str = ""
+        self.tmdb_movie_id: Optional[int] = None
+        self.media_type: str = ""
+        self.content_type: str = ""
         self._source: str = ""
         self.heroines: List[str] = []
         self.scene_tag: str = ""

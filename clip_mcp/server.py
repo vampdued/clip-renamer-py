@@ -28,6 +28,7 @@ from control_plane import (
     load_plan,
     op_clip_backfill,
     op_clip_edit,
+    op_clip_enrich,
     op_clip_get,
     op_clip_publish,
     op_clips_list,
@@ -440,18 +441,28 @@ def tool_clip_edit(
     year: Optional[str] = None,
     cast: Optional[List[str]] = None,
     manual_name: Optional[str] = None,
+    source: Optional[str] = None,
+    scene: Optional[str] = None,
+    resolution: Optional[str] = None,
+    media_format: Optional[str] = None,
+    duration: Optional[str] = None,
+    tmdb_movie_id: Optional[int] = None,
+    media_type: Optional[str] = None,
+    content_type: Optional[str] = None,
     confirm: bool = False,
     instance_id: Optional[str] = None,
 ) -> str:
-    """Edit a clip record's fields (title/year/cast codes/manual name), revision-checked.
+    """Edit a clip record's fields (title/year/cast/manual name plus metadata), revision-checked.
 
     Address by ``src`` path XOR ``record_id`` (from clips.list).
-    ``expected_revision`` is the integer token from clips.list — a mismatch
+    ``expected_revision`` is the integer token from clips.list - a mismatch
     refuses with the current values echoed (no last-writer-wins). Omitted
     fields are left unchanged; ``cast`` is a list of performer names/codes
-    resolved through the shared rulebook. Requires confirm=true.
-    ``instance_id`` targets another live instance's data dir (default: this
-    process's startup data dir).
+    resolved through the shared rulebook. ``source``/``scene``/``resolution``/
+    ``media_format``/``duration`` and the TMDB/content provenance fields
+    (``tmdb_movie_id``/``media_type``/``content_type``) fill the matching Clip
+    Record metadata. Requires confirm=true. ``instance_id`` targets another
+    live instance's data dir (default: this process's startup data dir).
     """
     fields: Dict[str, Any] = {}
     if title is not None:
@@ -462,6 +473,22 @@ def tool_clip_edit(
         fields["cast"] = cast
     if manual_name is not None:
         fields["manual_name"] = manual_name
+    if source is not None:
+        fields["source"] = source
+    if scene is not None:
+        fields["scene"] = scene
+    if resolution is not None:
+        fields["resolution"] = resolution
+    if media_format is not None:
+        fields["media_format"] = media_format
+    if duration is not None:
+        fields["duration"] = duration
+    if tmdb_movie_id is not None:
+        fields["tmdb_movie_id"] = tmdb_movie_id
+    if media_type is not None:
+        fields["media_type"] = media_type
+    if content_type is not None:
+        fields["content_type"] = content_type
     return _call(
         cp,
         op_clip_edit,
@@ -469,6 +496,51 @@ def tool_clip_edit(
         record_id=record_id,
         expected_revision=expected_revision,
         fields=fields,
+        confirmed=confirm,
+        instance_id=instance_id,
+    )
+
+
+def tool_clip_enrich(
+    cp: ControlPlane,
+    targets: Optional[List[Dict[str, Any]]] = None,
+    src: Optional[str] = None,
+    record_id: Optional[int] = None,
+    clip_id: Optional[str] = None,
+    tmdb_id: Optional[int] = None,
+    query: Optional[str] = None,
+    year: Optional[str] = None,
+    media_type: Optional[str] = None,
+    overrides: Optional[Dict[str, Any]] = None,
+    apply: bool = False,
+    confirm: bool = False,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Record-only metadata enrichment for one clip or a batch.
+
+    Read-only by default: returns proposals with current/proposed values,
+    transient provenance, TMDB candidates, and warnings. Nothing is written
+    unless ``apply=true`` and ``confirm=true``; applying is revision-checked
+    per clip, so a stale or ambiguous proposal writes nothing. Address one
+    target (``src`` XOR ``record_id`` XOR ``clip_id``) or pass a ``targets``
+    list; each target may carry query/tmdb_id/year/media_type and an
+    ``overrides`` object. It never renames or moves a media file, and there is
+    deliberately no refresh operation. ``instance_id`` targets another live
+    instance's data dir (default: this process's startup data dir).
+    """
+    return _call(
+        cp,
+        op_clip_enrich,
+        targets=targets,
+        src=src,
+        record_id=record_id,
+        clip_id=clip_id,
+        tmdb_id=tmdb_id,
+        query=query,
+        year=year,
+        media_type=media_type,
+        overrides=overrides,
+        apply=apply,
         confirmed=confirm,
         instance_id=instance_id,
     )
@@ -716,7 +788,15 @@ _TOOL_SPECS = [
     (
         "clip.edit",
         tool_clip_edit,
-        "Edit a clip record (title/year/cast/manual_name), revision-checked. Requires confirm=true." + _TARGETING_TAIL,
+        "Edit a clip record (title/year/cast/manual_name/source/scene/resolution/media_format/duration/"
+        "tmdb_movie_id/media_type/content_type), revision-checked. Requires confirm=true." + _TARGETING_TAIL,
+    ),
+    (
+        "clip.enrich",
+        tool_clip_enrich,
+        "Record-only metadata enrichment from TMDB + probe: read-only proposals by default; "
+        "apply=true requires confirm=true and is revision-checked per clip. "
+        "No refresh tool, no media renames." + _TARGETING_TAIL,
     ),
     (
         "clip.publish",
@@ -756,9 +836,10 @@ _TOOL_SPECS = [
 
 _SERVER_INSTRUCTIONS = (
     "Clip Renamer MCP server. Plan first, show the plan to the human, and call execute only "
-    "after explicit approval of that exact plan. Mutations — execute, undo, codebook_add, "
-    "clip.publish, clip.backfill apply, and the revision-checked clip/codebook/template edits "
-    "— require confirm=true. This server works on folders on disk, not the GUI's open project. "
+    "after explicit approval of that exact plan. Mutations - execute, undo, codebook_add, "
+    "clip.enrich apply, clip.publish, clip.backfill apply, and the revision-checked "
+    "clip/codebook/template edits - require confirm=true. This server works on folders on "
+    "disk, not the GUI's open project. "
     "See docs/mcp-usage-guide.md for the full workflow."
 )
 

@@ -19,6 +19,7 @@ from control_plane import (
     build_control_plane,
     load_plan,
     op_clip_edit,
+    op_clip_enrich,
     op_clip_get,
     op_clip_publish,
     op_clip_backfill,
@@ -75,6 +76,74 @@ def _parse_sets(pairs: List[str], *, list_fields: frozenset = frozenset()) -> Di
     return fields
 
 
+def _add_clip_enrich_args(parser: argparse.ArgumentParser) -> None:
+    """The batch-first addressing and proposal knobs shared by both aliases."""
+    identity = parser.add_mutually_exclusive_group(required=False)
+    identity.add_argument("--src", default=None, help="Clip path (the record's identity).")
+    identity.add_argument("--record-id", type=int, default=None, help="Stable record id from 'clips-list'.")
+    identity.add_argument("--clip-id", default=None, help="Immutable Clip ID (cr_ plus ten Crockford Base32 chars).")
+    identity.add_argument(
+        "--targets-file",
+        default=None,
+        help="JSON file with one target object or a list of them. Each object may carry "
+        "src/record_id/clip_id, query/tmdb_id/year/media_type, and overrides.",
+    )
+    parser.add_argument("--query", default=None, help="Movie/TV title to search for (overrides the record title).")
+    parser.add_argument("--tmdb-id", type=int, default=None, help="Explicit TMDB movie/tv id (cache/credits path).")
+    parser.add_argument("--year", default=None, help="Release year hint.")
+    parser.add_argument("--media-type", choices=("movie", "tv"), default=None, help="Restrict the TMDB search.")
+    parser.add_argument(
+        "--override",
+        dest="overrides",
+        action="append",
+        default=[],
+        metavar="FIELD=value",
+        help="Explicit override: title=..., year=..., cast=a,b, source=..., scene=..., "
+        "resolution=..., media_format=..., duration=..., content_type=..., tmdb_movie_id=.... Repeatable.",
+    )
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Write the accepted proposals (requires --yes). Omitted: read-only proposals.",
+    )
+
+
+def _load_enrich_targets(path: Optional[str]) -> Optional[List[Any]]:
+    if not path:
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except OSError as exc:
+        raise ControlPlaneError(f"clip.enrich: could not read targets file {path!r}: {exc}", code="usage") from None
+    except ValueError as exc:
+        raise ControlPlaneError(f"clip.enrich: targets file is not valid JSON: {exc}", code="usage") from None
+    if isinstance(payload, dict):
+        return [payload]
+    if isinstance(payload, list):
+        return payload
+    raise ControlPlaneError("clip.enrich: targets file must contain an object or a list of objects.", code="usage")
+
+
+def _run_clip_enrich(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
+    targets = _load_enrich_targets(getattr(args, "targets_file", None))
+    overrides = _parse_sets(getattr(args, "overrides", []), list_fields=frozenset({"cast"}))
+    return op_clip_enrich(
+        cp,
+        targets=targets,
+        src=getattr(args, "src", None),
+        record_id=getattr(args, "record_id", None),
+        clip_id=getattr(args, "clip_id", None),
+        tmdb_id=getattr(args, "tmdb_id", None),
+        query=getattr(args, "query", None),
+        year=getattr(args, "year", None),
+        media_type=getattr(args, "media_type", None),
+        overrides=overrides or None,
+        apply=getattr(args, "apply", False),
+        confirmed=args.yes,
+    )
+
+
 def emit(result: Dict[str, Any], pretty: bool) -> None:
     print(json.dumps(result, indent=2 if pretty else None, ensure_ascii=False))
 
@@ -112,7 +181,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--yes",
         action="store_true",
         default=_SUPPRESS,
-        help="Confirm state-changing operations (execute, undo, codebook add/edit, clip edit/publish, backfill --apply, template add/edit).",
+        help="Confirm state-changing operations (execute, undo, codebook add/edit, clip edit/enrich/publish, backfill --apply, template add/edit).",
     )
     globals_p.add_argument(
         "--instance-id",
@@ -128,8 +197,9 @@ def build_parser() -> argparse.ArgumentParser:
         "probe, resolve, enrich, and inspect — all as JSON. Shares the GUI's "
         "Data Directory by default.",
         epilog="Safety: 'plan' never changes media files. 'execute', 'undo', "
-        "'codebook add/edit', 'clip edit/publish', 'backfill --apply' and 'template add/edit' require --yes "
-        "(and are disabled entirely by --read-only). 'backfill' without --apply is a dry-run.",
+        "'codebook add/edit', 'clip edit/enrich/publish', 'backfill --apply' and 'template add/edit' "
+        "require --yes (and are disabled entirely by --read-only). 'backfill' without --apply and "
+        "'clip enrich' without --apply are dry runs.",
     )
 
     sub = p.add_subparsers(dest="command", required=True, metavar="<command>")
@@ -278,7 +348,7 @@ def build_parser() -> argparse.ArgumentParser:
     cp_ = sub.add_parser(
         "clip", help="Clip Record queries, revision-checked edits, and library publishing.", parents=[globals_p]
     )
-    cpsub = cp_.add_subparsers(dest="clip_command", required=True, metavar="<list|get|edit|publish|backfill>")
+    cpsub = cp_.add_subparsers(dest="clip_command", required=True, metavar="<list|get|edit|enrich|publish|backfill>")
 
     cll = cpsub.add_parser(
         "list",
@@ -308,9 +378,20 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="FIELD=value",
-        help="Field edit: title=..., year=..., cast=a,b, manual_name=.... Repeatable.",
+        help=(
+            "Field edit: title=..., year=..., cast=a,b, manual_name=..., "
+            "source=..., scene=..., resolution=..., media_format=..., duration=... Repeatable."
+        ),
     )
     cpe.add_argument("--expected-revision", type=int, required=True, help="Integer revision from 'clips-list'.")
+
+    cle = cpsub.add_parser(
+        "enrich",
+        help="Record-only metadata enrichment from TMDB + probe. Proposes by default; "
+        "--apply writes with --yes and exact revision checks.",
+        parents=[globals_p],
+    )
+    _add_clip_enrich_args(cle)
 
     clp = cpsub.add_parser(
         "publish",
@@ -346,6 +427,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Path to V.FaP's catalogue.sqlite (needed with --publish).",
     )
+
+    ce_top = sub.add_parser(
+        "clip-enrich",
+        help="Alias of 'clip enrich': record-only metadata proposals, optionally applied with --yes.",
+        parents=[globals_p],
+    )
+    _add_clip_enrich_args(ce_top)
 
     tp = sub.add_parser("template", help="Custom template preset add/edit (revision-checked).", parents=[globals_p])
     tpsub = tp.add_subparsers(dest="template_command", required=True, metavar="<add|edit>")
@@ -436,11 +524,15 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
         )
     if args.command == "clips-list":
         return op_clips_list(cp, path_filter=args.path_filter, limit=args.limit, offset=args.offset)
+    if args.command == "clip-enrich":
+        return _run_clip_enrich(cp, args)
     if args.command == "clip":
         if args.clip_command == "list":
             return op_clips_list(cp, path_filter=args.path_filter, limit=args.limit, offset=args.offset)
         if args.clip_command == "get":
             return op_clip_get(cp, clip_id=args.clip_id, path=args.path)
+        if args.clip_command == "enrich":
+            return _run_clip_enrich(cp, args)
         if args.clip_command == "publish":
             return op_clip_publish(
                 cp,

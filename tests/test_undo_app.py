@@ -98,7 +98,7 @@ def test_inspector_apply_undoes_all_changed_fields(window, tmp_path, monkeypatch
     )
     window.update_selected_from_form()
 
-    assert (video.movie_name, video.year, video.heroines) == ("Refined", "2020", ["Ann"])
+    assert (video.movie_name, video.year, video.heroines) == ("Refined", "2020", ["Anna Ben"])
     assert window.undo_stack.undo_label == "Inspector edit"
 
     window.undo_session_command()
@@ -107,7 +107,7 @@ def test_inspector_apply_undoes_all_changed_fields(window, tmp_path, monkeypatch
     assert window.file_table.item(0, window.COL_MOVIE).text() == "insp"
 
     window.redo_session_command()
-    assert (video.movie_name, video.year, video.heroines) == ("Refined", "2020", ["Ann"])
+    assert (video.movie_name, video.year, video.heroines) == ("Refined", "2020", ["Anna Ben"])
 
 
 def test_bulk_edit_records_one_command_for_all_clips(window, tmp_path, monkeypatch):

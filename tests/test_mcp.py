@@ -12,6 +12,7 @@ import pytest
 from clip_mcp.server import (
     create_server,
     tool_clip_edit,
+    tool_clip_enrich,
     tool_clip_get,
     tool_clips_list,
     tool_codebook_add,
@@ -110,6 +111,105 @@ def test_tool_clip_get_by_id_and_path(cp):
     assert by_path["clip"]["clip_id"] == record.clip_id
     assert by_id["data_dir"] == str(cp.data_dir.root)
     assert by_id["instance_id"] is None
+
+
+def test_tool_clip_edit_accepts_tmdb_and_content_fields(cp):
+    record = cp.clip_repo.upsert(ClipRecordModel(path="/tmp/mcp/edit-content.mp4", movie_title="Old"))
+
+    payload = loads_json(
+        tool_clip_edit(
+            cp,
+            src=record.path,
+            expected_revision=record.revision,
+            tmdb_movie_id=42,
+            media_type="movie",
+            content_type="movie",
+            confirm=True,
+        )
+    )
+
+    assert payload["edited"]["tmdb_movie_id"] == 42
+    assert payload["edited"]["media_type"] == "movie"
+    assert payload["edited"]["content_type"] == "movie"
+    updated = cp.clip_repo.get(record.path)
+    assert updated.tmdb_movie_id == 42
+    assert updated.content_type == "movie"
+    assert updated.revision == record.revision + 1
+
+
+def test_tool_clip_enrich_is_proposal_first_then_revision_checked(cp, tmp_path, monkeypatch):
+    path = tmp_path / "enrich.mp4"
+    path.write_bytes(b"video")
+    record = cp.clip_repo.upsert(ClipRecordModel(path=str(path), movie_title=""))
+    monkeypatch.setattr(cp.inspector, "get_media_info", lambda _path: {})
+
+    proposal = loads_json(tool_clip_enrich(cp, src=str(path), overrides={"title": "Enriched Title"}))
+
+    assert proposal["applied"] is False
+    assert proposal["count"] == 1
+    item = proposal["proposals"][0]
+    assert item["status"] == "ready"
+    assert item["record_revision"] == record.revision
+    assert item["accepted_fields"] == ["title"]
+    assert cp.clip_repo.get(str(path)).movie_title == ""
+
+    unconfirmed = loads_json(
+        tool_clip_enrich(
+            cp,
+            src=str(path),
+            overrides={"title": "Enriched Title"},
+            apply=True,
+        )
+    )
+    assert unconfirmed["error"]["code"] == "confirmation_required"
+    assert cp.clip_repo.get(str(path)).revision == record.revision
+
+    applied = loads_json(
+        tool_clip_enrich(
+            cp,
+            src=str(path),
+            overrides={"title": "Enriched Title"},
+            apply=True,
+            confirm=True,
+        )
+    )
+    assert applied["applied"] is True
+    assert applied["applied_count"] == 1
+    assert applied["results"][0]["status"] == "applied"
+    updated = cp.clip_repo.get(str(path))
+    assert updated.movie_title == "Enriched Title"
+    assert updated.revision == record.revision + 1
+    operations = [event.operation for event in cp.activity_repo.since(0)]
+    assert "clip.edit" in operations
+    assert "clip.enrich" in operations
+
+
+def test_tool_clip_enrich_batch_reports_each_item(cp, tmp_path, monkeypatch):
+    first = tmp_path / "first.mp4"
+    second = tmp_path / "second.mp4"
+    first.write_bytes(b"video")
+    second.write_bytes(b"video")
+    cp.clip_repo.upsert(ClipRecordModel(path=str(first), movie_title=""))
+    cp.clip_repo.upsert(ClipRecordModel(path=str(second), movie_title=""))
+    monkeypatch.setattr(cp.inspector, "get_media_info", lambda _path: {})
+
+    payload = loads_json(
+        tool_clip_enrich(
+            cp,
+            targets=[
+                {"src": str(first), "overrides": {"title": "First"}},
+                {"src": str(second), "overrides": {"title": "Second"}},
+            ],
+            apply=True,
+            confirm=True,
+        )
+    )
+
+    assert payload["count"] == 2
+    assert payload["applied_count"] == 2
+    assert [result["status"] for result in payload["results"]] == ["applied", "applied"]
+    assert cp.clip_repo.get(str(first)).movie_title == "First"
+    assert cp.clip_repo.get(str(second)).movie_title == "Second"
 
 
 def test_tool_clip_get_errors_are_clean_and_echo_the_target(cp):
@@ -429,6 +529,7 @@ def test_stdio_wire_lists_all_tools(tmp_path):
                 "clips.list",
                 "clip.get",
                 "clip.edit",
+                "clip.enrich",
                 "clip.publish",
                 "clip.backfill",
                 "codebook.edit",

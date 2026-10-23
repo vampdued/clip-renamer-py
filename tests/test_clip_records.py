@@ -516,6 +516,41 @@ def test_recorder_records_movie_identity_when_supplied(clip_repo):
     assert record.tmdb_movie_id == 693134
     assert record.movie_title == "Pushpa: The Rise"
     assert record.media_type == "movie"
+    assert record.content_type == "movie"
+
+
+def test_recorder_upgrades_the_other_fallback_when_media_evidence_arrives(clip_repo):
+    recorder = ClipRecorder(clip_repo)
+    clip = FakeClip(os.path.abspath("movies/clip.mp4"))
+
+    first = recorder.record(clip)
+    assert first.content_type == "other"
+
+    clip.media_type = "movie"
+    second = recorder.record(clip)
+    assert second.content_type == "movie"
+
+    clip.media_type = "tv"
+    clip.content_type = "tv"
+    third = recorder.record(
+        clip,
+        movie={"id": 900, "title": "A Show", "year": "2024", "media_type": "tv"},
+    )
+    assert third.media_type == "tv"
+    assert third.content_type == "tv"
+
+
+def test_recorder_preserves_an_explicit_non_other_content_type(clip_repo):
+    recorder = ClipRecorder(clip_repo)
+    clip = FakeClip(os.path.abspath("movies/clip.mp4"), content_type="tv", media_type="movie")
+
+    record = recorder.record(
+        clip,
+        movie={"id": 42, "title": "A Movie", "year": "2024", "media_type": "movie"},
+    )
+
+    assert record.media_type == "movie"
+    assert record.content_type == "tv"
 
 
 def test_recorder_claims_no_tmdb_identity_when_absent(clip_repo):

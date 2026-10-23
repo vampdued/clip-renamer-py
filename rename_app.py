@@ -85,6 +85,7 @@ from database import (
     ActressRepository,
     ActivityRepository,
     ClipRecorder,
+    ClipRecordModel,
     ClipRepository,
     HistoryRepository,
     LegacyDataMigrator,
@@ -106,6 +107,7 @@ from template_engine import FACTORY_PRESETS
 from instance_registry import register_instance, unregister_instance
 from snapshot_transport import LOOPBACK_HOST, SnapshotServer
 from control_plane import ControlPlane, op_undo_data_edit
+from clip_metadata_reconciler import ClipMetadataReconciler, RevisionState
 from data_directory import (
     ARG_FLAG,
     DATABASE_NAME,
@@ -353,6 +355,10 @@ class ClipRenamerApp(QMainWindow):
         )
         # Projects each clip's resolved identity into a durable Clip Record.
         self.clip_recorder = ClipRecorder(self.clip_repo, self.actress_repo, tmdb_cache=self.tmdb_cache)
+        # The Clip Record is canonical; projects and recovery sidecars are
+        # working-set snapshots. One reconciler owns the revision comparison
+        # and hydration mapping for both load paths.
+        self.metadata_reconciler = ClipMetadataReconciler(self.clip_repo)
         self.last_selected_dir = os.path.expanduser("~")
         self.processing_cancelled = False
         self.thumbnail_cache_dir = str(self.data_dir.file(THUMBNAILS_DIRNAME))
@@ -1069,10 +1075,11 @@ class ClipRenamerApp(QMainWindow):
         status_bar.addPermanentWidget(self.status_actions_widget)
         # Phase 4 live rescan: one-click reload for stale-badged rows. Hidden
         # unless a remote event touched rows with staged (unsaved) edits.
-        self._stale_reload_btn = QPushButton("\u21bb Reload stale row(s)")
+        self._stale_reload_btn = QPushButton("\u21bb Refresh from records")
         self._stale_reload_btn.setToolTip(
-            "Rows changed by another instance while you had unsaved edits.\n"
-            "Click to apply the remote change and refresh them."
+            "Rows whose Clip Record changed after this project was saved (or whose\n"
+            "path moved in another instance). Your saved overrides were kept.\n"
+            "Click to hydrate them from their current Clip Records."
         )
         self._stale_reload_btn.setVisible(False)
         self._stale_reload_btn.clicked.connect(self._reload_stale_rows)
@@ -1773,11 +1780,11 @@ class ClipRenamerApp(QMainWindow):
                 elif ev.operation == "undo":
                     self._drop_batch_commands(batch_id)
             # gui.* operations (actor="user") are the user's own actions from
-            # this or another GUI. Own-instance events need no state rebuild
-            # (the action already did it) but they DO toast, so his own
-            # actions stay visible to agents polling history/activity tools.
+            # this or another GUI. Own-instance user actions need no state
+            # rebuild (the action already did it) but they DO toast, so they
+            # stay visible to agents polling history/activity tools.
             # Other-instance gui.* events additionally drive the Phase 4
-            # live rescan below — that is the point of the instance_id filter.
+            # live rescan below.
             if any(ev.operation == "codebook_add" for ev in events):
                 self._reload_codebook_cache()
                 self._push_codebook_to_dialog()
@@ -1787,12 +1794,15 @@ class ClipRenamerApp(QMainWindow):
         # has already advanced past these events, so a cache-rebuild failure
         # above must never skip a rescan (and a rescan failure must never
         # break a later tick — _handle_remote_activity_event never raises).
-        # Own-instance events are already applied locally — skip them. Note
-        # the filter is on instance_id, NOT actor: two GUIs on one data dir
-        # is real, and GUI #1's actor="user" edit must live-refresh GUI #2.
+        # Own-instance *user* events are already applied locally — skip them.
+        # The actor check is load-bearing: a CLI/MCP call that targets this
+        # GUI is recorded in this GUI's feed with this instance_id, yet it is
+        # still external work this window has not applied, so it must rescan.
+        # Two GUIs on one data dir stay covered by the instance_id check:
+        # GUI #1's user edit carries a different id and refreshes GUI #2.
         try:
             for ev in events:
-                if ev.instance_id == self.gui_instance_id:
+                if ev.instance_id == self.gui_instance_id and ev.actor == "user":
                     continue
                 self._handle_remote_activity_event(ev)
         except Exception as exc:
@@ -1913,6 +1923,28 @@ class ClipRenamerApp(QMainWindow):
                 return key
         return None
 
+    def _hydrate_video_from_clip_record(self, path: str, row: int) -> None:
+        """Applies the current Clip Record to the row's in-memory clip.
+
+        The activity feed carries paths only, so the Clip Record is the source
+        of truth for an external edit. Matching goes through the reconciler
+        (Clip ID first, then path), and the shared ``hydrate`` mapping keeps
+        live-rescan, recovery, and explicit stale-row refresh in lockstep.
+        Missing records are a no-op (the row may be an unrecorded clip).
+        """
+        video = self.table_controller.video_for_row(row)
+        if video is None:
+            return
+        try:
+            record = self.metadata_reconciler.record_for(video)
+        except Exception as exc:
+            self.logger.warning("Live rescan: could not load clip record for %r: %s", path, exc)
+            return
+        if record is None:
+            return
+        self.metadata_reconciler.hydrate(video, record)
+        self.table_controller.update_preview_for_video(video)
+
     def _rescan_clip_paths(self, paths: List[Any]) -> None:
         """Re-probes clips another instance edited (clip_edit-shaped events)."""
         if not paths:
@@ -1931,6 +1963,7 @@ class ClipRenamerApp(QMainWindow):
             if row is None:
                 self.logger.warning("Live rescan: no row for edited path %r", path)
                 continue
+            self._hydrate_video_from_clip_record(path, row)
             self.table_controller.refresh_row(row)
             to_probe.append(path)
         if to_probe:
@@ -1973,18 +2006,18 @@ class ClipRenamerApp(QMainWindow):
         for old_norm in [k for k in self._stale_moves if self.table_controller.row_for_path(k) is None]:
             del self._stale_moves[old_norm]
         count = len(self._stale_moves)
-        btn.setText(f"\u21bb Reload stale row(s) ({count})")
+        btn.setText(f"\u21bb Refresh from records ({count})")
         btn.setVisible(count > 0)
 
     @Slot()
     def _reload_stale_rows(self) -> None:
-        """One-click reload for stale-badged rows.
+        """One-click refresh for stale-badged rows.
 
-        Applies each deferred remote change (path swap or in-place re-probe),
-        re-probes asynchronously, clears the badge, and rebinds the inspector
-        so the form mirrors the reloaded rows. This is the user's explicit
-        consent to refresh — the previously protected staged view is
-        discarded in favor of the remote state.
+        Applies each deferred remote change (path swap or an in-place hydrate
+        from the current Clip Record), re-probes asynchronously, clears the
+        badge, and rebinds the inspector so the form mirrors the refreshed
+        rows. This is the user's explicit consent: the previously protected
+        saved view is discarded in favour of the current record.
         """
         if not self._stale_moves:
             return
@@ -2002,6 +2035,7 @@ class ClipRenamerApp(QMainWindow):
                     continue
                 to_probe.append(new_path)
             else:
+                self._hydrate_video_from_clip_record(old_norm, row)
                 self.table_controller.refresh_row(row)
                 to_probe.append(old_norm)
             reloaded += 1
@@ -2015,7 +2049,7 @@ class ClipRenamerApp(QMainWindow):
         if to_probe:
             self._enqueue_rescan_probe(to_probe)
         self._update_stale_reload_button()
-        self.statusBar().showMessage(f"Reloaded {reloaded} stale row(s).", 5000)
+        self.statusBar().showMessage(f"Refreshed {reloaded} row(s) from Clip Records.", 5000)
 
     def _enqueue_rescan_probe(self, filepaths: List[str]) -> None:
         """Re-probes paths asynchronously via the existing probe queue.
@@ -2715,16 +2749,20 @@ class ClipRenamerApp(QMainWindow):
         before = self._snapshot_fields(video)
         self.inspector_panel.collect().apply_to(video)
 
-        self.table_controller.set_field_cells(selected_row, video, set(self.EDIT_FIELD_COLUMNS))
-        self.table_controller.update_preview_for_video(video)
+        # Commit before mirroring the row: the Clip Recorder canonicalises
+        # resolved fields (for example a fuzzy cast name), and the table and
+        # the undo command must capture the post-record working state rather
+        # than a value that no longer matches the durable record.
+        self._record_clip(video, current_path=video.filepath)
 
         after = self._snapshot_fields(video)
         changed = self._changed_fields(before, after)
+        self.table_controller.set_field_cells(selected_row, video, set(self.EDIT_FIELD_COLUMNS))
+        self.table_controller.update_preview_for_video(video)
         if changed:
             before_subset = {name: before[name] for name in changed}
             self._record_field_changes([(video, before_subset, changed)], "Inspector edit")
 
-        self._record_clip(video, current_path=video.filepath)
         self._record_user_activity(
             "gui.clip_edit",
             f"Updated details for '{video.filename}'",
@@ -3034,13 +3072,13 @@ class ClipRenamerApp(QMainWindow):
             before = self._snapshot_fields(video)
             changed = edit.apply_to(video, only_non_empty=True, use_original_scene=use_original_scene)
             if changed:
+                self._record_clip(video, current_path=video.filepath)
                 after = self._snapshot_fields(video)
                 diff_after = self._changed_fields(before, after)
                 if diff_after:
                     changes.append((video, {name: before[name] for name in diff_after}, diff_after))
-                self.table_controller.set_field_cells(row, video, changed)
+                self.table_controller.set_field_cells(row, video, set(changed) | set(diff_after))
                 self.table_controller.update_preview_for_video(video)
-                self._record_clip(video, current_path=video.filepath)
                 changed_paths.append(video.filepath)
                 changed_count += 1
 
@@ -3101,15 +3139,18 @@ class ClipRenamerApp(QMainWindow):
         current_path: Optional[str] = None,
         original_path: Optional[str] = None,
         renamed: bool = False,
-    ) -> None:
+    ) -> Optional[ClipRecordModel]:
         """Project a clip's resolved identity into its Clip Record.
 
         Called when the clip is renamed and when its details are applied, so the
-        durable record always reflects what the user last confirmed. Never raises:
-        a projection problem must not fail a rename.
+        durable record always reflects what the user last confirmed. The
+        returned record is then hydrated back onto the clip: the write can
+        preserve an older non-empty value, and the working set must carry the
+        post-write revision so a saved project can detect later drift. Never
+        raises: a projection problem must not fail a rename.
         """
         try:
-            self.clip_recorder.record(
+            record = self.clip_recorder.record(
                 video,
                 current_path=current_path,
                 original_path=original_path,
@@ -3118,6 +3159,10 @@ class ClipRenamerApp(QMainWindow):
             )
         except Exception as exc:
             self.logger.warning("Could not record clip %s: %s", getattr(video, "filepath", "?"), exc)
+            return None
+        if record is not None:
+            self.metadata_reconciler.hydrate(video, record)
+        return record
 
     def _play_clip_by_row(self, row: int):
         video = self.table_controller.video_for_row(row)
@@ -3367,22 +3412,30 @@ class ClipRenamerApp(QMainWindow):
             QMessageBox.warning(self, "Recover", str(exc))
             self._refresh_project_title()
             return
-        self._adopt_project_data(data)
+        report = self._adopt_project_data(data, recovery=True)
         if self.project_session.path:
             self._note_active_project(self.project_session.path)
-        self.statusBar().showMessage("Recovered unsaved changes — nothing is saved until you press Ctrl+S.", 8000)
+        message = "Recovered unsaved changes - nothing is saved until you press Ctrl+S."
+        if report.get("hydrated"):
+            message += f" {report['hydrated']} clip(s) refreshed from Clip Records."
+        if report.get("conflict"):
+            message += f" {report['conflict']} revision conflict(s) left untouched."
+        self.statusBar().showMessage(message, 9000)
 
-    def _adopt_project_data(self, data: ProjectData) -> None:
+    def _adopt_project_data(self, data: ProjectData, *, recovery: bool = False) -> Dict[str, Any]:
         """Rebuild the working set from a project document (the file wins)."""
         # A different working set is about to be adopted: commands address the
         # clips of exactly one project, so the session history resets.
         self.undo_stack.clear()
         self._loading_project = True
+        report: Dict[str, Any] = {}
         try:
-            self._apply_project_data(data)
+            report = self._apply_project_data(data, recovery=recovery)
         finally:
             self._loading_project = False
+        self._last_project_reconcile = report
         self._refresh_project_title()
+        return report
 
     def new_project(self) -> None:
         """Start a fresh untitled session (prompting when the current one is dirty)."""
@@ -3390,6 +3443,7 @@ class ClipRenamerApp(QMainWindow):
             return
         self.project_session.new_session()
         self.undo_stack.clear()
+        self._stale_moves.clear()
         self._loading_project = True
         try:
             self.table_controller.clear()
@@ -3397,6 +3451,7 @@ class ClipRenamerApp(QMainWindow):
             self.table_controller.filter_by_text("")
         finally:
             self._loading_project = False
+        self._update_stale_reload_button()
         self.update_selection_counter()
         self._update_empty_state()
         self._refresh_project_title()
@@ -3474,7 +3529,7 @@ class ClipRenamerApp(QMainWindow):
             else:
                 self.statusBar().showMessage(f"Could not open project: {exc}")
             return False
-        self._adopt_project_data(data)
+        report = self._adopt_project_data(data)
         path = self.project_session.path or ""
         if path:
             self.recent_projects = push_recent(self.recent_projects, path)
@@ -3483,18 +3538,32 @@ class ClipRenamerApp(QMainWindow):
         self.save_settings()
         if announce:
             name = os.path.basename(path) if path else ""
-            self.statusBar().showMessage(f"Opened project: {name}", 5000)
+            message = f"Opened project: {name}"
+            if report.get("stale"):
+                message += f" - {report['stale']} row(s) have newer Clip Records; use Refresh from records."
+            if report.get("conflict"):
+                message += f" - {report['conflict']} revision conflict(s) left untouched."
+            timeout = 9000 if report.get("stale") or report.get("conflict") else 5000
+            self.statusBar().showMessage(message, timeout)
         return True
 
-    def _apply_project_data(self, data: ProjectData) -> None:
+    def _apply_project_data(self, data: ProjectData, *, recovery: bool = False) -> Dict[str, Any]:
         """Rebuild the working set from a project document (the file wins).
 
-        The document is authoritative: stored metadata is displayed as saved —
-        clips are never re-probed wholesale, because fresh data would silently
-        change what the user deliberately saved. Only clips that carry no probe
-        data at all get a probe.
+        The document is authoritative for unsaved overrides: stored metadata is
+        displayed as saved - clips are never re-probed wholesale, because fresh
+        data would silently change what the user deliberately saved. Only clips
+        that carry no probe data at all get a probe.
+
+        The Clip Record is nevertheless canonical for durable metadata, so the
+        loader compares each clip's exact ``record_revision``. A saved project
+        marks rows whose records moved on (and leaves them untouched until the
+        user clicks Refresh from records); a crash-recovery sidecar hydrates
+        them automatically. A project revision *higher* than the record is a
+        conflict and is never silently overwritten.
         """
         self.table_controller.clear()
+        self._stale_moves.clear()
         self._apply_project_recipe(data.recipe)
 
         rename_map = self._history_rename_map(data.saved_at)
@@ -3528,6 +3597,11 @@ class ClipRenamerApp(QMainWindow):
                 video.retarget(replacement)
                 video.original_basename_no_ext = os.path.splitext(clip_identity.strip_clip_id(video.filename))[0]
 
+        report = self._reconcile_project_videos(videos, recovery=recovery)
+        report["followed"] += followed_count
+        report["relinked"] = len(relinked)
+        report["removed"] = len(removed)
+
         for video in videos:
             if os.path.normcase(os.path.normpath(video.filepath)) in removed_norm:
                 continue
@@ -3541,6 +3615,19 @@ class ClipRenamerApp(QMainWindow):
         if self.table_controller.row_count() > 0 and self.table_controller.selected_count() == 0:
             self.table_controller.select_row(0)
 
+        # Saved projects never auto-hydrate stale rows: they badge them and let
+        # the user explicitly choose Refresh from records. Recovery already
+        # hydrated above, so this pass only applies to saved documents.
+        for path in report.get("stale_paths", []):
+            row = self.table_controller.row_for_path(path)
+            if row is None:
+                continue
+            self.table_controller.mark_row_stale(row)
+            self._stale_moves[os.path.normpath(path)] = None
+            report["stale"] += 1
+        self._update_stale_reload_button()
+        report["missing"] = sum(1 for video in videos if video.missing)
+
         self._pending_probe_jobs = 0
         self._batch_background_errors = []
         self._batch_background_warnings = []
@@ -3549,12 +3636,76 @@ class ClipRenamerApp(QMainWindow):
             [v.filepath for v in videos if not v.missing and not (v.media_info or {}).get("resolution")]
         )
 
-        if followed_count:
+        if report["followed"]:
             self.statusBar().showMessage(
-                f"Followed {followed_count} file(s) renamed since this project was saved.", 6000
+                f"Followed {report['followed']} file(s) renamed since this project was saved.", 6000
             )
-        elif missing and not relinked and not removed:
-            self.statusBar().showMessage(f"{len(missing)} clip(s) are still missing.", 6000)
+        elif report["missing"] and not relinked and not removed:
+            self.statusBar().showMessage(f"{report['missing']} clip(s) are still missing.", 6000)
+        return report
+
+    def _reconcile_project_videos(self, videos: List[VideoFile], *, recovery: bool) -> Dict[str, Any]:
+        """Compare a project's clips with their Clip Records.
+
+        Matching is Clip ID first, then path; revision comparison is exact and
+        never timestamp-based. Recovery hydrates stale/unknown rows now; a
+        saved project collects their paths so the caller can badge them and
+        offer the explicit Refresh from records affordance. Conflicts are
+        counted and logged, never hydrated or overwritten.
+        """
+        report: Dict[str, Any] = {
+            "hydrated": 0,
+            "stale": 0,
+            "stale_paths": [],
+            "conflict": 0,
+            "identity_conflict": 0,
+            "followed": 0,
+            "missing": 0,
+            "relinked": 0,
+            "removed": 0,
+        }
+        for video in videos:
+            comparison = self.metadata_reconciler.compare(video)
+            record = comparison.record
+            # A Clip Record's current path is durable identity. Follow it only
+            # when the project's path is gone and the record's path exists, so
+            # two real copies are never collapsed silently.
+            if (
+                record is not None
+                and record.path
+                and os.path.exists(record.path)
+                and not os.path.exists(video.filepath)
+                and os.path.normcase(os.path.normpath(record.path))
+                != os.path.normcase(os.path.normpath(video.filepath))
+            ):
+                video.retarget(record.path)
+                report["followed"] += 1
+
+            if comparison.state == RevisionState.CONFLICT:
+                report["conflict"] += 1
+                self.logger.warning(
+                    "Project reconciliation conflict for %s: project revision %s > record revision %s",
+                    video.filepath,
+                    comparison.project_revision,
+                    comparison.record_revision,
+                )
+                continue
+            if comparison.state == RevisionState.IDENTITY_CONFLICT:
+                report["identity_conflict"] += 1
+                self.logger.warning(
+                    "Project reconciliation identity conflict for %s: project %s != record %s",
+                    video.filepath,
+                    comparison.clip_id,
+                    record.clip_id if record else None,
+                )
+                continue
+            if comparison.state in (RevisionState.STALE, RevisionState.UNKNOWN) and record is not None:
+                if recovery:
+                    self.metadata_reconciler.hydrate(video, record)
+                    report["hydrated"] += 1
+                else:
+                    report["stale_paths"].append(video.filepath)
+        return report
 
     def _undo_data_edit_entry(self, edit_id: int) -> None:
         """Undo one captured data edit from the History dialog (Phase 7).

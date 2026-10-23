@@ -10,6 +10,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+import clip_identity
 from database.connection import AppDatabase
 from database.history_repo import HistoryRepository, RenameBatchModel, RenameItemModel
 from project_store import (
@@ -79,6 +80,79 @@ def test_clip_round_trip_preserves_domain_fields(tmp_path):
 def test_clip_from_dict_canonicalises_source():
     assert clip_from_dict({"path": "a.mkv", "source": "webdl"}).source == "WEB-DL"
     assert clip_from_dict({"path": "a.mkv", "source": None}).source == ""
+
+
+def test_clip_round_trip_preserves_identity_revision_and_content(tmp_path):
+    video = _sample_video(tmp_path)
+    video.clip_id = clip_identity.mint_clip_id()
+    video.record_revision = 7
+    video.tmdb_movie_id = 42
+    video.media_type = "movie"
+    video.content_type = "movie"
+
+    record = clip_to_dict(video)
+
+    assert record["clip_id"] == video.clip_id
+    assert record["record_revision"] == 7
+    assert record["tmdb_movie_id"] == 42
+    assert record["media_type"] == "movie"
+    assert record["content_type"] == "movie"
+
+    restored = clip_from_dict(record)
+
+    assert restored.clip_id == video.clip_id
+    assert restored.record_revision == 7
+    assert restored.tmdb_movie_id == 42
+    assert restored.media_type == "movie"
+    assert restored.content_type == "movie"
+
+
+def test_clip_from_old_project_defaults_identity_and_revision(tmp_path):
+    video = _sample_video(tmp_path)
+    record = clip_to_dict(video)
+    for key in ("clip_id", "record_revision", "tmdb_movie_id", "media_type", "content_type"):
+        record.pop(key)
+
+    restored = clip_from_dict(record)
+
+    assert restored.clip_id is None
+    assert restored.record_revision == 0
+    assert restored.tmdb_movie_id is None
+    assert restored.media_type == ""
+    assert restored.content_type == ""
+
+
+def test_clip_from_old_project_keeps_a_filename_derived_clip_id(tmp_path):
+    clip_id = clip_identity.mint_clip_id()
+    path = tmp_path / "Movie Title 2024.mkv"
+    path.write_bytes(b"video-bytes")
+    with_id = tmp_path / clip_identity.insert_clip_id(path.name, clip_id)
+    with_id.write_bytes(b"video-bytes")
+    video = VideoFile(str(with_id))
+    record = clip_to_dict(video)
+    record.pop("clip_id")
+
+    restored = clip_from_dict(record)
+
+    assert restored.clip_id == clip_id
+
+
+def test_clip_from_dict_tolerates_corrupt_identity_and_content_fields(tmp_path):
+    video = _sample_video(tmp_path)
+    record = clip_to_dict(video)
+    record["clip_id"] = "not-a-clip-id"
+    record["record_revision"] = -4
+    record["tmdb_movie_id"] = "not-an-int"
+    record["media_type"] = None
+    record["content_type"] = None
+
+    restored = clip_from_dict(record)
+
+    assert restored.clip_id is None
+    assert restored.record_revision == 0
+    assert restored.tmdb_movie_id is None
+    assert restored.media_type == ""
+    assert restored.content_type == ""
 
 
 def test_clip_round_trip_preserves_original_basename_provenance(tmp_path):

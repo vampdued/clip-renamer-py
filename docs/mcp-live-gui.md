@@ -338,13 +338,18 @@ old build.
 
 The GUI's 1s activity poll (`_poll_activity_events` in `rename_app.py`)
 now detects `execute`/`undo`/data-edit events from **other instances** and
-refreshes only what changed — affected paths, never a whole-table rebuild.
+**targeted CLI/MCP calls**, and refreshes only what changed — affected paths,
+never a whole-table rebuild.
 
-**Filtering rule:** an event is processed when
-`event.instance_id != self.gui_instance_id` — never merely
-`actor != "user"`. Two GUIs on one data dir is real: GUI #1's
-`actor="user"` edit must live-refresh GUI #2. Own-instance events are
-already applied locally and are skipped (they still toast).
+**Filtering rule:** skip only events this GUI already applied as its own
+user actions where both `event.instance_id == self.gui_instance_id` and
+`event.actor == "user"`. Everything else is processed. The actor check is
+deliberate: a targeted CLI/MCP call is recorded in this GUI's feed with the
+targeted instance id, but it is still external work this window has not
+applied, so it must rescan. Two GUIs on one data dir remain covered by the
+instance_id check: GUI #1's `actor="user"` edit carries a different id and
+live-refreshes GUI #2. Own-instance user events are already applied locally
+and are skipped (they still toast).
 
 **Rename moves:** for `execute`/`undo` events, `affected_json.moves` carries
 `[{"old": "…", "new": "…"}]` pairs (undo moves are reversed: old=dst,
@@ -361,7 +366,10 @@ the media cells and regenerates the preview through the normal
 
 **Other surfaces** (generic dispatch on the `affected_json` keys present, so
 Phase 6/7 tools plug in with no new wiring):
-- `{"paths": [...]}` (`clip_edit`-shaped) → `refresh_row` + re-probe those paths.
+- `{"paths": [...]}` (`clip_edit`-shaped) → reload the Clip Record into the
+  row's in-memory clip, `refresh_row` + re-probe those paths. Reloading is
+  load-bearing: the feed carries paths only, so `refresh_row` alone would
+  repaint the stale in-memory metadata.
 - `{"codebook_ids": [...]}` → rebuild the in-memory Codebook working set and
   push it into the open Actress Manager via `refresh_from_repo()` (which
   refuses when the user has staged edits — the dialog keeps its view, the
@@ -386,14 +394,14 @@ only (the poll's status-bar toast) — a rescan never wipes the table on a
 malformed event. Every dispatch step is guarded; a failed rescan is logged,
 never raised.
 
-Covered by `tests/test_live_rescan.py` (17 test functions, 23 collected
-with parametrization, offscreen Qt, feed rows
-recorded directly against the poll handler — no second GUI needed):
-instance_id filtering (own skipped; CLI/MCP and other-GUI `actor="user"`
-rescanned), moves swap-then-reprobe and reversed undo moves, staged-row
-stale badge + one-click reload round-trip, codebook/template surface
-refresh with open/closed/staged dialogs, and malformed-shape toast-only
-cases.
+Covered by `tests/test_live_rescan.py` (20 test functions, 27 collected
+with parametrization, offscreen Qt, feed rows recorded directly against the
+poll handler — no second GUI needed): instance_id filtering (own user events
+skipped; targeted CLI/MCP events, untargeted CLI/MCP events, and other-GUI
+`actor="user"` events rescanned, including an end-to-end targeted
+`op_execute`), moves swap-then-reprobe and reversed undo moves, staged-row
+stale badge + one-click reload round-trip, codebook/template surface refresh
+with open/closed/staged dialogs, and malformed-shape toast-only cases.
 
 ## New read tools (Phase 5)
 
@@ -457,7 +465,8 @@ entries keep a visible gap, never silently dropped; full
 `{code, name, tmdb_person_id}` dicts pass through verbatim, which is the form
 the undo inverse carries), `manual_name` → `filename` (the manually-assigned
 display name; the on-disk path stays the record's identity and is never
-editable here).
+editable here), `source` → `source`, `scene` → `scene_tag`, `resolution` →
+`resolution`, `media_format` → `media_format`, `duration` → `duration`.
 
 ### Confirmation model
 

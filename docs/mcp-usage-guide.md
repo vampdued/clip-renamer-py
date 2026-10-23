@@ -24,6 +24,11 @@ Steps 1-4 do not change media files and need no approval. Step 6 is destructive 
 agent prompts so the agent always shows the plan and waits for the human before calling
 `execute`.
 
+For metadata repair on existing Clip Records, use `clip.enrich` instead of rebuilding a
+Rename Plan: show its read-only proposals, then call it again with `apply: true` and the
+human's approval. It updates records only and never touches the media file. See
+[`clip.enrich`](#clipenrich---record-only-metadata-enrichment-proposal-first) below.
+
 The shared skill
 [`.agents/skills/clip-renamer-mcp/SKILL.md`](../.agents/skills/clip-renamer-mcp/SKILL.md)
 encodes this loop for both OpenCode and Antigravity. Load it when doing Clip Renamer work.
@@ -200,6 +205,78 @@ or `{"path": "D:/clips/Dune.2021.2160p.NF.HDR.Scene.cr_7k3m2q9xrt.mkv"}`. Exactl
 the path. Both tools accept `instance_id` to target a live GUI instance's Data Directory.
 CLI equivalents: `clip list --path-filter ...` and `clip get --clip-id ...` / `clip get --path ...`.
 
+### `clip.enrich` - record-only metadata enrichment (proposal first)
+
+Builds one or more proposals from TMDB and the media probe, then - only when explicitly
+told - commits the accepted fields to Clip Records. It **never renames, moves, or deletes a
+media file**; the filename is not a writable field. The primitive is batch-first: pass a
+`targets` list, or address one clip with exactly one of `src`, `record_id`, or `clip_id`.
+
+```json
+{
+  "targets": [
+    {
+      "src": "D:/clips/clip.mp4",
+      "query": "Dune",
+      "year": "2021",
+      "media_type": "movie",
+      "overrides": {"source": "WEB-DL", "scene": "Scene"}
+    }
+  ]
+}
+```
+
+A proposal is read-only by default:
+
+```json
+{
+  "applied": false,
+  "count": 1,
+  "proposals": [
+    {
+      "status": "ready",
+      "record_revision": 3,
+      "fields": [
+        {"field": "title", "current": "Old", "proposed": "Dune", "source": "tmdb", "accepted": true, "reason": "fills the empty value from tmdb"}
+      ],
+      "accepted_fields": ["title"],
+      "candidates": [],
+      "warnings": []
+    }
+  ]
+}
+```
+
+`status` is `ready`, `ambiguous`, `no_match`, `invalid`, or `missing`. Only exact/unique TMDB
+matches or an explicit `tmdb_id` auto-select; an ambiguous or missing match returns candidates
+and writes nothing. Each field's `source` (`tmdb`, `probe`, or `override`) is transient
+provenance, not a stored column.
+
+TMDB supplies title, year, cast, `tmdb_movie_id`, `media_type`, and the derived
+`content_type`; the probe supplies resolution, media format, and duration. A non-empty
+existing value is treated as manual and preserved unless an explicit `overrides` entry
+replaces it. `source`/`scene` are only written from an override - never guessed.
+
+Apply is a separate, confirmation-gated mutation:
+
+```json
+{"clip_id": "cr_7k3m2q9xrt", "overrides": {"source": "WEB-DL"}, "apply": true, "confirm": true}
+```
+
+Each item is revision-checked against the exact `record_revision` from proposal time. A stale,
+conflicting, unknown-revision, ambiguous, or invalid item writes nothing; the batch is
+best-effort, so one refusal does not block the other clips. Successful items commit through
+`clip.edit`, so they keep its data-edit undo record and activity event. Omitting `apply` is
+free; `apply: true` without `confirm: true` is refused.
+
+There is deliberately **no refresh tool**. The Clip Record is canonical; a saved project or
+crash-recovery sidecar is reconciled by the GUI, where the user can explicitly choose
+**Refresh from records** for stale rows.
+
+CLI: `clip enrich --src ... --override source=WEB-DL` proposes,
+`clip enrich --src ... --apply --yes` applies, and `clip-enrich` is an equivalent top-level
+alias. Batch CLI uses `--targets-file targets.json`.
+
 ### `clip.publish` - publish to the V.FaP library (confirm-gated, best-effort)
 
 Projects one Clip Record (or every record with `all_clips: true`) into V.FaP's
@@ -257,8 +334,8 @@ Returns the preset profiles and their patterns. Apply one with `plan`'s `templat
 
 | | No confirmation | With confirmation | `--read-only` mode |
 |---|---|---|---|
-| plan, probe, resolve, enrich, history, templates, lookup, clips.list, clip.get | runs | runs | runs |
-| execute, undo, codebook_add, clip.publish, clip.backfill (apply) | refuses, touches nothing | runs | refuses, touches nothing |
+| plan, probe, resolve, enrich, history, templates, lookup, clips.list, clip.get, clip.enrich (proposal) | runs | runs | runs |
+| execute, undo, codebook_add, clip.edit, clip.publish, clip.backfill (apply), clip.enrich (apply) | refuses, touches nothing | runs | refuses, touches nothing |
 
 - `execute` runs the **exact** plan from `plan` (by `plan_id` or `plan_file`); it never
   re-derives destinations. Preview and run cannot disagree.

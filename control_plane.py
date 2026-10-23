@@ -42,11 +42,18 @@ import uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Union
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Union
 
 import clip_identity
 import instance_registry
 import library_publisher
+from clip_enrichment import (
+    ClipEnrichment,
+    EnrichmentValidationError,
+    validate_content_type,
+    validate_media_type,
+    validate_tmdb_id,
+)
 from data_directory import (
     DATABASE_NAME,
     SETTINGS_NAME,
@@ -58,6 +65,7 @@ from data_directory import (
 from database.activity_repo import ActivityRepository
 from database.actress_repo import ActressModel, ActressRepository
 from database.clip_repo import CastMember, ClipRecordModel, ClipRepository, path_key
+from source_tags import normalize_source
 from database.connection import get_database
 from database.history_repo import DataEditModel, HistoryRepository
 from database.migration import LegacyDataMigrator
@@ -1924,11 +1932,27 @@ def op_clip_get(
 #: - ``manual_name`` -> ``filename``: the manually-assigned display name for the
 #:                      clip. The on-disk path stays the record's identity and
 #:                      is never editable here.
+#: - ``source``      -> ``source``: the canonical source tag (``WEB-DL``, etc.).
+#: - ``scene``       -> ``scene_tag``: the clip's scene/song marker.
+#: - ``resolution``  -> ``resolution``: the probed resolution label.
+#: - ``media_format`` -> ``media_format``: ``SDR`` / ``HDR10`` / ``DoVi``.
+#: - ``duration``    -> ``duration``: the display duration (``04:53``).
+#: - ``tmdb_movie_id`` -> ``tmdb_movie_id``: the selected TMDB movie/tv id.
+#: - ``media_type``  -> ``media_type``: ``movie`` / ``tv`` / empty.
+#: - ``content_type`` -> ``content_type``: ``movie`` / ``tv`` / ``other``.
 _CLIP_EDIT_FIELDS = {
     "title": "movie_title",
     "year": "year",
     "cast": "cast_json",
     "manual_name": "filename",
+    "source": "source",
+    "scene": "scene_tag",
+    "resolution": "resolution",
+    "media_format": "media_format",
+    "duration": "duration",
+    "tmdb_movie_id": "tmdb_movie_id",
+    "media_type": "media_type",
+    "content_type": "content_type",
 }
 
 
@@ -1969,14 +1993,16 @@ def op_clip_edit(
     confirmed: bool = False,
     instance_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Edit a clip record's fields (title/year/cast codes/manual name), revision-checked.
+    """Edit a clip record's fields (title/year/cast/manual name plus metadata), revision-checked.
 
     Address the record by ``src`` path XOR ``record_id`` (the stable id from
     ``clips.list``). ``expected_revision`` is the integer token from
     ``clips.list``; a mismatch refuses with the current values echoed.
     ``fields`` maps agent-facing names (``title``, ``year``, ``cast``,
-    ``manual_name``) to new values — ``cast`` is a list of performer
-    names/codes. Destructive: requires ``confirmed=True``.
+    ``manual_name``, ``source``, ``scene``, ``resolution``, ``media_format``,
+    ``duration``, ``tmdb_movie_id``, ``media_type``, ``content_type``) to new
+    values - ``cast`` is a list of performer names/codes.
+    Destructive: requires ``confirmed=True``.
 
     No-delete enforcement (structural): there is no delete flag, the path
     identity is not editable, and a call that would leave the record with no
@@ -2042,9 +2068,31 @@ def op_clip_edit(
                 inverse_columns[column] = json.dumps([m.to_dict() for m in current.cast], ensure_ascii=False)
                 inverse_fields[name] = [m.to_dict() for m in current.cast]
                 forward_fields[name] = [m.to_dict() for m in members]
+            elif name == "tmdb_movie_id":
+                try:
+                    value = validate_tmdb_id(value)
+                except EnrichmentValidationError as exc:
+                    raise ControlPlaneError(f"clip.edit: {exc}.", code="usage") from None
+                column_updates[column] = value
+                inverse_columns[column] = getattr(current, column)
+                inverse_fields[name] = getattr(current, column)
+                forward_fields[name] = value
+            elif name in ("media_type", "content_type"):
+                if not isinstance(value, str):
+                    raise ControlPlaneError(f"clip.edit: {name!r} must be a string, got {value!r}.", code="usage")
+                try:
+                    value = validate_media_type(value) if name == "media_type" else validate_content_type(value)
+                except EnrichmentValidationError as exc:
+                    raise ControlPlaneError(f"clip.edit: {exc}.", code="usage") from None
+                column_updates[column] = value
+                inverse_columns[column] = getattr(current, column)
+                inverse_fields[name] = getattr(current, column)
+                forward_fields[name] = value
             else:
                 if not isinstance(value, str):
                     raise ControlPlaneError(f"clip.edit: {name!r} must be a string, got {value!r}.", code="usage")
+                if name == "source":
+                    value = normalize_source(value)
                 column_updates[column] = value
                 inverse_columns[column] = getattr(current, column)
                 inverse_fields[name] = getattr(current, column)
@@ -2101,6 +2149,183 @@ def op_clip_edit(
             "revision": updated.revision,
             "revision_before": current.revision,
             "data_edit_id": edit_row.id,
+        }
+
+
+# ---------------------------------------------------------------------------
+# clip.enrich - record-only metadata enrichment (proposal + explicit apply)
+# ---------------------------------------------------------------------------
+
+
+def _enrichment_targets(
+    targets: Optional[Sequence[Any]],
+    *,
+    src: Optional[str],
+    record_id: Optional[int],
+    clip_id: Optional[str],
+    tmdb_id: Optional[int],
+    query: Optional[str],
+    year: Optional[str],
+    media_type: Optional[str],
+    overrides: Optional[Mapping[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Normalise the one-or-many addressing shape accepted by clip.enrich."""
+    if targets is None:
+        raw_targets: List[Any] = []
+    elif isinstance(targets, (str, Mapping)):
+        raw_targets = [targets]
+    else:
+        raw_targets = list(targets)
+    if not raw_targets:
+        single: Dict[str, Any] = {}
+        if src is not None:
+            single["src"] = src
+        if record_id is not None:
+            single["record_id"] = record_id
+        if clip_id is not None:
+            single["clip_id"] = clip_id
+        if not single:
+            raise ControlPlaneError(
+                "clip.enrich: provide at least one target (src, record_id, clip_id, or targets).",
+                code="usage",
+            )
+        raw_targets = [single]
+
+    defaults: Dict[str, Any] = {}
+    for key, value in (
+        ("tmdb_id", tmdb_id),
+        ("query", query),
+        ("year", year),
+        ("media_type", media_type),
+    ):
+        if value is not None and value != "":
+            defaults[key] = value
+
+    normalised: List[Dict[str, Any]] = []
+    for raw in raw_targets:
+        if isinstance(raw, str):
+            item: Dict[str, Any] = {"src": raw}
+        elif isinstance(raw, Mapping):
+            item = dict(raw)
+        else:
+            raise ControlPlaneError(
+                "clip.enrich: each target must be a path or an object with src/record_id/clip_id.",
+                code="usage",
+            )
+        for key, value in defaults.items():
+            item.setdefault(key, value)
+        merged_overrides: Dict[str, Any] = dict(overrides or {})
+        per_target = item.get("overrides")
+        if per_target is not None:
+            if not isinstance(per_target, Mapping):
+                raise ControlPlaneError("clip.enrich: each target's 'overrides' must be an object.", code="usage")
+            merged_overrides.update(per_target)
+        if merged_overrides:
+            item["overrides"] = merged_overrides
+        normalised.append(item)
+    return normalised
+
+
+def op_clip_enrich(
+    cp: ControlPlane,
+    *,
+    targets: Optional[Sequence[Any]] = None,
+    src: Optional[str] = None,
+    record_id: Optional[int] = None,
+    clip_id: Optional[str] = None,
+    tmdb_id: Optional[int] = None,
+    query: Optional[str] = None,
+    year: Optional[str] = None,
+    media_type: Optional[str] = None,
+    overrides: Optional[Mapping[str, Any]] = None,
+    apply: bool = False,
+    confirmed: bool = False,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Batch-first, record-only enrichment for one or more clips.
+
+    ``apply=False`` (the default) is read-only: it returns proposals with
+    current/proposed values, transient provenance, candidates, and warnings.
+    ``apply=True`` is a separate, explicit mutation: it requires
+    ``confirmed=True``, re-reads every record, and refuses any proposal whose
+    exact revision has moved. The batch is best-effort per clip - one stale or
+    ambiguous item never blocks the others - and each successful item is
+    committed through the existing ``clip.edit`` choke so its data-edit undo
+    record and activity event are preserved.
+
+    There is deliberately no refresh operation here: project/recovery
+    reconciliation is the GUI's job, and no MCP refresh tool is exposed.
+    """
+    with targeted_plane(cp, instance_id) as plane:
+        if apply:
+            _require_writable(plane, confirmed, "clip.enrich")
+        raw_targets = _enrichment_targets(
+            targets,
+            src=src,
+            record_id=record_id,
+            clip_id=clip_id,
+            tmdb_id=tmdb_id,
+            query=query,
+            year=year,
+            media_type=media_type,
+            overrides=overrides,
+        )
+        enrichment = ClipEnrichment(
+            plane.clip_repo,
+            tmdb_client=plane.tmdb_client,
+            probe=plane.inspector.get_media_info,
+            actress_resolver=plane.engine.resolver,
+        )
+        proposals = enrichment.propose(raw_targets)
+
+        if not apply:
+            return {
+                "applied": False,
+                "count": len(proposals),
+                "proposals": [proposal.to_dict() for proposal in proposals],
+            }
+
+        def commit(record: ClipRecordModel, fields: Dict[str, Any], expected: int) -> Optional[ClipRecordModel]:
+            if record.record_id is not None:
+                op_clip_edit(
+                    plane,
+                    record_id=record.record_id,
+                    expected_revision=expected,
+                    fields=fields,
+                    confirmed=True,
+                )
+                return plane.clip_repo.get_by_record_id(record.record_id)
+            op_clip_edit(
+                plane,
+                src=record.path,
+                expected_revision=expected,
+                fields=fields,
+                confirmed=True,
+            )
+            return plane.clip_repo.get(record.path)
+
+        results = enrichment.apply(proposals, commit=commit)
+        applied = [result for result in results if result.status == "applied"]
+        if applied:
+            _record_activity(
+                plane,
+                "clip.enrich",
+                f"Enriched {len(applied)} clip(s) ({sum(len(r.changed_fields) for r in applied)} field(s))",
+                {
+                    "count": len(applied),
+                    "fields": sorted({field for result in applied for field in result.changed_fields}),
+                },
+                affected={
+                    "paths": [result.path for result in applied if result.path],
+                    "clip_ids": [result.clip_id for result in applied if result.clip_id],
+                },
+            )
+        return {
+            "applied": True,
+            "count": len(proposals),
+            "applied_count": len(applied),
+            "proposals": [proposal.to_dict() for proposal in proposals],
+            "results": [result.to_dict() for result in results],
         }
 
 
