@@ -535,6 +535,7 @@ class ClipRenamerApp(QMainWindow):
         self.last_selected_dir = cfg.last_dir
         self.collision_strategy = cfg.collision_strategy if cfg.collision_strategy in COLLISION_STRATEGIES else "ask"
         self.generate_nfo = cfg.generate_nfo
+        self.library_catalogue_path = getattr(cfg, "library_catalogue_path", None) or None
         self.active_template_preset = getattr(cfg, "active_template_preset", "Canonical (Default)")
         self.custom_naming_presets = dict(getattr(cfg, "custom_naming_presets", {}) or {})
         self.recent_projects = [str(p) for p in (getattr(cfg, "recent_projects", None) or [])]
@@ -587,6 +588,7 @@ class ClipRenamerApp(QMainWindow):
             last_dir=self.last_selected_dir,
             collision_strategy=getattr(self, 'collision_strategy', 'ask'),
             generate_nfo=getattr(self, 'generate_nfo', True),
+            library_catalogue_path=getattr(self, 'library_catalogue_path', None),
             active_template_preset=getattr(self, 'active_template_preset', 'Canonical (Default)'),
             custom_naming_presets=getattr(self, 'custom_naming_presets', {}),
             win_geometry=win_geom,
@@ -1008,6 +1010,11 @@ class ClipRenamerApp(QMainWindow):
         templates_action.triggered.connect(self.show_template_dialog)
         tmdb_token_action = settings_menu.addAction("TMDB API Token\u2026")
         tmdb_token_action.triggered.connect(self.show_tmdb_token_dialog)
+        self.library_catalogue_action = settings_menu.addAction("")
+        self.library_catalogue_action.triggered.connect(self.choose_library_catalogue)
+        self.clear_library_catalogue_action = settings_menu.addAction("Clear Library Catalogue")
+        self.clear_library_catalogue_action.triggered.connect(self.clear_library_catalogue)
+        self._update_library_indicator()
 
         tools_menu = DSMenu("&Tools", self)
         menubar.addMenu(tools_menu)
@@ -2346,6 +2353,82 @@ class ClipRenamerApp(QMainWindow):
 
         TmdbTokenDialog(self).exec()
 
+    def _update_library_indicator(self) -> None:
+        """Refresh the Settings entry's connected / not configured indicator."""
+        path = (getattr(self, "library_catalogue_path", None) or "").strip()
+        action = getattr(self, "library_catalogue_action", None)
+        if action is None:
+            return
+        if path:
+            action.setText(f"Library Catalogue: Connected ({os.path.basename(path)})")
+            action.setStatusTip(f"Publish Clip Records to {path} after each rename")
+        else:
+            action.setText("Library Catalogue: Not configured")
+            action.setStatusTip("Choose V.FaP's catalogue.sqlite to publish Clip Records after each rename")
+        clear_action = getattr(self, "clear_library_catalogue_action", None)
+        if clear_action is not None:
+            clear_action.setEnabled(bool(path))
+
+    @Slot()
+    def choose_library_catalogue(self):
+        """File picker for the library catalogue (#23): the path persists in settings."""
+        current = (getattr(self, "library_catalogue_path", None) or "").strip()
+        start_dir = os.path.dirname(current) if current else getattr(self, "last_selected_dir", os.path.expanduser("~"))
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Choose Library Catalogue",
+            start_dir,
+            "SQLite databases (*.sqlite *.sqlite3 *.db);;All files (*)",
+        )
+        if not path:
+            return
+        self.library_catalogue_path = path
+        self.save_settings()
+        self._update_library_indicator()
+        self.statusBar().showMessage(f"Library catalogue set: {path}", 4000)
+
+    @Slot()
+    def clear_library_catalogue(self):
+        """Forget the library catalogue path (#23): back to not configured."""
+        self.library_catalogue_path = None
+        self.save_settings()
+        self._update_library_indicator()
+        self.statusBar().showMessage("Library catalogue cleared: auto-publish disabled.", 4000)
+
+    def _auto_publish_after_rename(self, current_path: str) -> None:
+        """Publish one renamed clip to the library, best-effort (#23).
+
+        A failure is visible in the activity feed and the status bar; it never
+        rolls back the rename that just succeeded.
+        """
+        library_path = (getattr(self, "library_catalogue_path", None) or "").strip()
+        if not library_path:
+            return
+        try:
+            import library_publisher
+
+            result = library_publisher.auto_publish_record(self.clip_repo, library_path, current_path)
+        except Exception as exc:  # never let the publish path break the rename flow
+            self.logger.warning("Library auto-publish failed for %s: %s", current_path, exc)
+            return
+        if result is None:
+            return
+        if result.reason == "error":
+            summary = f"Library publish failed for {os.path.basename(current_path)}: {result.error}"
+            self._record_user_activity(
+                "library.publish.failed",
+                summary,
+                affected={"clip_id": result.clip_id, "path": current_path, "error": result.error},
+            )
+            self.statusBar().showMessage(summary, 6000)
+        else:
+            self.logger.info(
+                "Library auto-publish: %s -> scene %s (%s)",
+                result.clip_id,
+                result.scene_id,
+                result.reason,
+            )
+
     def _resolve_codebook_key(self, name: str) -> Optional[str]:
         """Canonical Codebook key for a name that may be an alias spelling."""
         wanted = name.strip().casefold()
@@ -2759,6 +2842,10 @@ class ClipRenamerApp(QMainWindow):
                 original_path=op.get('src'),
                 renamed=True,
             )
+            # A configured library gets the renamed clip automatically. The
+            # publish is best-effort: a failure is surfaced in activity and
+            # never rolls back the rename.
+            self._auto_publish_after_rename(op.get('dst', ''))
 
         self.rename_history = self.load_history()
 

@@ -33,6 +33,9 @@ class AppConfig:
     collision_strategy: str = DEFAULT_COLLISION_STRATEGY
     generate_nfo: bool = True
     tmdb_proxy_url: Optional[str] = None
+    #: Path to V.FaP's catalogue.sqlite for library publishing (#23). None or
+    #: blank means the library is not configured and publishing is a no-op.
+    library_catalogue_path: Optional[str] = None
     win_geometry: Optional[str] = None
     win_state: Optional[str] = None
     horizontal_splitter_state: Optional[str] = None
@@ -52,6 +55,7 @@ class AppConfig:
             "collision_strategy": self.collision_strategy,
             "generate_nfo": self.generate_nfo,
             "tmdb_proxy_url": self.tmdb_proxy_url,
+            "library_catalogue_path": self.library_catalogue_path,
             "win_geometry": self.win_geometry,
             "win_state": self.win_state,
             "horizontal_splitter_state": self.horizontal_splitter_state,
@@ -78,6 +82,7 @@ class AppConfig:
             "collision_strategy",
             "generate_nfo",
             "tmdb_proxy_url",
+            "library_catalogue_path",
             "win_geometry",
             "win_state",
             "horizontal_splitter_state",
