@@ -7,7 +7,15 @@ process is required. The publisher agrees with the consumer rulebook in V.FaP's
 
 - resolve a scene by Clip ID first, then legacy ``video_path``;
 - adopt a legacy scene (same path, no ID yet) instead of creating a duplicate;
-- skip and report a path that already carries a *different* Clip ID.
+- skip and report a path that already carries a *different* Clip ID;
+- project the record's cast (actresses upserted by TMDB person ID, then name)
+  and replace the scene's Clip Cast Assignment with the producer's set;
+- refresh the TMDB movie link when a movie ID is known, leaving manually
+  managed links untouched;
+- mark same-file copies ``duplicate_pending`` against the oldest scene, with
+  both Clip IDs surviving;
+- track ``missing_since`` from the file's presence: set when the file is gone,
+  cleared when it is back. Rows are never deleted.
 
 Publishing is idempotent and best-effort: publishing the same record twice
 writes exactly one title and one scene, and any failure raises
@@ -23,10 +31,10 @@ import os
 import sqlite3
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Dict, Iterable, Literal, Optional
 
 import clip_identity
-from database.clip_repo import ClipRecordModel
+from database.clip_repo import CastMember, ClipRecordModel
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +43,14 @@ logger = logging.getLogger(__name__)
 PublishReason = Literal["published", "no_library_configured", "conflict", "error"]
 
 #: Tables the publisher needs in the library catalogue.
-_REQUIRED_TABLES = ("titles", "scenes")
+_REQUIRED_TABLES = ("titles", "scenes", "actresses", "scene_cast", "scene_links")
+
+#: The scene link kind the publisher owns. Rows of any other kind are manually
+#: managed and are never touched (see lib/clip_lookup.php's kind vocabulary).
+_TMDB_LINK_KIND = "tmdb"
+
+#: TMDB movie page URL template for the scene link.
+_TMDB_MOVIE_URL = "https://www.themoviedb.org/movie/{}"
 
 #: Scene columns added by V.FaP's ``0002_clip_identity`` migration. Their
 #: absence means the catalogue predates Clip ID support: the publish is
@@ -80,6 +95,13 @@ class PublishResult:
     conflict_clip_id: Optional[str] = None
     #: Human-readable failure, when reason == "error".
     error: Optional[str] = None
+    #: How many cast members the publish projected onto the scene.
+    cast_count: int = 0
+    #: True when a TMDB movie link was written for the scene.
+    tmdb_linked: bool = False
+    #: The scene's duplicate/missing state after the publish.
+    duplicate_pending: bool = False
+    file_missing: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         """The JSON shape: stable core keys, with ``conflict_clip_id`` and
@@ -93,6 +115,10 @@ class PublishResult:
             "created_title": self.created_title,
             "created_scene": self.created_scene,
             "adopted_legacy": self.adopted_legacy,
+            "cast_count": self.cast_count,
+            "tmdb_linked": self.tmdb_linked,
+            "duplicate_pending": self.duplicate_pending,
+            "file_missing": self.file_missing,
         }
         if self.conflict_clip_id is not None:
             payload["conflict_clip_id"] = self.conflict_clip_id
@@ -104,11 +130,12 @@ class PublishResult:
 def check_library_schema(conn: sqlite3.Connection) -> None:
     """Raise :class:`LibraryPublishError` unless the catalogue can take a publish.
 
-    The catalogue must have the ``titles``/``scenes`` tables *and* the Clip ID
-    columns from V.FaP's ``0002_clip_identity`` migration. A catalogue that
-    predates the migration is refused with a message that says how to fix it
-    (open it in V.FaP once), never migrated in place: migrations belong to the
-    PHP consumer.
+    The catalogue must have the ``titles``/``scenes`` tables, the Clip ID
+    columns from V.FaP's ``0002_clip_identity`` migration, and the
+    ``actresses``/``scene_cast``/``scene_links`` tables the cast/link projection
+    writes to. A catalogue that predates the migration is refused with a
+    message that says how to fix it (open it in V.FaP once), never migrated
+    in place: migrations belong to the PHP consumer.
     """
     tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     missing_tables = [name for name in _REQUIRED_TABLES if name not in tables]
@@ -189,6 +216,13 @@ def publish_clip_record(record: ClipRecordModel, library_path: Any) -> PublishRe
 
     Raises :class:`LibraryPublishError` on schema, I/O, or SQL failure — the
     caller logs it as activity; it never fails a rename.
+
+    The full projection then runs: the scene's Clip Cast Assignment is replaced
+    with the record's cast (actresses upserted by TMDB person ID, then name),
+    the TMDB movie link is refreshed when a movie ID is known (manually managed
+    links untouched), a same-file copy is marked ``duplicate_pending`` against
+    the oldest scene, and the missing marker follows the file's presence —
+    set when the file is gone, cleared when it is back. Rows are never deleted.
     """
     clip_id = clip_identity.normalize_clip_id(record.clip_id)
     if clip_id is None:
@@ -202,11 +236,15 @@ def publish_clip_record(record: ClipRecordModel, library_path: Any) -> PublishRe
     year = _year_int(record.year)
     projected = _scene_columns(record, now)
     original_filename = os.path.basename(record.original_path or "") or None
+    file_missing = not os.path.exists(video_path)
 
     conn = sqlite3.connect(str(library_path), timeout=30)
     try:
         conn.row_factory = sqlite3.Row
         check_library_schema(conn)
+
+        created_scene = False
+        adopted_legacy = False
 
         scene = conn.execute(
             "SELECT * FROM scenes WHERE clip_id = ? COLLATE NOCASE LIMIT 1",
@@ -215,87 +253,102 @@ def publish_clip_record(record: ClipRecordModel, library_path: Any) -> PublishRe
         if scene is not None:
             title_id, created_title = _upsert_title(conn, title, year, now)
             scene_id = int(scene["id"])
-            _update_scene(conn, scene, title_id, title, projected, original_filename, now)
-            conn.commit()
-            return PublishResult(
-                clip_id=clip_id,
-                published=True,
-                reason="published",
-                title_id=title_id,
-                scene_id=scene_id,
-                created_title=created_title,
-            )
-
-        legacy = conn.execute(
-            "SELECT * FROM scenes WHERE video_path = ? ORDER BY created_at ASC, id ASC LIMIT 1",
-            (video_path,),
-        ).fetchone()
-        if legacy is not None:
-            raw_legacy_id = (legacy["clip_id"] or "").strip() or None
-            if raw_legacy_id is not None:
-                # The row carries an ID that is not this clip's (a valid one
-                # would have matched the lookup above, so a garbage value is
-                # another clip's broken row all the same). Skip with nothing
-                # written — never merge two identities and never overwrite one.
-                return PublishResult(
-                    clip_id=clip_id,
-                    published=False,
-                    reason="conflict",
-                    scene_id=int(legacy["id"]),
-                    conflict_clip_id=clip_identity.normalize_clip_id(raw_legacy_id) or raw_legacy_id,
-                )
-            title_id, created_title = _upsert_title(conn, title, year, now)
-            scene_id = int(legacy["id"])
-            _update_scene(conn, legacy, title_id, title, projected, original_filename, now, adopt=clip_id)
-            conn.commit()
-            return PublishResult(
-                clip_id=clip_id,
-                published=True,
-                reason="published",
-                title_id=title_id,
-                scene_id=scene_id,
-                created_title=created_title,
-                adopted_legacy=True,
-            )
-
-        title_id, created_title = _upsert_title(conn, title, year, now)
-        cursor = conn.execute(
-            """INSERT INTO scenes
-               (title_id, title, type, video_path, sort, created_at, updated_at,
-                clip_id, original_filename, current_filename,
-                size_bytes, mtime, resolution, source, media_format, duration,
-                last_seen_at, missing_since)
-               VALUES (?, ?, 'scene', ?, 0, ?, ?,
-                       ?, ?, ?,
-                       ?, ?, ?, ?, ?, ?,
-                       ?, NULL)""",
-            (
+            _update_scene(
+                conn,
+                scene,
                 title_id,
                 title,
-                projected["video_path"],
-                now,
-                now,
-                clip_id,
+                projected,
                 original_filename,
-                projected["current_filename"],
-                projected["size_bytes"],
-                projected["mtime"],
-                projected["resolution"],
-                projected["source"],
-                projected["media_format"],
-                projected["duration"],
-                projected["last_seen_at"],
-            ),
-        )
+                now,
+                file_missing=file_missing,
+            )
+        else:
+            legacy = conn.execute(
+                "SELECT * FROM scenes WHERE video_path = ? ORDER BY created_at ASC, id ASC LIMIT 1",
+                (video_path,),
+            ).fetchone()
+            if legacy is not None:
+                raw_legacy_id = (legacy["clip_id"] or "").strip() or None
+                if raw_legacy_id is not None:
+                    # The row carries an ID that is not this clip's (a valid one
+                    # would have matched the lookup above, so a garbage value is
+                    # another clip's broken row all the same). Skip with nothing
+                    # written — never merge two identities and never overwrite one.
+                    return PublishResult(
+                        clip_id=clip_id,
+                        published=False,
+                        reason="conflict",
+                        scene_id=int(legacy["id"]),
+                        conflict_clip_id=clip_identity.normalize_clip_id(raw_legacy_id) or raw_legacy_id,
+                        file_missing=file_missing,
+                    )
+                title_id, created_title = _upsert_title(conn, title, year, now)
+                scene_id = int(legacy["id"])
+                _update_scene(
+                    conn,
+                    legacy,
+                    title_id,
+                    title,
+                    projected,
+                    original_filename,
+                    now,
+                    adopt=clip_id,
+                    file_missing=file_missing,
+                )
+                adopted_legacy = True
+
+            else:
+                title_id, created_title = _upsert_title(conn, title, year, now)
+                cursor = conn.execute(
+                    """INSERT INTO scenes
+                       (title_id, title, type, video_path, sort, created_at, updated_at,
+                        clip_id, original_filename, current_filename,
+                        size_bytes, mtime, resolution, source, media_format, duration,
+                        last_seen_at, missing_since)
+                       VALUES (?, ?, 'scene', ?, 0, ?, ?,
+                               ?, ?, ?,
+                               ?, ?, ?, ?, ?, ?,
+                               ?, ?)""",
+                    (
+                        title_id,
+                        title,
+                        projected["video_path"],
+                        now,
+                        now,
+                        clip_id,
+                        original_filename,
+                        projected["current_filename"],
+                        projected["size_bytes"],
+                        projected["mtime"],
+                        projected["resolution"],
+                        projected["source"],
+                        projected["media_format"],
+                        projected["duration"],
+                        projected["last_seen_at"],
+                        now if file_missing else None,
+                    ),
+                )
+                scene_id = int(cursor.lastrowid)
+                created_scene = True
+
+        cast_count = _project_cast(conn, scene_id, record.cast, now)
+        tmdb_linked = _project_tmdb_link(conn, scene_id, record.tmdb_movie_id, title, now)
+        duplicate_pending = _apply_duplicate_state(conn, scene_id, projected["size_bytes"], projected["mtime"])
         conn.commit()
         return PublishResult(
             clip_id=clip_id,
             published=True,
             reason="published",
             title_id=title_id,
-            scene_id=int(cursor.lastrowid),
+            scene_id=scene_id,
             created_title=created_title,
-            created_scene=True,
+            created_scene=created_scene,
+            adopted_legacy=adopted_legacy,
+            cast_count=cast_count,
+            tmdb_linked=tmdb_linked,
+            duplicate_pending=duplicate_pending,
+            file_missing=file_missing,
         )
     except LibraryPublishError:
         conn.rollback()
@@ -307,6 +360,136 @@ def publish_clip_record(record: ClipRecordModel, library_path: Any) -> PublishRe
         conn.close()
 
 
+def _coerce_int(value: Any) -> Optional[int]:
+    """A positive int from a loosely-typed id field, else None."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def _upsert_actress(conn: sqlite3.Connection, member: CastMember, now: int) -> Optional[int]:
+    """Return the ``actresses`` id for one cast member.
+
+    Lookup order is TMDB person ID first, then name. A TMDB hit wins outright;
+    a name hit with an empty ``tmdb_id`` adopts the member's TMDB id, while a
+    name hit carrying a *different* non-null TMDB id is left alone — two
+    identities are never merged — and the row is used as-is. Returns None for
+    a member with neither a usable name nor a TMDB id.
+    """
+    tmdb_id = _coerce_int(getattr(member, "tmdb_person_id", None))
+    name = (getattr(member, "name", "") or "").strip()
+    code = (getattr(member, "code", "") or "").strip()
+    if tmdb_id is not None:
+        row = conn.execute("SELECT id FROM actresses WHERE tmdb_id = ? LIMIT 1", (tmdb_id,)).fetchone()
+        if row is not None:
+            return int(row["id"])
+    if name:
+        row = conn.execute("SELECT id, tmdb_id FROM actresses WHERE name = ? LIMIT 1", (name,)).fetchone()
+        if row is not None:
+            actress_id = int(row["id"])
+            if tmdb_id is not None and row["tmdb_id"] is None:
+                conn.execute(
+                    "UPDATE actresses SET tmdb_id = ?, updated_at = ? WHERE id = ?",
+                    (tmdb_id, now, actress_id),
+                )
+            return actress_id
+    display = name or code
+    if not display and tmdb_id is None:
+        logger.debug("Skipping cast member with no name or TMDB id")
+        return None
+    cursor = conn.execute(
+        "INSERT INTO actresses (name, tmdb_id, created_at, updated_at) VALUES (?, ?, ?, ?)",
+        (display or f"tmdb:{tmdb_id}", tmdb_id, now, now),
+    )
+    return int(cursor.lastrowid)
+
+
+def _project_cast(conn: sqlite3.Connection, scene_id: int, cast: Optional[Iterable[CastMember]], now: int) -> int:
+    """Replace the scene's Clip Cast Assignment with the producer's set.
+
+    Every member is upserted (TMDB person ID first, then name) and the
+    ``scene_cast`` junction is rewritten to exactly the resulting id set —
+    an empty producer set clears the scene's cast. Returns the member count.
+    """
+    actress_ids: list[int] = []
+    for member in cast or []:
+        actress_id = _upsert_actress(conn, member, now)
+        if actress_id is not None and actress_id not in actress_ids:
+            actress_ids.append(actress_id)
+    conn.execute("DELETE FROM scene_cast WHERE scene_id = ?", (scene_id,))
+    for actress_id in actress_ids:
+        conn.execute(
+            "INSERT OR IGNORE INTO scene_cast (scene_id, actress_id) VALUES (?, ?)",
+            (scene_id, actress_id),
+        )
+    return len(actress_ids)
+
+
+def _project_tmdb_link(conn: sqlite3.Connection, scene_id: int, tmdb_movie_id: Any, label: str, now: int) -> bool:
+    """Refresh the scene's TMDB movie link; manually managed links are untouched.
+
+    The publisher owns only ``kind='tmdb'`` rows: they are replaced wholesale
+    so the link always matches the record's movie. Links of any other kind —
+    added by hand in V.FaP — are never deleted. Returns True when a link was
+    written.
+    """
+    conn.execute(
+        "DELETE FROM scene_links WHERE scene_id = ? AND kind = ?",
+        (scene_id, _TMDB_LINK_KIND),
+    )
+    movie_id = _coerce_int(tmdb_movie_id)
+    if movie_id is None:
+        return False
+    conn.execute(
+        "INSERT INTO scene_links (scene_id, kind, url, label, created_at) VALUES (?, ?, ?, ?, ?)",
+        (scene_id, _TMDB_LINK_KIND, _TMDB_MOVIE_URL.format(movie_id), (label or "").strip() or None, now),
+    )
+    return True
+
+
+def _apply_duplicate_state(conn: sqlite3.Connection, scene_id: int, size_bytes: Any, mtime: Any) -> bool:
+    """Settle the duplicate flags for every copy of one file.
+
+    Scenes sharing ``(size_bytes, mtime)`` are copies of one file; the oldest
+    (by ``created_at``, then id) wins the group: its flags are cleared and
+    every other copy gets ``duplicate_pending`` with ``duplicate_of`` pointing
+    at it. A newly adopted legacy scene can dethrone an earlier publish, so
+    the whole group is rewritten, not just the published row. Both Clip IDs
+    survive — only the pending flags move. Returns True when the published
+    scene was marked as a pending duplicate.
+    """
+    if size_bytes is None or mtime is None:
+        return False
+    group = conn.execute(
+        "SELECT id, created_at FROM scenes WHERE size_bytes = ? AND mtime = ?",
+        (size_bytes, mtime),
+    ).fetchall()
+    if len(group) < 2:
+        conn.execute(
+            "UPDATE scenes SET duplicate_pending = 0, duplicate_of = NULL WHERE id = ?",
+            (scene_id,),
+        )
+        return False
+    oldest_id = min((int(row["created_at"] or 0), int(row["id"])) for row in group)[1]
+    for row in group:
+        member_id = int(row["id"])
+        if member_id == oldest_id:
+            conn.execute(
+                "UPDATE scenes SET duplicate_pending = 0, duplicate_of = NULL WHERE id = ?",
+                (member_id,),
+            )
+        else:
+            conn.execute(
+                "UPDATE scenes SET duplicate_pending = 1, duplicate_of = ? WHERE id = ?",
+                (oldest_id, member_id),
+            )
+    return oldest_id != scene_id
+
+
 def _update_scene(
     conn: sqlite3.Connection,
     scene: sqlite3.Row,
@@ -316,13 +499,15 @@ def _update_scene(
     original_filename: Optional[str],
     now: int,
     adopt: Optional[str] = None,
+    file_missing: bool = False,
 ) -> None:
     """Re-project a Clip Record onto an existing scene row.
 
     ``adopt`` carries a Clip ID for a legacy row that has none yet. The
     original filename is only filled when the row has none — mirroring
     V.FaP's ``clip_resolve`` — and an existing non-null Clip ID is never
-    overwritten.
+    overwritten. A missing file keeps its first ``missing_since`` timestamp
+    (never bumped on re-publish); a file that is back clears the marker.
     """
     assignments = [
         "title_id = ?",
@@ -336,7 +521,6 @@ def _update_scene(
         "media_format = ?",
         "duration = ?",
         "last_seen_at = ?",
-        "missing_since = NULL",
         "updated_at = ?",
     ]
     args: list = [
@@ -359,6 +543,11 @@ def _update_scene(
     if original_filename and not (scene["original_filename"] or "").strip():
         assignments.append("original_filename = ?")
         args.append(original_filename)
+    if file_missing:
+        assignments.append("missing_since = COALESCE(missing_since, ?)")
+        args.append(now)
+    else:
+        assignments.append("missing_since = NULL")
     args.append(int(scene["id"]))
     conn.execute(f"UPDATE scenes SET {', '.join(assignments)} WHERE id = ?", args)
     logger.debug("Re-projected library scene %s", scene["id"])
