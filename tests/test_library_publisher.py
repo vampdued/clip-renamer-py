@@ -28,7 +28,11 @@ from control_plane import (
     NotFoundError,
     ReadOnlyError,
     build_control_plane,
+    op_clip_backfill,
     op_clip_publish,
+    op_execute,
+    op_plan,
+    op_undo,
 )
 from database.clip_repo import CastMember, ClipRecordModel
 
@@ -41,6 +45,7 @@ CREATE TABLE titles (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
     year INTEGER,
+    tmdb_id INTEGER,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     UNIQUE(name, year)
@@ -212,6 +217,70 @@ def test_publish_two_clips_share_one_title(tmp_path):
     assert library_counts(lib) == (1, 2)
 
 
+def test_publish_matches_title_by_tmdb_id_first(tmp_path):
+    plane = make_plane(tmp_path)
+    lib = make_library(tmp_path)
+    library_execute(
+        lib,
+        "INSERT INTO titles (name, year, tmdb_id, created_at, updated_at) VALUES (?, ?, ?, 1, 1)",
+        ("Library Title", 1999, 550),
+    )
+    expected_title_id = library_query(lib, "SELECT id FROM titles")[0]["id"]
+    record = make_record(
+        plane,
+        tmp_path / "clip.mp4",
+        movie_title="Producer Title",
+        year="2022",
+        tmdb_movie_id=550,
+    )
+
+    result = op_clip_publish(plane, clip_id=record.clip_id, library_path=lib, confirmed=True)
+
+    assert result["published"] is True
+    assert result["title_id"] == expected_title_id
+    assert result["created_title"] is False
+    assert library_counts(lib) == (1, 1)
+    # The TMDB ID won over the producer's spelling and year: the title row is
+    # shared, not duplicated.
+    rows = library_query(lib, "SELECT id, name, year, tmdb_id FROM titles")
+    assert rows == [{"id": expected_title_id, "name": "Library Title", "year": 1999, "tmdb_id": 550}]
+
+
+def test_publish_name_year_match_adopts_missing_tmdb_id(tmp_path):
+    plane = make_plane(tmp_path)
+    lib = make_library(tmp_path)
+    library_execute(
+        lib,
+        "INSERT INTO titles (name, year, tmdb_id, created_at, updated_at) VALUES (?, ?, NULL, 1, 1)",
+        ("Test Movie", 2022),
+    )
+    record = make_record(plane, tmp_path / "clip.mp4", tmdb_movie_id=777)
+
+    result = op_clip_publish(plane, clip_id=record.clip_id, library_path=lib, confirmed=True)
+
+    assert result["published"] is True
+    assert result["created_title"] is False
+    rows = library_query(lib, "SELECT name, year, tmdb_id FROM titles")
+    assert rows == [{"name": "Test Movie", "year": 2022, "tmdb_id": 777}]
+
+
+def test_publish_name_year_match_never_overwrites_a_different_tmdb_id(tmp_path):
+    plane = make_plane(tmp_path)
+    lib = make_library(tmp_path)
+    library_execute(
+        lib,
+        "INSERT INTO titles (name, year, tmdb_id, created_at, updated_at) VALUES (?, ?, ?, 1, 1)",
+        ("Test Movie", 2022, 111),
+    )
+    record = make_record(plane, tmp_path / "clip.mp4", tmdb_movie_id=222)
+
+    result = op_clip_publish(plane, clip_id=record.clip_id, library_path=lib, confirmed=True)
+
+    assert result["published"] is True
+    rows = library_query(lib, "SELECT name, year, tmdb_id FROM titles")
+    assert rows == [{"name": "Test Movie", "year": 2022, "tmdb_id": 111}]
+
+
 def test_publish_adopts_legacy_scene_by_video_path(tmp_path):
     plane = make_plane(tmp_path)
     lib = make_library(tmp_path)
@@ -291,6 +360,51 @@ def test_publish_skips_path_conflict_with_different_clip_id(tmp_path):
     finally:
         conn.close()
     assert row[0] == other_id
+
+
+def test_publish_conflicts_when_record_scene_would_overwrite_another_id_path(tmp_path):
+    """A scene found by Clip ID must not move onto a path owned by another ID."""
+    plane = make_plane(tmp_path)
+    lib = make_library(tmp_path)
+    record = make_record(plane, tmp_path / "clip.mp4")
+    other_id = clip_identity.mint_clip_id()
+    old_path = str(tmp_path / "old.mp4")
+
+    conn = sqlite3.connect(lib)
+    try:
+        conn.execute(
+            "INSERT INTO titles (name, year, created_at, updated_at) VALUES (?, ?, 1, 1)",
+            ("Test Movie", 2022),
+        )
+        title_id = conn.execute("SELECT id FROM titles").fetchone()[0]
+        conn.execute(
+            """INSERT INTO scenes
+               (title_id, title, type, video_path, sort, created_at, updated_at, clip_id)
+               VALUES (?, ?, 'scene', ?, 0, 1, 1, ?)""",
+            (title_id, "Test Movie", old_path, record.clip_id),
+        )
+        cursor = conn.execute(
+            """INSERT INTO scenes
+               (title_id, title, type, video_path, sort, created_at, updated_at, clip_id)
+               VALUES (?, ?, 'scene', ?, 0, 2, 2, ?)""",
+            (title_id, "Other Movie", record.path, other_id),
+        )
+        other_scene_id = cursor.lastrowid
+        conn.commit()
+    finally:
+        conn.close()
+
+    result = op_clip_publish(plane, clip_id=record.clip_id, library_path=lib, confirmed=True)
+
+    assert result["published"] is False
+    assert result["reason"] == "conflict"
+    assert result["conflict_clip_id"] == other_id
+    assert result["scene_id"] == other_scene_id
+    # The record's scene stays where it was; the other clip's path is not taken.
+    scene = library_scene(lib, record.clip_id)
+    assert scene is not None
+    assert scene["video_path"] == old_path
+    assert library_counts(lib) == (1, 2)
 
 
 def test_publish_conflicts_on_garbage_clip_id_instead_of_adopting(tmp_path):
@@ -942,3 +1056,172 @@ def test_auto_publish_survives_a_broken_repo(tmp_path):
             raise RuntimeError("database is gone")
 
     assert library_publisher.auto_publish_record(BrokenRepo(), lib, "/x/clip.mp4") is None
+
+
+# ---------------------------------------------------------------------------
+# #24: backfill Clip IDs + the full loop
+# ---------------------------------------------------------------------------
+
+
+def make_legacy_record(plane, path):
+    """A pre-Clip-ID row, as the lazy migration would find it (NULL clip_id)."""
+    from database.clip_repo import path_key
+
+    with plane.clip_repo.db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO clip_records (path_key, path, filename, last_seen_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            (
+                path_key(str(path)),
+                str(path),
+                os.path.basename(str(path)),
+                "2026-01-01T00:00:00",
+                "2026-01-01T00:00:00",
+            ),
+        )
+
+
+def test_backfill_dry_run_reports_without_changing(tmp_path):
+    plane = make_plane(tmp_path)
+    clip = tmp_path / "plain.mp4"
+    clip.write_bytes(b"x")
+    make_legacy_record(plane, clip)
+
+    result = op_clip_backfill(plane, rename=True, publish=True, library_path=str(tmp_path / "c.sqlite"))
+
+    assert result["dry_run"] is True
+    assert result["scanned"] == 1
+    assert [r["path"] for r in result["to_mint"]] == [str(clip)]
+    assert [r["old"] for r in result["to_rename"]] == [str(clip)]
+    preview = result["to_rename"][0]
+    assert clip_identity.strip_clip_id(preview["new"]) == "plain.mp4"
+    assert clip_identity.extract_clip_id(preview["new"]) == preview["preview_clip_id"]
+    assert len(result["to_publish"]) == 1
+    # Nothing changed: still no ID, the file is untouched, no catalogue exists.
+    assert plane.clip_repo.get(str(clip)).clip_id is None
+    assert clip.exists()
+    assert not (tmp_path / "c.sqlite").exists()
+
+
+def test_backfill_apply_mints_only_missing_ids(tmp_path):
+    plane = make_plane(tmp_path)
+    legacy = tmp_path / "legacy.mp4"
+    legacy.write_bytes(b"x")
+    modern = tmp_path / "modern.mp4"
+    modern.write_bytes(b"x")
+    make_legacy_record(plane, legacy)
+    modern_rec = make_record(plane, modern)
+
+    result = op_clip_backfill(plane, apply=True, confirmed=True)
+
+    assert result["dry_run"] is False
+    assert [m["path"] for m in result["minted"]] == [str(legacy)]
+    assert plane.clip_repo.get(str(legacy)).clip_id is not None
+    # The modern record kept its ID: never re-minted.
+    assert plane.clip_repo.get(str(modern)).clip_id == modern_rec.clip_id
+
+
+def test_backfill_apply_requires_confirmation(tmp_path):
+    plane = make_plane(tmp_path)
+    with pytest.raises(ConfirmationRequiredError):
+        op_clip_backfill(plane, apply=True, confirmed=False)
+
+
+def test_backfill_apply_blocked_in_read_only(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    plane = build_control_plane(data_dir=str(data), actor=ACTOR_MCP, read_only=True)
+    with pytest.raises(ReadOnlyError):
+        op_clip_backfill(plane, apply=True, confirmed=True)
+    # The dry-run stays available in read-only mode.
+    assert op_clip_backfill(plane)["dry_run"] is True
+
+
+def test_backfill_rename_and_publish_are_idempotent(tmp_path):
+    plane = make_plane(tmp_path)
+    clip = tmp_path / "plain.mp4"
+    clip.write_bytes(b"x")
+    make_legacy_record(plane, clip)
+    lib = make_library(tmp_path)
+
+    first = op_clip_backfill(plane, apply=True, rename=True, publish=True, library_path=lib, confirmed=True)
+    assert len(first["minted"]) == 1
+    assert len(first["renamed"]) == 1
+    assert first["batch_id"] is not None
+    assert first["publish_errors"] == 0
+    new_path = first["renamed"][0]["new"]
+    assert clip_identity.extract_clip_id(os.path.basename(new_path)) == first["minted"][0]["clip_id"]
+
+    second = op_clip_backfill(plane, apply=True, rename=True, publish=True, library_path=lib, confirmed=True)
+    assert second["minted"] == []
+    assert second["renamed"] == []
+    assert second["batch_id"] is None
+    assert second["publish_errors"] == 0
+    # One scene per Clip ID after two full applies.
+    assert library_query(lib, "SELECT COUNT(*) AS n FROM scenes")[0]["n"] == 1
+
+
+def test_full_loop_rename_record_catalogue_php_undo(tmp_path):
+    """The whole #11 loop: plan, rename, record, catalogue, PHP lookup, undo."""
+    import shutil
+    import subprocess
+
+    plane = make_plane(tmp_path)
+    clip = tmp_path / "Dune.2021.2160p.mkv"
+    clip.write_bytes(b"fake-video-bytes")
+
+    # Plan a rename appending the minted ID, then execute the plan verbatim.
+    record = plane.clip_repo.upsert(
+        ClipRecordModel(path=str(clip), filename=clip.name, movie_title="Dune", year="2021")
+    )
+    clip_id = record.clip_id
+    assert clip_id
+    plan = op_plan(plane, [str(clip)], movie="Dune", year="2021")
+    item = plan["items"][0]
+    assert item["clip_id"] == clip_id
+    dst = clip.parent / os.path.basename(item["dst"])
+    executed = op_execute(plane, plan, confirmed=True)
+    assert executed["renamed"] == 1
+
+    # One Clip Record: the same ID at the new path.
+    reread = plane.clip_repo.get(str(dst))
+    assert reread is not None
+    assert reread.clip_id == clip_id
+
+    # The library catalogue carries the scene.
+    lib = make_library(tmp_path)
+    published = op_clip_publish(plane, clip_id=clip_id, library_path=lib, confirmed=True)
+    assert published["published"] is True
+
+    # The PHP consumer lookup is the only optional segment: it needs a real
+    # v-fap checkout and a PHP binary. The Python half of the loop always runs.
+    vfap = os.environ.get("VFAP_LIB_DIR")
+    php = shutil.which("php")
+    if vfap and php:
+        script = tmp_path / "lookup.php"
+        script.write_text(
+            "<?php\n"
+            "require $argv[1] . '/lib/db.php';\n"
+            "require $argv[1] . '/lib/clip_lookup.php';\n"
+            "$pdo = new PDO('sqlite:' . $argv[2]);\n"
+            "$pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);\n"
+            "$found = clip_find($pdo, ['video_path' => $argv[3]]);\n"
+            "if (!$found) { fwrite(STDERR, \"clip not found\\n\"); exit(1); }\n"
+            "echo $found['clip_id'], \"\\n\";\n"
+        )
+        out = subprocess.run(
+            [php, str(script), vfap, lib, str(dst)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert out.returncode == 0, out.stderr
+        assert out.stdout.strip() == clip_id
+
+    # Undo the batch: the file returns, and the Clip ID survives.
+    undone = op_undo(plane, executed["batch_id"], confirmed=True, kind="batch")
+    assert undone["success_count"] == 1
+    assert clip.exists()
+    assert not dst.exists()
+    final = plane.clip_repo.get(str(clip))
+    assert final is not None
+    assert final.clip_id == clip_id

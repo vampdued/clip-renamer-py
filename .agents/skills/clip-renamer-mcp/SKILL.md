@@ -33,7 +33,7 @@ These rules are not optional:
    folder" is not approval to execute a specific plan.
 4. **Only then call `execute`** with `confirm: true`. Never set `confirm` before the human
    has approved the exact plan.
-5. `undo` and `codebook_add` also change state. Ask before calling either one.
+5. `undo`, `codebook_add`, `clip.publish`, and the revision-checked `clip.edit`/`codebook.edit`/`template.edit`/`template.add` tools also change state. Ask before calling any of them.
 6. If the plan is wrong, revise it with another `plan` call. Do not hand-edit a plan file
    unless the user explicitly asks you to and you can validate the result.
 

@@ -21,6 +21,7 @@ from control_plane import (
     op_clip_edit,
     op_clip_get,
     op_clip_publish,
+    op_clip_backfill,
     op_clips_list,
     op_codebook_add,
     op_codebook_edit,
@@ -111,7 +112,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--yes",
         action="store_true",
         default=_SUPPRESS,
-        help="Confirm state-changing operations (execute, undo, codebook add/edit, clip edit/publish, template add/edit).",
+        help="Confirm state-changing operations (execute, undo, codebook add/edit, clip edit/publish, backfill --apply, template add/edit).",
     )
     globals_p.add_argument(
         "--instance-id",
@@ -127,8 +128,8 @@ def build_parser() -> argparse.ArgumentParser:
         "probe, resolve, enrich, and inspect — all as JSON. Shares the GUI's "
         "Data Directory by default.",
         epilog="Safety: 'plan' never changes media files. 'execute', 'undo', "
-        "'codebook add/edit', 'clip edit/publish' and 'template add/edit' require --yes "
-        "(and are disabled entirely by --read-only).",
+        "'codebook add/edit', 'clip edit/publish', 'backfill --apply' and 'template add/edit' require --yes "
+        "(and are disabled entirely by --read-only). 'backfill' without --apply is a dry-run.",
     )
 
     sub = p.add_subparsers(dest="command", required=True, metavar="<command>")
@@ -272,7 +273,7 @@ def build_parser() -> argparse.ArgumentParser:
     cp_ = sub.add_parser(
         "clip", help="Clip Record queries, revision-checked edits, and library publishing.", parents=[globals_p]
     )
-    cpsub = cp_.add_subparsers(dest="clip_command", required=True, metavar="<list|get|edit|publish>")
+    cpsub = cp_.add_subparsers(dest="clip_command", required=True, metavar="<list|get|edit|publish|backfill>")
 
     cll = cpsub.add_parser(
         "list",
@@ -318,6 +319,20 @@ def build_parser() -> argparse.ArgumentParser:
         "--library",
         default=None,
         help="Path to V.FaP's catalogue.sqlite. Omitted: the publish is a no-op.",
+    )
+    clb = cpsub.add_parser(
+        "backfill",
+        help="Backfill Clip IDs for existing Clip Records. Dry-run by default; --apply mints, "
+        "optionally renames files to carry the ID and publishes to the library. Requires --yes to apply.",
+        parents=[globals_p],
+    )
+    clb.add_argument("--apply", action="store_true", help="Apply the backfill (default is a dry-run).")
+    clb.add_argument("--rename", action="store_true", help="Rename files so the filename carries the Clip ID.")
+    clb.add_argument("--publish", action="store_true", help="Publish each record to the library catalogue.")
+    clb.add_argument(
+        "--library",
+        default=None,
+        help="Path to V.FaP's catalogue.sqlite (needed with --publish).",
     )
 
     tp = sub.add_parser("template", help="Custom template preset add/edit (revision-checked).", parents=[globals_p])
@@ -419,6 +434,15 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
                 cp,
                 clip_id=args.clip_id,
                 path=args.path,
+                library_path=args.library,
+                confirmed=args.yes,
+            )
+        if args.clip_command == "backfill":
+            return op_clip_backfill(
+                cp,
+                apply=args.apply,
+                rename=args.rename,
+                publish=args.publish,
                 library_path=args.library,
                 confirmed=args.yes,
             )

@@ -73,6 +73,10 @@ _REQUIRED_SCENE_COLUMNS = frozenset(
     }
 )
 
+#: Columns the publisher needs on ``titles``. V.FaP's baseline has ``tmdb_id``;
+#: it is the first matching key for a movie, before name/year.
+_REQUIRED_TITLE_COLUMNS = frozenset({"tmdb_id"})
+
 
 class LibraryPublishError(Exception):
     """The Clip Record could not be published: schema, I/O, or SQL failure."""
@@ -191,6 +195,14 @@ def check_library_schema(conn: sqlite3.Connection) -> None:
             f"(scenes is missing: {', '.join(missing_columns)}). "
             "Open the catalogue in V.FaP once to run its migrations, then publish again."
         )
+    title_columns = {row[1] for row in conn.execute("PRAGMA table_info(titles)")}
+    missing_title_columns = sorted(_REQUIRED_TITLE_COLUMNS - title_columns)
+    if missing_title_columns:
+        raise LibraryPublishError(
+            "Library catalogue schema is too old for Clip ID publishing "
+            f"(titles is missing: {', '.join(missing_title_columns)}). "
+            "Open the catalogue in V.FaP once to run its migrations, then publish again."
+        )
 
 
 def _display_title(record: ClipRecordModel) -> str:
@@ -212,19 +224,43 @@ def _clean_text(value: Any) -> Optional[str]:
     return text or None
 
 
-def _upsert_title(conn: sqlite3.Connection, name: str, year: Optional[int], now: int) -> tuple[int, bool]:
-    """Return ``(title_id, created)`` for the ``(name, year)`` title row.
+def _upsert_title(
+    conn: sqlite3.Connection,
+    name: str,
+    year: Optional[int],
+    tmdb_id: Any,
+    now: int,
+) -> tuple[int, bool]:
+    """Return ``(title_id, created)`` for the movie's title row.
 
+    A TMDB movie ID is the strongest key: when it is known, an existing row
+    carrying that ID wins outright even if its display name/year drifted. Only
+    then fall back to ``(name, year)``. A name/year match with a NULL TMDB ID
+    adopts the record's ID; a row with a *different* ID is never overwritten.
     ``year IS ?`` is the null-safe equality, so a NULL year still upserts
     idempotently instead of inserting a duplicate on every publish (SQLite's
     UNIQUE constraint treats NULLs as distinct).
     """
-    row = conn.execute("SELECT id FROM titles WHERE name = ? AND year IS ?", (name, year)).fetchone()
+    movie_id = _coerce_int(tmdb_id)
+    if movie_id is not None:
+        row = conn.execute("SELECT id FROM titles WHERE tmdb_id = ? LIMIT 1", (movie_id,)).fetchone()
+        if row is not None:
+            return int(row[0]), False
+
+    row = conn.execute(
+        "SELECT id, tmdb_id FROM titles WHERE name = ? AND year IS ?",
+        (name, year),
+    ).fetchone()
     if row is not None:
-        return int(row[0]), False
+        if movie_id is not None and row["tmdb_id"] is None:
+            conn.execute(
+                "UPDATE titles SET tmdb_id = ?, updated_at = ? WHERE id = ?",
+                (movie_id, now, int(row["id"])),
+            )
+        return int(row["id"]), False
     cursor = conn.execute(
-        "INSERT INTO titles (name, year, created_at, updated_at) VALUES (?, ?, ?, ?)",
-        (name, year, now, now),
+        "INSERT INTO titles (name, year, tmdb_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+        (name, year, movie_id, now, now),
     )
     return int(cursor.lastrowid), True
 
@@ -242,6 +278,38 @@ def _scene_columns(record: ClipRecordModel, now: int) -> Dict[str, Any]:
         "duration": _clean_text(record.duration),
         "last_seen_at": now,
     }
+
+
+def _find_path_conflict(
+    conn: sqlite3.Connection,
+    video_path: str,
+    clip_id: str,
+    *,
+    exclude_scene_id: Optional[int] = None,
+) -> Optional[sqlite3.Row]:
+    """Return a scene at ``video_path`` that carries a different Clip ID.
+
+    The rule is path-first and identity-first at the same time: any row at the
+    record's path with a non-empty ID that is not this clip is a conflict, even
+    when the record also has a scene row of its own. Empty (legacy) IDs are not
+    conflicts; they are the rows the publisher is allowed to adopt.
+    """
+    wanted = clip_id.strip().lower()
+    rows = conn.execute(
+        "SELECT id, clip_id FROM scenes WHERE video_path = ?",
+        (video_path,),
+    ).fetchall()
+    for row in rows:
+        row_id = int(row["id"])
+        if exclude_scene_id is not None and row_id == exclude_scene_id:
+            continue
+        raw = (row["clip_id"] or "").strip()
+        if not raw:
+            continue
+        other = clip_identity.normalize_clip_id(raw) or raw
+        if other.strip().lower() != wanted:
+            return row
+    return None
 
 
 def publish_clip_record(record: ClipRecordModel, library_path: Any) -> PublishResult:
@@ -289,8 +357,24 @@ def publish_clip_record(record: ClipRecordModel, library_path: Any) -> PublishRe
             "SELECT * FROM scenes WHERE clip_id = ? COLLATE NOCASE LIMIT 1",
             (clip_id,),
         ).fetchone()
+        conflict = _find_path_conflict(
+            conn,
+            video_path,
+            clip_id,
+            exclude_scene_id=int(scene["id"]) if scene is not None else None,
+        )
+        if conflict is not None:
+            raw_conflict_id = (conflict["clip_id"] or "").strip()
+            return PublishResult(
+                clip_id=clip_id,
+                published=False,
+                reason="conflict",
+                scene_id=int(conflict["id"]),
+                conflict_clip_id=clip_identity.normalize_clip_id(raw_conflict_id) or raw_conflict_id,
+                file_missing=file_missing,
+            )
         if scene is not None:
-            title_id, created_title = _upsert_title(conn, title, year, now)
+            title_id, created_title = _upsert_title(conn, title, year, record.tmdb_movie_id, now)
             scene_id = int(scene["id"])
             _update_scene(
                 conn,
@@ -308,21 +392,7 @@ def publish_clip_record(record: ClipRecordModel, library_path: Any) -> PublishRe
                 (video_path,),
             ).fetchone()
             if legacy is not None:
-                raw_legacy_id = (legacy["clip_id"] or "").strip() or None
-                if raw_legacy_id is not None:
-                    # The row carries an ID that is not this clip's (a valid one
-                    # would have matched the lookup above, so a garbage value is
-                    # another clip's broken row all the same). Skip with nothing
-                    # written — never merge two identities and never overwrite one.
-                    return PublishResult(
-                        clip_id=clip_id,
-                        published=False,
-                        reason="conflict",
-                        scene_id=int(legacy["id"]),
-                        conflict_clip_id=clip_identity.normalize_clip_id(raw_legacy_id) or raw_legacy_id,
-                        file_missing=file_missing,
-                    )
-                title_id, created_title = _upsert_title(conn, title, year, now)
+                title_id, created_title = _upsert_title(conn, title, year, record.tmdb_movie_id, now)
                 scene_id = int(legacy["id"])
                 _update_scene(
                     conn,
@@ -338,7 +408,7 @@ def publish_clip_record(record: ClipRecordModel, library_path: Any) -> PublishRe
                 adopted_legacy = True
 
             else:
-                title_id, created_title = _upsert_title(conn, title, year, now)
+                title_id, created_title = _upsert_title(conn, title, year, record.tmdb_movie_id, now)
                 cursor = conn.execute(
                     """INSERT INTO scenes
                        (title_id, title, type, video_path, sort, created_at, updated_at,
