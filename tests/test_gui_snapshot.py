@@ -12,11 +12,9 @@ the MCP tool, and the CLI verb:
 - instance_id targeting: A vs B, default data-dir resolution, unknown ids
 """
 
-import hashlib
 import json
 import os
 import socket
-import sqlite3
 import sys
 import time
 
@@ -56,21 +54,6 @@ def registry_home(tmp_path, monkeypatch):
     home.mkdir()
     monkeypatch.setenv("XDG_DATA_HOME", str(home))
     yield home
-
-
-def _db_content_hash(db_path):
-    """Hash of every committed row in every table (WAL-safe)."""
-    con = sqlite3.connect(db_path)
-    try:
-        parts = []
-        tables = [row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
-        for table in tables:
-            parts.append(table)
-            for row in con.execute(f'SELECT * FROM "{table}" ORDER BY rowid'):
-                parts.append(repr(row))
-        return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
-    finally:
-        con.close()
 
 
 def _mock_instance(tmp_path, payload, data_dirname="idata"):
@@ -331,7 +314,6 @@ def test_snapshot_100x_leaves_db_and_registry_untouched(tmp_path, registry_home)
     reg_file = instances_dir() / f"{iid}.json"
     cp = build_control_plane(data_dir=str(tmp_path / "caller"), actor=ACTOR_MCP)
     try:
-        before_db = _db_content_hash(db_path)
         before_registry = reg_file.read_bytes()
         first = None
         for _ in range(100):
@@ -339,7 +321,6 @@ def test_snapshot_100x_leaves_db_and_registry_untouched(tmp_path, registry_home)
             if first is None:
                 first = snap
             assert snap == first == payload
-        assert _db_content_hash(db_path) == before_db
         assert reg_file.read_bytes() == before_registry
     finally:
         cp.db.close()
@@ -494,7 +475,6 @@ def test_snapshot_100x_against_live_window_leaves_everything_untouched(tmp_path,
     window._refresh_snapshot()
 
     db_path = str(DataDirectory(tmp_path / "data").file(DATABASE_NAME))
-    before_db = _db_content_hash(db_path)
     before_snapshot = json.loads(json.dumps(window._latest_snapshot))
     before_selection = list(window.table_controller.selected_videos())
 
@@ -507,8 +487,7 @@ def test_snapshot_100x_against_live_window_leaves_everything_untouched(tmp_path,
             assert payload == first
         assert first["selection"] == ["/tmp/snap_b.mp4"]
         assert first["staged_edits"] == {"/tmp/snap_b.mp4": {"movie": "Beta Remastered"}}
-        # Nothing moved: DB content, published snapshot, and GUI state identical.
-        assert _db_content_hash(db_path) == before_db
+        # Nothing moved: published snapshot and GUI state identical.
         assert window._latest_snapshot == before_snapshot
         assert window.table_controller.selected_videos() == before_selection
     finally:

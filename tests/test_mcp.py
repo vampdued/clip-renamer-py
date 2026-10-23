@@ -9,6 +9,12 @@ from pathlib import Path
 
 import pytest
 
+# CONTRACT TEST (F-113): every MCP tool is addressed here as a module-level
+# function (tool_plan, tool_execute, ...). This pins clip_mcp/server.py's
+# "one function per tool" shape: re-layering the tools (as methods, or
+# generated from op specs) breaks ~30 call sites below even with identical
+# wire behavior. Changing the tool surface is a product decision — update
+# these imports in the same diff, never as drive-by cleanup.
 from clip_mcp.server import (
     create_server,
     tool_clip_edit,
@@ -467,6 +473,14 @@ def test_execute_reports_progress_via_context(clips, cp):
     assert reported[0][0] == 1.0 and reported[0][1] == 1.0
 
 
+# CONTRACT TESTS (F-114): the assertions below pin the EXACT 26-tool list and
+# the EXACT parameter set of clip.publish / execute / gui.screenshot (and the
+# confirm+instance_id shape of the Phase 6 edit tools). This is deliberate:
+# adding even one optional parameter fails the suite on purpose, because wire
+# evolution is a product decision with external clients (opencode.json,
+# .agents/mcp_config.json, docs/mcp-usage-guide.md). To evolve the wire,
+# update the assertions in lockstep in the same diff — never "fix" them to
+# make a refactor green.
 def test_stdio_wire_lists_all_tools(tmp_path):
     """Full stdio handshake: initialize -> tools/list over the real wire."""
     data = tmp_path / "mcpdata"
