@@ -17,7 +17,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from PySide6.QtWidgets import QTimer
+from PySide6.QtCore import QTimer
 
 from data_directory import DataDirectory
 from rename_app import ClipRenamerApp
@@ -29,11 +29,10 @@ def test_activity_timer_is_wired_to_the_poll_handler(tmp_path):
         timer = window._activity_timer
         assert isinstance(timer, QTimer), "expected the live activity QTimer"
         assert timer.isActive(), "activity poll timer is not running"
-        assert timer.interval() == 1000, (
-            f"activity poll interval changed: {timer.interval()} ms (documented: 1000)"
-        )
+        assert timer.interval() == 1000, f"activity poll interval changed: {timer.interval()} ms (documented: 1000)"
         # Exactly one connection: the _poll_activity_events slot.
         # Zero -> the live seam is dead; two -> every tick polls twice.
-        assert timer.receivers(timer.timeout) == 1
+        # receivers() takes Qt's normalized signal signature ("2" = signal).
+        assert timer.receivers("2timeout()") == 1
     finally:
         window.close()

@@ -62,8 +62,8 @@ def test_resolve_actress_is_read_only_and_needs_no_confirm(cp, ro_cp):
         assert len(out["resolved"]) == 1
         row = out["resolved"][0]
         assert row["name"] == "No Such Person ZZZ"
-        # Unknown names are per-name errors, never a raise.
-        assert "error" in row
+        # Unknown names resolve to code None (unresolved), never a raise.
+        assert row["code"] is None
 
 
 def test_enrich_movie_without_token_is_a_clean_error_not_network(cp, monkeypatch):
@@ -75,12 +75,17 @@ def test_enrich_movie_without_token_is_a_clean_error_not_network(cp, monkeypatch
     assert exc.value.code == "no_token"
 
 
-def test_clip_enrich_propose_is_read_only_and_needs_no_confirm(cp, ro_cp):
+def test_clip_enrich_propose_is_read_only_and_needs_no_confirm(cp, ro_cp, tmp_path):
     """apply=False is the read-only proposal path: no confirm, works read-only."""
+    src = tmp_path / "propose.mp4"
+    src.write_bytes(b"\x00" * 64)
     for plane in (cp, ro_cp):
-        out = op_clip_enrich(plane, apply=False)
+        out = op_clip_enrich(plane, src=str(src), apply=False)
         assert out["applied"] is False
-        assert out["proposals"] == []
+        # A bare file yields one proposal with nothing accepted — the pin is
+        # that the read-only path answers without confirm and without raising.
+        assert len(out["proposals"]) == 1
+        assert out["proposals"][0]["accepted_fields"] == []
 
 
 def test_clip_enrich_apply_requires_confirm(cp):

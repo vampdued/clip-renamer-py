@@ -34,7 +34,7 @@ def _one_clip(clips_dir):
 def _plane_side(tmp_path):
     """Drive op_plan -> op_execute. Returns (moves, renamed, batch_items)."""
     clips = tmp_path / "p_clips"
-    clips.mkdir()
+    clips.mkdir(parents=True)
     src = _one_clip(clips)
     data = tmp_path / "p_data"
     data.mkdir()
@@ -60,7 +60,7 @@ def _plane_side(tmp_path):
 def _gui_side(tmp_path):
     """Drive window._plan_rows -> window._execute_plan. Returns (moves, renamed, batch_items)."""
     clips = tmp_path / "g_clips"
-    clips.mkdir()
+    clips.mkdir(parents=True)
     src = _one_clip(clips)
     window = ClipRenamerApp(data_dir=DataDirectory(tmp_path / "g_data"))
     window._queue_probe_batch = lambda filepaths: None
@@ -91,7 +91,21 @@ def _assert_move_shape(moves, door):
     assert not os.path.exists(move["old"]), f"{door}: src still present: {move['old']}"
 
 
-def test_gui_execute_and_op_execute_agree(tmp_path):
+def test_gui_execute_and_op_execute_agree(tmp_path, monkeypatch):
+    # _execute_plan ends with a modal RenameSummaryDialog.exec() — irrelevant
+    # to the parity pin and fatal headless. Stub it: the batch, history, undo
+    # stack and activity assertions below are the contract.
+    from PySide6.QtWidgets import QDialog
+
+    class _NoopSummaryDialog:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr("rename_app.RenameSummaryDialog", _NoopSummaryDialog)
+
     plane_moves, plane_renamed, plane_items = _plane_side(tmp_path / "plane")
     gui_moves, gui_renamed, gui_items = _gui_side(tmp_path / "gui")
 

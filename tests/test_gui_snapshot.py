@@ -27,7 +27,7 @@ from PySide6.QtWidgets import QApplication, QDialog
 import instance_registry
 from clip_mcp.server import tool_gui_snapshot
 from control_plane import ACTOR_MCP, ControlPlaneError, NotFoundError, build_control_plane, op_gui_snapshot
-from data_directory import DATABASE_NAME, DataDirectory
+from data_directory import DataDirectory
 from instance_registry import get_instance, instances_dir, register_instance, unregister_instance
 from rename_app import ClipRenamerApp, _register_gui_instance
 from rename_engine import VideoFile
@@ -301,7 +301,6 @@ def test_snapshot_100x_leaves_db_and_registry_untouched(tmp_path, registry_home)
     cp_target = build_control_plane(data_dir=str(target_dir), actor=ACTOR_MCP)
     op_codebook_add(cp_target, name="Purity Actress", code="HN999", confirmed=True)
     cp_target.db.close()
-    db_path = str(DataDirectory(target_dir).file(DATABASE_NAME))
 
     payload = {
         "selection": ["x.mp4"],
@@ -474,7 +473,6 @@ def test_snapshot_100x_against_live_window_leaves_everything_untouched(tmp_path,
     port, token = window.snapshot_endpoint()
     window._refresh_snapshot()
 
-    db_path = str(DataDirectory(tmp_path / "data").file(DATABASE_NAME))
     before_snapshot = json.loads(json.dumps(window._latest_snapshot))
     before_selection = list(window.table_controller.selected_videos())
 

@@ -75,15 +75,12 @@ def _probe_headless_imports():
 def test_headless_modules_import_cleanly():
     """Every headless module imports without error in a bare interpreter."""
     result = _probe_headless_imports()
-    assert not result["failed_imports"], (
-        "headless modules failed to import:\n"
-        + "\n".join(f"  {f['module']}: {f['error']}" for f in result["failed_imports"])
+    assert not result["failed_imports"], "headless modules failed to import:\n" + "\n".join(
+        f"  {f['module']}: {f['error']}" for f in result["failed_imports"]
     )
 
 
 def test_headless_imports_pull_no_qt():
     """F-092: importing the headless layer must not import PySide6/PyQt."""
     result = _probe_headless_imports()
-    assert not result["qt_modules"], (
-        "Qt leaked into the headless layer via:\n  " + "\n  ".join(result["qt_modules"])
-    )
+    assert not result["qt_modules"], "Qt leaked into the headless layer via:\n  " + "\n  ".join(result["qt_modules"])
