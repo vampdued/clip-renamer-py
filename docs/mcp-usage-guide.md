@@ -202,12 +202,12 @@ CLI equivalents: `clip list --path-filter ...` and `clip get --clip-id ...` / `c
 
 ### `clip.publish` - publish to the V.FaP library (confirm-gated, best-effort)
 
-Projects one Clip Record into V.FaP's `catalogue.sqlite`: one title and one scene
-carrying the Clip ID, idempotently. A legacy scene (same path, no ID yet) adopts the
-ID; a path already carrying a *different* Clip ID is skipped and reported, never
-merged. The full projection also upserts the cast (TMDB person ID first, then name),
-replaces the scene's Clip Cast Assignment, refreshes the TMDB movie link when a movie
-ID is known (manually managed links untouched), marks same-file copies
+Projects one Clip Record (or every record with `all_clips: true`) into V.FaP's
+`catalogue.sqlite`: one title and one scene carrying the Clip ID, idempotently. A legacy
+scene (same path, no ID yet) adopts the ID; a path already carrying a *different* Clip ID is
+skipped and reported, never merged. The full projection also upserts the cast (TMDB person
+ID first, then name), replaces the scene's Clip Cast Assignment, writes or updates the TMDB
+movie link when a movie ID is known (no scene link is ever deleted), marks same-file copies
 `duplicate_pending` against the oldest scene, and tracks `missing_since`. Omit
 `library_path` and the publish is a no-op.
 
@@ -215,9 +215,33 @@ ID is known (manually managed links untouched), marks same-file copies
 {"clip_id": "cr_7k3m2q9xrt", "library_path": "D:/v-fap/data/catalogue.sqlite", "confirm": true}
 ```
 
-A failed publish is recorded in the activity feed and returned as
-`{"published": false, "reason": "error", ...}` — it never raises, so it can never
-fail a rename. CLI equivalent: `clip publish --clip-id ... --library ... --yes`.
+```json
+{"all_clips": true, "library_path": "D:/v-fap/data/catalogue.sqlite", "confirm": true}
+```
+
+`all_clips` returns a summary (`total`, `published`, `conflicts`, `errors`) plus a
+per-record `results` list. A failed publish is recorded in the activity feed and returned as
+`{"published": false, "reason": "error", ...}` — it never raises, so it can never fail a
+rename. CLI equivalents: `clip publish --clip-id ... --library ... --yes` and
+`clip publish --all --library ... --yes`.
+
+### `clip.backfill` - mint missing Clip IDs (dry-run by default)
+
+The dry-run reports `to_mint`, `to_rename` (including preview filenames for records without
+an ID), and `to_publish` without changing anything. With `apply: true` and `confirm: true` it
+mints IDs only where missing (an existing ID is never re-minted), optionally renames files so
+the filename carries the ID, and optionally publishes each record. Rename and publish are
+idempotent; publishing is best-effort per record.
+
+```json
+{"apply": false}
+```
+
+```json
+{"apply": true, "rename": true, "publish": true, "library_path": "D:/v-fap/data/catalogue.sqlite", "confirm": true}
+```
+
+CLI equivalent: `clip backfill` (dry-run) or `clip backfill --apply --yes`.
 
 ### `templates` - list naming presets (free, safe)
 
@@ -234,7 +258,7 @@ Returns the preset profiles and their patterns. Apply one with `plan`'s `templat
 | | No confirmation | With confirmation | `--read-only` mode |
 |---|---|---|---|
 | plan, probe, resolve, enrich, history, templates, lookup, clips.list, clip.get | runs | runs | runs |
-| execute, undo, codebook_add, clip.publish | refuses, touches nothing | runs | refuses, touches nothing |
+| execute, undo, codebook_add, clip.publish, clip.backfill (apply) | refuses, touches nothing | runs | refuses, touches nothing |
 
 - `execute` runs the **exact** plan from `plan` (by `plan_id` or `plan_file`); it never
   re-derives destinations. Preview and run cannot disagree.
@@ -266,6 +290,8 @@ uv run python -m cli resolve-actress "Pooja Hegde"
 uv run python -m cli plan ./clips --movie "Dune" --year "2021" --heroines "HN37" --nfo
 uv run python -m cli execute --plan-id <plan_id> --yes --progress
 uv run python -m cli history --limit 5
+uv run python -m cli clip publish --all --library "D:/v-fap/data/catalogue.sqlite" --yes
+uv run python -m cli clip backfill --apply --rename --publish --library "D:/v-fap/data/catalogue.sqlite" --yes
 ```
 
 See `docs/mcp-setup.md` for setup notes and `tests/test_cli.py` / `tests/test_mcp.py` /

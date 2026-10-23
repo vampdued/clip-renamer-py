@@ -6,9 +6,10 @@ legacy path-only scenes and refusing path conflicts, and it never fails a
 rename — failures are recorded as activity and returned, not raised.
 
 #22 completes the projection: cast upserted by TMDB person ID then name with
-the scene's Clip Cast Assignment replaced, the TMDB movie link refreshed
-(manually managed links untouched), same-file copies marked duplicate_pending
-against the oldest scene, and the missing marker following the file.
+the scene's Clip Cast Assignment replaced, the TMDB movie link written or
+updated when a movie ID is known (no scene link is ever deleted), same-file
+copies marked duplicate_pending against the oldest scene, and the missing
+marker following the file.
 """
 
 import json
@@ -20,7 +21,7 @@ import pytest
 import clip_identity
 import library_publisher
 from cli.__main__ import main as cli_main
-from clip_mcp.server import tool_clip_publish
+from clip_mcp.server import tool_clip_backfill, tool_clip_publish
 from control_plane import (
     ACTOR_MCP,
     ConfirmationRequiredError,
@@ -600,6 +601,54 @@ def test_publish_by_path_resolves_the_record(tmp_path):
     assert result["clip_id"] == record.clip_id
 
 
+def test_publish_all_publishes_every_record_and_summarizes(tmp_path):
+    plane = make_plane(tmp_path)
+    lib = make_library(tmp_path)
+    one = make_record(plane, tmp_path / "one.mp4")
+    two = make_record(plane, tmp_path / "two.mp4")
+
+    result = op_clip_publish(plane, all_clips=True, library_path=lib, confirmed=True)
+
+    assert result["all_clips"] is True
+    assert result["total"] == 2
+    assert result["published"] == 2
+    assert result["conflicts"] == 0
+    assert result["errors"] == 0
+    assert {entry["clip_id"] for entry in result["results"]} == {one.clip_id, two.clip_id}
+    assert library_counts(lib) == (1, 2)
+    # One summary activity event, not one per record.
+    events = plane.activity_repo.since(0)
+    assert len(events) == 1
+    assert events[0].operation == "clip.publish"
+    assert "2 published" in events[0].summary
+    assert events[0].details["all_clips"] is True
+    assert set(events[0].affected["clip_ids"]) == {one.clip_id, two.clip_id}
+
+
+def test_publish_all_without_library_is_a_noop(tmp_path):
+    plane = make_plane(tmp_path)
+    make_record(plane, tmp_path / "one.mp4")
+    make_record(plane, tmp_path / "two.mp4")
+
+    result = op_clip_publish(plane, all_clips=True, library_path=None, confirmed=True)
+
+    assert result["all_clips"] is True
+    assert result["reason"] == "no_library_configured"
+    assert result["total"] == 2
+    assert result["published"] == 0
+    assert result["results"] == []
+    assert plane.activity_repo.since(0) == []
+
+
+def test_publish_all_rejects_a_single_record_selector(tmp_path):
+    plane = make_plane(tmp_path)
+    record = make_record(plane, tmp_path / "clip.mp4")
+    with pytest.raises(ControlPlaneError):
+        op_clip_publish(plane, all_clips=True, clip_id=record.clip_id, confirmed=True)
+    with pytest.raises(ControlPlaneError):
+        op_clip_publish(plane, all_clips=True, path=record.path, confirmed=True)
+
+
 # ----------------------------------------------------------------- CLI ---
 
 
@@ -649,6 +698,26 @@ def test_cli_publish_round_trip(tmp_path, capsys):
     assert library_counts(lib) == (1, 1)
 
 
+def test_cli_publish_all_round_trip(tmp_path, capsys):
+    data = tmp_path / "data"
+    data.mkdir()
+    lib = make_library(tmp_path)
+    plane = build_control_plane(data_dir=str(data), actor=ACTOR_MCP)
+    one = make_record(plane, tmp_path / "one.mp4")
+    two = make_record(plane, tmp_path / "two.mp4")
+
+    code, payload, _ = run_cli(
+        ["--data-dir", str(data), "clip", "publish", "--all", "--library", lib, "--yes"],
+        capsys,
+    )
+
+    assert code == 0
+    assert payload["all_clips"] is True
+    assert payload["published"] == 2
+    assert {entry["clip_id"] for entry in payload["results"]} == {one.clip_id, two.clip_id}
+    assert library_counts(lib) == (1, 2)
+
+
 def test_cli_publish_without_library_is_a_noop(tmp_path, capsys):
     data = tmp_path / "data"
     data.mkdir()
@@ -681,6 +750,20 @@ def test_mcp_publish_tool_round_trip(tmp_path):
     assert "error" not in payload
     assert payload["published"] is True
     assert payload["clip_id"] == record.clip_id
+
+
+def test_mcp_publish_tool_all_round_trip(tmp_path):
+    plane = make_plane(tmp_path)
+    lib = make_library(tmp_path)
+    one = make_record(plane, tmp_path / "one.mp4")
+    two = make_record(plane, tmp_path / "two.mp4")
+
+    payload = json.loads(tool_clip_publish(plane, all_clips=True, library_path=lib, confirm=True))
+
+    assert "error" not in payload
+    assert payload["all_clips"] is True
+    assert payload["published"] == 2
+    assert {entry["clip_id"] for entry in payload["results"]} == {one.clip_id, two.clip_id}
 
 
 def test_mcp_publish_tool_requires_confirm(tmp_path):
@@ -867,7 +950,8 @@ def test_manual_links_are_never_touched(tmp_path):
         (first["scene_id"], "official", "https://example.com/official", "Official site", 1),
     )
 
-    # A later publish without a movie ID drops the TMDB link but keeps the manual one.
+    # A later publish without a movie ID writes no TMDB link and deletes
+    # nothing: both the publisher's earlier link and the manual link survive.
     plane.clip_repo.upsert(
         ClipRecordModel(
             path=record.path,
@@ -885,9 +969,42 @@ def test_manual_links_are_never_touched(tmp_path):
 
     assert second["tmdb_linked"] is False
     links = library_query(
-        lib, "SELECT kind, url FROM scene_links WHERE scene_id = ? ORDER BY kind", (second["scene_id"],)
+        lib, "SELECT kind, url FROM scene_links WHERE scene_id = ? ORDER BY kind, url", (second["scene_id"],)
     )
-    assert links == [{"kind": "official", "url": "https://example.com/official"}]
+    assert links == [
+        {"kind": "official", "url": "https://example.com/official"},
+        {"kind": "tmdb", "url": "https://www.themoviedb.org/movie/550"},
+    ]
+
+
+def test_changed_movie_adds_link_without_deleting_the_old_one(tmp_path):
+    plane = make_plane(tmp_path)
+    lib = make_library(tmp_path)
+    record = make_record(plane, tmp_path / "clip.mp4", tmdb_movie_id=550)
+    first = op_clip_publish(plane, clip_id=record.clip_id, library_path=lib, confirmed=True)
+
+    plane.clip_repo.upsert(
+        ClipRecordModel(
+            path=record.path,
+            clip_id=record.clip_id,
+            original_path=record.original_path,
+            filename=record.filename,
+            movie_title=record.movie_title,
+            year=record.year,
+            tmdb_movie_id=551,
+            cast=[],
+            size_bytes=record.size_bytes,
+            mtime=record.mtime,
+        )
+    )
+    second = op_clip_publish(plane, clip_id=record.clip_id, library_path=lib, confirmed=True)
+
+    assert second["tmdb_linked"] is True
+    links = library_query(lib, "SELECT url FROM scene_links WHERE scene_id = ? ORDER BY url", (first["scene_id"],))
+    assert [row["url"] for row in links] == [
+        "https://www.themoviedb.org/movie/550",
+        "https://www.themoviedb.org/movie/551",
+    ]
 
 
 def test_duplicate_copy_marked_against_oldest_scene_by_time(tmp_path):
@@ -1158,6 +1275,27 @@ def test_backfill_rename_and_publish_are_idempotent(tmp_path):
     assert second["publish_errors"] == 0
     # One scene per Clip ID after two full applies.
     assert library_query(lib, "SELECT COUNT(*) AS n FROM scenes")[0]["n"] == 1
+
+
+def test_mcp_backfill_dry_run_and_apply(tmp_path):
+    plane = make_plane(tmp_path)
+    clip = tmp_path / "plain.mp4"
+    clip.write_bytes(b"x")
+    make_legacy_record(plane, clip)
+
+    dry = json.loads(tool_clip_backfill(plane))
+    assert "error" not in dry
+    assert dry["dry_run"] is True
+    assert [entry["path"] for entry in dry["to_mint"]] == [str(clip)]
+
+    refused = json.loads(tool_clip_backfill(plane, apply=True))
+    assert refused["error"]["code"] == "confirmation_required"
+
+    applied = json.loads(tool_clip_backfill(plane, apply=True, confirm=True))
+    assert "error" not in applied
+    assert applied["dry_run"] is False
+    assert len(applied["minted"]) == 1
+    assert plane.clip_repo.get(str(clip)).clip_id == applied["minted"][0]["clip_id"]
 
 
 def test_full_loop_rename_record_catalogue_php_undo(tmp_path):

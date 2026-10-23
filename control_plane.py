@@ -2109,21 +2109,36 @@ def op_clip_edit(
 # ---------------------------------------------------------------------------
 
 
+def _publish_one(record: ClipRecordModel, library: str) -> "library_publisher.PublishResult":
+    """Publish one record and turn any exception into an error result."""
+    try:
+        return library_publisher.publish_clip_record(record, library)
+    except Exception as exc:
+        return library_publisher.PublishResult(
+            clip_id=record.clip_id or "",
+            published=False,
+            reason="error",
+            error=str(exc),
+        )
+
+
 def op_clip_publish(
     cp: ControlPlane,
     *,
     clip_id: Optional[str] = None,
     path: Optional[str] = None,
+    all_clips: bool = False,
     library_path: Optional[str] = None,
     confirmed: bool = False,
     instance_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Publish one Clip Record to the V.FaP library catalogue (best-effort).
+    """Publish one Clip Record, or every Clip Record, to the library (best-effort).
 
-    Address the record by immutable ``clip_id`` XOR current ``path``, exactly
-    like ``clip.get``. ``library_path`` is the V.FaP ``catalogue.sqlite`` file;
-    when it is missing or empty the publish is a no-op that reports
-    ``reason="no_library_configured"`` and writes nothing.
+    Address one record by immutable ``clip_id`` XOR current ``path``, exactly
+    like ``clip.get``; pass ``all_clips=True`` to publish every record. The
+    selectors and ``all_clips`` are mutually exclusive. ``library_path`` is the
+    V.FaP ``catalogue.sqlite`` file; when it is missing or empty the publish is
+    a no-op that reports ``reason="no_library_configured"`` and writes nothing.
 
     Publishing is idempotent: the same record published twice yields one title
     and one scene. A legacy scene (same path, no Clip ID yet) adopts the ID;
@@ -2131,15 +2146,73 @@ def op_clip_publish(
     never merged. A failed publish is recorded as activity and returned as
     ``reason="error"`` — it never raises, so it can never fail a rename.
 
+    The one-record result keeps its historical shape. ``all_clips`` returns a
+    summary plus a ``results`` list in record order, and records one summary
+    activity event rather than one event per record.
+
     Destructive (it writes the library): requires ``confirmed=True`` and is
     blocked in read-only mode, like every other mutation. ``instance_id``
     targets another live instance's data dir exactly like ``clips.list``.
     """
     _require_writable(cp, confirmed, "clip.publish")
     with targeted_plane(cp, instance_id) as plane:
-        record = _resolve_clip_record(plane, clip_id=clip_id, path=path, operation="clip.publish")
-
         library = str(library_path).strip() if library_path else ""
+
+        if all_clips:
+            if clip_id is not None or path is not None:
+                raise ControlPlaneError(
+                    "clip.publish: use 'all_clips' OR one of 'clip_id'/'path', not both.",
+                    code="usage",
+                )
+            records = plane.clip_repo.get_all()
+            if not library:
+                return {
+                    "all_clips": True,
+                    "reason": "no_library_configured",
+                    "total": len(records),
+                    "published": 0,
+                    "conflicts": 0,
+                    "errors": 0,
+                    "results": [],
+                }
+
+            results = [_publish_one(record, library) for record in records]
+            published_count = sum(1 for result in results if result.published)
+            conflict_count = sum(1 for result in results if result.reason == "conflict")
+            error_count = sum(1 for result in results if result.reason == "error")
+            if records:
+                summary = (
+                    f"Publish all: {published_count} published, "
+                    f"{conflict_count} conflict(s), {error_count} error(s) "
+                    f"across {len(records)} clip(s)"
+                )
+                _record_activity(
+                    plane,
+                    "clip.publish",
+                    summary,
+                    {
+                        "all_clips": True,
+                        "library": library,
+                        "total": len(records),
+                        "published": published_count,
+                        "conflicts": conflict_count,
+                        "errors": error_count,
+                    },
+                    affected={
+                        "clip_ids": [record.clip_id for record in records if record.clip_id],
+                        "paths": [record.path for record in records if record.path],
+                    },
+                )
+            return {
+                "all_clips": True,
+                "total": len(records),
+                "published": published_count,
+                "conflicts": conflict_count,
+                "errors": error_count,
+                "results": [result.to_dict() for result in results],
+            }
+
+        record = _resolve_clip_record(plane, clip_id=clip_id, path=path, operation="clip.publish")
         if not library:
             return library_publisher.PublishResult(
                 clip_id=record.clip_id or "",
@@ -2147,21 +2220,15 @@ def op_clip_publish(
                 reason="no_library_configured",
             ).to_dict()
 
-        try:
-            result = library_publisher.publish_clip_record(record, library)
-        except Exception as exc:
+        result = _publish_one(record, library)
+        if result.reason == "error":
             _record_activity(
                 plane,
                 "clip.publish",
-                f"Publish failed for {record.clip_id}: {exc}",
-                {"clip_id": record.clip_id, "library": library, "error": str(exc)},
+                f"Publish failed for {record.clip_id}: {result.error}",
+                {"clip_id": record.clip_id, "library": library, "error": result.error},
             )
-            return library_publisher.PublishResult(
-                clip_id=record.clip_id or "",
-                published=False,
-                reason="error",
-                error=str(exc),
-            ).to_dict()
+            return result.to_dict()
 
         if result.reason == "conflict":
             summary = (
