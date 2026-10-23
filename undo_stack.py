@@ -56,6 +56,10 @@ class UndoStack:
     def can_undo(self) -> bool:
         return bool(self._undo)
 
+    def has(self, predicate: Callable[[Command], bool]) -> bool:
+        """True if any stacked command (undo or redo branch) matches."""
+        return any(predicate(cmd) for cmd in (*self._undo, *self._redo))
+
     @property
     def can_redo(self) -> bool:
         return bool(self._redo)

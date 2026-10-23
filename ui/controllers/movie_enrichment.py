@@ -89,8 +89,16 @@ class MovieEnrichment(QObject):
         start_seq_job(self._seq, lambda: self._client.search_media(query), self._search_signals)
 
     @Slot(dict)
-    def apply_movie(self, movie_data: Dict[str, Any]) -> None:
-        """Applies a matched movie: identity, bulk clip update, then credits."""
+    def announce_movie(self, movie_data: Dict[str, Any]) -> None:
+        """Fetch-side only (F-060): identity/cast/preview signals for a movie.
+
+        Connected to the movie popup's ``movie_chosen`` signal. The panel's
+        ``editsApplied`` route owns the write for that gesture, so this method
+        never mutates clips — it only announces identity, cast, and preview
+        refresh. (The coordinator's own search flows use :meth:`apply_movie`,
+        which still writes directly; rerouting those through the record+undo
+        path needs panel plumbing — F-059 follow-up.)
+        """
         movie = dict(movie_data or {})
         title = movie.get("title", "")
         year = str(movie.get("year", ""))
@@ -100,18 +108,6 @@ class MovieEnrichment(QObject):
         self._applied_movie_id = tmdb_id
 
         self.movieIdentityReady.emit(title, year, url)
-
-        selected = self._table.selected_videos()
-        if selected:
-            for video in selected:
-                if title:
-                    video.movie_name = title
-                if year:
-                    video.year = year
-                self._table.update_preview_for_video(video)
-            self._table.sync_all_rows()
-            self._table.clips_mutated.emit(self._table.clips)
-
         self.previewRefreshRequested.emit()
 
         cast = movie.get("cast")
@@ -123,6 +119,30 @@ class MovieEnrichment(QObject):
                 lambda: _credits_task(self._client, tmdb_id, media_type, movie),
                 self._credit_signals,
             )
+
+    @Slot(dict)
+    def apply_movie(self, movie_data: Dict[str, Any]) -> None:
+        """Applies a matched movie: identity, bulk clip update, then credits.
+
+        Coordinator-internal entry point (search cache-hit / single-result
+        auto-apply). Announces via :meth:`announce_movie`, then writes the
+        values directly to the selected clips.
+        """
+        self.announce_movie(movie_data)
+        movie = dict(movie_data or {})
+        title = movie.get("title", "")
+        year = str(movie.get("year", ""))
+
+        selected = self._table.selected_videos()
+        if selected:
+            for video in selected:
+                if title:
+                    video.movie_name = title
+                if year:
+                    video.year = year
+                self._table.update_preview_for_video(video)
+            self._table.sync_all_rows()
+            self._table.clips_mutated.emit(self._table.clips)
 
     # ------------------------------------------------------------------ search
 

@@ -98,24 +98,28 @@ def _target(cp: ControlPlane, instance_id: Optional[str] = None) -> Dict[str, An
     return {"data_dir": str(root), "instance_id": effective_id}
 
 
-def _ok(cp: ControlPlane, result: Dict[str, Any], instance_id: Optional[str] = None) -> str:
-    return json.dumps({**result, **_target(cp, instance_id)}, ensure_ascii=False)
+def _ok(cp: ControlPlane, result: Dict[str, Any], target: Dict[str, Any]) -> str:
+    return json.dumps({**result, **target}, ensure_ascii=False)
 
 
-def _err(cp: ControlPlane, exc: Exception, instance_id: Optional[str] = None) -> str:
+def _err(cp: ControlPlane, exc: Exception, target: Dict[str, Any]) -> str:
     if isinstance(exc, ControlPlaneError):
         payload = {"error": exc.to_dict()}
     else:
         payload = {"error": {"code": "operational", "message": f"Unexpected failure: {exc}"}}
-    return json.dumps({**payload, **_target(cp, instance_id)}, ensure_ascii=False)
+    return json.dumps({**payload, **target}, ensure_ascii=False)
 
 
 def _call(cp: ControlPlane, fn, *args, **kwargs) -> str:
     instance_id = kwargs.get("instance_id")
+    # One registry read per tool call (F-007): _target resolves the stamp
+    # here; the op's own targeted_plane does the second (and only other)
+    # read. Success and error envelopes share the pre-resolved target.
+    target = _target(cp, instance_id)
     try:
-        return _ok(cp, fn(cp, *args, **kwargs), instance_id=instance_id)
+        return _ok(cp, fn(cp, *args, **kwargs), target)
     except Exception as exc:
-        return _err(cp, exc, instance_id=instance_id)
+        return _err(cp, exc, target)
 
 
 # ---------------------------------------------------------------------------

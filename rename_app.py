@@ -810,7 +810,7 @@ class ClipRenamerApp(QMainWindow):
         self.inspector_panel.formChanged.connect(self._refresh_snapshot)
         self.inspector_panel.movieSearchRequested.connect(self.movie_enrichment.search_movie)
         self.inspector_panel.movieTmdbLinkRequested.connect(self._on_tmdb_movie_link)
-        self.inspector_panel.movie_popup.movie_chosen.connect(self.movie_enrichment.apply_movie)
+        self.inspector_panel.movie_popup.movie_chosen.connect(self.movie_enrichment.announce_movie)
         self.movie_enrichment.statusMessage.connect(self.statusBar().showMessage)
         self.movie_enrichment.candidatesReady.connect(self.inspector_panel.show_movie_candidates)
         self.movie_enrichment.movieIdentityReady.connect(self._on_movie_identity)
@@ -1721,6 +1721,12 @@ class ClipRenamerApp(QMainWindow):
         repository (never trusts a stale list) and pushes fresh data into any
         open History/Actress dialogs. Never raises: a failed poll is logged
         once and retried on the next tick.
+
+        Watermarking is per-event (F-073): ``_last_activity_id`` advances only
+        past events the tick fully handled. A failed event stops the tick and
+        is retried next tick — a partial failure can no longer silently drop
+        events. Every handler is therefore retry-safe (history/codebook
+        rebuilds are idempotent; the undo-stack push is batch_id-idempotent).
         """
         try:
             events = self.activity_repo.since(self._last_activity_id)
@@ -1731,67 +1737,87 @@ class ClipRenamerApp(QMainWindow):
             return
         if not events:
             return
-        self._last_activity_id = events[-1].id or self._last_activity_id
         latest = events[-1]
         self.statusBar().showMessage(f"[{latest.actor}] {latest.summary}", 5000)
         # Rebuild, don't repaint: the cached lists may be arbitrarily stale.
         # Caches are always refreshed (so dialogs opened later see fresh
         # data); open dialogs additionally get the new data pushed live.
-        try:
-            if any(
-                ev.operation in ("execute", "undo", "clip.edit", "codebook.edit", "template.edit", "template.add")
-                for ev in events
-            ):
-                self.rename_history = self.load_history()
-                if self._history_dialog is not None:
-                    self._history_dialog.refresh(self.rename_history, self._load_data_edit_dicts())
-            # External rename batches join the session stack so Ctrl+Z covers
-            # them too; an external undo drops the matching command instead.
-            for ev in events:
-                details = ev.details if isinstance(ev.details, dict) else {}
-                batch_id = details.get("batch_id")
-                if not isinstance(batch_id, int):
-                    continue
-                if ev.operation == "execute":
-                    self._push_command(
-                        RenameBatchCommand(
-                            label=f"[{ev.actor}] rename batch #{batch_id}",
-                            batch_id=batch_id,
-                            undo_fn=self.rename_engine.undo_batch,
-                            redo_fn=self.rename_engine.reapply_batch,
-                            sync_fn=self._sync_table_after_batch_state_change,
-                        )
+        history_rebuilt = False
+        codebook_reloaded = False
+        for ev in events:
+            try:
+                history_rebuilt = self._poll_apply_history(ev, history_rebuilt)
+                self._poll_apply_undo_stack(ev)
+                codebook_reloaded = self._poll_apply_codebook(ev, codebook_reloaded)
+                self._poll_apply_rescan(ev)
+            except Exception as exc:
+                self.logger.warning(
+                    "Activity feed event #%s (%s) failed; watermark held, will retry next tick: %s",
+                    ev.id,
+                    ev.operation,
+                    exc,
+                )
+                break
+            self._last_activity_id = ev.id or self._last_activity_id
+
+    def _poll_apply_history(self, ev, rebuilt: bool) -> bool:
+        """Rebuild cached history for data-changing ops — once per tick (F-073)."""
+        if rebuilt:
+            return True
+        if ev.operation in ("execute", "undo", "clip.edit", "codebook.edit", "template.edit", "template.add"):
+            self.rename_history = self.load_history()
+            if self._history_dialog is not None:
+                self._history_dialog.refresh(self.rename_history, self._load_data_edit_dicts())
+            return True
+        return False
+
+    def _poll_apply_undo_stack(self, ev) -> None:
+        """Mirror external rename batches on the session stack (F-073).
+
+        Idempotent by batch_id: a retried tick must not push the same batch
+        twice. An external undo drops the matching command instead.
+        """
+        details = ev.details if isinstance(ev.details, dict) else {}
+        batch_id = details.get("batch_id")
+        if not isinstance(batch_id, int):
+            return
+        if ev.operation == "execute":
+            if not self.undo_stack.has(lambda cmd: isinstance(cmd, RenameBatchCommand) and cmd.batch_id == batch_id):
+                self._push_command(
+                    RenameBatchCommand(
+                        label=f"[{ev.actor}] rename batch #{batch_id}",
+                        batch_id=batch_id,
+                        undo_fn=self.rename_engine.undo_batch,
+                        redo_fn=self.rename_engine.reapply_batch,
+                        sync_fn=self._sync_table_after_batch_state_change,
                     )
-                elif ev.operation == "undo":
-                    self._drop_batch_commands(batch_id)
-            # gui.* operations (actor="user") are the user's own actions from
-            # this or another GUI. Own-instance user actions need no state
-            # rebuild (the action already did it) but they DO toast, so they
-            # stay visible to agents polling history/activity tools.
-            # Other-instance gui.* events additionally drive the Phase 4
-            # live rescan below.
-            if any(ev.operation == "codebook_add" for ev in events):
-                self._reload_codebook_cache()
-                self._push_codebook_to_dialog()
-        except Exception as exc:
-            self.logger.warning("Activity feed refresh failed: %s", exc)
-        # Phase 4 rescan runs in its own guarded region: _last_activity_id
-        # has already advanced past these events, so a cache-rebuild failure
-        # above must never skip a rescan (and a rescan failure must never
-        # break a later tick — _handle_remote_activity_event never raises).
-        # Own-instance *user* events are already applied locally — skip them.
-        # The actor check is load-bearing: a CLI/MCP call that targets this
-        # GUI is recorded in this GUI's feed with this instance_id, yet it is
-        # still external work this window has not applied, so it must rescan.
-        # Two GUIs on one data dir stay covered by the instance_id check:
-        # GUI #1's user edit carries a different id and refreshes GUI #2.
-        try:
-            for ev in events:
-                if ev.instance_id == self.gui_instance_id and ev.actor == "user":
-                    continue
-                self._handle_remote_activity_event(ev)
-        except Exception as exc:
-            self.logger.warning("Activity feed live rescan failed: %s", exc)
+                )
+        elif ev.operation == "undo":
+            self._drop_batch_commands(batch_id)
+
+    def _poll_apply_codebook(self, ev, reloaded: bool) -> bool:
+        """Reload the codebook cache on external adds — once per tick (F-073)."""
+        if reloaded:
+            return True
+        if ev.operation == "codebook_add":
+            self._reload_codebook_cache()
+            self._push_codebook_to_dialog()
+            return True
+        return False
+
+    def _poll_apply_rescan(self, ev) -> None:
+        """Dispatch one event to the Phase 4 live rescan (F-073).
+
+        Own-instance *user* events are already applied locally — skip them.
+        The actor check is load-bearing: a CLI/MCP call that targets this
+        GUI is recorded in this GUI's feed with this instance_id, yet it is
+        still external work this window has not applied, so it must rescan.
+        Two GUIs on one data dir stay covered by the instance_id check:
+        GUI #1's user edit carries a different id and refreshes GUI #2.
+        """
+        if ev.instance_id == self.gui_instance_id and ev.actor == "user":
+            return
+        self._handle_remote_activity_event(ev)
 
     # ------------------------------------------------------------------
     # Phase 4 — cross-instance live rescan (build plan §3.4)

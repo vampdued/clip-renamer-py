@@ -282,6 +282,21 @@ def test_stale_credits_are_dropped(coord, client, jobs):
     assert coord._spy.cast == [[{"name": "Old Cast"}]]
 
 
+def test_announce_movie_is_fetch_only(coord, table):
+    """F-060: the popup-pick route announces identity/cast but never writes clips."""
+    v1 = FakeVideo()
+    table._videos = [v1]
+    coord.announce_movie(_movie(title="Dune", year=2021, tid=9, cast=[{"name": "Zendaya"}]))
+    assert (v1.movie_name, v1.year) == ("", ""), "announce_movie must not mutate clips"
+    assert table.preview_updates == []
+    assert table.sync_calls == 0
+    assert len(coord._spy.mutated) == 0
+    # ...but the fetch side still fires.
+    assert coord._spy.identity == [("Dune", "2021", "https://www.themoviedb.org/movie/9")]
+    assert coord._spy.cast == [[{"name": "Zendaya"}]]
+    assert coord._spy.preview_refreshes == 1
+
+
 # ------------------------------------------------------- window-level wiring
 
 
