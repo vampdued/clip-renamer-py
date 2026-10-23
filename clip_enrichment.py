@@ -51,6 +51,8 @@ logger = logging.getLogger(__name__)
 _PLACEHOLDERS = {"", "unknown", "n/a", "na", "unk", ".", "none", "null"}
 _MEDIA_FORMATS = {"SDR", "HDR", "HDR10", "HDR10+", "DoVi", "HLG"}
 _YEAR_RE = re.compile(r"^(19[5-9]\d|20\d{2}|2100)$")
+# F-036: the 1950 floor is a pragmatic bound (pre-1950 years are vanishingly
+# rare in this library and usually OCR/parse errors); 2100 caps typos.
 _RESOLUTION_RE = re.compile(r"^\d{3,4}p$", re.IGNORECASE)
 _DURATION_RE = re.compile(r"^(?:\d{1,2}:\d{2}|\d{1,2}:\d{2}:\d{2})$")
 
@@ -99,7 +101,8 @@ def _cast_key(value: Any) -> Tuple[Tuple[str, str, Optional[int]], ...]:
     return tuple(entries)
 
 
-def validate_title(value: Any) -> str:
+def normalize_title(value: Any) -> str:
+    """Normalize a title (F-035: validates nothing — text cleanup only)."""
     return _text(value)
 
 
@@ -178,7 +181,8 @@ def validate_source(value: Any) -> str:
     return normalize_source(_text(value))
 
 
-def validate_scene(value: Any) -> str:
+def normalize_scene(value: Any) -> str:
+    """Normalize a scene tag (F-035: validates nothing — text cleanup only)."""
     return _text(value)
 
 
@@ -219,7 +223,7 @@ def _content_type_current(record: ClipRecordModel) -> Any:
 #: _columns_for, and the reconciler's changed_fields/hydrate are all derived
 #: from this table — add a field here and nowhere else.
 ENRICHMENT_FIELDS: Tuple[EnrichmentField, ...] = (
-    EnrichmentField("title", "movie_title", "movie_name", None, "movie_title", validate_title, ("movie_title",)),
+    EnrichmentField("title", "movie_title", "movie_name", None, "movie_title", normalize_title, ("movie_title",)),
     EnrichmentField("year", "year", "year", None, "year", validate_year),
     EnrichmentField("cast", "cast", "heroines", None, "cast_json", None, ("cast_names",), _cast_current),
     EnrichmentField(
@@ -240,7 +244,7 @@ ENRICHMENT_FIELDS: Tuple[EnrichmentField, ...] = (
     EnrichmentField("media_format", "media_format", None, "media_format", "media_format", validate_media_format),
     EnrichmentField("duration", "duration", None, "duration", "duration", validate_duration),
     EnrichmentField("source", "source", "source", None, "source", validate_source),
-    EnrichmentField("scene", "scene_tag", "scene_tag", None, "scene_tag", validate_scene, ("scene_tag",)),
+    EnrichmentField("scene", "scene_tag", "scene_tag", None, "scene_tag", normalize_scene, ("scene_tag",)),
 )
 
 _FIELD_BY_NAME: Dict[str, EnrichmentField] = {spec.name: spec for spec in ENRICHMENT_FIELDS}
@@ -508,7 +512,7 @@ class ClipEnrichment:
             return self.clip_repo.get_by_record_id(request.record_id)
         if request.clip_id:
             return self.clip_repo.get_by_clip_id(request.clip_id)
-        return self.clip_repo.get(str(request.src))
+        return self.clip_repo.get_by_path(str(request.src))
 
     def _propose_one(self, request: EnrichmentRequest) -> EnrichmentProposal:
         record = self._resolve_record(request)
@@ -699,7 +703,7 @@ class ClipEnrichment:
         movie: MovieCandidate,
         warnings: List[ProposalWarning],
     ) -> None:
-        title = validate_title(movie.title)
+        title = normalize_title(movie.title)
         year = validate_year(movie.year) if movie.year else ""
         media_type = validate_media_type(movie.media_type) if movie.media_type else ""
         content_type = "tv" if media_type == "tv" else ("movie" if movie.tmdb_id else "")
@@ -1019,7 +1023,7 @@ class ClipEnrichment:
             return self.clip_repo.get_by_record_id(proposal.record_id)
         if proposal.clip_id:
             return self.clip_repo.get_by_clip_id(proposal.clip_id)
-        return self.clip_repo.get(proposal.path) if proposal.path else None
+        return self.clip_repo.get_by_path(proposal.path) if proposal.path else None
 
     def _edit_fields(self, accepted: Sequence[FieldChange]) -> Dict[str, Any]:
         result: Dict[str, Any] = {}

@@ -68,7 +68,7 @@ from database.clip_repo import CastMember, ClipRecordModel, ClipRepository, path
 from source_tags import normalize_source
 from database.connection import get_database
 from database.history_repo import DataEditModel, HistoryRepository
-from database.migration import LegacyDataMigrator
+from database.migration import FirstRunSeeder
 from database.revisions import StaleRevisionError
 from media_utils import MediaInspector
 from rename_engine import RenameEngine, RenameOptions, RenamePlan, RenamePlanItem, VideoFile
@@ -229,8 +229,8 @@ def _ensure_data_dir_writes(dd: DataDirectory, db: Any) -> None:
     plans_dir = dd.file(PLANS_DIRNAME)
     plans_dir.mkdir(parents=True, exist_ok=True)
     # First-run actress seeding, exactly as the GUI does on startup.
-    # (LegacyDataMigrator seeds idempotently; no separate call needed.)
-    LegacyDataMigrator(db, tmdb_cache_path=str(dd.file(TMDB_CACHE_NAME))).run_auto_migration_if_needed()
+    # (FirstRunSeeder seeds idempotently; no separate call needed.)
+    FirstRunSeeder(db, tmdb_cache_path=str(dd.file(TMDB_CACHE_NAME))).run_auto_migration_if_needed()
 
 
 def build_control_plane(
@@ -323,7 +323,7 @@ def build_control_plane_from_handles(
     caller has none.
 
     Deliberately performs zero filesystem writes: no ``DataDirectory.ensure``,
-    no plans-dir mkdir, no ``LegacyDataMigrator`` seeding — unlike
+    no plans-dir mkdir, no ``FirstRunSeeder`` seeding — unlike
     :func:`build_control_plane`, this is safe on read-only observation paths
     (F-011). Callers that need the ensured/seeding behavior use
     ``build_control_plane``.
@@ -920,6 +920,9 @@ def op_plan(
     this is how a TMDB pick from ``enrich_movie`` flows directly into the plan.
     ``instance_id`` targets another live instance's data dir (default: this
     process's startup data dir).
+
+    F-017: the plan-dir write is intentional and permitted in read-only mode —
+    read-only blocks *media/state* mutations, not the plan scratch space.
     """
     if collision not in COLLISION_CHOICES:
         raise ControlPlaneError(
@@ -1493,7 +1496,6 @@ def op_probe(
                         "filepath": fp,
                         "media_info": dict(probed.media_info),
                         "warnings": list(probed.warnings),
-                        "errors": list(probed.errors),
                         "ffprobe_missing": probed.ffprobe_missing,
                         "ffmpeg_missing": probed.ffmpeg_missing,
                     }
@@ -1630,7 +1632,7 @@ def op_codebook_lookup(
         raise ControlPlaneError("Provide a name or prefix to look up.", code="usage")
     with targeted_plane(cp, instance_id) as plane:
         models = plane.actress_repo.search_prefix(query, limit=max(1, limit))
-        exact = plane.actress_repo.find_by_name(query)
+        exact = plane.actress_repo.get_by_name(query)
         seen = set()
         entries = []
         for m in ([exact] if exact else []) + list(models):
@@ -2018,7 +2020,7 @@ def _resolve_clip_record(
         wanted = str(path).strip()
         if not wanted:
             raise ControlPlaneError(f"{operation}: 'path' must be a non-empty path.", code="usage")
-        record = plane.clip_repo.get(wanted)
+        record = plane.clip_repo.get_by_path(wanted)
         identity = f"path {wanted!r}"
     if record is None:
         raise NotFoundError(f"{operation}: no clip record for {identity}.")
@@ -2170,7 +2172,7 @@ def op_clip_edit(
         if src is not None:
             if not str(src).strip():
                 raise ControlPlaneError("clip.edit: 'src' must be a non-empty path.", code="usage")
-            current = repo.get(str(src))
+            current = repo.get_by_path(str(src))
             identity = f"src {str(src)!r}"
         else:
             if isinstance(record_id, bool) or not isinstance(record_id, int):
@@ -2435,7 +2437,7 @@ def op_clip_enrich(
                 fields=fields,
                 confirmed=True,
             )
-            return plane.clip_repo.get(record.path)
+            return plane.clip_repo.get_by_path(record.path)
 
         results = enrichment.apply(proposals, commit=commit)
         applied = [result for result in results if result.status == "applied"]
@@ -2514,8 +2516,11 @@ def op_clip_publish(
     blocked in read-only mode, like every other mutation. ``instance_id``
     targets another live instance's data dir exactly like ``clips.list``.
     """
-    _require_writable(cp, confirmed, "clip.publish")
     with targeted_plane(cp, instance_id) as plane:
+        # F-006: writability is checked after instance targeting, like every
+        # other mutating op — an unconfirmed call with an unknown instance_id
+        # raises not_found (not confirmation_required).
+        _require_writable(plane, confirmed, "clip.publish")
         library = str(library_path).strip() if library_path else ""
 
         if all_clips:
@@ -2842,7 +2847,7 @@ def op_codebook_edit(
         else:
             if not str(name).strip():
                 raise ControlPlaneError("codebook.edit: 'name' must be a non-empty string.", code="usage")
-            current = repo.find_by_name(str(name).strip())
+            current = repo.get_by_name(str(name).strip())
             identity = f"name {str(name).strip()!r}"
         if current is None:
             raise NotFoundError(
@@ -2876,7 +2881,7 @@ def op_codebook_edit(
                     )
                 new_name = value.strip()
                 if new_name.lower() != current.canonical_name.lower():
-                    clash = repo.find_by_name(new_name)
+                    clash = repo.get_by_name(new_name)
                     if clash is not None and clash.id != current.id:
                         raise ControlPlaneError(
                             f"codebook.edit: an entry named {new_name!r} already exists "

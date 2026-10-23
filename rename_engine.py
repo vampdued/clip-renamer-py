@@ -417,7 +417,7 @@ class RenameEngine:
             existing = clip_identity.extract_clip_id(getattr(video, "filepath", "") or "")
         if existing is None and self.clip_repo is not None:
             try:
-                record = self.clip_repo.get(video.filepath)
+                record = self.clip_repo.get_by_path(video.filepath)
             except Exception:
                 record = None
             if record is not None:
@@ -536,7 +536,7 @@ class RenameEngine:
         if self.clip_repo is not None:
             # Identity arbitration needs the database: a lookup failure must
             # surface rather than degrade to parsing the filename.
-            record = self.clip_repo.get(path)
+            record = self.clip_repo.get_by_path(path)
             if record is not None and record.clip_id:
                 return clip_identity.normalize_clip_id(record.clip_id)
         return clip_identity.extract_clip_id(path)

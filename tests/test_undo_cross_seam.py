@@ -47,7 +47,7 @@ def window(tmp_path):
 
 def _seed_record(window):
     window.clip_repo.upsert(ClipRecordModel(path=CLIP_PATH, movie_title="Original"))
-    return window.clip_repo.get(CLIP_PATH)
+    return window.clip_repo.get_by_path(CLIP_PATH)
 
 
 def _mcp_edit(window, record_id, revision, title):

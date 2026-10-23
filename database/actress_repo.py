@@ -119,7 +119,7 @@ class ActressRepository:
         row = self.db.fetchone("SELECT * FROM actresses WHERE tmdb_id = ?", (tmdb_id,))
         return self._row_to_model(row) if row else None
 
-    def find_by_name(self, name: str) -> Optional[ActressModel]:
+    def get_by_name(self, name: str) -> Optional[ActressModel]:
         """Finds an actress by exact canonical name or within aliases."""
         clean = name.strip()
         if not clean:
@@ -347,7 +347,7 @@ class ActressRepository:
             # The same person may already be recorded under another spelling.
             model = self.get_by_tmdb_id(int(tmdb_id))
         if model is None:
-            model = self.find_by_name(name)
+            model = self.get_by_name(name)
         if model is None:
             model = ActressModel(canonical_name=name.strip(), code=str(data.get("code") or ""))
 
@@ -485,7 +485,7 @@ class ActressRepository:
         if isinstance(identifier, int):
             model = self.get_by_id(identifier)
         else:
-            model = self.find_by_name(identifier)
+            model = self.get_by_name(identifier)
         if model is None:
             return False
         model.is_favorite = not model.is_favorite

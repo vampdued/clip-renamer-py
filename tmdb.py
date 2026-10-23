@@ -29,6 +29,8 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
 from actress_resolver import _to_int_or_none
+from data_directory import SETTINGS_NAME, get_data_directory
+from settings_store import get_settings_store
 from version import __version__
 
 try:
@@ -223,10 +225,6 @@ def _clear_token() -> None:
             raise TmdbError("Could not clear the TMDB token from the OS keyring.")
     except TmdbError:
         raise TmdbError("Could not verify clearing the TMDB token.") from None
-
-
-from settings_store import get_settings_store
-from data_directory import SETTINGS_NAME, get_data_directory
 
 
 def default_settings_path() -> str:
@@ -1373,7 +1371,7 @@ class TmdbCache:
             row = cur.fetchone()
             return self._row_to_record(row) if row else None
 
-    def find_by_name(self, name: str) -> Optional[Dict[str, Any]]:
+    def get_by_name(self, name: str) -> Optional[Dict[str, Any]]:
         """Exact name-or-alias match (case-insensitive). Used by the
         filename resolver: cache hit → ``TMDB<id>``."""
         want = (name or "").strip().lower()
@@ -1580,12 +1578,9 @@ class TmdbClient:
                 self.cache = None
 
     # -- credentials & proxy --
-    def _get_token(self) -> Optional[str]:
-        """Best-effort keyring read used by lookups; never raises."""
-        return _get_token()
-
     def get_token(self) -> Optional[str]:
-        return self._get_token()
+        """Best-effort keyring read used by lookups; never raises (F-051)."""
+        return _get_token()
 
     def set_token(self, token: str) -> None:
         _set_token(token)
@@ -1616,7 +1611,7 @@ class TmdbClient:
         token exists, fall back to direct TMDB so the app keeps working.
         """
         proxy = self.get_proxy_url()
-        local_token = token or self._get_token()
+        local_token = token or self.get_token()
         if not proxy:
             return None, local_token
         if local_token and (self._worker_health is None or time.time() - self._worker_health_at > _WORKER_HEALTH_TTL):
@@ -1634,7 +1629,7 @@ class TmdbClient:
         return proxy, None
 
     def has_token(self) -> bool:
-        return bool(self._get_token() or self.get_proxy_url())
+        return bool(self.get_token() or self.get_proxy_url())
 
     def verify_token(self, token: str, timeout: Optional[float] = None) -> Dict[str, Any]:
         return _verify_token(token, timeout=timeout)
@@ -1721,9 +1716,9 @@ class TmdbClient:
             return self.cache.find_by_id(tmdb_id)
         return None
 
-    def find_by_name(self, name: str) -> Optional[Dict[str, Any]]:
+    def get_by_name(self, name: str) -> Optional[Dict[str, Any]]:
         if self.cache is not None:
-            return self.cache.find_by_name(name)
+            return self.cache.get_by_name(name)
         return None
 
     def search_prefix(self, prefix: str, limit: int = 8) -> List[Dict[str, Any]]:

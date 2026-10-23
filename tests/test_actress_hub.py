@@ -241,7 +241,7 @@ def test_tmdb_enrichment_worker(tmp_path):
     assert finished_summary == [(1, 0)]
 
     # Verify DB was updated
-    alia = repo.find_by_name("Alia Bhatt")
+    alia = repo.get_by_name("Alia Bhatt")
     assert alia.biography == "British-Indian actress."
     assert alia.birthday == "1993-03-15"
     assert alia.place_of_birth == "London, UK"

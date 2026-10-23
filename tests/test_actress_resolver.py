@@ -61,7 +61,7 @@ class StubCache:
         self.explode = explode
         self.calls = []
 
-    def find_by_name(self, name):
+    def get_by_name(self, name):
         self.calls.append(name)
         if self.explode:
             raise RuntimeError("db gone")

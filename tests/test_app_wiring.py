@@ -62,7 +62,7 @@ def test_picking_an_actress_writes_to_the_database_not_a_json_file(tmp_path, mon
         window._on_person_chosen({"name": "New Actress", "tmdb_id": 12345})
 
         assert "New Actress" in window.heroine_data
-        row = window.actress_repo.find_by_name("New Actress")
+        row = window.actress_repo.get_by_name("New Actress")
         assert row is not None
         assert row.code == "TMDB12345"
         assert row.tmdb_id == 12345
@@ -94,7 +94,7 @@ def test_picking_an_alias_spelling_keeps_one_person_and_her_data(tmp_path, monke
         seeded = window.actress_repo.count()
         # Tripti Dimri ships in the curated seed; enrich her row the way a
         # TMDB import would, so the merge must preserve it.
-        enriched = window.actress_repo.find_by_name("Tripti Dimri")
+        enriched = window.actress_repo.get_by_name("Tripti Dimri")
         assert enriched is not None
         enriched.biography = "Bio text"
         enriched.local_photo = str(tmp_path / "photo.jpg")
@@ -111,7 +111,7 @@ def test_picking_an_alias_spelling_keeps_one_person_and_her_data(tmp_path, monke
         )
 
         assert window.actress_repo.count() == seeded  # no duplicate row
-        row = window.actress_repo.find_by_name("Tripti Dimri")
+        row = window.actress_repo.get_by_name("Tripti Dimri")
         assert row.canonical_name == "Tripti Dimri"
         assert row.code == "TMDB2100209"  # the usual lazy upgrade
         assert row.profile_path == "/x.jpg"
@@ -245,7 +245,7 @@ def test_applying_details_projects_a_clip_record(renamer_app, tmp_path):
 
     renamer_app._record_clip(video, current_path=video.filepath)
 
-    record = renamer_app.clip_repo.get(str(clip_file))
+    record = renamer_app.clip_repo.get_by_path(str(clip_file))
     assert record is not None
     assert record.filename == "Pushpa.2021.1080p.WEB-DL.mp4"
     assert record.resolution == "1080p"
@@ -270,7 +270,7 @@ def test_recording_a_renamed_clip_keeps_source_and_destination(renamer_app, tmp_
 
     renamer_app._record_clip(video, current_path=str(destination), original_path=str(source), renamed=True)
 
-    record = renamer_app.clip_repo.get(str(destination))
+    record = renamer_app.clip_repo.get_by_path(str(destination))
     assert record.movie_title == "Pushpa The Rise"
     assert record.year == "2021"
     assert record.original_path == str(source)
@@ -289,7 +289,7 @@ def test_recording_a_clip_without_a_cached_movie_claims_no_tmdb_identity(renamer
 
     renamer_app._record_clip(video, current_path=video.filepath)
 
-    assert renamer_app.clip_repo.get(str(clip_file)).tmdb_movie_id is None
+    assert renamer_app.clip_repo.get_by_path(str(clip_file)).tmdb_movie_id is None
 
 
 def test_recording_never_raises_even_when_the_clip_is_broken(renamer_app):
@@ -310,11 +310,11 @@ def test_recorded_clip_survives_a_reresolution(renamer_app, tmp_path):
     video = VideoFile(str(clip_file))
 
     renamer_app._record_clip(video, current_path=str(clip_file), renamed=True)
-    first = renamer_app.clip_repo.get(str(clip_file))
+    first = renamer_app.clip_repo.get_by_path(str(clip_file))
 
     video.movie_name = "Corrected"
     renamer_app._record_clip(video, current_path=str(clip_file))
-    second = renamer_app.clip_repo.get(str(clip_file))
+    second = renamer_app.clip_repo.get_by_path(str(clip_file))
 
     assert renamer_app.clip_repo.count() == 1
     assert second.movie_title == "Corrected"

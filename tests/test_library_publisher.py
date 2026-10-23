@@ -53,7 +53,7 @@ def _auto_publish_record(clip_repo: Any, library_path: Any, path: str) -> Option
     if not (str(library_path or "").strip()):
         return None
     try:
-        record = clip_repo.get(path)
+        record = clip_repo.get_by_path(path)
     except Exception as exc:
         logger.debug("Auto-publish skipped for %s: %s", path, exc)
         return None
@@ -1239,7 +1239,7 @@ def test_backfill_dry_run_reports_without_changing(tmp_path):
     assert clip_identity.extract_clip_id(preview["new"]) == preview["preview_clip_id"]
     assert len(result["to_publish"]) == 1
     # Nothing changed: still no ID, the file is untouched, no catalogue exists.
-    assert plane.clip_repo.get(str(clip)).clip_id is None
+    assert plane.clip_repo.get_by_path(str(clip)).clip_id is None
     assert clip.exists()
     assert not (tmp_path / "c.sqlite").exists()
 
@@ -1257,9 +1257,9 @@ def test_backfill_apply_mints_only_missing_ids(tmp_path):
 
     assert result["dry_run"] is False
     assert [m["path"] for m in result["minted"]] == [str(legacy)]
-    assert plane.clip_repo.get(str(legacy)).clip_id is not None
+    assert plane.clip_repo.get_by_path(str(legacy)).clip_id is not None
     # The modern record kept its ID: never re-minted.
-    assert plane.clip_repo.get(str(modern)).clip_id == modern_rec.clip_id
+    assert plane.clip_repo.get_by_path(str(modern)).clip_id == modern_rec.clip_id
 
 
 def test_backfill_apply_requires_confirmation(tmp_path):
@@ -1320,7 +1320,7 @@ def test_mcp_backfill_dry_run_and_apply(tmp_path):
     assert "error" not in applied
     assert applied["dry_run"] is False
     assert len(applied["minted"]) == 1
-    assert plane.clip_repo.get(str(clip)).clip_id == applied["minted"][0]["clip_id"]
+    assert plane.clip_repo.get_by_path(str(clip)).clip_id == applied["minted"][0]["clip_id"]
 
 
 def test_full_loop_rename_record_catalogue_php_undo(tmp_path):
@@ -1346,7 +1346,7 @@ def test_full_loop_rename_record_catalogue_php_undo(tmp_path):
     assert executed["renamed"] == 1
 
     # One Clip Record: the same ID at the new path.
-    reread = plane.clip_repo.get(str(dst))
+    reread = plane.clip_repo.get_by_path(str(dst))
     assert reread is not None
     assert reread.clip_id == clip_id
 
@@ -1385,6 +1385,6 @@ def test_full_loop_rename_record_catalogue_php_undo(tmp_path):
     assert undone["success_count"] == 1
     assert clip.exists()
     assert not dst.exists()
-    final = plane.clip_repo.get(str(clip))
+    final = plane.clip_repo.get_by_path(str(clip))
     assert final is not None
     assert final.clip_id == clip_id

@@ -398,7 +398,7 @@ def test_clip_edit_stale_revision_refused_with_current_values(cp):
     assert err["current_values"]["movie_title"] == "Two"
     assert err["current_values"]["revision"] == 2
     # The failed write changed nothing.
-    assert cp.clip_repo.get(rec.path).movie_title == "Two"
+    assert cp.clip_repo.get_by_path(rec.path).movie_title == "Two"
 
 
 def test_clip_edit_tampered_revision_is_clean_error(cp):
@@ -450,7 +450,7 @@ def test_clip_edit_rejects_total_content_wipe(cp):
     assert exc.value.code == "usage"
     assert "delete" in str(exc.value).lower()
     # Nothing was written.
-    assert cp.clip_repo.get(rec.path).revision == 1
+    assert cp.clip_repo.get_by_path(rec.path).revision == 1
 
 
 def test_clip_edit_allows_clearing_single_field(cp):
@@ -495,7 +495,7 @@ def test_codebook_edit_by_entry_id_and_rename(cp):
     assert out["edited"]["canonical_name"] == "Renamed Star"
     assert out["edited"]["aliases"] == ["RS"]
     # The resolver index was invalidated: the new name resolves immediately.
-    assert cp.actress_repo.find_by_name("Renamed Star").code == "HN902"
+    assert cp.actress_repo.get_by_name("Renamed Star").code == "HN902"
 
 
 def test_codebook_edit_stale_revision_refused(cp):
@@ -799,7 +799,7 @@ def test_capture_failure_rolls_back_edit(cp, monkeypatch):
     assert cp.history_repo.list_data_edits() == []
 
     # The edit was rolled back: pre-edit values back in the DB, no partial write.
-    current = cp.clip_repo.get(rec.path)
+    current = cp.clip_repo.get_by_path(rec.path)
     assert current.movie_title == "Before"
     assert current.year == "2001"
     assert current.filename == "before.mp4"
@@ -823,7 +823,7 @@ def test_edits_emit_feed_events_with_affected_shapes(cp):
     events = {e.operation: e for e in cp.activity_repo.since(0)}
     assert events["clip.edit"].actor == ACTOR_MCP
     assert events["clip.edit"].affected == {"paths": ["/tmp/p6/feed.mp4"]}
-    assert events["codebook.edit"].affected["codebook_ids"] == [cp.actress_repo.find_by_name("Feed Star").id]
+    assert events["codebook.edit"].affected["codebook_ids"] == [cp.actress_repo.get_by_name("Feed Star").id]
     assert events["template.add"].affected == {"templates": ["P6 Feed"]}
     assert all(e.instance_id is None for e in events.values())  # untargeted: own data dir
 
@@ -845,7 +845,7 @@ def test_staged_conflict_db_updates_and_feed_fires_with_dispatcher_shape(cp):
 
     out = op_clip_edit(cp, src=rec.path, expected_revision=1, fields={"title": "Agent Title"}, confirmed=True)
     # DB updated despite the staged edits.
-    assert cp.clip_repo.get(rec.path).movie_title == "Agent Title"
+    assert cp.clip_repo.get_by_path(rec.path).movie_title == "Agent Title"
     assert out["revision"] == 2
     # Feed fired with exactly the shape Phase 4's _dispatch_event reads:
     # affected["paths"] as a list of the touched clip paths.
@@ -921,7 +921,7 @@ def test_cli_clips_list_and_clip_edit_round_trip(cp, tmp_path, monkeypatch):
         )
         == 0
     )
-    assert cp.clip_repo.get("/tmp/p6/cli.mp4").movie_title == "CLI New"
+    assert cp.clip_repo.get_by_path("/tmp/p6/cli.mp4").movie_title == "CLI New"
     # Stale revision -> exit 2 (refusal), JSON error on stderr.
     assert (
         cli_main(["clip", "edit", "--src", "/tmp/p6/cli.mp4", "--set", "title=X", "--expected-revision", "1", "--yes"])
@@ -953,7 +953,7 @@ def test_cli_clip_enrich_alias_proposes_then_applies(cp, monkeypatch, capsys):
     assert proposal["applied"] is False
     assert proposal["proposals"][0]["status"] == "ready"
     assert proposal["proposals"][0]["accepted_fields"] == ["title"]
-    assert cp.clip_repo.get(record.path).movie_title == ""
+    assert cp.clip_repo.get_by_path(record.path).movie_title == ""
 
     assert (
         cli_main(
@@ -970,7 +970,7 @@ def test_cli_clip_enrich_alias_proposes_then_applies(cp, monkeypatch, capsys):
         == 2
     )
     assert json.loads(capsys.readouterr().err)["error"]["code"] == "confirmation_required"
-    assert cp.clip_repo.get(record.path).revision == record.revision
+    assert cp.clip_repo.get_by_path(record.path).revision == record.revision
 
     assert (
         cli_main(
@@ -991,7 +991,7 @@ def test_cli_clip_enrich_alias_proposes_then_applies(cp, monkeypatch, capsys):
     applied = json.loads(capsys.readouterr().out)
     assert applied["applied_count"] == 1
     assert applied["results"][0]["status"] == "applied"
-    assert cp.clip_repo.get(record.path).movie_title == "CLI Enriched"
+    assert cp.clip_repo.get_by_path(record.path).movie_title == "CLI Enriched"
 
 
 def test_cli_clip_list_and_get_round_trip(cp, monkeypatch, capsys):
@@ -1031,7 +1031,7 @@ def test_cli_codebook_edit_and_template_verbs(cp, tmp_path, monkeypatch):
         )
         == 0
     )
-    assert cp.actress_repo.find_by_name("CLI Star").code == "TMDB950"
+    assert cp.actress_repo.get_by_name("CLI Star").code == "TMDB950"
     # Missing --yes -> exit 2.
     assert cli_main(["codebook", "edit", "--name", "CLI Star", "--set", "code=HN950", "--expected-revision", "2"]) == 2
 

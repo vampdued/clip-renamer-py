@@ -168,7 +168,7 @@ def test_upsert_creates_and_reads_back(clip_repo):
     )
 
     clip_repo.upsert(record)
-    fetched = clip_repo.get(record.path)
+    fetched = clip_repo.get_by_path(record.path)
 
     assert fetched is not None
     assert fetched.movie_title == "Pushpa The Rise"
@@ -184,13 +184,13 @@ def test_upsert_replaces_in_place_keyed_by_path(clip_repo):
     clip_repo.upsert(ClipRecordModel(path=path, movie_title="Second", year="2022"))
 
     assert clip_repo.count() == 1
-    fetched = clip_repo.get(path)
+    fetched = clip_repo.get_by_path(path)
     assert fetched.movie_title == "Second"
     assert fetched.year == "2022"
 
 
 def test_get_returns_none_for_unknown_path(clip_repo):
-    assert clip_repo.get(os.path.abspath("nope.mp4")) is None
+    assert clip_repo.get_by_path(os.path.abspath("nope.mp4")) is None
 
 
 # --- Clip identity in the repository ---------------------------------------
@@ -203,7 +203,7 @@ def test_upsert_mints_a_distinct_canonical_id_for_each_new_record(clip_repo):
     assert clip_identity.is_valid_clip_id(first.clip_id)
     assert clip_identity.is_valid_clip_id(second.clip_id)
     assert first.clip_id != second.clip_id
-    assert clip_repo.get(first.path).clip_id == first.clip_id
+    assert clip_repo.get_by_path(first.path).clip_id == first.clip_id
 
 
 def test_upsert_keeps_the_id_when_the_same_path_is_rewritten(clip_repo):
@@ -231,7 +231,7 @@ def test_upsert_resolves_by_clip_id_and_rekeys_the_row(clip_repo):
     assert moved.path == new_path
     assert moved.movie_title == "Keep"
     assert clip_repo.count() == 1
-    assert clip_repo.get(old_path) is None
+    assert clip_repo.get_by_path(old_path) is None
 
 
 def test_upsert_refuses_to_merge_two_different_clip_ids(clip_repo):
@@ -242,8 +242,8 @@ def test_upsert_refuses_to_merge_two_different_clip_ids(clip_repo):
         clip_repo.upsert(ClipRecordModel(path=second.path, clip_id=first.clip_id))
 
     assert clip_repo.count() == 2
-    assert clip_repo.get(first.path).clip_id == first.clip_id
-    assert clip_repo.get(second.path).clip_id == second.clip_id
+    assert clip_repo.get_by_path(first.path).clip_id == first.clip_id
+    assert clip_repo.get_by_path(second.path).clip_id == second.clip_id
 
 
 def test_upsert_rejects_a_malformed_clip_id(clip_repo):
@@ -275,7 +275,7 @@ def test_record_round_trips_size_and_mtime(clip_repo):
     path = os.path.abspath("clip.mp4")
     clip_repo.upsert(ClipRecordModel(path=path, size_bytes=12345, mtime=1700000000))
 
-    fetched = clip_repo.get(path)
+    fetched = clip_repo.get_by_path(path)
     assert fetched.size_bytes == 12345
     assert fetched.mtime == 1700000000
     assert fetched.to_dict()["clip_id"] == fetched.clip_id
@@ -311,7 +311,7 @@ def test_rekey_moves_one_row_and_preserves_identity_and_metadata(clip_repo):
     assert moved.mtime == 200
     assert moved.revision == created.revision + 1
     assert clip_repo.count() == 1
-    assert clip_repo.get(old_path) is None
+    assert clip_repo.get_by_path(old_path) is None
 
 
 def test_rekey_removes_an_untracked_destination_duplicate(clip_repo, temp_db):
@@ -329,7 +329,7 @@ def test_rekey_removes_an_untracked_destination_duplicate(clip_repo, temp_db):
 
     assert moved.clip_id == created.clip_id
     assert clip_repo.count() == 1
-    assert clip_repo.get(new_path).clip_id == created.clip_id
+    assert clip_repo.get_by_path(new_path).clip_id == created.clip_id
 
 
 def test_rekey_refuses_to_overwrite_a_different_clip(clip_repo):
@@ -340,7 +340,7 @@ def test_rekey_refuses_to_overwrite_a_different_clip(clip_repo):
         clip_repo.rekey(first.path, second.path)
 
     assert clip_repo.count() == 2
-    assert clip_repo.get(second.path).clip_id == second.clip_id
+    assert clip_repo.get_by_path(second.path).clip_id == second.clip_id
 
 
 def test_rekey_returns_none_when_nothing_matches(clip_repo):
@@ -366,7 +366,7 @@ def test_rekey_refuses_a_clip_id_that_does_not_match_the_old_path(clip_repo):
         clip_repo.rekey(first.path, os.path.abspath("renamed.mp4"), clip_id=second.clip_id)
 
     assert clip_repo.count() == 2
-    assert clip_repo.get(first.path).clip_id == first.clip_id
+    assert clip_repo.get_by_path(first.path).clip_id == first.clip_id
 
 
 def test_rekey_lazily_mints_an_id_for_a_legacy_row(clip_repo, temp_db):
@@ -397,7 +397,7 @@ def test_cast_round_trips_through_json(clip_repo):
         )
     )
 
-    fetched = clip_repo.get(path)
+    fetched = clip_repo.get_by_path(path)
     assert [member.code for member in fetched.cast] == ["HN7", ""]
     assert fetched.cast[1].name == "Unknown Performer"
 
@@ -432,8 +432,8 @@ def test_is_stale_reflects_the_filesystem(tmp_path, clip_repo):
     clip_repo.upsert(ClipRecordModel(path=str(present)))
     clip_repo.upsert(ClipRecordModel(path=str(tmp_path / "gone.mp4")))
 
-    assert clip_repo.get(str(present)).is_stale is False
-    assert clip_repo.get(str(tmp_path / "gone.mp4")).is_stale is True
+    assert clip_repo.get_by_path(str(present)).is_stale is False
+    assert clip_repo.get_by_path(str(tmp_path / "gone.mp4")).is_stale is True
 
 
 def test_delete_and_clear_all(clip_repo):
@@ -711,7 +711,7 @@ def test_recorder_keeps_identity_and_provenance_across_two_renames(clip_repo):
     assert second.original_path == imported
     assert second.renamed_at == "2026-10-18T10:00:00"
     assert clip_repo.count() == 1
-    assert clip_repo.get(first_rename) is None
+    assert clip_repo.get_by_path(first_rename) is None
 
 
 def test_recorder_rekeys_a_legacy_record_found_by_original_path(clip_repo, temp_db):
@@ -733,8 +733,8 @@ def test_recorder_rekeys_a_legacy_record_found_by_original_path(clip_repo, temp_
     assert record.original_path == old_path
     assert record.movie_title == "Pushpa The Rise"
     assert clip_repo.count() == 1
-    assert clip_repo.get(old_path) is None
-    assert clip_repo.get(new_path).clip_id == record.clip_id
+    assert clip_repo.get_by_path(old_path) is None
+    assert clip_repo.get_by_path(new_path).clip_id == record.clip_id
 
 
 def test_recorder_extracts_an_id_from_the_filename(clip_repo):

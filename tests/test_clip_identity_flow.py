@@ -121,10 +121,10 @@ def test_execute_rekeys_the_existing_record_in_place(tmp_path):
 
         assert result["renamed"] == 1
         assert result["operations"][0]["clip_id"] == clip_id
-        assert plane.clip_repo.get(str(src)) is None
+        assert plane.clip_repo.get_by_path(str(src)) is None
         assert plane.clip_repo.count() == 1
 
-        record = plane.clip_repo.get(dst)
+        record = plane.clip_repo.get_by_path(dst)
         assert record.clip_id == clip_id
         assert record.cast[0].code == "HN7"
         assert record.tmdb_movie_id == 603
@@ -149,7 +149,7 @@ def test_execute_creates_a_minimal_record_when_none_exists(tmp_path):
         dst = result["operations"][0]["dst"]
 
         assert result["operations"][0]["clip_id"] == clip_id
-        record = plane.clip_repo.get(dst)
+        record = plane.clip_repo.get_by_path(dst)
         assert record is not None
         assert record.clip_id == clip_id
         assert record.movie_title == "Test Movie"
@@ -280,7 +280,7 @@ def test_overwriting_a_different_identity_requires_explicit_force(tmp_path):
         assert forced.renamed == 1
         assert forced.operations[0]["clip_id"] == source_id
         assert video.filepath == target
-        assert clip_repo.get(target).clip_id == source_id
+        assert clip_repo.get_by_path(target).clip_id == source_id
         assert clip_repo.count() == 1
     finally:
         db.close()
@@ -321,30 +321,30 @@ def test_undo_and_reapply_carry_identity_and_metadata_both_ways(tmp_path):
         result = engine.execute_plan(engine.plan_batch([video], options), options)
         batch_id = result.batch_id
         renamed_path = video.filepath
-        stats = (clip_repo.get(renamed_path).size_bytes, clip_repo.get(renamed_path).mtime)
+        stats = (clip_repo.get_by_path(renamed_path).size_bytes, clip_repo.get_by_path(renamed_path).mtime)
 
         undo = engine.undo_batch(batch_id)
 
         assert undo.success_count == 1 and undo.issues == []
-        record = clip_repo.get(str(tmp_path / "Clip.mkv"))
+        record = clip_repo.get_by_path(str(tmp_path / "Clip.mkv"))
         assert record is not None and record.clip_id == clip_id
         assert record.cast[0].code == "HN7"
         assert record.tmdb_movie_id == 603
         assert record.original_path == "/library/original.mp4"
         assert (record.size_bytes, record.mtime) == stats
-        assert clip_repo.get(renamed_path) is None
+        assert clip_repo.get_by_path(renamed_path) is None
         assert clip_repo.count() == 1
 
         reapplied = engine.reapply_batch(batch_id)
 
         assert reapplied.success_count == 1 and reapplied.issues == []
-        record = clip_repo.get(renamed_path)
+        record = clip_repo.get_by_path(renamed_path)
         assert record.clip_id == clip_id
         assert record.cast[0].code == "HN7"
         assert record.tmdb_movie_id == 603
         assert record.original_path == "/library/original.mp4"
         assert (record.size_bytes, record.mtime) == stats
-        assert clip_repo.get(str(tmp_path / "Clip.mkv")) is None
+        assert clip_repo.get_by_path(str(tmp_path / "Clip.mkv")) is None
         assert clip_repo.count() == 1
     finally:
         db.close()
@@ -369,17 +369,17 @@ def test_partial_undo_and_reapply_leave_each_identity_at_its_file(tmp_path):
 
         assert undo.success_count == 1
         assert len(undo.issues) == 1
-        assert clip_repo.get(first_dst).clip_id == "cr_aaaaaaaaaa"
-        assert clip_repo.get(second_src).clip_id == "cr_bbbbbbbbbb"
-        assert clip_repo.get(second_dst) is None
+        assert clip_repo.get_by_path(first_dst).clip_id == "cr_aaaaaaaaaa"
+        assert clip_repo.get_by_path(second_src).clip_id == "cr_bbbbbbbbbb"
+        assert clip_repo.get_by_path(second_dst) is None
 
         os.remove(first_src)
         reapplied = engine.reapply_batch(result.batch_id)
 
         assert reapplied.success_count == 1
-        assert clip_repo.get(second_dst).clip_id == "cr_bbbbbbbbbb"
-        assert clip_repo.get(second_src) is None
-        assert clip_repo.get(first_dst).clip_id == "cr_aaaaaaaaaa"
+        assert clip_repo.get_by_path(second_dst).clip_id == "cr_bbbbbbbbbb"
+        assert clip_repo.get_by_path(second_src) is None
+        assert clip_repo.get_by_path(first_dst).clip_id == "cr_aaaaaaaaaa"
     finally:
         db.close()
 
@@ -401,8 +401,8 @@ def test_a_different_identity_blocks_undo_instead_of_merging(tmp_path):
         assert undo.success_count == 0
         assert any("cr_bbbbbbbbbb" in issue for issue in undo.issues)
         assert os.path.exists(renamed_path)
-        assert clip_repo.get(renamed_path).clip_id == clip_id
-        assert clip_repo.get(original_path).clip_id == "cr_bbbbbbbbbb"
+        assert clip_repo.get_by_path(renamed_path).clip_id == clip_id
+        assert clip_repo.get_by_path(original_path).clip_id == "cr_bbbbbbbbbb"
     finally:
         db.close()
 
@@ -425,8 +425,8 @@ def test_a_different_identity_blocks_reapply_instead_of_merging(tmp_path):
         assert reapplied.success_count == 0
         assert any("cr_bbbbbbbbbb" in issue for issue in reapplied.issues)
         assert os.path.exists(original_path)
-        assert clip_repo.get(original_path).clip_id == clip_id
-        assert clip_repo.get(renamed_path).clip_id == "cr_bbbbbbbbbb"
+        assert clip_repo.get_by_path(original_path).clip_id == clip_id
+        assert clip_repo.get_by_path(renamed_path).clip_id == "cr_bbbbbbbbbb"
     finally:
         db.close()
 
@@ -471,7 +471,7 @@ def test_execute_refuses_a_plan_id_that_disagrees_with_the_source_record(tmp_pat
         assert result.skipped == 1
         assert record_id in result.operations[0]["reason"]
         assert os.path.exists(str(tmp_path / "Clip.mkv"))
-        assert clip_repo.get(str(tmp_path / "Clip.mkv")).clip_id == record_id
+        assert clip_repo.get_by_path(str(tmp_path / "Clip.mkv")).clip_id == record_id
     finally:
         db.close()
 
@@ -489,14 +489,14 @@ def test_recreated_records_keep_the_original_path_as_provenance(tmp_path):
         # Simulate a pruned record before undo.
         clip_repo.delete(renamed_path)
         assert engine.undo_batch(result.batch_id).success_count == 1
-        recreated = clip_repo.get(original_path)
+        recreated = clip_repo.get_by_path(original_path)
         assert recreated.clip_id == clip_id
         assert recreated.original_path == original_path
 
         # ...and again before re-apply.
         clip_repo.delete(original_path)
         assert engine.reapply_batch(result.batch_id).success_count == 1
-        recreated = clip_repo.get(renamed_path)
+        recreated = clip_repo.get_by_path(renamed_path)
         assert recreated.clip_id == clip_id
         assert recreated.original_path == original_path
     finally:

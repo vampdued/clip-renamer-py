@@ -171,7 +171,7 @@ class ClipMetadataReconciler:
                 record = None
         if record is None and getattr(video, "filepath", None):
             try:
-                record = self.clip_repo.get(video.filepath)
+                record = self.clip_repo.get_by_path(video.filepath)
             except Exception:
                 record = None
         return record

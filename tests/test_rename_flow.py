@@ -162,7 +162,7 @@ def test_adding_a_clip_mints_a_durable_clip_record(renamer_app, tmp_path):
 
     video = renamer_app.table_controller.clips[0]
     assert clip_identity.is_valid_clip_id(video.clip_id)
-    record = renamer_app.clip_repo.get(str(path))
+    record = renamer_app.clip_repo.get_by_path(str(path))
     assert record is not None
     assert record.clip_id == video.clip_id
     # The preview already carries the enforced identity suffix.
@@ -190,7 +190,7 @@ def test_gui_rename_keeps_one_enriched_record_with_the_same_id(renamer_app, no_m
     assert video.filepath != str(path)
     assert video.clip_id == clip_id
     assert renamer_app.clip_repo.count() == 1
-    record = renamer_app.clip_repo.get(video.filepath)
+    record = renamer_app.clip_repo.get_by_path(video.filepath)
     assert record is not None
     assert record.clip_id == clip_id
     assert record.movie_title == "My Movie"

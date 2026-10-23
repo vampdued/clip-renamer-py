@@ -179,7 +179,7 @@ class HistoryRepository:
         if self.clip_repo is not None:
             # A lookup failure must refuse the move, not silently fall back to
             # filename parsing: identity arbitration needs the database.
-            occupant = self.clip_repo.get(path)
+            occupant = self.clip_repo.get_by_path(path)
             if occupant is not None and occupant.clip_id:
                 return occupant.clip_id if occupant.clip_id != clip_id else None
         named = clip_identity.extract_clip_id(path)

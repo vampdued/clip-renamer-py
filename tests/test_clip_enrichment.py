@@ -15,9 +15,9 @@ from clip_enrichment import (
     validate_media_format,
     validate_media_type,
     validate_resolution,
-    validate_scene,
+    normalize_scene,
     validate_source,
-    validate_title,
+    normalize_title,
     validate_tmdb_id,
     validate_year,
 )
@@ -142,7 +142,7 @@ def test_propose_then_apply_fills_evidence_and_preserves_manual_values(repo, tmp
         "duration",
     }
     # Proposals are inert: the durable record is untouched before apply.
-    before = repo.get(str(path))
+    before = repo.get_by_path(str(path))
     assert before.movie_title == "Manual Title"
     assert before.year == "1999"
     assert before.tmdb_movie_id is None
@@ -154,7 +154,7 @@ def test_propose_then_apply_fills_evidence_and_preserves_manual_values(repo, tmp
     assert set(result.changed_fields) == _accepted(proposal)
     assert result.revision_before == record.revision
     assert result.revision_after == record.revision + 1
-    after = repo.get(str(path))
+    after = repo.get_by_path(str(path))
     assert after.movie_title == "Manual Title"
     assert after.year == "1999"
     assert after.source == "JHS"
@@ -193,7 +193,7 @@ def test_ambiguous_match_returns_candidates_and_apply_writes_nothing(repo, tmp_p
 
     assert result.status == "ambiguous"
     assert "nothing was written" in result.message
-    after = repo.get(str(path))
+    after = repo.get_by_path(str(path))
     assert after.revision == record.revision
     assert after.source == ""
 
@@ -233,7 +233,7 @@ def test_explicit_tmdb_id_uses_cache_without_a_search(repo, tmp_path):
     result = enrichment.apply([proposal])[0]
 
     assert result.status == "applied"
-    after = repo.get(str(path))
+    after = repo.get_by_path(str(path))
     assert after.movie_title == "Cached Show"
     assert after.year == "2022"
     assert after.tmdb_movie_id == 77
@@ -257,7 +257,7 @@ def test_missing_token_and_uncached_movie_is_invalid_and_inert(repo, tmp_path):
     assert "invalid_tmdb_target" in _warning_codes(proposal)
     result = enrichment.apply([proposal])[0]
     assert result.status == "invalid"
-    assert repo.get(str(path)).revision == record.revision
+    assert repo.get_by_path(str(path)).revision == record.revision
 
 
 def test_apply_refuses_stale_conflict_and_unknown_revisions(repo, tmp_path):
@@ -277,18 +277,18 @@ def test_apply_refuses_stale_conflict_and_unknown_revisions(repo, tmp_path):
     stale = enrichment.apply([proposal])[0]
     assert stale.status == "stale"
     assert stale.revision_before == concurrent.revision
-    assert repo.get(str(path)).movie_title == "Concurrent"
+    assert repo.get_by_path(str(path)).movie_title == "Concurrent"
 
     proposal.record_revision = concurrent.revision + 1
     conflict = enrichment.apply([proposal])[0]
     assert conflict.status == "conflict"
-    assert repo.get(str(path)).movie_title == "Concurrent"
+    assert repo.get_by_path(str(path)).movie_title == "Concurrent"
 
     proposal.record_revision = 0
     unknown = enrichment.apply([proposal])[0]
     assert unknown.status == "unknown_revision"
-    assert repo.get(str(path)).movie_title == "Concurrent"
-    assert repo.get(str(path)).revision == concurrent.revision
+    assert repo.get_by_path(str(path)).movie_title == "Concurrent"
+    assert repo.get_by_path(str(path)).revision == concurrent.revision
 
 
 def test_batch_apply_is_best_effort_per_clip(repo, tmp_path):
@@ -310,8 +310,8 @@ def test_batch_apply_is_best_effort_per_clip(repo, tmp_path):
     results = enrichment.apply(proposals)
 
     assert [result.status for result in results] == ["stale", "applied"]
-    assert repo.get(str(first_path)).movie_title == "Concurrent"
-    assert repo.get(str(second_path)).movie_title == "Second Proposed"
+    assert repo.get_by_path(str(first_path)).movie_title == "Concurrent"
+    assert repo.get_by_path(str(second_path)).movie_title == "Second Proposed"
 
 
 def test_explicit_overrides_are_validated_and_canonicalised(repo, tmp_path):
@@ -356,7 +356,7 @@ def test_explicit_overrides_are_validated_and_canonicalised(repo, tmp_path):
     }
     result = enrichment.apply([proposal])[0]
     assert result.status == "applied"
-    after = repo.get(str(path))
+    after = repo.get_by_path(str(path))
     assert after.movie_title == "Override Title"
     assert after.year == "2026"
     assert after.tmdb_movie_id == 99
@@ -382,7 +382,7 @@ def test_invalid_override_marks_the_whole_proposal_invalid(repo, tmp_path):
     assert "invalid_override" in _warning_codes(proposal)
     result = enrichment.apply([proposal])[0]
     assert result.status == "invalid"
-    after = repo.get(str(path))
+    after = repo.get_by_path(str(path))
     assert after.movie_title == ""
     assert after.revision == record.revision
 
@@ -421,13 +421,13 @@ def test_apply_can_route_through_an_injected_commit_callback(repo, tmp_path):
 
     assert result.status == "applied"
     assert calls == [(proposal.record_id, {"title": "Callback Title"}, proposal.record_revision)]
-    assert repo.get(str(path)).movie_title == "Callback Title"
+    assert repo.get_by_path(str(path)).movie_title == "Callback Title"
 
 
 @pytest.mark.parametrize(
     ("validator", "value", "expected"),
     [
-        (validate_title, None, ""),
+        (normalize_title, None, ""),
         (validate_year, 2024, "2024"),
         (validate_resolution, "1080P", "1080p"),
         (validate_media_format, "Dolby Vision", "DoVi"),
@@ -440,7 +440,7 @@ def test_apply_can_route_through_an_injected_commit_callback(repo, tmp_path):
         (validate_tmdb_id, "42", 42),
         (validate_tmdb_id, None, None),
         (validate_source, "webdl", "WEB-DL"),
-        (validate_scene, "  Climax ", "Climax"),
+        (normalize_scene, "  Climax ", "Climax"),
     ],
 )
 def test_validators_accept_and_canonicalise(validator, value, expected):

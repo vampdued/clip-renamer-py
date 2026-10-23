@@ -67,7 +67,6 @@ class BoundedProbeRunnable(QRunnable):
             "filepath": result.filepath,
             "media_info": result.media_info,
             "thumbnail_path": result.thumbnail_path,
-            "errors": result.errors,
             "warnings": result.warnings,
             "ffmpeg_missing": result.ffmpeg_missing,
             "ffprobe_missing": result.ffprobe_missing,

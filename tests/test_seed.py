@@ -32,7 +32,7 @@ def test_seed_content_spot_checks(temp_db):
     ensure_seed_actresses(temp_db)
     repo = ActressRepository(temp_db)
 
-    aditi = repo.find_by_name("Aditi Rao Hydari")
+    aditi = repo.get_by_name("Aditi Rao Hydari")
     assert aditi is not None
     assert aditi.code == "TMDB88797"
     assert aditi.tmdb_id == 88797
@@ -41,7 +41,7 @@ def test_seed_content_spot_checks(temp_db):
     assert aditi.known_for == "Rockstar, The Girl on the Train, Wazir"
 
     # Entries without TMDB data keep their legacy codes and empty aliases.
-    gayatri = repo.find_by_name("Gayatri Rao")
+    gayatri = repo.get_by_name("Gayatri Rao")
     assert gayatri is not None
     assert gayatri.tmdb_id is None
     assert gayatri.profile_path is None
@@ -58,8 +58,8 @@ def test_seed_never_touches_a_populated_database(temp_db):
     repo.upsert(ActressModel(canonical_name="Only One", code="HN1"))
     assert ensure_seed_actresses(temp_db) == 0
     assert repo.count() == 1
-    assert repo.find_by_name("Only One") is not None
-    assert repo.find_by_name("Aditi Rao Hydari") is None
+    assert repo.get_by_name("Only One") is not None
+    assert repo.get_by_name("Aditi Rao Hydari") is None
 
 
 def test_seed_projection_matches_the_curated_content(temp_db):

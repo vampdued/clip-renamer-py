@@ -222,7 +222,7 @@ class ClipRepository:
         row = self.db.fetchone("SELECT COUNT(*) FROM clip_records")
         return int(row[0]) if row else 0
 
-    def get(self, path: str) -> Optional[ClipRecordModel]:
+    def get_by_path(self, path: str) -> Optional[ClipRecordModel]:
         """Retrieve the Clip Record for a file path, or None."""
         row = self.db.fetchone("SELECT rowid AS record_id, * FROM clip_records WHERE path_key = ?", (path_key(path),))
         return self._row_to_model(row) if row else None
@@ -630,7 +630,7 @@ class ClipRepository:
         This is the repository primitive ticket #15's rename execution and
         ticket #16's undo/re-apply build on.
         """
-        record = self.get(old_path) if old_path else None
+        record = self.get_by_path(old_path) if old_path else None
         fallback_id = clip_identity.normalize_clip_id(clip_id) if clip_id else None
         if clip_id and fallback_id is None:
             raise ValueError(f"Not a valid Clip ID: {clip_id!r}")
@@ -756,12 +756,12 @@ class ClipRecorder:
         :meth:`ClipRepository.upsert` rekeys that same row to ``current_path``.
         """
         path = str(current_path or getattr(clip, "filepath", "") or "")
-        existing = self.clip_repo.get(path) if path else None
+        existing = self.clip_repo.get_by_path(path) if path else None
         if existing is None and original_path:
             # Post-rename projection: the durable record still sits at the
             # source path until this write rekeys it. Carrying its ID here is
             # what stops a rename from orphaning the old row.
-            existing = self.clip_repo.get(str(original_path))
+            existing = self.clip_repo.get_by_path(str(original_path))
         now = self._clock()
         if existing is not None and not existing.clip_id and path and path_key(existing.path) != path_key(path):
             # A legacy record at the source path has no ID yet, so upsert

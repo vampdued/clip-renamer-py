@@ -99,7 +99,7 @@ def test_clip_edit_undo_roundtrip_restores_values_and_revision(cp):
     assert result["operation"] == "clip.edit"
     assert result["undone"] is True
 
-    cur = cp.clip_repo.get(rec.path)
+    cur = cp.clip_repo.get_by_path(rec.path)
     assert cur.movie_title == "Original Title"
     assert cur.year == ""
     assert cur.revision == 1  # the pre-edit token is restored: undo is a stack
@@ -113,11 +113,11 @@ def test_clip_edit_undo_roundtrip_restores_values_and_revision(cp):
 def test_clip_edit_undo_restores_cast(cp):
     rec = _seed_clip(cp)
     edit = op_clip_edit(cp, src=rec.path, expected_revision=1, fields={"cast": ["Rashmika Mandanna"]}, confirmed=True)
-    mid = cp.clip_repo.get(rec.path)
+    mid = cp.clip_repo.get_by_path(rec.path)
     assert [m.code for m in mid.cast] == ["HN26"]
 
     op_undo(cp, edit["data_edit_id"], confirmed=True)
-    cur = cp.clip_repo.get(rec.path)
+    cur = cp.clip_repo.get_by_path(rec.path)
     assert cur.cast == []
     assert cur.revision == 1
 
@@ -139,7 +139,7 @@ def test_codebook_edit_undo_roundtrip(cp):
     assert cur.aliases == ["TS"]
     assert cur.revision == rev
     # The resolver sees the restored entry immediately.
-    assert cp.actress_repo.find_by_name("Test Star") is not None
+    assert cp.actress_repo.get_by_name("Test Star") is not None
 
     event = _latest_event(cp)
     assert event.affected == {"codebook_ids": [entry_id]}
@@ -209,16 +209,16 @@ def test_out_of_order_undo_refuses_naming_newer_id_then_unwinds(cp):
         op_undo(cp, id_first, confirmed=True)
     assert str(id_second) in str(excinfo.value)
     assert excinfo.value.code == "revision_mismatch"
-    mid = cp.clip_repo.get(rec.path)
+    mid = cp.clip_repo.get_by_path(rec.path)
     assert mid.movie_title == "Edit Two" and mid.revision == 3
 
     # Top-down unwind: newer first, then the older — both OK, tokens restored.
     op_undo(cp, id_second, confirmed=True)
-    mid = cp.clip_repo.get(rec.path)
+    mid = cp.clip_repo.get_by_path(rec.path)
     assert mid.movie_title == "Edit One" and mid.revision == 2
 
     op_undo(cp, id_first, confirmed=True)
-    cur = cp.clip_repo.get(rec.path)
+    cur = cp.clip_repo.get_by_path(rec.path)
     assert cur.movie_title == "Original Title" and cur.revision == 1
 
 
@@ -251,7 +251,7 @@ def test_double_undo_is_clean_already_undone(cp):
     assert excinfo.value.code == "already_undone"
     assert "already been undone" in str(excinfo.value).lower() or "already undone" in str(excinfo.value).lower()
     # No double-apply: the record is untouched by the refused undo.
-    assert cp.clip_repo.get(rec.path).movie_title == "Original Title"
+    assert cp.clip_repo.get_by_path(rec.path).movie_title == "Original Title"
 
 
 # ---------------------------------------------------------------------------
@@ -293,14 +293,14 @@ def test_id_collision_refuses_ambiguous_and_routes_with_kind(cp):
     assert batch_result["batch_id"] == 1
     assert batch_result["success_count"] == 0
     # The data edit is untouched by the batch undo.
-    assert cp.clip_repo.get(rec.path).movie_title == "Collide"
+    assert cp.clip_repo.get_by_path(rec.path).movie_title == "Collide"
     assert cp.history_repo.get_data_edit(1).is_undone is False
 
     # kind="data_edit": the inverse path.
     edit_result = op_undo(cp, 1, confirmed=True, kind="data_edit")
     assert edit_result["data_edit_id"] == 1
     assert edit_result["kind"] == "data_edit"
-    assert cp.clip_repo.get(rec.path).movie_title == "Original Title"
+    assert cp.clip_repo.get_by_path(rec.path).movie_title == "Original Title"
 
 
 def test_batch_only_id_still_routes_without_kind(cp):
@@ -346,7 +346,7 @@ def test_mcp_undo_tool_data_edit(cp):
     payload = json.loads(tool_undo(cp, eid, confirm=True))
     assert payload["data_edit_id"] == eid
     assert payload["kind"] == "data_edit"
-    assert cp.clip_repo.get(rec.path).movie_title == "Original Title"
+    assert cp.clip_repo.get_by_path(rec.path).movie_title == "Original Title"
 
     # Unknown id: clean not_found, no traceback.
     payload = json.loads(tool_undo(cp, 424242, confirm=True))
@@ -504,7 +504,7 @@ def test_gui_window_undo_data_edit_entry(tmp_path):
             plane.db.close()
 
         window._undo_data_edit_entry(edit["data_edit_id"])
-        cur = window.clip_repo.get(rec.path)
+        cur = window.clip_repo.get_by_path(rec.path)
         assert cur.movie_title == "W Orig"
         assert cur.revision == 1
         assert window.history_repo.get_data_edit(edit["data_edit_id"]).is_undone is True

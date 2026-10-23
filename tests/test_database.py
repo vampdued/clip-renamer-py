@@ -12,7 +12,7 @@ from database.connection import AppDatabase
 from database.actress_repo import ActressModel, ActressRepository
 from database.clip_repo import ClipRecordModel, ClipRepository
 from database.history_repo import HistoryRepository, RenameBatchModel, RenameItemModel
-from database.migration import LegacyDataMigrator
+from database.migration import FirstRunSeeder
 from database.schema import MIGRATIONS
 
 
@@ -76,7 +76,7 @@ def test_database_transaction_rollback(temp_db):
 
     # Verify second actress was NOT inserted
     assert repo.count() == 1
-    assert repo.find_by_name("Fail Actress") is None
+    assert repo.get_by_name("Fail Actress") is None
 
 
 def test_actress_repository_crud_and_aliases(temp_db):
@@ -109,11 +109,11 @@ def test_actress_repository_crud_and_aliases(temp_db):
     assert by_tmdb.id == saved.id
 
     # 3. Find by exact name & alias (case-insensitive)
-    assert repo.find_by_name("Pooja Hegde") is not None
-    assert repo.find_by_name("pooja hegde") is not None
-    assert repo.find_by_name("ph") is not None
-    assert repo.find_by_name("HEGDE") is not None
-    assert repo.find_by_name("NonExistent") is None
+    assert repo.get_by_name("Pooja Hegde") is not None
+    assert repo.get_by_name("pooja hegde") is not None
+    assert repo.get_by_name("ph") is not None
+    assert repo.get_by_name("HEGDE") is not None
+    assert repo.get_by_name("NonExistent") is None
 
     # 4. Prefix search
     repo.upsert(ActressModel(canonical_name="Priyanka Chopra", code="HN20"))
@@ -140,7 +140,7 @@ def test_actress_repository_crud_and_aliases(temp_db):
     # 7. Delete
     assert repo.delete(saved.id) is True
     assert repo.count() == 2
-    assert repo.find_by_name("Pooja Hegde") is None
+    assert repo.get_by_name("Pooja Hegde") is None
 
 
 def test_apply_codebook_entry_keeps_database_only_fields(temp_db):
@@ -168,7 +168,7 @@ def test_apply_codebook_entry_keeps_database_only_fields(temp_db):
         {"code": "TMDB225312", "aliases": ["samantha"], "tmdb_id": 225312, "profile_path": "/x.jpg"},
     )
 
-    row = repo.find_by_name("Samantha Ruth Prabhu")
+    row = repo.get_by_name("Samantha Ruth Prabhu")
     assert row.code == "TMDB225312"
     assert row.profile_path == "/x.jpg"
     assert row.aliases == ["samantha"]
@@ -206,7 +206,7 @@ def test_apply_codebook_entry_resolves_aliases_and_tmdb_ids(temp_db):
 
     assert landed.canonical_name == "Real Person"
     assert landed.profile_path == "/p.jpg"
-    assert repo.find_by_name("Stray Entry").tmdb_id is None
+    assert repo.get_by_name("Stray Entry").tmdb_id is None
 
 
 def test_history_repository_operations(temp_db):
@@ -291,7 +291,7 @@ def test_history_undo_batch_file_rollback(temp_db):
 
 def test_legacy_data_migrator_seeds_actresses(temp_db):
     """Test first-run actress seeding (no legacy JSON import anymore)."""
-    migrator = LegacyDataMigrator(db=temp_db)
+    migrator = FirstRunSeeder(db=temp_db)
 
     summary = migrator.run_auto_migration_if_needed()
     assert summary.actresses_imported == 113  # curated seed
@@ -299,7 +299,7 @@ def test_legacy_data_migrator_seeds_actresses(temp_db):
     # Verify seeded actress data in database
     actress_repo = ActressRepository(temp_db)
     assert actress_repo.count() == 113
-    aditi = actress_repo.find_by_name("Aditi Rao Hydari")
+    aditi = actress_repo.get_by_name("Aditi Rao Hydari")
     assert aditi is not None
     assert aditi.code == "TMDB88797"
     assert aditi.tmdb_id == 88797

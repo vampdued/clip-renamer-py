@@ -137,7 +137,7 @@ def test_tool_clip_edit_accepts_tmdb_and_content_fields(cp):
     assert payload["edited"]["tmdb_movie_id"] == 42
     assert payload["edited"]["media_type"] == "movie"
     assert payload["edited"]["content_type"] == "movie"
-    updated = cp.clip_repo.get(record.path)
+    updated = cp.clip_repo.get_by_path(record.path)
     assert updated.tmdb_movie_id == 42
     assert updated.content_type == "movie"
     assert updated.revision == record.revision + 1
@@ -157,7 +157,7 @@ def test_tool_clip_enrich_is_proposal_first_then_revision_checked(cp, tmp_path, 
     assert item["status"] == "ready"
     assert item["record_revision"] == record.revision
     assert item["accepted_fields"] == ["title"]
-    assert cp.clip_repo.get(str(path)).movie_title == ""
+    assert cp.clip_repo.get_by_path(str(path)).movie_title == ""
 
     unconfirmed = loads_json(
         tool_clip_enrich(
@@ -168,7 +168,7 @@ def test_tool_clip_enrich_is_proposal_first_then_revision_checked(cp, tmp_path, 
         )
     )
     assert unconfirmed["error"]["code"] == "confirmation_required"
-    assert cp.clip_repo.get(str(path)).revision == record.revision
+    assert cp.clip_repo.get_by_path(str(path)).revision == record.revision
 
     applied = loads_json(
         tool_clip_enrich(
@@ -182,7 +182,7 @@ def test_tool_clip_enrich_is_proposal_first_then_revision_checked(cp, tmp_path, 
     assert applied["applied"] is True
     assert applied["applied_count"] == 1
     assert applied["results"][0]["status"] == "applied"
-    updated = cp.clip_repo.get(str(path))
+    updated = cp.clip_repo.get_by_path(str(path))
     assert updated.movie_title == "Enriched Title"
     assert updated.revision == record.revision + 1
     operations = [event.operation for event in cp.activity_repo.since(0)]
@@ -214,8 +214,8 @@ def test_tool_clip_enrich_batch_reports_each_item(cp, tmp_path, monkeypatch):
     assert payload["count"] == 2
     assert payload["applied_count"] == 2
     assert [result["status"] for result in payload["results"]] == ["applied", "applied"]
-    assert cp.clip_repo.get(str(first)).movie_title == "First"
-    assert cp.clip_repo.get(str(second)).movie_title == "Second"
+    assert cp.clip_repo.get_by_path(str(first)).movie_title == "First"
+    assert cp.clip_repo.get_by_path(str(second)).movie_title == "Second"
 
 
 def test_tool_clip_get_errors_are_clean_and_echo_the_target(cp):
@@ -622,7 +622,7 @@ def test_mcp_execute_projects_clip_identity_and_rekeys_the_record(clips, cp):
     dst = operation["dst"]
 
     src = str(clips / "Show.S01E01.1080p.mp4")
-    assert cp.clip_repo.get(src) is None
-    record = cp.clip_repo.get(dst)
+    assert cp.clip_repo.get_by_path(src) is None
+    record = cp.clip_repo.get_by_path(dst)
     assert record is not None and record.clip_id == clip_id
     assert cp.clip_repo.count() == 1

@@ -7,7 +7,7 @@ code in the filename and a different code in the Clip Record's cast
 assignment.
 
 Resolution order per name (the filename path's long-standing semantics):
-  1. TMDB cache first (``find_by_name``) -> ``TMDB<id>``
+  1. TMDB cache first (``get_by_name``) -> ``TMDB<id>``
   2. Codebook: case-sensitive exact key, then case-insensitive
      canonical-name / alias lookup
   3. difflib fuzzy over the codebook's names + aliases (0.75 cutoff)
@@ -75,7 +75,7 @@ class ActressResolver:
     (``ActressRepository.as_codebook_dict()``): ``{canonical_name:
     {"code": ..., "aliases": [...], ...}}``. It is derived once, then
     re-derived whenever the repository's row count changes. ``tmdb_cache``
-    is anything with ``find_by_name`` (``TmdbCache`` or ``TmdbClient``);
+    is anything with ``get_by_name`` (``TmdbCache`` or ``TmdbClient``);
     it is consulted live, never indexed.
     """
 
@@ -176,7 +176,7 @@ class ActressResolver:
         if cache is None:
             return None
         try:
-            hit = cache.find_by_name(key)
+            hit = cache.get_by_name(key)
         except Exception:
             return None
         if not hit:

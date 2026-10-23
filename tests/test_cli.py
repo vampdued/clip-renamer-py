@@ -302,8 +302,8 @@ def test_cli_execute_projects_clip_identity_and_rekeys_the_record(workdir, capsy
 
     plane = build_control_plane(data_dir=str(data), actor=ACTOR_CLI)
     try:
-        assert plane.clip_repo.get(src) is None
-        record = plane.clip_repo.get(dst)
+        assert plane.clip_repo.get_by_path(src) is None
+        record = plane.clip_repo.get_by_path(dst)
         assert record is not None and record.clip_id == clip_id
         assert plane.clip_repo.count() == 1
     finally:

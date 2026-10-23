@@ -238,7 +238,7 @@ def test_codebook_add_records_affected_ids(cp):
     op_codebook_add(cp, name="Test Actress", code="HN42", confirmed=True)
     event = cp.activity_repo.since(0)[0]
     assert event.operation == "codebook_add"
-    model = cp.actress_repo.find_by_name("Test Actress")
+    model = cp.actress_repo.get_by_name("Test Actress")
     assert model is not None and model.id is not None
     assert event.affected == {"codebook_ids": [model.id]}
 

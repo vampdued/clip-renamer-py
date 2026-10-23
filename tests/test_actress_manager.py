@@ -280,7 +280,7 @@ def test_manage_actresses_dialog_save_writes_database_only(sample_heroines, tmp_
         dlg.accept()
 
         # Verify the database was updated and no JSON file appeared
-        row = repo.find_by_name("New Actress")
+        row = repo.get_by_name("New Actress")
         assert row is not None
         assert row.code == "HN99"
         assert list(tmp_path.glob("*.json")) == []
@@ -327,7 +327,7 @@ def test_manage_actresses_save_keeps_database_only_fields(tmp_path, monkeypatch)
 
         dlg.accept()
 
-        row = repo.find_by_name("Samantha Ruth Prabhu")
+        row = repo.get_by_name("Samantha Ruth Prabhu")
         assert row.aliases == ["samantha", "srp"]  # the edit landed
         assert row.biography == "Bio text"  # the rest survived
         assert row.birthday == "1987-04-28"
@@ -368,9 +368,9 @@ def test_manage_actresses_save_preserves_remote_additions(sample_heroines, tmp_p
         dlg.accept()
 
         # The local edit landed...
-        assert repo.find_by_name("Alia Bhatt").aliases == ["alia", "ab", "ali"]
+        assert repo.get_by_name("Alia Bhatt").aliases == ["alia", "ab", "ali"]
         # ...and the remote addition survived the save.
-        remote = repo.find_by_name("Remote Actress")
+        remote = repo.get_by_name("Remote Actress")
         assert remote is not None
         assert remote.code == "HN77"
     finally:
@@ -399,7 +399,7 @@ def test_tmdb_enrichment_does_not_permanently_dirty_refresh(tmp_path):
         # Simulate the enrichment signal path: the worker persists the
         # enriched model, then emits it; the handler mirrors it into the
         # in-memory working set.
-        enriched = repo.find_by_name("Samantha Ruth Prabhu")
+        enriched = repo.get_by_name("Samantha Ruth Prabhu")
         enriched.biography = "Bio text"
         enriched.imdb_id = "nm0000001"
         enriched.birthday = "1987-04-28"
@@ -407,7 +407,7 @@ def test_tmdb_enrichment_does_not_permanently_dirty_refresh(tmp_path):
         enriched.popularity = 30.0
         enriched.tmdb_id = 225312
         repo.upsert(enriched)
-        dlg._apply_enrichment_update(repo.find_by_name("Samantha Ruth Prabhu"))
+        dlg._apply_enrichment_update(repo.get_by_name("Samantha Ruth Prabhu"))
 
         # The drawer-facing data carries the enrichment...
         assert dlg.heroine_data["Samantha Ruth Prabhu"]["biography"] == "Bio text"
@@ -416,7 +416,7 @@ def test_tmdb_enrichment_does_not_permanently_dirty_refresh(tmp_path):
         assert dlg.refresh_from_repo() is True
 
         # A subsequent remote codebook event refreshes the dialog (not a toast).
-        remote = repo.find_by_name("Samantha Ruth Prabhu")
+        remote = repo.get_by_name("Samantha Ruth Prabhu")
         remote.code = "TMDB999"
         repo.upsert(remote)
         assert dlg.refresh_from_repo() is True

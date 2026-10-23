@@ -90,7 +90,7 @@ from database import (
     ClipRecordModel,
     ClipRepository,
     HistoryRepository,
-    LegacyDataMigrator,
+    FirstRunSeeder,
 )
 from rename_engine import (
     VideoFile,
@@ -294,7 +294,7 @@ class ClipRenamerApp(QMainWindow):
         self.clip_repo = ClipRepository(self.db)
         self.history_repo = HistoryRepository(self.db, clip_repo=self.clip_repo)
         # First-run actress seeding when the database is unpopulated.
-        LegacyDataMigrator(
+        FirstRunSeeder(
             self.db,
             tmdb_cache_path=self.tmdb_cache_path,
         ).run_auto_migration_if_needed()
@@ -2458,7 +2458,7 @@ class ClipRenamerApp(QMainWindow):
         if not library_path:
             return
         try:
-            record = self.clip_repo.get(current_path)
+            record = self.clip_repo.get_by_path(current_path)
         except Exception as exc:  # never let the publish path break the rename flow
             self.logger.warning("Library auto-publish skipped for %s: %s", current_path, exc)
             return
@@ -2867,7 +2867,7 @@ class ClipRenamerApp(QMainWindow):
         def on_collision_prompt(src_path: str, dst_path: str) -> str:
             owner = None
             try:
-                record = self.clip_repo.get(dst_path)
+                record = self.clip_repo.get_by_path(dst_path)
                 owner = record.clip_id if record and record.clip_id else clip_identity.extract_clip_id(dst_path)
             except Exception:
                 owner = None

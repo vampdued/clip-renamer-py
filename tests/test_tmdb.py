@@ -39,10 +39,10 @@ def _rec(tid=505710, name="Zendaya", aliases=None):
     )
 
 
-def test_cache_save_and_find_by_name(tmp_path):
+def test_cache_save_and_get_by_name(tmp_path):
     cache = TmdbCache(str(tmp_path / "c.db"))
     cache.save(_rec())
-    hit = cache.find_by_name("Zendaya")
+    hit = cache.get_by_name("Zendaya")
     assert hit and hit["tmdb_id"] == 505710
     assert hit["biography"] == "bio"
     assert hit["known_for"] == "Dune, Euphoria"
@@ -52,20 +52,20 @@ def test_cache_save_and_find_by_name(tmp_path):
 def test_cache_find_by_alias_case_insensitive(tmp_path):
     cache = TmdbCache(str(tmp_path / "c.db"))
     cache.save(_rec())
-    assert cache.find_by_name("ZENDAYA")["tmdb_id"] == 505710
-    assert cache.find_by_name("z")["tmdb_id"] == 505710
-    assert cache.find_by_name("Nobody") is None
+    assert cache.get_by_name("ZENDAYA")["tmdb_id"] == 505710
+    assert cache.get_by_name("z")["tmdb_id"] == 505710
+    assert cache.get_by_name("Nobody") is None
 
 
 def test_cache_name_index_refreshes_after_replacing_record(tmp_path):
     cache = TmdbCache(str(tmp_path / "c.db"))
     cache.save({"tmdb_id": 1, "name": "First Name", "aliases": ["Old Alias"]})
-    assert cache.find_by_name("old alias")["tmdb_id"] == 1
+    assert cache.get_by_name("old alias")["tmdb_id"] == 1
 
     cache.save({"tmdb_id": 1, "name": "New Name", "aliases": ["New Alias"]})
 
-    assert cache.find_by_name("old alias") is None
-    assert cache.find_by_name("new alias")["tmdb_id"] == 1
+    assert cache.get_by_name("old alias") is None
+    assert cache.get_by_name("new alias")["tmdb_id"] == 1
     cache.close()
 
 
@@ -133,7 +133,7 @@ def test_match_heroines_mixed_sorted_concatenated(tmp_path, heroine_repo):
 
 def test_match_heroines_broken_cache_never_crashes(tmp_path, heroine_repo):
     class BadCache:
-        def find_by_name(self, _n):
+        def get_by_name(self, _n):
             raise RuntimeError("db gone")
 
     assert match_heroines(["Deepika Padukone"], actress_repo=heroine_repo, tmdb_cache=BadCache()) == ["HN1"]
@@ -925,7 +925,7 @@ def test_client_init_and_cache(tmp_path):
     client.cache.save(rec)
 
     assert client.find_by_id(42)["name"] == "Kriti Sanon"
-    assert client.find_by_name("kriti")["tmdb_id"] == 42
+    assert client.get_by_name("kriti")["tmdb_id"] == 42
     assert len(client.search_prefix("kri")) == 1
     assert len(client.all_records()) == 1
 

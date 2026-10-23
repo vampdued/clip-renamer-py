@@ -45,7 +45,6 @@ class MediaProbeResult:
     media_info: Dict[str, Any] = field(default_factory=dict)
     thumbnail_path: Optional[str] = None
     warnings: List[str] = field(default_factory=list)
-    errors: List[str] = field(default_factory=list)
     tools: ToolAvailability = field(default_factory=ToolAvailability)
 
     @property
@@ -322,7 +321,6 @@ class MediaInspector:
         """Unified entry point for complete media inspection and thumbnailing."""
         tool_status = tools if tools is not None else self.check_tools()
         warnings: List[str] = []
-        errors: List[str] = []
 
         # 1. Probe stream info
         media_info = {
@@ -356,7 +354,6 @@ class MediaInspector:
             media_info=media_info,
             thumbnail_path=thumb_path,
             warnings=warnings,
-            errors=errors,
             tools=tool_status,
         )
 

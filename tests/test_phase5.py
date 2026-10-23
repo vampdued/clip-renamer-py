@@ -184,7 +184,7 @@ def test_actress_upsert_bumps_revision(cp):
     again = repo.upsert(ActressModel(canonical_name="Rev Person", code="HN900", biography="x"))
     assert again.revision == 2
     assert repo.get_by_id(model.id).revision == 2
-    assert repo.find_by_name("Rev Person").to_dict()["revision"] == 2
+    assert repo.get_by_name("Rev Person").to_dict()["revision"] == 2
 
 
 def test_actress_apply_codebook_entry_bumps_revision(cp):
@@ -203,9 +203,9 @@ def test_actress_toggle_favorite_bumps_revision(cp):
     assert model.revision == 1
 
     assert repo.toggle_favorite("Fav Person") is True
-    assert repo.find_by_name("Fav Person").revision == 2
+    assert repo.get_by_name("Fav Person").revision == 2
     assert repo.toggle_favorite(model.id) is False
-    assert repo.find_by_name("Fav Person").revision == 3
+    assert repo.get_by_name("Fav Person").revision == 3
     assert repo.toggle_favorite("Nobody Here") is False
 
 
@@ -216,7 +216,7 @@ def test_toggle_favorite_canonical_name_wins_over_alias_collision(cp):
     repo = ActressRepository(cp.db)
     entry_a = repo.upsert(ActressModel(canonical_name="Anna Bell", code="HN910"))
     entry_b = repo.upsert(ActressModel(canonical_name="Betty Cane", code="HN911", aliases=["Anna Bell"]))
-    assert repo.find_by_name("Anna Bell").id == entry_a.id
+    assert repo.get_by_name("Anna Bell").id == entry_a.id
 
     assert repo.toggle_favorite("Anna Bell") is True
     assert repo.get_by_id(entry_a.id).is_favorite is True
@@ -241,8 +241,8 @@ def test_clip_upsert_bumps_revision(cp):
 
     second = repo.upsert(ClipRecordModel(path=path, movie_title="Changed"))
     assert second.revision == 2
-    assert repo.get(path).revision == 2
-    assert repo.get(path).to_dict()["revision"] == 2
+    assert repo.get_by_path(path).revision == 2
+    assert repo.get_by_path(path).to_dict()["revision"] == 2
 
 
 def test_clip_recorder_record_bumps_revision(cp):
@@ -279,7 +279,7 @@ def test_two_writers_second_sees_bumped_revision(tmp_path):
         assert repo1.upsert(ActressModel(canonical_name="Shared", code="HN910")).revision == 2
         # The second writer's own write bumps from what writer 1 left behind.
         assert repo2.upsert(ActressModel(canonical_name="Shared", code="HN910")).revision == 3
-        assert repo1.get_by_id(repo1.find_by_name("Shared").id).revision == 3
+        assert repo1.get_by_id(repo1.get_by_name("Shared").id).revision == 3
     finally:
         db1.close()
         db2.close()

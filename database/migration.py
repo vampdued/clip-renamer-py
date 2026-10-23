@@ -23,11 +23,11 @@ class MigrationSummary:
     actresses_imported: int = 0
 
 
-class LegacyDataMigrator:
+class FirstRunSeeder:
     """First-run seeder for the unified AppDatabase.
 
     Actress data comes from the curated ``database.seed`` fixture, gated on an
-    empty table. The class name is historical; no flat-file migration remains.
+    empty table.
     """
 
     def __init__(
