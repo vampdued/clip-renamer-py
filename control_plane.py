@@ -46,6 +46,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Unio
 
 import clip_identity
 import instance_registry
+import library_publisher
 from data_directory import (
     DATABASE_NAME,
     SETTINGS_NAME,
@@ -56,7 +57,7 @@ from data_directory import (
 )
 from database.activity_repo import ActivityRepository
 from database.actress_repo import ActressModel, ActressRepository
-from database.clip_repo import CastMember, ClipRepository, path_key
+from database.clip_repo import CastMember, ClipRecordModel, ClipRepository, path_key
 from database.connection import get_database
 from database.history_repo import DataEditModel, HistoryRepository
 from database.migration import LegacyDataMigrator
@@ -1842,6 +1843,47 @@ def op_clips_list(
         }
 
 
+def _resolve_clip_record(
+    plane: ControlPlane,
+    *,
+    clip_id: Optional[str] = None,
+    path: Optional[str] = None,
+    operation: str,
+) -> ClipRecordModel:
+    """Address one Clip Record by immutable Clip ID XOR current path.
+
+    The shared addressing rulebook for ``clip.get`` and ``clip.publish``: an
+    ID lookup is a direct unique-key query (no filename is parsed and the path
+    does not have to exist); a path lookup keeps the historical path-keyed
+    behaviour (normalised, case-folded where the filesystem is). ``operation``
+    names the caller for error messages. Raises on ambiguous addressing, a
+    malformed ID, or a missing record — never returns None.
+    """
+    if (clip_id is None) == (path is None):
+        raise ControlPlaneError(
+            f"{operation}: address the record with exactly one of 'clip_id' or 'path'.",
+            code="usage",
+        )
+    if clip_id is not None:
+        normalized = clip_identity.normalize_clip_id(clip_id)
+        if normalized is None:
+            raise ControlPlaneError(
+                f"{operation}: {clip_id!r} is not a Clip ID (expected 'cr_' plus ten Crockford Base32 chars).",
+                code="usage",
+            )
+        record = plane.clip_repo.get_by_clip_id(normalized)
+        identity = f"clip_id {normalized}"
+    else:
+        wanted = str(path).strip()
+        if not wanted:
+            raise ControlPlaneError(f"{operation}: 'path' must be a non-empty path.", code="usage")
+        record = plane.clip_repo.get(wanted)
+        identity = f"path {wanted!r}"
+    if record is None:
+        raise NotFoundError(f"{operation}: no clip record for {identity}.")
+    return record
+
+
 def op_clip_get(
     cp: ControlPlane,
     *,
@@ -1858,29 +1900,8 @@ def op_clip_get(
     ``instance_id`` targets another live instance's data dir exactly like
     ``clips.list``.
     """
-    if (clip_id is None) == (path is None):
-        raise ControlPlaneError(
-            "clip.get: address the record with exactly one of 'clip_id' or 'path'.",
-            code="usage",
-        )
     with targeted_plane(cp, instance_id) as plane:
-        if clip_id is not None:
-            normalized = clip_identity.normalize_clip_id(clip_id)
-            if normalized is None:
-                raise ControlPlaneError(
-                    f"clip.get: {clip_id!r} is not a Clip ID (expected 'cr_' plus ten Crockford Base32 chars).",
-                    code="usage",
-                )
-            record = plane.clip_repo.get_by_clip_id(normalized)
-            identity = f"clip_id {normalized}"
-        else:
-            wanted = str(path).strip()
-            if not wanted:
-                raise ControlPlaneError("clip.get: 'path' must be a non-empty path.", code="usage")
-            record = plane.clip_repo.get(wanted)
-            identity = f"path {wanted!r}"
-        if record is None:
-            raise NotFoundError(f"clip.get: no clip record for {identity}.")
+        record = _resolve_clip_record(plane, clip_id=clip_id, path=path, operation="clip.get")
         return {"clip": record.to_dict()}
 
 
@@ -2081,6 +2102,92 @@ def op_clip_edit(
             "revision_before": current.revision,
             "data_edit_id": edit_row.id,
         }
+
+
+# ---------------------------------------------------------------------------
+# clip.publish
+# ---------------------------------------------------------------------------
+
+
+def op_clip_publish(
+    cp: ControlPlane,
+    *,
+    clip_id: Optional[str] = None,
+    path: Optional[str] = None,
+    library_path: Optional[str] = None,
+    confirmed: bool = False,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Publish one Clip Record to the V.FaP library catalogue (best-effort).
+
+    Address the record by immutable ``clip_id`` XOR current ``path``, exactly
+    like ``clip.get``. ``library_path`` is the V.FaP ``catalogue.sqlite`` file;
+    when it is missing or empty the publish is a no-op that reports
+    ``reason="no_library_configured"`` and writes nothing.
+
+    Publishing is idempotent: the same record published twice yields one title
+    and one scene. A legacy scene (same path, no Clip ID yet) adopts the ID;
+    a path already carrying a *different* Clip ID is skipped and reported,
+    never merged. A failed publish is recorded as activity and returned as
+    ``reason="error"`` — it never raises, so it can never fail a rename.
+
+    Destructive (it writes the library): requires ``confirmed=True`` and is
+    blocked in read-only mode, like every other mutation. ``instance_id``
+    targets another live instance's data dir exactly like ``clips.list``.
+    """
+    _require_writable(cp, confirmed, "clip.publish")
+    with targeted_plane(cp, instance_id) as plane:
+        record = _resolve_clip_record(plane, clip_id=clip_id, path=path, operation="clip.publish")
+
+        library = str(library_path).strip() if library_path else ""
+        if not library:
+            return library_publisher.PublishResult(
+                clip_id=record.clip_id or "",
+                published=False,
+                reason="no_library_configured",
+            ).to_dict()
+
+        try:
+            result = library_publisher.publish_clip_record(record, library)
+        except Exception as exc:
+            _record_activity(
+                plane,
+                "clip.publish",
+                f"Publish failed for {record.clip_id}: {exc}",
+                {"clip_id": record.clip_id, "library": library, "error": str(exc)},
+            )
+            return library_publisher.PublishResult(
+                clip_id=record.clip_id or "",
+                published=False,
+                reason="error",
+                error=str(exc),
+            ).to_dict()
+
+        if result.reason == "conflict":
+            summary = (
+                f"Publish skipped for {result.clip_id}: the library path already "
+                f"carries a different Clip ID ({result.conflict_clip_id})"
+            )
+        elif result.adopted_legacy:
+            summary = f"Published {result.clip_id}: adopted the legacy library scene {result.scene_id}"
+        else:
+            summary = f"Published {result.clip_id} to the library catalogue (scene {result.scene_id})"
+        _record_activity(
+            plane,
+            "clip.publish",
+            summary,
+            {
+                "clip_id": result.clip_id,
+                "library": library,
+                "title_id": result.title_id,
+                "scene_id": result.scene_id,
+                "created_title": result.created_title,
+                "created_scene": result.created_scene,
+                "adopted_legacy": result.adopted_legacy,
+                "conflict_clip_id": result.conflict_clip_id,
+            },
+        )
+        return result.to_dict()
 
 
 # ---------------------------------------------------------------------------

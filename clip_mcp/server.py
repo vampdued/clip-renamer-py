@@ -28,6 +28,7 @@ from control_plane import (
     load_plan,
     op_clip_edit,
     op_clip_get,
+    op_clip_publish,
     op_clips_list,
     op_codebook_add,
     op_codebook_edit,
@@ -472,6 +473,35 @@ def tool_clip_edit(
     )
 
 
+def tool_clip_publish(
+    cp: ControlPlane,
+    clip_id: Optional[str] = None,
+    path: Optional[str] = None,
+    library_path: Optional[str] = None,
+    confirm: bool = False,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Publish one Clip Record to the V.FaP library catalogue (idempotent, best-effort).
+
+    Address by ``clip_id`` XOR ``path`` (from clips.list). ``library_path`` is
+    V.FaP's ``catalogue.sqlite``; omitted, the publish is a no-op. A legacy
+    library scene (same path, no Clip ID) adopts the ID; a path carrying a
+    different ID is skipped and reported. Failures are returned, never raised,
+    so a publish can never fail a rename. Requires confirm=true.
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(
+        cp,
+        op_clip_publish,
+        clip_id=clip_id,
+        path=path,
+        library_path=library_path,
+        confirmed=confirm,
+        instance_id=instance_id,
+    )
+
+
 def tool_codebook_edit(
     cp: ControlPlane,
     entry_id: Optional[int] = None,
@@ -652,6 +682,12 @@ _TOOL_SPECS = [
         "clip.edit",
         tool_clip_edit,
         "Edit a clip record (title/year/cast/manual_name), revision-checked. Requires confirm=true." + _TARGETING_TAIL,
+    ),
+    (
+        "clip.publish",
+        tool_clip_publish,
+        "Publish a Clip Record to the V.FaP library catalogue (idempotent, best-effort). "
+        "Requires confirm=true." + _TARGETING_TAIL,
     ),
     (
         "codebook.edit",

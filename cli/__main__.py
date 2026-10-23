@@ -20,6 +20,7 @@ from control_plane import (
     load_plan,
     op_clip_edit,
     op_clip_get,
+    op_clip_publish,
     op_clips_list,
     op_codebook_add,
     op_codebook_edit,
@@ -110,7 +111,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--yes",
         action="store_true",
         default=_SUPPRESS,
-        help="Confirm state-changing operations (execute, undo, codebook add/edit, clip edit, template add/edit).",
+        help="Confirm state-changing operations (execute, undo, codebook add/edit, clip edit/publish, template add/edit).",
     )
     globals_p.add_argument(
         "--instance-id",
@@ -126,7 +127,7 @@ def build_parser() -> argparse.ArgumentParser:
         "probe, resolve, enrich, and inspect — all as JSON. Shares the GUI's "
         "Data Directory by default.",
         epilog="Safety: 'plan' never changes media files. 'execute', 'undo', "
-        "'codebook add/edit', 'clip edit' and 'template add/edit' require --yes "
+        "'codebook add/edit', 'clip edit/publish' and 'template add/edit' require --yes "
         "(and are disabled entirely by --read-only).",
     )
 
@@ -268,8 +269,10 @@ def build_parser() -> argparse.ArgumentParser:
     cl.add_argument("--limit", type=int, default=100, help="Max records (default: 100).")
     cl.add_argument("--offset", type=int, default=0, help="Records to skip (default: 0).")
 
-    cp_ = sub.add_parser("clip", help="Clip Record queries and revision-checked edits.", parents=[globals_p])
-    cpsub = cp_.add_subparsers(dest="clip_command", required=True, metavar="<list|get|edit>")
+    cp_ = sub.add_parser(
+        "clip", help="Clip Record queries, revision-checked edits, and library publishing.", parents=[globals_p]
+    )
+    cpsub = cp_.add_subparsers(dest="clip_command", required=True, metavar="<list|get|edit|publish>")
 
     cll = cpsub.add_parser(
         "list",
@@ -302,6 +305,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Field edit: title=..., year=..., cast=a,b, manual_name=.... Repeatable.",
     )
     cpe.add_argument("--expected-revision", type=int, required=True, help="Integer revision from 'clips-list'.")
+
+    clp = cpsub.add_parser(
+        "publish",
+        help="Publish a Clip Record to the V.FaP library catalogue (idempotent, best-effort). Requires --yes.",
+        parents=[globals_p],
+    )
+    clpm = clp.add_mutually_exclusive_group(required=True)
+    clpm.add_argument("--clip-id", default=None, help="Immutable Clip ID (cr_ plus ten Crockford Base32 chars).")
+    clpm.add_argument("--path", default=None, help="Current clip path.")
+    clp.add_argument(
+        "--library",
+        default=None,
+        help="Path to V.FaP's catalogue.sqlite. Omitted: the publish is a no-op.",
+    )
 
     tp = sub.add_parser("template", help="Custom template preset add/edit (revision-checked).", parents=[globals_p])
     tpsub = tp.add_subparsers(dest="template_command", required=True, metavar="<add|edit>")
@@ -397,6 +414,14 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
             return op_clips_list(cp, path_filter=args.path_filter, limit=args.limit, offset=args.offset)
         if args.clip_command == "get":
             return op_clip_get(cp, clip_id=args.clip_id, path=args.path)
+        if args.clip_command == "publish":
+            return op_clip_publish(
+                cp,
+                clip_id=args.clip_id,
+                path=args.path,
+                library_path=args.library,
+                confirmed=args.yes,
+            )
         sets = _parse_sets(args.sets, list_fields=frozenset({"cast"}))
         return op_clip_edit(
             cp,
