@@ -15,7 +15,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, TypedDict
 
 from .connection import AppDatabase
 
@@ -25,6 +25,29 @@ logger = logging.getLogger(__name__)
 #: keeping the most recent this-many rows per data dir.
 FEED_RETENTION_ROWS = 10_000
 FEED_PRUNE_EVERY = 500
+
+
+class AffectedMove(TypedDict):
+    """One file move for the GUI's rescan dispatch: {"old": ..., "new": ...}."""
+
+    old: str
+    new: str
+
+
+class AffectedEvent(TypedDict, total=False):
+    """The cross-process GUI-refresh contract for activity rows (F-010).
+
+    Keys are the shapes the GUI's 1s activity poll dispatches on; a mistyped
+    key silently no-ops the refresh, so emitters must construct this instead
+    of ad-hoc dict literals. Serialized to ``affected_json`` verbatim — a
+    TypedDict is a plain dict at runtime, so the wire shape is unchanged.
+    """
+
+    moves: List[AffectedMove]
+    paths: List[str]
+    clip_ids: List[str]
+    codebook_ids: List[int]
+    templates: List[str]
 
 
 @dataclass
@@ -40,9 +63,10 @@ class ActivityEvent:
     #: Live-GUI instance that performed the action; None for CLI/MCP rows
     #: (unless the call targeted a GUI instance's data dir).
     instance_id: Optional[str] = None
-    #: Structured rescan targets: {"paths": [...]}, {"codebook_ids": [...]},
-    #: {"templates": [...]}, or {"moves": [{"old": ..., "new": ...}]}.
-    affected: Dict[str, Any] = field(default_factory=dict)
+    #: Structured rescan targets for the GUI's 1s poll dispatch — always an
+    #: :class:`AffectedEvent` ({"paths": [...]}, {"codebook_ids": [...]},
+    #: {"templates": [...]}, or {"moves": [{"old": ..., "new": ...}]}).
+    affected: AffectedEvent = field(default_factory=AffectedEvent)
 
 
 class ActivityRepository:
@@ -59,7 +83,7 @@ class ActivityRepository:
         details: Optional[Dict[str, Any]] = None,
         *,
         instance_id: Optional[str] = None,
-        affected: Optional[Dict[str, Any]] = None,
+        affected: Optional[AffectedEvent] = None,
     ) -> ActivityEvent:
         """Append one event; returns it with its id.
 
@@ -78,7 +102,7 @@ class ActivityRepository:
             summary=summary,
             details=dict(details or {}),
             instance_id=instance_id,
-            affected=dict(affected or {}),
+            affected=AffectedEvent(affected or {}),
         )
         with self.db.transaction() as conn:
             cur = conn.execute(
@@ -151,7 +175,7 @@ class ActivityRepository:
                     summary=row["summary"],
                     details=details if isinstance(details, dict) else {},
                     instance_id=row["instance_id"],
-                    affected=affected if isinstance(affected, dict) else {},
+                    affected=AffectedEvent(affected) if isinstance(affected, dict) else AffectedEvent(),
                 )
             )
         return events

@@ -51,6 +51,46 @@ FACTORY_PRESETS: Dict[str, str] = {
 }
 
 
+class TemplatePersistenceError(Exception):
+    """The single template-preset writer refused the write."""
+
+
+def persist_custom_presets(settings_path: Union[str, "os.PathLike[str]"], presets: Dict[str, str]) -> None:
+    """Single choke point for ALL custom-preset persistence (F-009).
+
+    Every template writer — the control plane's agent add/edit path, its
+    rollback/remove path, and the GUI's template dialog — must funnel
+    through here: load settings, replace ONLY ``custom_naming_presets`` (a
+    defensive diff proves no other settings key changed), save atomically
+    (``SettingsStore`` does tmp -> os.replace). Raises
+    :class:`TemplatePersistenceError` when the guard trips or the save fails.
+
+    Staleness checking is NOT this function's job: the agent path layers its
+    SHA-256 revision check on top before calling; the GUI owns its own UX
+    contract. The residual cross-process race (two writers interleaving
+    between load and save) is documented at the callers, not hidden.
+    """
+    from settings_store import SettingsStore  # local import: settings_store must never import template_engine
+
+    store = SettingsStore(str(settings_path))
+    cfg = store.load()
+    before_settings = cfg.to_dict()
+    cfg.custom_naming_presets = dict(presets)
+    after_settings = cfg.to_dict()
+    if {k: v for k, v in after_settings.items() if k != "custom_naming_presets"} != {
+        k: v for k, v in before_settings.items() if k != "custom_naming_presets"
+    }:
+        # Defensive; unreachable via the callers above (only the presets dict
+        # is reassigned), but the guard is the point: settings stay GUI-only,
+        # and this function proves it on every write.
+        raise TemplatePersistenceError(
+            "template: internal guard tripped — the write touched settings beyond "
+            "custom_naming_presets; refusing to save."
+        )
+    if not store.save(cfg):
+        raise TemplatePersistenceError("template: the settings write failed.")
+
+
 def _split_pattern(pattern: str) -> tuple[str, str]:
     """Split a pattern into its directory prefix and its filename component."""
     match = re.match(r"^(.*[/\\])([^/\\]*)$", pattern, re.DOTALL)

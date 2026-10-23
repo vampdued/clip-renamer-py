@@ -62,7 +62,7 @@ from data_directory import (
     DataDirectory,
     resolve_data_dir,
 )
-from database.activity_repo import ActivityRepository
+from database.activity_repo import ActivityRepository, AffectedEvent
 from database.actress_repo import ActressModel, ActressRepository
 from database.clip_repo import CastMember, ClipRecordModel, ClipRepository, path_key
 from source_tags import normalize_source
@@ -80,7 +80,7 @@ from snapshot_transport import (
     fetch_screenshot,
     fetch_snapshot,
 )
-from template_engine import FACTORY_PRESETS
+from template_engine import FACTORY_PRESETS, TemplatePersistenceError, persist_custom_presets
 from tmdb import TmdbClient
 
 logger = logging.getLogger(__name__)
@@ -215,6 +215,24 @@ class ControlPlane:
     instance_id: Optional[str] = None
 
 
+def _ensure_data_dir_writes(dd: DataDirectory, db: Any) -> None:
+    """The write side effects of opening a Data Directory for mutation (F-011).
+
+    Creating the directory, the plans dir, and first-run actress seeding are
+    I/O *writes*. They belong to the open-for-write constructor
+    (:func:`build_control_plane`) only — observation paths must use
+    :func:`build_control_plane_from_handles`, which performs zero filesystem
+    writes, so a read can never contend with the GUI's live feed poll or
+    seed a database it only meant to observe.
+    """
+    dd.ensure()
+    plans_dir = dd.file(PLANS_DIRNAME)
+    plans_dir.mkdir(parents=True, exist_ok=True)
+    # First-run actress seeding, exactly as the GUI does on startup.
+    # (LegacyDataMigrator seeds idempotently; no separate call needed.)
+    LegacyDataMigrator(db, tmdb_cache_path=str(dd.file(TMDB_CACHE_NAME))).run_auto_migration_if_needed()
+
+
 def build_control_plane(
     data_dir: Union[str, Path, DataDirectory, None] = None,
     read_only: bool = False,
@@ -225,6 +243,11 @@ def build_control_plane(
     ``data_dir=None`` resolves the app's real Data Directory (same default the
     GUI uses: explicit arg > CLIP_RENAMER_DATA_DIR > portable marker >
     per-user default), so the CLI/MCP and the GUI share one logical store.
+
+    This is the **open-for-write** constructor: it ensures the data dir,
+    creates the plans dir, and runs first-run seeding
+    (:func:`_ensure_data_dir_writes`). Observation paths that must not write
+    use :func:`build_control_plane_from_handles` instead (F-011).
     """
     if isinstance(data_dir, DataDirectory):
         dd = data_dir
@@ -232,18 +255,14 @@ def build_control_plane(
         dd = DataDirectory(Path(data_dir))
     else:
         dd = resolve_data_dir(argv=[])
-    dd.ensure()
 
     database_path = str(dd.file(DATABASE_NAME))
     db = get_database(database_path)
+    _ensure_data_dir_writes(dd, db)
     actress_repo = ActressRepository(db)
     clip_repo = ClipRepository(db)
     history_repo = HistoryRepository(db, clip_repo=clip_repo)
     activity_repo = ActivityRepository(db)
-
-    # First-run actress seeding, exactly as the GUI does on startup.
-    # (LegacyDataMigrator seeds idempotently; no separate call needed.)
-    LegacyDataMigrator(db, tmdb_cache_path=str(dd.file(TMDB_CACHE_NAME))).run_auto_migration_if_needed()
 
     tmdb_client = TmdbClient(
         db_path=str(dd.file(TMDB_CACHE_NAME)),
@@ -257,7 +276,6 @@ def build_control_plane(
         clip_repo=clip_repo,
     )
     plans_dir = dd.file(PLANS_DIRNAME)
-    plans_dir.mkdir(parents=True, exist_ok=True)
 
     return ControlPlane(
         data_dir=dd,
@@ -273,6 +291,86 @@ def build_control_plane(
         read_only=read_only,
         actor=actor,
         plans_dir=plans_dir,
+    )
+
+
+def build_control_plane_from_handles(
+    *,
+    data_dir: Union[str, Path, DataDirectory],
+    db: Any,
+    actress_repo: Any = None,
+    clip_repo: Any = None,
+    history_repo: Any = None,
+    activity_repo: Any = None,
+    tmdb_client: Any = None,
+    engine: Any = None,
+    inspector: Any = None,
+    settings_path: Union[str, Path, None] = None,
+    read_only: bool = False,
+    actor: str = ACTOR_CLI,
+    plans_dir: Union[str, Path, None] = None,
+    instance_id: Optional[str] = None,
+) -> ControlPlane:
+    """Assemble a ControlPlane from already-open handles — never reopens.
+
+    The GUI-scoped entry point (F-057): the window owns its database
+    connection, repositories, TMDB client and engine for its own lifetime.
+    Wrapping those live handles in a plane is cheaper and safer than
+    ``build_control_plane`` opening a second set against the same files
+    (lock contention with the GUI's own feed poll, double first-run
+    seeding). Missing repository/engine handles are derived from ``db``
+    in-memory; ``tmdb_client`` falls back to a fresh client only when the
+    caller has none.
+
+    Deliberately performs zero filesystem writes: no ``DataDirectory.ensure``,
+    no plans-dir mkdir, no ``LegacyDataMigrator`` seeding — unlike
+    :func:`build_control_plane`, this is safe on read-only observation paths
+    (F-011). Callers that need the ensured/seeding behavior use
+    ``build_control_plane``.
+    """
+    if db is None:
+        raise ControlPlaneError("build_control_plane_from_handles requires an open db handle.", code="usage")
+    dd = data_dir if isinstance(data_dir, DataDirectory) else DataDirectory(Path(data_dir))
+
+    if actress_repo is None:
+        actress_repo = ActressRepository(db)
+    if clip_repo is None:
+        clip_repo = ClipRepository(db)
+    if history_repo is None:
+        history_repo = HistoryRepository(db, clip_repo=clip_repo)
+    if activity_repo is None:
+        activity_repo = ActivityRepository(db)
+    if tmdb_client is None:
+        tmdb_client = TmdbClient(
+            db_path=str(dd.file(TMDB_CACHE_NAME)),
+            photo_dir=str(dd.file(TMDB_PHOTOS_DIRNAME)),
+            settings_path=str(dd.file(SETTINGS_NAME)),
+        )
+    if engine is None:
+        engine = RenameEngine(
+            tmdb_cache=tmdb_client.cache,
+            actress_repo=actress_repo,
+            history_repo=history_repo,
+            clip_repo=clip_repo,
+        )
+    if inspector is None:
+        inspector = MediaInspector()
+
+    return ControlPlane(
+        data_dir=dd,
+        db=db,
+        actress_repo=actress_repo,
+        clip_repo=clip_repo,
+        history_repo=history_repo,
+        activity_repo=activity_repo,
+        tmdb_client=tmdb_client,
+        engine=engine,
+        inspector=inspector,
+        settings_path=str(settings_path) if settings_path is not None else str(dd.file(SETTINGS_NAME)),
+        read_only=read_only,
+        actor=actor,
+        plans_dir=Path(plans_dir) if plans_dir is not None else dd.file(PLANS_DIRNAME),
+        instance_id=instance_id,
     )
 
 
@@ -292,15 +390,17 @@ def _record_activity(
     summary: str,
     details: Optional[Dict[str, Any]] = None,
     *,
-    affected: Optional[Dict[str, Any]] = None,
+    affected: Optional[AffectedEvent] = None,
 ) -> None:
     """Append one row to the live activity feed. Never breaks the operation.
 
     The row is stamped with the plane's ``instance_id`` — the live-GUI
     instance whose data dir (and feed) the call was resolved against, or None
     for the caller's own startup dir. ``affected`` carries the structured
-    rescan targets ({"moves": [...]} for execute/undo, {"codebook_ids": [...]}
-    for codebook_add).
+    rescan targets as an :class:`AffectedEvent` ({"moves": [...]} for
+    execute/undo, {"codebook_ids": [...]} for codebook_add) — the typed
+    cross-process GUI-refresh contract (F-010); construct it, don't hand-roll
+    dict literals.
     """
     try:
         cp.activity_repo.record(
@@ -309,7 +409,7 @@ def _record_activity(
             summary,
             details or {},
             instance_id=cp.instance_id,
-            affected=affected or {},
+            affected=AffectedEvent(affected or {}),
         )
     except Exception as exc:  # the feed is observability, not the operation
         logger.warning("Could not record activity event: %s", exc)
@@ -387,9 +487,12 @@ def _resolve_snapshot_entry(cp: ControlPlane, instance_id: Optional[str]) -> Dic
     building a plane would open the target GUI's live SQLite file (lock
     contention with the GUI's 1s feed poll, plus first-run actress seeding
     would *write* to it) — both violations of the snapshot's read-only
-    contract. Targeting semantics match the other ops: an explicit id wins,
-    then the plane's already-resolved ``instance_id`` (CLI ``--instance-id``),
-    else the live instance registered for this process's data dir.
+    contract. This is the control-plane half of the F-012 declaration: the
+    ops carry ``@no_data_dir_access`` (``needs_data_dir = False``); the CLI
+    wrapper must honor the same attribute. Targeting semantics match the
+    other ops: an explicit id wins, then the plane's already-resolved
+    ``instance_id`` (CLI ``--instance-id``), else the live instance
+    registered for this process's data dir.
     """
     effective = instance_id or cp.instance_id
     if effective:
@@ -425,6 +528,25 @@ def _resolve_snapshot_entry(cp: ControlPlane, instance_id: Optional[str]) -> Dic
     return full
 
 
+def no_data_dir_access(fn: Callable) -> Callable:
+    """Mark an op as needing no data-dir access (F-012).
+
+    The single declaration of the read-only exemption: the op reads live GUI
+    memory over the loopback snapshot listener and must never trigger
+    data-dir access — no plane construction against the target's SQLite file
+    (lock contention with the GUI's 1s feed poll), no first-run seeding.
+    The control plane honors it via :func:`_resolve_snapshot_entry`, which
+    resolves the registry entry directly instead of ``targeted_plane``.
+    The CLI wrapper must check ``getattr(op, "needs_data_dir", True)``
+    before wrapping the op in ``targeted_plane`` (cli/__main__.py still
+    carries its own special-case; converting it to this declaration is
+    follow-up work outside the control plane).
+    """
+    fn.needs_data_dir = False
+    return fn
+
+
+@no_data_dir_access
 def op_gui_snapshot(cp: ControlPlane, instance_id: Optional[str] = None) -> Dict[str, Any]:
     """Read-only live in-memory GUI state: selection, dialogs, staged edits, probe queue.
 
@@ -451,6 +573,7 @@ def op_gui_snapshot(cp: ControlPlane, instance_id: Optional[str] = None) -> Dict
         ) from None
 
 
+@no_data_dir_access
 def op_gui_screenshot(cp: ControlPlane, instance_id: Optional[str] = None) -> Dict[str, Any]:
     """A PNG capture of the live GUI's own main window (base64). Read-only.
 
@@ -844,6 +967,14 @@ def op_execute(
     ``force`` permits overwriting a destination that carries a *different*
     Clip ID. Without it the item is skipped and the refusal is reported, so two
     distinct clips are never silently merged.
+
+    Publishing to the V.FaP library catalogue is deliberately NOT part of
+    execute (F-016: publish-explicit contract). The control plane never
+    auto-publishes — a catalogue write is always an explicit ``clip.publish``
+    op call, because a rename confirmation must not silently trigger writes
+    the agent didn't ask for. (The GUI performs its own explicit publish
+    after a successful rename; that is the frontend's choice, not the
+    plane's.)
     """
     with targeted_plane(cp, instance_id) as plane:
         _require_writable(plane, confirmed, "execute")
@@ -867,13 +998,15 @@ def op_execute(
         summary = f"Renamed {result.renamed} file(s)"
         if result.skipped:
             summary += f", skipped {result.skipped}"
-        affected = {
-            "moves": [
-                {"old": op.get("src", ""), "new": op.get("dst", "")}
-                for op in (result.operations or [])
-                if op.get("status") in ("renamed", "success")
-            ]
-        }
+        affected: AffectedEvent = AffectedEvent(
+            {
+                "moves": [
+                    {"old": op.get("src", ""), "new": op.get("dst", "")}
+                    for op in (result.operations or [])
+                    if op.get("status") in ("renamed", "success")
+                ]
+            }
+        )
         _record_activity(
             plane,
             "execute",
@@ -969,7 +1102,7 @@ def _undo_rename_batch(plane: ControlPlane, batch_id: int) -> Dict[str, Any]:
     result = plane.engine.undo_batch(batch_id)
     # Reversed moves: the undo puts dst back to src, so the GUI's
     # Phase 4 rescan can swap the row's path reference before re-probing.
-    affected: Dict[str, Any] = {"moves": []}
+    affected: AffectedEvent = AffectedEvent({"moves": []})
     try:
         batch = plane.history_repo.get_batch(batch_id)
         if batch is not None:
@@ -1149,7 +1282,7 @@ def _undo_clip_edit(plane: ControlPlane, edit: DataEditModel) -> Dict[str, Any]:
             "target": edit.target,
             "revision": updated.revision,
         },
-        affected={"paths": [updated.path]},
+        affected=AffectedEvent({"paths": [updated.path]}),
     )
     return {
         "data_edit_id": edit.id,
@@ -1198,7 +1331,7 @@ def _undo_codebook_edit(plane: ControlPlane, edit: DataEditModel) -> Dict[str, A
             "target": edit.target,
             "revision": updated.revision,
         },
-        affected={"codebook_ids": [entry_id]},
+        affected=AffectedEvent({"codebook_ids": [entry_id]}),
     )
     return {
         "data_edit_id": edit.id,
@@ -1272,7 +1405,7 @@ def _undo_template_edit(plane: ControlPlane, edit: DataEditModel) -> Dict[str, A
             "target": edit.target,
             "revision": preset["revision"],
         },
-        affected={"templates": [name]},
+        affected=AffectedEvent({"templates": [name]}),
     )
     return {
         "data_edit_id": edit.id,
@@ -1320,7 +1453,7 @@ def _undo_template_add(plane: ControlPlane, edit: DataEditModel) -> Dict[str, An
         "undo",
         f"Undid data edit #{edit.id} ({edit.summary})",
         {"data_edit_id": edit.id, "operation": "template.add", "target": edit.target},
-        affected={"templates": [name]},
+        affected=AffectedEvent({"templates": [name]}),
     )
     return {
         "data_edit_id": edit.id,
@@ -1552,7 +1685,7 @@ def op_codebook_add(
             "codebook_add",
             f"Added codebook entry '{name}' ({code})",
             {"name": name, "code": code, "tmdb_id": tmdb_id},
-            affected={"codebook_ids": [model.id]} if model.id is not None else {},
+            affected=AffectedEvent({"codebook_ids": [model.id]}) if model.id is not None else AffectedEvent(),
         )
         return {"added": _actress_entry_dict(model)}
 
@@ -2141,7 +2274,7 @@ def op_clip_edit(
                 "revision_after": updated.revision,
                 "data_edit_id": edit_row.id,
             },
-            affected={"paths": [current.path]},
+            affected=AffectedEvent({"paths": [current.path]}),
         )
         return {
             "edited": updated.to_dict(),
@@ -2315,10 +2448,12 @@ def op_clip_enrich(
                     "count": len(applied),
                     "fields": sorted({field for result in applied for field in result.changed_fields}),
                 },
-                affected={
-                    "paths": [result.path for result in applied if result.path],
-                    "clip_ids": [result.clip_id for result in applied if result.clip_id],
-                },
+                affected=AffectedEvent(
+                    {
+                        "paths": [result.path for result in applied if result.path],
+                        "clip_ids": [result.clip_id for result in applied if result.clip_id],
+                    }
+                ),
             )
         return {
             "applied": True,
@@ -2423,10 +2558,12 @@ def op_clip_publish(
                         "conflicts": conflict_count,
                         "errors": error_count,
                     },
-                    affected={
-                        "clip_ids": [record.clip_id for record in records if record.clip_id],
-                        "paths": [record.path for record in records if record.path],
-                    },
+                    affected=AffectedEvent(
+                        {
+                            "clip_ids": [record.clip_id for record in records if record.clip_id],
+                            "paths": [record.path for record in records if record.path],
+                        }
+                    ),
                 )
             return {
                 "all_clips": True,
@@ -2620,7 +2757,7 @@ def op_clip_backfill(
                 "publish_errors": publish_errors,
                 "batch_id": batch_id,
             },
-            affected={"moves": renamed, "paths": affected_paths},
+            affected=AffectedEvent({"moves": renamed, "paths": affected_paths}),
         )
         return {
             "dry_run": False,
@@ -2807,7 +2944,7 @@ def op_codebook_edit(
                 "revision_after": updated.revision,
                 "data_edit_id": edit_row.id,
             },
-            affected={"codebook_ids": [current.id]},
+            affected=AffectedEvent({"codebook_ids": [current.id]}),
         )
         return {
             "edited": _actress_entry_dict(updated),
@@ -2841,15 +2978,15 @@ def _checked_template_write(
     Templates live in the settings JSON (``custom_naming_presets``), so the
     compare-and-write cannot be one SQL statement like the DB-backed edits —
     but every agent write funnels through this function: load, check the
-    SHA-256 revision (constant-time compare), mutate ONLY
-    ``custom_naming_presets``, save atomically (``SettingsStore`` does
-    tmp -> os.replace). A defensive diff asserts no other settings key
-    changed — this path can never be abused to write settings.
+    SHA-256 revision (constant-time compare), then persist through
+    :func:`template_engine.persist_custom_presets` — the single writer for
+    template presets (F-009), which owns the guarded atomic save. The GUI's
+    template dialog is the other writer and must migrate to the same choke.
 
     Residual race (documented, not hidden): two writers between the load and
     the atomic save can interleave; the SHA check catches every change the
     caller *observed* via ``templates.detail``, which is the staleness
-    contract's promise. The GUI's template dialog is the other writer.
+    contract's promise.
 
     Returns ``(preset_dict, revision_before_or_None, old_pattern_or_None)``.
     """
@@ -2858,7 +2995,6 @@ def _checked_template_write(
         raise ControlPlaneError("template: preset name must be a non-empty string.", code="usage")
     store = SettingsStore(plane.settings_path)
     cfg = store.load()
-    before_settings = cfg.to_dict()
     presets = dict(cfg.custom_naming_presets or {})
     revision_before: Optional[str] = None
 
@@ -2905,23 +3041,12 @@ def _checked_template_write(
         )
     old_pattern = presets.get(clean_name)
     presets[clean_name] = new_pattern
-    cfg.custom_naming_presets = presets
-    # Settings-abuse guard: custom_naming_presets is the ONLY key this path
-    # may change. Anything else means a bug is reaching past its scope.
-    after_settings = cfg.to_dict()
-    if {k: v for k, v in after_settings.items() if k != "custom_naming_presets"} != {
-        k: v for k, v in before_settings.items() if k != "custom_naming_presets"
-    }:
-        # Defensive; unreachable via this code path (only the presets dict is
-        # reassigned above), but the guard is the point: settings stay
-        # GUI-only, and this function proves it on every write.
-        raise ControlPlaneError(
-            "template: internal guard tripped — the write touched settings beyond "
-            "custom_naming_presets; refusing to save.",
-            code="operational",
-        )
-    if not store.save(cfg):
-        raise ControlPlaneError("template: the settings write failed.", code="operational")
+    # Single writer (F-009): the persistence choke owns the guarded save;
+    # the SHA staleness check above is this path's layer on top of it.
+    try:
+        persist_custom_presets(plane.settings_path, presets)
+    except TemplatePersistenceError as exc:
+        raise ControlPlaneError(str(exc), code="operational")
     revision_after = _template_revision(clean_name, new_pattern)
     preset = {
         "name": clean_name,
@@ -2936,14 +3061,16 @@ def _remove_custom_template(plane: ControlPlane, name: str) -> None:
     """Remove one custom preset. NOT a public tool — the only sanctioned preset
     removal: the capture-failure rollback for ``template.add``, and Phase 7's
     undo of a ``template.add`` (restoring the pre-add state). Factory presets
-    are never touched."""
+    are never touched. Persists through the single template writer (F-009).
+    """
     store = SettingsStore(plane.settings_path)
     cfg = store.load()
     presets = dict(cfg.custom_naming_presets or {})
     presets.pop(name, None)
-    cfg.custom_naming_presets = presets
-    if not store.save(cfg):
-        raise ControlPlaneError(f"template: could not remove preset {name!r}.", code="operational")
+    try:
+        persist_custom_presets(plane.settings_path, presets)
+    except TemplatePersistenceError as exc:
+        raise ControlPlaneError(f"template: could not remove preset {name!r} ({exc}).", code="operational")
 
 
 def op_template_edit(
@@ -3002,7 +3129,7 @@ def op_template_edit(
                 "revision_after": preset["revision"],
                 "data_edit_id": edit_row.id,
             },
-            affected={"templates": [preset["name"]]},
+            affected=AffectedEvent({"templates": [preset["name"]]}),
         )
         return {
             "edited": preset,
@@ -3054,6 +3181,6 @@ def op_template_add(
             "template.add",
             summary,
             {"name": preset["name"], "revision": preset["revision"], "data_edit_id": edit_row.id},
-            affected={"templates": [preset["name"]]},
+            affected=AffectedEvent({"templates": [preset["name"]]}),
         )
         return {"added": preset, "revision": preset["revision"], "data_edit_id": edit_row.id}
