@@ -10,6 +10,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from database.connection import AppDatabase
+from database.clip_repo import ClipRepository
 from database.history_repo import HistoryRepository, RenameBatchModel, RenameItemModel
 from database.schema import MIGRATIONS, MigrationEngine
 
@@ -106,7 +107,7 @@ def test_diverged_branch_ledger_still_applies_and_reads(tmp_path):
 
     db = AppDatabase(db_path)
     try:
-        batches = HistoryRepository(db).get_all_batches()
+        batches = HistoryRepository(db, ClipRepository(db)).get_all_batches()
         assert len(batches) == 1
         assert batches[0].items[0].undo_state == "undone"
         assert MigrationEngine.apply_all(db.connection) == 0
@@ -137,7 +138,7 @@ def test_record_version_avoids_a_number_owned_by_another_branch(tmp_path):
 
 def test_partial_undo_does_not_seal_the_batch(temp_db, tmp_path):
     """A failed item stays addressable: the batch opens until every item is undone."""
-    repo = HistoryRepository(temp_db)
+    repo = HistoryRepository(temp_db, ClipRepository(temp_db))
     a_src, a_dst = tmp_path / "one.mkv", tmp_path / "One Renamed.mkv"
     b_src, b_dst = tmp_path / "two.mkv", tmp_path / "Two Renamed.mkv"
     a_dst.write_text("a")  # only "one" sits at its renamed location
@@ -180,7 +181,7 @@ def test_partial_undo_does_not_seal_the_batch(temp_db, tmp_path):
 
 def test_reapply_moves_files_back_and_clears_the_seal(temp_db, tmp_path):
     """Re-apply is the redo of undo: files, NFOs, and item state all move back."""
-    repo = HistoryRepository(temp_db)
+    repo = HistoryRepository(temp_db, ClipRepository(temp_db))
     src, dst = tmp_path / "orig.mkv", tmp_path / "renamed.mkv"
     dst_nfo = tmp_path / "renamed.nfo"
     dst.write_text("video")
@@ -226,7 +227,7 @@ def test_reapply_moves_files_back_and_clears_the_seal(temp_db, tmp_path):
 
 def test_renamed_items_since_skips_undone_items(temp_db):
     """Rename-following sees only files still sitting at their renamed paths."""
-    repo = HistoryRepository(temp_db)
+    repo = HistoryRepository(temp_db, ClipRepository(temp_db))
     batch = repo.record_batch(
         RenameBatchModel(
             timestamp="2026-10-15T10:00:00",

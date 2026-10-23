@@ -16,13 +16,14 @@ from rename_engine import (
     WINDOWS_RESERVED_NAMES,
 )
 from database.connection import AppDatabase
+from database.clip_repo import ClipRepository
 from database.history_repo import HistoryRepository
 
 
 def _engine_with_history_repo(tmp_path):
     """RenameEngine backed by a real HistoryRepository in a temp database."""
     db = AppDatabase(str(tmp_path / "test.db"))
-    repo = HistoryRepository(db)
+    repo = HistoryRepository(db, ClipRepository(db))
     engine = RenameEngine(history_repo=repo)
     return engine, repo
 

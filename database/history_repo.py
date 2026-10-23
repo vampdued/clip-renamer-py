@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .connection import AppDatabase
-from .clip_repo import ClipRecordModel
+from .clip_repo import ClipRecordModel, ClipRepository
 
 import clip_identity
 
@@ -149,11 +149,13 @@ class DataEditModel:
 class HistoryRepository:
     """Data Access Layer for batch rename history and undo tracking."""
 
-    def __init__(self, db: AppDatabase, clip_repo: Any = None) -> None:
+    def __init__(self, db: AppDatabase, clip_repo: ClipRepository) -> None:
         self.db = db
-        #: When wired, undo and re-apply rekey the Clip Record alongside the
-        #: file move, so identity survives both directions. Optional so the
-        #: repository can be exercised on its own.
+        #: Clip identity source for undo/re-apply rekeying. Required (F-106):
+        #: the optional wiring silently switched _clip_conflict's truth source
+        #: between DB arbitration and filename parsing. Callers that only need
+        #: batch bookkeeping still pass a ClipRepository — it is inert until
+        #: a rekey/undo touches clip identity.
         self.clip_repo = clip_repo
 
     # ------------------------------------------------------------------

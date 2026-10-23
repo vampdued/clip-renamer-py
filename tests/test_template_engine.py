@@ -21,6 +21,7 @@ from rename_engine import (
 )
 from database.actress_repo import ActressModel, ActressRepository
 from database.connection import AppDatabase
+from database.clip_repo import ClipRepository
 from database.history_repo import HistoryRepository
 
 
@@ -336,7 +337,10 @@ def test_rename_engine_subfolder_creation_and_undo(tmp_path):
     actress_repo.upsert(ActressModel(canonical_name="Anne Hathaway", code="HN10"))
     engine = RenameEngine(
         actress_repo=actress_repo,
-        history_repo=HistoryRepository(AppDatabase(str(tmp_path / "test.db"))),
+        history_repo=HistoryRepository(
+            AppDatabase(str(tmp_path / "test.db")),
+            ClipRepository(AppDatabase(str(tmp_path / "test.db"))),
+        ),
     )
 
     # Use Plex template with subfolder

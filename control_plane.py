@@ -66,7 +66,7 @@ from database.activity_repo import ActivityRepository, AffectedEvent
 from database.actress_repo import ActressModel, ActressRepository
 from database.clip_repo import CastMember, ClipRecordModel, ClipRepository, path_key
 from source_tags import normalize_source
-from database.connection import get_database
+from database.connection import AppDatabase, get_database
 from database.history_repo import DataEditModel, HistoryRepository
 from database.migration import FirstRunSeeder
 from database.revisions import StaleRevisionError
@@ -198,14 +198,14 @@ class ControlPlane:
     """Wired headless modules plus safety mode. Built by build_control_plane()."""
 
     data_dir: DataDirectory
-    db: Any = None
-    actress_repo: Any = None
-    clip_repo: Any = None
-    history_repo: Any = None
-    activity_repo: Any = None
-    tmdb_client: Any = None
-    engine: Any = None
-    inspector: Any = None
+    db: Optional[AppDatabase] = None
+    actress_repo: Optional[ActressRepository] = None
+    clip_repo: Optional[ClipRepository] = None
+    history_repo: Optional[HistoryRepository] = None
+    activity_repo: Optional[ActivityRepository] = None
+    tmdb_client: Optional[TmdbClient] = None
+    engine: Optional[RenameEngine] = None
+    inspector: Optional[MediaInspector] = None
     settings_path: str = ""
     read_only: bool = False
     actor: str = ACTOR_CLI
@@ -297,14 +297,14 @@ def build_control_plane(
 def build_control_plane_from_handles(
     *,
     data_dir: Union[str, Path, DataDirectory],
-    db: Any,
-    actress_repo: Any = None,
-    clip_repo: Any = None,
-    history_repo: Any = None,
-    activity_repo: Any = None,
-    tmdb_client: Any = None,
-    engine: Any = None,
-    inspector: Any = None,
+    db: AppDatabase,
+    actress_repo: Optional[ActressRepository] = None,
+    clip_repo: Optional[ClipRepository] = None,
+    history_repo: Optional[HistoryRepository] = None,
+    activity_repo: Optional[ActivityRepository] = None,
+    tmdb_client: Optional[TmdbClient] = None,
+    engine: Optional[RenameEngine] = None,
+    inspector: Optional[MediaInspector] = None,
     settings_path: Union[str, Path, None] = None,
     read_only: bool = False,
     actor: str = ACTOR_CLI,

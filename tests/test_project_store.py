@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import clip_identity
 from database.connection import AppDatabase
+from database.clip_repo import ClipRepository
 from database.history_repo import HistoryRepository, RenameBatchModel, RenameItemModel
 from project_store import (
     SCHEMA_VERSION,
@@ -354,7 +355,7 @@ def test_push_recent_dedupes_caps_and_reorders(tmp_path):
 def test_renamed_items_since_filters_by_timestamp_status_and_undo(tmp_path):
     db = AppDatabase(str(tmp_path / "history.db"))
     try:
-        repo = HistoryRepository(db)
+        repo = HistoryRepository(db, ClipRepository(db))
         before = RenameBatchModel(
             timestamp="2026-01-01T10:00:00",
             total_files=1,

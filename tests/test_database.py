@@ -211,7 +211,7 @@ def test_apply_codebook_entry_resolves_aliases_and_tmdb_ids(temp_db):
 
 def test_history_repository_operations(temp_db):
     """Test batch recording, item linking, retrieval, and undo marking."""
-    repo = HistoryRepository(temp_db)
+    repo = HistoryRepository(temp_db, ClipRepository(temp_db))
 
     items = [
         RenameItemModel(src_path="C:\\vid\\clip1.mkv", dst_path="C:\\vid\\movie.2025.HN1.clip1.mkv", status="success"),
@@ -267,7 +267,7 @@ def test_history_undo_batch_file_rollback(temp_db):
         with open(dst_nfo, "w") as f:
             f.write("nfo content")
 
-        repo = HistoryRepository(temp_db)
+        repo = HistoryRepository(temp_db, ClipRepository(temp_db))
         batch = RenameBatchModel(
             timestamp="2026-10-15T12:00:00",
             total_files=1,
@@ -418,7 +418,7 @@ def test_clip_id_index_is_partial_and_unique(temp_db):
 
 
 def test_rename_history_round_trips_the_clip_id(temp_db):
-    repo = HistoryRepository(temp_db)
+    repo = HistoryRepository(temp_db, ClipRepository(temp_db))
     batch = RenameBatchModel(
         timestamp="2026-10-20T10:00:00",
         total_files=1,
