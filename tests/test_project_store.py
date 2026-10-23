@@ -76,6 +76,11 @@ def test_clip_round_trip_preserves_domain_fields(tmp_path):
     assert restored.missing is False
 
 
+def test_clip_from_dict_canonicalises_source():
+    assert clip_from_dict({"path": "a.mkv", "source": "webdl"}).source == "WEB-DL"
+    assert clip_from_dict({"path": "a.mkv", "source": None}).source == ""
+
+
 def test_clip_round_trip_preserves_original_basename_provenance(tmp_path):
     video = _sample_video(tmp_path)
     video.original_basename_no_ext = "import-time name"

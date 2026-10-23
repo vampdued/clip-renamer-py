@@ -54,7 +54,7 @@ TOKEN_DESCRIPTIONS: Dict[str, str] = {
     "{movie}": "Movie or series title",
     "{year}": "Release year (e.g. 2024)",
     "{resolution}": "Video resolution (e.g. 2160p, 1080p)",
-    "{source}": "Media source (e.g. NF, AMZN)",
+    "{source}": "Media source/standard (e.g. WEB-DL, JHS, BDREMUX)",
     "{heroines}": "Matched heroine codes (e.g. HN26, TMDB53975)",
     "{scene}": "Scene tag or title",
     "{media_format}": "HDR format (e.g. DOVI, HDR10+)",

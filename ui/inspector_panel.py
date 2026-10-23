@@ -29,12 +29,14 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from design_system import DSButton, DSLineEdit, SpatialTokens, active_tokens
-from design_system.icons import get_icon
+from design_system import DSButton, DSLineEdit, DSMenu, SpatialTokens, active_tokens
+from design_system.icons import get_icon, register_icon_target
+from source_tags import menu_groups, normalize_source
 from ui.widgets.modern_widgets import ResponsiveThumbnailLabel
 from ui.widgets.tmdb_widgets import CastChipsBar, TmdbHeroineEdit, TmdbMoviePopup
 
@@ -90,6 +92,30 @@ def highlight_filename_syntax(filename: str) -> str:
         f'line-height: 1.45; word-break: break-all; overflow-wrap: anywhere; '
         f'word-wrap: break-word;">{escaped}</div>'
     )
+
+
+# A menu-bearing QToolButton paints a native indicator box (light, unthemed, and
+# doubled against any arrow we ask for), so the Source picker supplies its own
+# chevron and hides the indicator.
+class _SourceMenuButton(QToolButton):
+    """Chevron-only menu button that re-tints itself on theme switches."""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setObjectName("SourceMenuBtn")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAutoRaise(True)
+        self.setArrowType(Qt.ArrowType.NoArrow)
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.setIconSize(QSize(14, 14))
+        self.setFixedSize(24, 24)
+        self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0px; }")
+        register_icon_target(self)
+        self.refresh_vector_icon()
+
+    def refresh_vector_icon(self) -> None:
+        self.setIcon(get_icon("chevron_down", size=14))
 
 
 # The single source of truth for the form <-> clip mapping. Both directions
@@ -316,8 +342,17 @@ class ClipInspectorPanel(QWidget):
         src_lbl.setProperty("class", "field-label")
         yr_src_layout.addSpacing(4)
         yr_src_layout.addWidget(src_lbl)
-        self.source_edit = DSLineEdit(placeholder="e.g. WEB-DL")
+        self.source_edit = DSLineEdit(placeholder="e.g. JHS WEB-DL")
         yr_src_layout.addWidget(self.source_edit, 1)
+
+        # Source pick-list: the vocabulary lives in source_tags; picking only fills
+        # the field, so Apply stays the single place that mutates clips.
+        self.source_menu = DSMenu(parent=self)
+        self.source_menu.aboutToShow.connect(self._rebuild_source_menu)
+        self.source_menu_btn = _SourceMenuButton()
+        self.source_menu_btn.setToolTip("Pick a source tag")
+        self.source_menu_btn.setMenu(self.source_menu)
+        yr_src_layout.addWidget(self.source_menu_btn)
         unified_form_layout.addRow("Year:", yr_src_layout)
 
         self.heroines_edit = TmdbHeroineEdit(
@@ -500,10 +535,34 @@ class ClipInspectorPanel(QWidget):
             heroines=edit.heroines or own.heroines,
         )
 
+    # ---------------------------------------------------------- Source pick-list ---
+    def _rebuild_source_menu(self) -> None:
+        """Fill the Source pick-list for the current field text and selection.
+
+        Rebuilt on every open rather than cached: a bulk edit or a rename can change
+        which tags are 'In this project' between two clicks.
+        """
+        self.source_menu.clear()
+        current = normalize_source(self.source_edit.text())
+        selection_tags = [getattr(clip, "source", "") for clip in self._clips]
+        for label, tags in menu_groups(selection_tags):
+            group = self.source_menu.addMenu(label)
+            for tag in tags:
+                action = group.addAction(tag)
+                action.setCheckable(True)
+                action.setChecked(tag == current)
+                action.triggered.connect(lambda checked=False, value=tag: self._pick_source(value))
+
+    def _pick_source(self, tag: str) -> None:
+        """Put a picked tag in the field — same path as typing, so Apply still commits."""
+        self.source_edit.setText(tag)
+        self.source_edit.setFocus()
+
     def _apply_mode_chrome(self) -> None:
         empty = self.mode == "empty"
         for editor in self._editors().values():
             editor.setEnabled(not empty)
+        self.source_menu_btn.setEnabled(not empty)
 
         if empty:
             self.action_btn.setEnabled(False)
@@ -554,7 +613,7 @@ class ClipInspectorPanel(QWidget):
         own = ClipEdit.from_clip(clip)
         self._set_field("movie", own.movie, "Movie or series title…")
         self._set_field("year", own.year, "YYYY")
-        self._set_field("source", own.source, "e.g. WEB-DL")
+        self._set_field("source", own.source, "e.g. JHS WEB-DL")
         self._set_field("heroines", ", ".join(own.heroines), "Type a name — TMDB search with photos...")
         self._set_field("scene_tag", own.scene_tag, "e.g. Song, Climax…")
 
@@ -566,7 +625,7 @@ class ClipInspectorPanel(QWidget):
             "Movie or series title…" if shared["movie"] else "(Mixed — leave blank to keep)",
         )
         self._set_field("year", shared["year"], "YYYY" if shared["year"] else "Mixed")
-        self._set_field("source", shared["source"], "e.g. WEB-DL" if shared["source"] else "Mixed")
+        self._set_field("source", shared["source"], "e.g. JHS WEB-DL" if shared["source"] else "Mixed")
         self._set_field(
             "heroines",
             shared["heroines"],

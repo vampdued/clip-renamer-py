@@ -73,6 +73,17 @@ def test_tool_plan_can_request_nfo(clips, cp):
     assert payload["generate_nfo"] is True
 
 
+def test_tool_plan_canonicalises_source(clips, cp):
+    payload = loads_json(tool_plan(cp, [str(clips)], movie="Test Movie", year="2022", source="webdl"))
+    assert payload["items"][0]["source"] == "WEB-DL"
+    assert "WEB-DL" in payload["items"][0]["dst"]
+
+
+def test_tool_plan_keeps_unknown_source_values(clips, cp):
+    payload = loads_json(tool_plan(cp, [str(clips)], source="some tag"))
+    assert payload["items"][0]["source"] == "SOME TAG"
+
+
 def test_tool_results_echo_effective_data_dir(clips, cp):
     plan = loads_json(tool_plan(cp, [str(clips)]))
     assert plan["data_dir"] == str(cp.data_dir.root)
