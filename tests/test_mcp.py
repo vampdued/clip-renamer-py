@@ -11,18 +11,28 @@ import pytest
 
 from clip_mcp.server import (
     create_server,
+    tool_clip_edit,
+    tool_clip_get,
+    tool_clips_list,
     tool_codebook_add,
     tool_codebook_lookup,
     tool_enrich_movie,
     tool_execute,
+    tool_gui_snapshot,
     tool_history,
+    tool_instances_list,
     tool_plan,
+    tool_plans_saved,
     tool_probe,
     tool_resolve_actress,
+    tool_settings_read,
     tool_templates,
+    tool_templates_detail,
+    tool_tmdb_cache,
     tool_undo,
 )
 from control_plane import ACTOR_MCP, build_control_plane
+from database.clip_repo import ClipRecordModel
 from version import __version__
 
 
@@ -80,10 +90,146 @@ def test_tool_results_echo_effective_data_dir(clips, cp):
     assert loads_json(tool_history(cp))["data_dir"] == str(cp.data_dir.root)
 
 
+def test_new_tools_echo_effective_data_dir(cp):
+    """Issue #2 Tier 1's echo contract extends to the live-GUI tools: EVERY
+    success payload — including the phases' new tools — carries data_dir."""
+    assert loads_json(tool_instances_list(cp))["data_dir"] == str(cp.data_dir.root)
+    assert loads_json(tool_clips_list(cp))["data_dir"] == str(cp.data_dir.root)
+    assert loads_json(tool_settings_read(cp))["data_dir"] == str(cp.data_dir.root)
+    assert loads_json(tool_tmdb_cache(cp))["data_dir"] == str(cp.data_dir.root)
+
+
+def test_tool_clip_get_by_id_and_path(cp):
+    record = cp.clip_repo.upsert(ClipRecordModel(path="/tmp/mcp/get.mp4", movie_title="Get"))
+
+    by_id = loads_json(tool_clip_get(cp, clip_id=record.clip_id))
+    by_path = loads_json(tool_clip_get(cp, path=record.path))
+
+    assert by_id["clip"]["record_id"] == record.record_id
+    assert by_id["clip"]["path"] == "/tmp/mcp/get.mp4"
+    assert by_path["clip"]["clip_id"] == record.clip_id
+    assert by_id["data_dir"] == str(cp.data_dir.root)
+    assert by_id["instance_id"] is None
+
+
+def test_tool_clip_get_errors_are_clean_and_echo_the_target(cp):
+    payload = loads_json(tool_clip_get(cp))
+    assert payload["error"]["code"] == "usage"
+    assert payload["data_dir"] == str(cp.data_dir.root)
+
+    payload = loads_json(tool_clip_get(cp, clip_id="cr_1111111111"))
+    assert payload["error"]["code"] == "not_found"
+    assert payload["instance_id"] is None
+
+
+def test_new_tool_errors_echo_effective_data_dir(cp):
+    """…and every ERROR payload from the new tools carries it too."""
+    payload = loads_json(tool_clip_edit(cp, src="/nope.mp4", expected_revision=1, title="X", confirm=False))
+    assert payload["error"]["code"] == "confirmation_required"
+    assert payload["data_dir"] == str(cp.data_dir.root)
+    payload = loads_json(tool_gui_snapshot(cp, instance_id="424242-1700000000"))
+    assert "error" in payload
+    assert payload["data_dir"] == str(cp.data_dir.root)
+
+
 def test_tool_errors_echo_effective_data_dir(cp):
     payload = loads_json(tool_undo(cp, batch_id=1, confirm=False))
     assert payload["error"]["code"] == "confirmation_required"
     assert payload["data_dir"] == str(cp.data_dir.root)
+
+
+def test_generic_errors_echo_effective_data_dir(cp, monkeypatch):
+    import clip_mcp.server as server
+
+    def boom(_cp):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(server, "op_templates", boom)
+    payload = loads_json(tool_templates(cp))
+    assert payload["error"]["code"] == "operational"
+    assert "boom" in payload["error"]["message"]
+    assert payload["data_dir"] == str(cp.data_dir.root)
+
+
+@pytest.fixture
+def live_instance(tmp_path, monkeypatch):
+    """Register THIS process as a live GUI instance on a second data dir.
+
+    The registry is isolated per test (XDG home under tmp). Returns
+    ``(instance_id, data_dir)``.
+    """
+    from instance_registry import register_instance, unregister_instance
+
+    home = tmp_path / "xdg"
+    home.mkdir()
+    monkeypatch.setenv("XDG_DATA_HOME", str(home))
+    other = tmp_path / "other"
+    other.mkdir()
+    iid = register_instance(data_dir=other, argv_label="gui")
+    yield iid, other
+    unregister_instance(iid)
+
+
+def test_tool_results_echo_null_instance_id_when_untargeted(clips, cp):
+    """Issue #2 Tier 2: every payload also stamps the effective instance_id.
+
+    Untargeted calls stamp an explicit null — the MCP server process is not
+    itself a registered instance, so there is no honest id to claim.
+    """
+    plan = loads_json(tool_plan(cp, [str(clips)]))
+    assert "instance_id" in plan and plan["instance_id"] is None
+    assert loads_json(tool_history(cp))["instance_id"] is None
+    assert loads_json(tool_instances_list(cp))["instance_id"] is None
+    assert loads_json(tool_clips_list(cp))["instance_id"] is None
+    assert loads_json(tool_settings_read(cp))["instance_id"] is None
+
+
+def test_tool_errors_echo_null_instance_id_when_untargeted(cp):
+    payload = loads_json(tool_undo(cp, batch_id=1, confirm=False))
+    assert payload["error"]["code"] == "confirmation_required"
+    assert payload["instance_id"] is None
+    # A stale/unknown target was requested but nothing was ever targeted:
+    # the stamp stays null and the error itself names the requested id.
+    payload = loads_json(tool_gui_snapshot(cp, instance_id="424242-1700000000"))
+    assert "error" in payload
+    assert payload["instance_id"] is None
+
+
+def test_targeted_results_echo_the_instance_id(cp, live_instance):
+    iid, other = live_instance
+    payload = loads_json(tool_history(cp, instance_id=iid))
+    assert payload["instance_id"] == iid
+    # The two halves of the echo agree about the target.
+    assert payload["data_dir"] == str(other)
+
+
+def test_targeted_errors_echo_the_instance_id(cp, live_instance):
+    iid, _other = live_instance
+    payload = loads_json(
+        tool_clip_edit(cp, src="/nope.mp4", expected_revision=1, title="X", confirm=False, instance_id=iid)
+    )
+    assert payload["error"]["code"] == "confirmation_required"
+    assert payload["instance_id"] == iid
+
+
+def test_target_stamp_survives_an_entry_without_instance_id(cp, live_instance):
+    """A registry entry whose JSON lacks the instance_id field must not
+    break the envelope: the registry reader does not require the field
+    (legacy / hand-edited files), and indexing it in the stamp raised
+    KeyError — destroying even error replies. The stamp falls back to
+    the id the entry was looked up by, the same fallback list_instances
+    uses."""
+    from instance_registry import instances_dir
+
+    iid, other = live_instance
+    entry_path = instances_dir() / f"{iid}.json"
+    payload = json.loads(entry_path.read_text(encoding="utf-8"))
+    del payload["instance_id"]
+    entry_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    result = loads_json(tool_history(cp, instance_id=iid))
+    assert result["instance_id"] == iid
+    assert result["data_dir"] == str(other)
 
 
 def test_tool_execute_refuses_without_confirm(clips, cp):
@@ -102,6 +248,7 @@ def test_tool_execute_confirm_renames(clips, cp):
     payload = loads_json(out)
     assert payload["renamed"] == 1
     assert payload["batch_id"] == 1
+    assert payload["data_dir"] == str(cp.data_dir.root)
     assert not os.path.exists(str(clips / "Show.S01E01.1080p.mp4"))
 
 
@@ -137,8 +284,13 @@ def test_tool_codebook_add_confirm_and_validation(cp):
     assert loads_json(out)["error"]["code"] == "usage"
     out = tool_codebook_add(cp, name="MCP Person", code="HN998", confirm=True)
     assert loads_json(out)["added"]["code"] == "HN998"
+    # New entries start at revision 1.
+    assert loads_json(out)["added"]["revision"] == 1
     out = tool_codebook_lookup(cp, "MCP Person")
-    assert any(e["code"] == "HN998" for e in loads_json(out)["entries"])
+    entries = loads_json(out)["entries"]
+    assert any(e["code"] == "HN998" for e in entries)
+    # Phase 5: every codebook_lookup entry carries the staleness token.
+    assert all(isinstance(e["revision"], int) and e["revision"] >= 1 for e in entries)
 
 
 def test_read_tools(clips, cp, monkeypatch):
@@ -152,6 +304,18 @@ def test_read_tools(clips, cp, monkeypatch):
     assert "batches" in loads_json(tool_history(cp))
     assert "presets" in loads_json(tool_templates(cp))
     assert "entries" in loads_json(tool_codebook_lookup(cp, "Pooja"))
+    # Phase 5 read tools: tmdb.cache, templates.detail, settings.read, plans.saved.
+    tmdb = loads_json(tool_tmdb_cache(cp))
+    assert set(tmdb) >= {"people", "movies", "returned"}
+    assert all("revision" not in p for p in tmdb["people"])  # cache-only: no revision
+    detail = loads_json(tool_templates_detail(cp))
+    assert detail["active"]
+    assert all({"name", "pattern", "source", "revision"} <= set(p) for p in detail["presets"])
+    assert len(detail["revision"]) == 64  # whole-set SHA-256
+    settings = loads_json(tool_settings_read(cp))
+    assert "settings" in settings and len(settings["revision"]) == 64
+    plans = loads_json(tool_plans_saved(cp))
+    assert plans["count"] == 0 and plans["plans"] == []
     # enrich_movie with no token and empty cache: JSON error, never a traceback.
     out = loads_json(tool_enrich_movie(cp, "Some Nonexistent Film XYZ"))
     assert "error" in out
@@ -255,17 +419,95 @@ def test_stdio_wire_lists_all_tools(tmp_path):
                 "templates",
                 "codebook_lookup",
                 "codebook_add",
+                "instances.list",
+                "gui.snapshot",
+                "gui.screenshot",
+                "tmdb.cache",
+                "templates.detail",
+                "settings.read",
+                "plans.saved",
+                "clips.list",
+                "clip.get",
+                "clip.edit",
+                "clip.publish",
+                "clip.backfill",
+                "codebook.edit",
+                "template.edit",
+                "template.add",
             ]
         )
         # The injected Context must not leak into the tool schema.
         assert "ctx" not in schemas["execute"]
         assert "generate_nfo" in schemas["plan"]
+        # instance_id is the Phase-1 per-call instance targeting knob.
+        assert "instance_id" in schemas["history"]
         # The bound ControlPlane must not leak into ANY tool's wire schema
         # (regression: functools.update_wrapper once set __wrapped__, making
         # the SDK build schemas from the unbound function with `cp` required).
         for tool_name, props in schemas.items():
             assert "cp" not in props, f"internal cp leaked into {tool_name}"
-        assert set(schemas["execute"]) == {"plan_id", "plan_file", "confirm"}
+        assert set(schemas["execute"]) == {"plan_id", "plan_file", "confirm", "force", "instance_id"}
+        # The Phase 5 read tools carry the same optional instance_id knob.
+        for tool_name in ("tmdb.cache", "templates.detail", "settings.read", "plans.saved"):
+            assert "instance_id" in schemas[tool_name], tool_name
+        # The Phase 6 edit tools: confirm-gated, instance-targetable.
+        for tool_name in (
+            "clip.edit",
+            "clip.publish",
+            "clip.backfill",
+            "codebook.edit",
+            "template.edit",
+            "template.add",
+        ):
+            assert schemas[tool_name]["confirm"], tool_name
+            assert "instance_id" in schemas[tool_name], tool_name
+        assert "library_path" in schemas["clip.publish"]
+        assert set(schemas["clip.publish"]) == {
+            "clip_id",
+            "path",
+            "all_clips",
+            "library_path",
+            "confirm",
+            "instance_id",
+        }
+        assert set(schemas["clip.backfill"]) == {
+            "apply",
+            "rename",
+            "publish",
+            "library_path",
+            "confirm",
+            "instance_id",
+        }
+        assert "instance_id" in schemas["clips.list"]
+        assert set(schemas["clip.get"]) == {"clip_id", "path", "instance_id"}
+        # The revision token is a first-class wire parameter on the edits.
+        assert "expected_revision" in schemas["clip.edit"]
+        assert "expected_revision" in schemas["codebook.edit"]
+        assert "expected_revision" in schemas["template.edit"]
+        # gui.snapshot takes the same optional instance_id targeting knob.
+        assert "instance_id" in schemas["gui.snapshot"]
+        # gui.screenshot (Tier 2) takes ONLY that knob — no other inputs.
+        assert set(schemas["gui.screenshot"]) == {"instance_id"}
     finally:
         proc.kill()
         proc.wait(timeout=10)
+
+
+def test_mcp_execute_projects_clip_identity_and_rekeys_the_record(clips, cp):
+    """The MCP rename path leaves one Clip Record at the final path."""
+    import clip_identity
+
+    plan = loads_json(tool_plan(cp, [str(clips)], movie="Test Movie", year="2022"))
+    clip_id = plan["items"][0]["clip_id"]
+    assert clip_identity.is_valid_clip_id(clip_id)
+
+    result = loads_json(tool_execute(cp, plan_id=plan["plan_id"], confirm=True))
+    operation = result["operations"][0]
+    assert operation["clip_id"] == clip_id
+    dst = operation["dst"]
+
+    src = str(clips / "Show.S01E01.1080p.mp4")
+    assert cp.clip_repo.get(src) is None
+    record = cp.clip_repo.get(dst)
+    assert record is not None and record.clip_id == clip_id
+    assert cp.clip_repo.count() == 1

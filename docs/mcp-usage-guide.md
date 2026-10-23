@@ -37,9 +37,11 @@ into its working set.
 ## Tool reference
 
 All tools return JSON strings. Every result - success or error - echoes the effective
-`data_dir` it operated on, so a call that silently landed on the wrong Data Directory is
-visible immediately. Errors are always
-`{"error": {"code": "<code>", "message": "<text>"}, "data_dir": "<path>"}` - never tracebacks.
+target it operated on: `data_dir` (the directory the call actually ran against, so a call
+that silently landed on the wrong Data Directory is visible immediately) and `instance_id`
+(the live GUI instance the call targeted, or `null` when the call was not instance-targeted -
+the server process is not itself a registered instance). Errors are always
+`{"error": {"code": "<code>", "message": "<text>"}, "data_dir": "<path>", "instance_id": "<targeted instance id, or null>"}` - never tracebacks.
 
 ### `plan` - dry-run a rename (free, safe for media)
 
@@ -113,7 +115,17 @@ or `{"plan_file": "path/to/plan.json", "confirm": true}`. Without `confirm: true
 with a `confirmation_required` error and touches nothing. Returns per-file results plus the
 stable `batch_id` for `history` and `undo`. `operations` reports every considered item with
 its outcome - `renamed`, `error`, `skipped` (with a `reason`), or `cancelled` - so a skipped
-collision is never invisible. Reports per-file progress over the MCP progress
+collision is never invisible. Each record carries `src`, `dst`, `original_name`, `new_name`,
+and `status`; the remaining fields depend on the status:
+
+| status | `dst` | extra fields |
+| --- | --- | --- |
+| `renamed` | applied destination | `nfo_path` (may be null) |
+| `error` | `""` - the move did not happen | `error` (message) |
+| `skipped` | proposed destination, never applied | `reason` |
+| `cancelled` | proposed destination, never applied | `reason` (`batch cancelled`) |
+
+Reports per-file progress over the MCP progress
 channel; the CLI `--progress` flag streams `{"progress": {...}}` JSON lines on stderr.
 
 Restored plans are validated before anything runs: every destination must stay inside its
@@ -164,6 +176,73 @@ user files are touched. Feed the chosen title/year into `plan`'s `movie`/`year` 
 
 Newest first: batch id, timestamp, file count, undone status.
 
+### `clips.list` / `clip.get` - clip identity (free, safe)
+
+Clip Records carry an immutable **Clip ID** (`cr_` plus ten lowercase Crockford Base32
+characters) minted the first time a clip is recorded. The ID survives renames: a move
+rekeys the same row instead of inserting a second one. It is the join key for the future
+V.FaP library and for agents that must not parse a filename.
+
+```json
+{"path_filter": "D:/clips", "limit": 50, "offset": 0}
+```
+
+`clips.list` returns `clips` with `clip_id`, `path`, `original_path`, `filename`, movie/cast
+metadata, `size_bytes`, `mtime`, and the integer `revision` used by `clip.edit`. It is
+read-only, pageable, and works in `--read-only` mode.
+
+```json
+{"clip_id": "cr_7k3m2q9xrt"}
+```
+
+or `{"path": "D:/clips/Dune.2021.2160p.NF.HDR.Scene.cr_7k3m2q9xrt.mkv"}`. Exactly one of
+`clip_id` or `path` is required; an ID lookup is a direct unique-key query and never parses
+the path. Both tools accept `instance_id` to target a live GUI instance's Data Directory.
+CLI equivalents: `clip list --path-filter ...` and `clip get --clip-id ...` / `clip get --path ...`.
+
+### `clip.publish` - publish to the V.FaP library (confirm-gated, best-effort)
+
+Projects one Clip Record (or every record with `all_clips: true`) into V.FaP's
+`catalogue.sqlite`: one title and one scene carrying the Clip ID, idempotently. A legacy
+scene (same path, no ID yet) adopts the ID; a path already carrying a *different* Clip ID is
+skipped and reported, never merged. The full projection also upserts the cast (TMDB person
+ID first, then name), replaces the scene's Clip Cast Assignment, writes or updates the TMDB
+movie link when a movie ID is known (no scene link is ever deleted), marks same-file copies
+`duplicate_pending` against the oldest scene, and tracks `missing_since`. Omit
+`library_path` and the publish is a no-op.
+
+```json
+{"clip_id": "cr_7k3m2q9xrt", "library_path": "D:/v-fap/data/catalogue.sqlite", "confirm": true}
+```
+
+```json
+{"all_clips": true, "library_path": "D:/v-fap/data/catalogue.sqlite", "confirm": true}
+```
+
+`all_clips` returns a summary (`total`, `published`, `conflicts`, `errors`) plus a
+per-record `results` list. A failed publish is recorded in the activity feed and returned as
+`{"published": false, "reason": "error", ...}` — it never raises, so it can never fail a
+rename. CLI equivalents: `clip publish --clip-id ... --library ... --yes` and
+`clip publish --all --library ... --yes`.
+
+### `clip.backfill` - mint missing Clip IDs (dry-run by default)
+
+The dry-run reports `to_mint`, `to_rename` (including preview filenames for records without
+an ID), and `to_publish` without changing anything. With `apply: true` and `confirm: true` it
+mints IDs only where missing (an existing ID is never re-minted), optionally renames files so
+the filename carries the ID, and optionally publishes each record. Rename and publish are
+idempotent; publishing is best-effort per record.
+
+```json
+{"apply": false}
+```
+
+```json
+{"apply": true, "rename": true, "publish": true, "library_path": "D:/v-fap/data/catalogue.sqlite", "confirm": true}
+```
+
+CLI equivalent: `clip backfill` (dry-run) or `clip backfill --apply --yes`.
+
 ### `templates` - list naming presets (free, safe)
 
 Returns the preset profiles and their patterns. Apply one with `plan`'s `template` parameter.
@@ -178,8 +257,8 @@ Returns the preset profiles and their patterns. Apply one with `plan`'s `templat
 
 | | No confirmation | With confirmation | `--read-only` mode |
 |---|---|---|---|
-| plan, probe, resolve, enrich, history, templates, lookup | runs | runs | runs |
-| execute, undo, codebook_add | refuses, touches nothing | runs | refuses, touches nothing |
+| plan, probe, resolve, enrich, history, templates, lookup, clips.list, clip.get | runs | runs | runs |
+| execute, undo, codebook_add, clip.publish, clip.backfill (apply) | refuses, touches nothing | runs | refuses, touches nothing |
 
 - `execute` runs the **exact** plan from `plan` (by `plan_id` or `plan_file`); it never
   re-derives destinations. Preview and run cannot disagree.
@@ -211,6 +290,8 @@ uv run python -m cli resolve-actress "Pooja Hegde"
 uv run python -m cli plan ./clips --movie "Dune" --year "2021" --heroines "HN37" --nfo
 uv run python -m cli execute --plan-id <plan_id> --yes --progress
 uv run python -m cli history --limit 5
+uv run python -m cli clip publish --all --library "D:/v-fap/data/catalogue.sqlite" --yes
+uv run python -m cli clip backfill --apply --rename --publish --library "D:/v-fap/data/catalogue.sqlite" --yes
 ```
 
 See `docs/mcp-setup.md` for setup notes and `tests/test_cli.py` / `tests/test_mcp.py` /

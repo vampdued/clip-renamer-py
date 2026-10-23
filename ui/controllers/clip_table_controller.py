@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 from PySide6.QtCore import QObject, QPoint, Qt, Signal, Slot
+from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QApplication,
     QHeaderView,
@@ -81,6 +82,10 @@ class ClipTableController(QObject):
         self._template_pattern: Optional[str] = None
         self._include_media_format: bool = True
         self._use_standard_res: bool = True
+        # Phase 4 live rescan: normpath'd clip paths whose remote change was
+        # deferred because the user has staged (unsaved) edits on them.
+        # Path-keyed (not row-keyed) so sorting/removal can't misattribute it.
+        self._stale_paths: Set[str] = set()
 
         self._setup_table()
         self._connect_signals()
@@ -346,6 +351,78 @@ class ClipTableController(QObject):
             video.scene_tag = scene_item.text()
         return video
 
+    def row_for_path(self, filepath: str) -> Optional[int]:
+        """Table row of the clip referencing ``filepath`` (normpath-compared)."""
+        norm = os.path.normpath(filepath)
+        for row, video in enumerate(self.video_files):
+            if os.path.normpath(video.filepath) == norm:
+                return row
+        return None
+
+    def relocate_video(self, old_path: str, new_path: str) -> Optional[int]:
+        """Swaps a clip's path reference after an external rename (Phase 4).
+
+        Uses ``VideoFile.retarget`` — the single path mutator the engine's
+        execute_plan also uses (PR #3) — so the two path-swap call sites can
+        never drift again; the row backref is a presentation coordinate, so
+        the controller stamps it itself. Repaints the row BEFORE any
+        re-probe, because the old path no longer exists on disk (retarget
+        recomputes ``missing`` from the NEW path, which exists). Returns
+        the row, or None when no clip references ``old_path``.
+        """
+        row = self.row_for_path(old_path)
+        if row is None:
+            return None
+        video = self.video_files[row]
+        video.retarget(os.path.normpath(new_path))
+        video._table_row = row
+        self.refresh_row(row)
+        return row
+
+    # ------------------------------------------------------------------
+    # Stale-row badges (Phase 4 live-rescan conflict rule)
+    # ------------------------------------------------------------------
+    # When a remote event touches a row the user has staged (unsaved) edits
+    # on, the rescan must not stomp them: the row gets a "stale" badge and
+    # the window offers one-click reload instead.
+
+    #: Translucent amber wash: readable on both light and dark themes.
+    STALE_ROW_WASH = QColor(245, 158, 11, 70)
+
+    def mark_row_stale(self, row: int, stale: bool = True) -> None:
+        """Badges (or unbadges) a row as stale. Never touches clip data."""
+        video = self.video_for_row(row)
+        if video is None:
+            return
+        norm = os.path.normpath(video.filepath)
+        if stale:
+            self._stale_paths.add(norm)
+        else:
+            self._stale_paths.discard(norm)
+        self._paint_stale_row(row)
+
+    def is_row_stale(self, row: int) -> bool:
+        """Whether the row's clip carries an unresolved remote change."""
+        video = self.video_for_row(row)
+        return video is not None and os.path.normpath(video.filepath) in self._stale_paths
+
+    def _paint_stale_row(self, row: int) -> None:
+        """Applies or clears the stale badge paint on one row's items."""
+        stale = self.is_row_stale(row)
+        brush = QBrush(self.STALE_ROW_WASH) if stale else QBrush()
+        tip = (
+            "Stale: changed by another instance — your unsaved edits were kept. "
+            "Click \u2018Reload stale rows\u2019 in the status bar to refresh."
+            if stale
+            else ""
+        )
+        for col in range(self.table.columnCount()):
+            item = self.table.item(row, col)
+            if item is None:
+                continue
+            item.setBackground(brush)
+            item.setToolTip(tip)
+
     def refresh_heroine_completer_widgets(self, heroine_names, heroine_data) -> None:
         """Pushes the latest Codebook into the heroine cell completer widgets."""
         from ui.widgets.completer_edit import CommaSeparatedCompleterLineEdit
@@ -531,6 +608,8 @@ class ClipTableController(QObject):
         self.clips_removed.emit(removed_paths)
         self.clips_mutated.emit(self.video_files)
         self._on_table_selection_changed()
+        for path in removed_paths:
+            self._stale_paths.discard(os.path.normpath(path))
         return removed_paths
 
     def clear(self) -> List[str]:
@@ -541,6 +620,7 @@ class ClipTableController(QObject):
         all_paths = [v.filepath for v in self.video_files]
         self.video_files.clear()
         self._import_order.clear()
+        self._stale_paths.clear()
         self._sort_column = None
         self._sort_order = 0
         header = self.table.horizontalHeader()
@@ -662,6 +742,7 @@ class ClipTableController(QObject):
             media_format=video.media_info.get("media_format", ""),
             include_media_format=inc_fmt,
             template_pattern=pattern,
+            clip_id=self.rename_engine.resolve_clip_id(video),
         )
         video.new_filename = new_name
 
@@ -697,6 +778,7 @@ class ClipTableController(QObject):
                 media_format=video.media_info.get("media_format", ""),
                 include_media_format=inc_fmt,
                 template_pattern=pattern,
+                clip_id=self.rename_engine.resolve_clip_id(video),
             )
             video.new_filename = new_name
             if 0 <= video._table_row < self.table.rowCount():
@@ -930,6 +1012,9 @@ class ClipTableController(QObject):
             for row, video in enumerate(self.video_files):
                 video._table_row = row
                 self._populate_row(row, video)
+                # _populate_row reuses existing items, so a sort would leave
+                # the stale wash painted on the wrong row: repaint by path.
+                self._paint_stale_row(row)
 
             if preserve_selection_paths is not None:
                 self.table.clearSelection()

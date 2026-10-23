@@ -127,7 +127,7 @@ mark a freshly opened project dirty.
 - `cli/__main__.py:104` help → mention the pick-list, `WEB-DL` example
 - `docs/mcp-usage-guide.md` examples `"source": "NF"` → `"WEB-DL"`
 - `GLOSSARY.md` → new **Source Tag** entry
-- `docs/adr/0012-source-tag-defaults.md` (next free number — 0011 exists)
+- `docs/adr/0013-source-tag-vocabulary.md` (0012 is the Clip ID ADR)
 
 ## Files touched
 
@@ -138,7 +138,7 @@ mark a freshly opened project dirty.
 | `ui/inspector_panel.py` | arrow button + rebuilt menu + placeholder |
 | `ui/controllers/clip_table_controller.py` | refresh cell text from `video.source` after commit |
 | `template_engine.py`, `cli/__main__.py` | copy only |
-| `docs/mcp-usage-guide.md`, `GLOSSARY.md`, `docs/adr/0012-*.md` | docs |
+| `docs/mcp-usage-guide.md`, `GLOSSARY.md`, `docs/adr/0013-source-tag-vocabulary.md` | docs |
 | `tests/test_source_tags.py` | **new** |
 | `tests/test_rename_engine.py` | property seam cases |
 | `tests/test_inspector_panel.py`, `tests/test_cli.py`, `tests/test_mcp.py`, `tests/test_project_store.py` | additions |

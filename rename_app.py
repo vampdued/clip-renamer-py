@@ -1,14 +1,20 @@
 import sys
 import os
+import base64
 import subprocess
 import re
+import threading
 import logging
 from logging.handlers import RotatingFileHandler
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Any, Optional, Set, Tuple
 
 from PySide6.QtCore import (
     Qt,
+    Signal,
     Slot,
+    QObject,
+    QBuffer,
+    QIODevice,
     QTimer,
     QByteArray,
     QThreadPool,
@@ -46,6 +52,7 @@ from PySide6.QtWidgets import (
 
 # Presentation layer (modular ui package)
 from ui import (
+    ClipEdit,
     ClipInspectorPanel,
     ClipTableController,
     CommandToolBar,
@@ -70,6 +77,8 @@ from design_system import DSTableWidget, DSButton, DSSearchInput, DSMenu, ThemeM
 from design_system.icons import get_icon
 from design_system.tokens import active_tokens
 from version import __version__
+import clip_identity
+import library_publisher
 import tmdb
 from database import (
     get_database,
@@ -94,6 +103,9 @@ from media_utils import (
 )
 from settings_store import SettingsStore
 from template_engine import FACTORY_PRESETS
+from instance_registry import register_instance, unregister_instance
+from snapshot_transport import LOOPBACK_HOST, SnapshotServer
+from control_plane import ControlPlane, op_undo_data_edit
 from data_directory import (
     ARG_FLAG,
     DATABASE_NAME,
@@ -118,6 +130,7 @@ from project_store import (
     build_rename_map,
     clip_from_dict,
     clip_to_dict,
+    _own_process_created_filetime,
     is_recovery_sidecar_path,
     push_recent,
     recovery_sidecar_name,
@@ -198,7 +211,39 @@ def get_app_logo_pixmap(width: int = 24, height: int = 24) -> Optional[QPixmap]:
 
 
 # --- Main Application Window ---
+
+#: Longest side (px) of a served window capture; larger windows are scaled
+#: down proportionally before encoding so the base64 payload stays bounded.
+_SCREENSHOT_MAX_SIDE = 2560
+
+#: Hard cap on the base64 capture payload. The transport client refuses
+#: responses over MAX_RESPONSE_BYTES (8 MiB); stay well under it.
+_SCREENSHOT_MAX_BASE64 = 7 * 1024 * 1024
+
+#: How long the snapshot-listener thread waits for the GUI thread to answer
+#: a capture request before giving up (the client budget is 5s).
+_SCREENSHOT_HOP_TIMEOUT_S = 4.0
+
+
+class _ScreenshotBridge(QObject):
+    """Cross-thread hop for screenshot requests (Phase 3 transport, Tier 2).
+
+    The snapshot listener's handler threads must never touch widgets —
+    ``QWidget.grab()`` belongs on the GUI thread. The provider callable
+    emits :attr:`requested` (holder dict, ``threading.Event``) from a
+    handler thread; the window's slot, queued onto the GUI thread by Qt,
+    fills the holder and sets the event. A modal dialog's nested event
+    loop still delivers the slot, so captures land while dialogs are open.
+    """
+
+    requested = Signal(object, object)
+
+
 class ClipRenamerApp(QMainWindow):
+    #: Emitted on the GUI thread after a background auto-publish finishes.
+    #: (current path, PublishResult) — tests and status surfaces can await it.
+    library_publish_finished = Signal(str, object)
+
     RE_STRUCTURED_FILENAME = re.compile(
         r"^(?P<movie_name_dotted>.+?)\.(?P<year>\d{4}|XXXX)\.(?P<resolution>[^.]+)\.(?P<source_format>[^.]+)\.(?P<heroines>[A-Z0-9]{3,}|HN0)((?:\.(?P<scene_tag_dotted>.+))?)\.(?P<ext>[^.]+)$",
         re.IGNORECASE,
@@ -253,8 +298,8 @@ class ClipRenamerApp(QMainWindow):
         # Database & Data Access Layer
         self.db = get_database(self.database_path)
         self.actress_repo = ActressRepository(self.db)
-        self.history_repo = HistoryRepository(self.db)
         self.clip_repo = ClipRepository(self.db)
+        self.history_repo = HistoryRepository(self.db, clip_repo=self.clip_repo)
         # First-run actress seeding when the database is unpopulated.
         LegacyDataMigrator(
             self.db,
@@ -266,10 +311,31 @@ class ClipRenamerApp(QMainWindow):
         self.heroine_names: List[str] = sorted(list(self.heroine_data.keys()))
         # Live activity feed: the headless control plane (CLI / MCP) records
         # one row per mutation here; the poll timer below surfaces them live.
-        # The GUI only reads this table — it never writes to it.
+        # The GUI also logs its own user actions (actor="user", stamped with
+        # this instance's gui_instance_id) so agents polling the feed see
+        # what the user did — the same shape as control-plane rows.
         self.activity_repo = ActivityRepository(self.db)
         self._last_activity_id: int = self.activity_repo.latest_id()
         self._activity_poll_warned: bool = False
+        # Phase 4 live rescan: deferred remote changes for rows the user has
+        # staged (unsaved) edits on — normpath(old path) -> new path (or None
+        # for an in-place re-probe, e.g. clip_edit-shaped {"paths"} events).
+        # Path-keyed so sorting/removal can't misattribute them.
+        self._stale_moves: Dict[str, Optional[str]] = {}
+        # Set by main() after _register_gui_instance; None in tests/headless.
+        self.gui_instance_id: Optional[str] = None
+        # Phase 3 live snapshot: the GUI main thread publishes ONE dict here
+        # (reference swap, atomic in CPython); the loopback listener thread
+        # only ever reads it. Never mutated in place after publication.
+        self._latest_snapshot: Dict[str, Any] = {}
+        # The loopback SnapshotServer, started by start_snapshot_listener()
+        # (called from main(), not here, so tests stay listener-free).
+        self._snapshot_server: Optional[SnapshotServer] = None
+        # Tier 2 screenshot hop: listener thread -> GUI thread (see
+        # _ScreenshotBridge). Created here so its thread affinity is the
+        # GUI thread's; the slot it queues to is _serve_screenshot_request.
+        self._screenshot_bridge = _ScreenshotBridge()
+        self._screenshot_bridge.requested.connect(self._serve_screenshot_request)
         self._history_dialog = None
         self._actress_dialog = None
         # TMDB deep client: encapsulates credentials, proxy, SQLite cache, and photo storage.
@@ -280,7 +346,10 @@ class ClipRenamerApp(QMainWindow):
         )
         self.tmdb_cache = self.tmdb_client.cache
         self.rename_engine = RenameEngine(
-            tmdb_cache=self.tmdb_cache, actress_repo=self.actress_repo, history_repo=self.history_repo
+            tmdb_cache=self.tmdb_cache,
+            actress_repo=self.actress_repo,
+            history_repo=self.history_repo,
+            clip_repo=self.clip_repo,
         )
         # Projects each clip's resolved identity into a durable Clip Record.
         self.clip_recorder = ClipRecorder(self.clip_repo, self.actress_repo, tmdb_cache=self.tmdb_cache)
@@ -305,6 +374,9 @@ class ClipRenamerApp(QMainWindow):
         self.probe_queue.probe_completed.connect(self._on_async_probe_complete)
         self.probe_queue.progress_updated.connect(self._on_probe_progress_updated)
         self.probe_queue.queue_drained.connect(self._on_probe_queue_drained)
+        # Phase 3: keep the published live snapshot current as probing proceeds.
+        self.probe_queue.progress_updated.connect(self._refresh_snapshot)
+        self.probe_queue.queue_drained.connect(self._refresh_snapshot)
         # Background processing aggregation & tool availability flags
         self._pending_probe_jobs: int = 0
         self._batch_background_errors: List[str] = []
@@ -322,11 +394,12 @@ class ClipRenamerApp(QMainWindow):
         # Project session: the active .crproj file, its lock, its dirty state,
         # and the crash-recovery sidecar. Nothing is ever written to a project
         # file except an explicit save (ADR-0009). The sidecar is per-process
-        # (recovery.<pid>.crproj) so concurrent instances never share one.
+        # (recovery.<pid>.crproj; on Windows the name also carries the
+        # writer's creation time) so concurrent instances never share one.
         self.project_session = ProjectSession(
             self.data_dir.file(PROJECTS_DIRNAME),
             app_version=__version__,
-            recovery_path=str(self.data_dir.file(recovery_sidecar_name(os.getpid()))),
+            recovery_path=str(self.data_dir.file(recovery_sidecar_name(os.getpid(), _own_process_created_filetime()))),
             parent=self,
         )
         self.project_session.bind_snapshot(self._collect_project_data)
@@ -363,6 +436,9 @@ class ClipRenamerApp(QMainWindow):
         self._activity_timer = QTimer(self)
         self._activity_timer.timeout.connect(self._poll_activity_events)
         self._activity_timer.start(1000)
+        # Phase 3: publish the first live-GUI snapshot; the refresh triggers
+        # below keep it current for the rest of the session.
+        self._refresh_snapshot()
 
     def _apply_initial_geometry(self):
         """Sizes the main window to fit comfortably on the current display."""
@@ -464,6 +540,7 @@ class ClipRenamerApp(QMainWindow):
         self.last_selected_dir = cfg.last_dir
         self.collision_strategy = cfg.collision_strategy if cfg.collision_strategy in COLLISION_STRATEGIES else "ask"
         self.generate_nfo = cfg.generate_nfo
+        self.library_catalogue_path = getattr(cfg, "library_catalogue_path", None) or None
         self.active_template_preset = getattr(cfg, "active_template_preset", "Canonical (Default)")
         self.custom_naming_presets = dict(getattr(cfg, "custom_naming_presets", {}) or {})
         self.recent_projects = [str(p) for p in (getattr(cfg, "recent_projects", None) or [])]
@@ -516,6 +593,7 @@ class ClipRenamerApp(QMainWindow):
             last_dir=self.last_selected_dir,
             collision_strategy=getattr(self, 'collision_strategy', 'ask'),
             generate_nfo=getattr(self, 'generate_nfo', True),
+            library_catalogue_path=getattr(self, 'library_catalogue_path', None),
             active_template_preset=getattr(self, 'active_template_preset', 'Canonical (Default)'),
             custom_naming_presets=getattr(self, 'custom_naming_presets', {}),
             win_geometry=win_geom,
@@ -679,6 +757,10 @@ class ClipRenamerApp(QMainWindow):
         self.table_controller.item_inspect_requested.connect(self._inspect_clip_by_row)
         self.table_controller.item_open_folder_requested.connect(self._open_folder_by_row)
         self.table_controller.clips_removed.connect(self.probe_queue.cancel_filepaths)
+        # A removed row must also retire its phantom "Reload stale row(s)"
+        # offer: the prune pass in _update_stale_reload_button drops deferred
+        # entries whose row is gone and hides the button when none remain.
+        self.table_controller.clips_removed.connect(lambda _paths: self._update_stale_reload_button())
         self.table_controller.clips_mutated.connect(lambda _: self._update_empty_state())
         self.table_controller.clips_mutated.connect(lambda _: self.update_selection_counter())
         # Project dirty tracking: content changes only. Browsing (filter, search,
@@ -726,6 +808,8 @@ class ClipRenamerApp(QMainWindow):
         self.inspector_panel.copyPreviewRequested.connect(self._on_preview_copied)
         self.inspector_panel.editsApplied.connect(self.apply_unified_edits)
         self.inspector_panel.formChanged.connect(self.update_preview_from_form)
+        # Phase 3: typed-but-unapplied form values are the snapshot's staged edits.
+        self.inspector_panel.formChanged.connect(self._refresh_snapshot)
         self.inspector_panel.movieSearchRequested.connect(self.movie_enrichment.search_movie)
         self.inspector_panel.movieTmdbLinkRequested.connect(self._on_tmdb_movie_link)
         self.inspector_panel.movie_popup.movie_chosen.connect(self.movie_enrichment.apply_movie)
@@ -931,6 +1015,11 @@ class ClipRenamerApp(QMainWindow):
         templates_action.triggered.connect(self.show_template_dialog)
         tmdb_token_action = settings_menu.addAction("TMDB API Token\u2026")
         tmdb_token_action.triggered.connect(self.show_tmdb_token_dialog)
+        self.library_catalogue_action = settings_menu.addAction("")
+        self.library_catalogue_action.triggered.connect(self.choose_library_catalogue)
+        self.clear_library_catalogue_action = settings_menu.addAction("Clear Library Catalogue")
+        self.clear_library_catalogue_action.triggered.connect(self.clear_library_catalogue)
+        self._update_library_indicator()
 
         tools_menu = DSMenu("&Tools", self)
         menubar.addMenu(tools_menu)
@@ -978,6 +1067,16 @@ class ClipRenamerApp(QMainWindow):
         actions_layout.addWidget(self.history_btn)
         actions_layout.addWidget(self.rename_btn)
         status_bar.addPermanentWidget(self.status_actions_widget)
+        # Phase 4 live rescan: one-click reload for stale-badged rows. Hidden
+        # unless a remote event touched rows with staged (unsaved) edits.
+        self._stale_reload_btn = QPushButton("\u21bb Reload stale row(s)")
+        self._stale_reload_btn.setToolTip(
+            "Rows changed by another instance while you had unsaved edits.\n"
+            "Click to apply the remote change and refresh them."
+        )
+        self._stale_reload_btn.setVisible(False)
+        self._stale_reload_btn.clicked.connect(self._reload_stale_rows)
+        status_bar.addPermanentWidget(self._stale_reload_btn)
 
     def connect_signals(self):
         self.res_action.triggered.connect(self.refresh_resolutions_and_previews)
@@ -997,6 +1096,8 @@ class ClipRenamerApp(QMainWindow):
         # Keep the Undo/Redo actions (labels, enabled state) in step with the stack.
         self.undo_stack.set_changed_callback(self._refresh_undo_redo_actions)
         self._refresh_undo_redo_actions()
+        # Phase 3: selection changes republish the live GUI snapshot.
+        self.table_controller.selection_changed.connect(self._refresh_snapshot)
         self.rename_btn.clicked.connect(self.rename_files)
         self.preview_all_btn.clicked.connect(self.preview_all)
         self.history_btn.clicked.connect(self.show_history_window)
@@ -1163,7 +1264,25 @@ class ClipRenamerApp(QMainWindow):
         # otherwise show the pre-command state until the next activity event.
         self.rename_history = self.load_history()
         if self._history_dialog is not None:
-            self._history_dialog.refresh(self.rename_history)
+            self._history_dialog.refresh(self.rename_history, self._load_data_edit_dicts())
+        # Live-GUI feed: a session undo of a rename batch is the menu/Ctrl+Z
+        # undo — the lineage's gui.undo writer, whose old undo_last_batch
+        # host is gone under ADR-0008. The guarded payload build is
+        # observability only (the control-plane op_undo standard): a payload
+        # problem can never break the undo that already happened.
+        if direction == "undo" and isinstance(command, RenameBatchCommand):
+            restored = getattr(result, "success_count", 0) or 0
+            if restored > 0:
+                affected: Dict[str, Any] = {"moves": []}
+                try:
+                    affected["moves"] = self._undo_affected_moves(command.batch_id)
+                except Exception as exc:
+                    self.logger.warning("Could not build undo affected moves: %s", exc)
+                self._record_user_activity(
+                    "gui.undo",
+                    f"Undid batch #{command.batch_id} ({restored} file(s) restored)",
+                    affected=affected,
+                )
         self.update_selection_counter()
         self._update_empty_state()
         if self.table_controller.has_selection():
@@ -1415,6 +1534,10 @@ class ClipRenamerApp(QMainWindow):
         for filepath in files_to_process:
             if os.path.splitext(filepath)[1].lower() in VIDEO_EXTS:
                 video = VideoFile(filepath)
+                # Identity is resolved on add and made durable immediately, so
+                # previews, edits, and later renames all name the same record.
+                self.rename_engine.resolve_clip_id(video)
+                self._record_clip(video, current_path=video.filepath)
                 # Placeholder media info
                 video.media_info = {
                     'width': 0,
@@ -1558,6 +1681,47 @@ class ClipRenamerApp(QMainWindow):
             return self.history_repo.as_legacy_history()
         return []
 
+    def _record_user_activity(self, operation: str, summary: str, affected: Optional[Dict[str, Any]] = None) -> None:
+        """Log one of the user's own GUI actions to the live activity feed.
+
+        Same shape as the control plane's rows (actor="user" + this GUI's
+        instance_id + structured ``affected`` targets), so agents polling the
+        feed see what the user did. Observability only: never raises, never
+        breaks the operation — the feed contract of _record_activity.
+        """
+        try:
+            self.activity_repo.record(
+                "user",
+                operation,
+                summary,
+                affected=dict(affected or {}),
+                instance_id=getattr(self, "gui_instance_id", None),
+            )
+        except Exception as exc:
+            self.logger.warning("Could not record user activity event: %s", exc)
+
+    def _undo_affected_moves(self, batch_id: int) -> List[Dict[str, str]]:
+        """Reversed {"old","new"} moves for an undone batch, from the cached history.
+
+        The undo puts each dst back to src, so Phase 4's rescan can swap the
+        row's path reference before re-probing. Items with an "error" key in
+        the legacy dict were not renamed successfully and carry no move.
+
+        Never raises: the moves payload is observability, not the undo —
+        any error yields [] and a warning.
+        """
+        try:
+            for entry in self.rename_history:
+                if entry.get("id") == batch_id:
+                    return [
+                        {"old": item.get("dst", ""), "new": item.get("src", "")}
+                        for item in entry.get("renames", [])
+                        if "error" not in item
+                    ]
+        except Exception as exc:
+            self.logger.warning("Could not build undo affected moves: %s", exc)
+        return []
+
     def _poll_activity_events(self) -> None:
         """Surface control-plane (CLI/MCP) mutations live in the GUI.
 
@@ -1582,10 +1746,13 @@ class ClipRenamerApp(QMainWindow):
         # Caches are always refreshed (so dialogs opened later see fresh
         # data); open dialogs additionally get the new data pushed live.
         try:
-            if any(ev.operation in ("execute", "undo") for ev in events):
+            if any(
+                ev.operation in ("execute", "undo", "clip.edit", "codebook.edit", "template.edit", "template.add")
+                for ev in events
+            ):
                 self.rename_history = self.load_history()
                 if self._history_dialog is not None:
-                    self._history_dialog.refresh(self.rename_history)
+                    self._history_dialog.refresh(self.rename_history, self._load_data_edit_dicts())
             # External rename batches join the session stack so Ctrl+Z covers
             # them too; an external undo drops the matching command instead.
             for ev in events:
@@ -1605,16 +1772,551 @@ class ClipRenamerApp(QMainWindow):
                     )
                 elif ev.operation == "undo":
                     self._drop_batch_commands(batch_id)
+            # gui.* operations (actor="user") are the user's own actions from
+            # this or another GUI. Own-instance events need no state rebuild
+            # (the action already did it) but they DO toast, so his own
+            # actions stay visible to agents polling history/activity tools.
+            # Other-instance gui.* events additionally drive the Phase 4
+            # live rescan below — that is the point of the instance_id filter.
             if any(ev.operation == "codebook_add" for ev in events):
-                self.heroine_data = self._heroine_data_from_repo()
-                self.heroine_names = sorted(list(self.heroine_data.keys()))
-                self.rename_engine.resolver.invalidate()
-                if self._actress_dialog is not None:
-                    # Returns False when the user has staged edits — never
-                    # stomp those; the dialog keeps its view, cache is fresh.
-                    self._actress_dialog.refresh_from_repo()
+                self._reload_codebook_cache()
+                self._push_codebook_to_dialog()
         except Exception as exc:
             self.logger.warning("Activity feed refresh failed: %s", exc)
+        # Phase 4 rescan runs in its own guarded region: _last_activity_id
+        # has already advanced past these events, so a cache-rebuild failure
+        # above must never skip a rescan (and a rescan failure must never
+        # break a later tick — _handle_remote_activity_event never raises).
+        # Own-instance events are already applied locally — skip them. Note
+        # the filter is on instance_id, NOT actor: two GUIs on one data dir
+        # is real, and GUI #1's actor="user" edit must live-refresh GUI #2.
+        try:
+            for ev in events:
+                if ev.instance_id == self.gui_instance_id:
+                    continue
+                self._handle_remote_activity_event(ev)
+        except Exception as exc:
+            self.logger.warning("Activity feed live rescan failed: %s", exc)
+
+    # ------------------------------------------------------------------
+    # Phase 4 — cross-instance live rescan (build plan §3.4)
+    # ------------------------------------------------------------------
+    # The 1s poll above detects execute/undo/data-edit events from OTHER
+    # instances and refreshes only what changed, through the controller's
+    # PUBLIC interface (refresh_row / sync_video_from_row / clips). The
+    # window never touches the table widget directly — the sealed
+    # window<->controller seam is load-bearing.
+
+    def _handle_remote_activity_event(self, event) -> None:
+        """Dispatch one other-instance event on its affected_json keys.
+
+        Generic: later phases add tools whose events carry these same keys
+        (moves / paths / codebook_ids / templates) and plug in with no new
+        wiring. Empty or unknown shapes toast only (the status-bar toast in
+        the poll above) — a rescan never wipes the table on a malformed
+        event. Never raises.
+        """
+        try:
+            affected = getattr(event, "affected", None)
+            if not isinstance(affected, dict) or not affected:
+                return
+            # Each key dispatches in its own try: a raise in one handler must
+            # never skip the other keys (or the toast the poll already showed).
+            if isinstance(affected.get("moves"), list):
+                try:
+                    self._rescan_clip_moves(affected["moves"])
+                except Exception as exc:
+                    self.logger.warning("Live rescan: clip moves failed: %s", exc)
+            if isinstance(affected.get("paths"), list):
+                try:
+                    self._rescan_clip_paths(affected["paths"])
+                except Exception as exc:
+                    self.logger.warning("Live rescan: clip paths failed: %s", exc)
+            if isinstance(affected.get("codebook_ids"), list):
+                try:
+                    self._reload_codebook_cache()
+                    self._push_codebook_to_dialog()
+                except Exception as exc:
+                    self.logger.warning("Live rescan: codebook refresh failed: %s", exc)
+            if isinstance(affected.get("templates"), list):
+                try:
+                    self._reload_template_presets()
+                except Exception as exc:
+                    self.logger.warning("Live rescan: template refresh failed: %s", exc)
+        except Exception as exc:
+            self.logger.warning("Live rescan dispatch failed: %s", exc)
+
+    def _staged_paths_by_norm(self) -> Set[str]:
+        """Normpath'd clip paths with staged (unsaved) inspector edits."""
+        try:
+            staged = self._snapshot_staged_edits()
+        except Exception as exc:
+            self.logger.warning("Live rescan: could not read staged edits: %s", exc)
+            return set()
+        return {os.path.normpath(p) for p in staged if isinstance(p, str) and p}
+
+    def _rescan_clip_moves(self, moves: List[Any]) -> None:
+        """Applies another instance's rename/undo moves to the clip table.
+
+        For each {"old","new"} pair the controller swaps the row's path
+        reference BEFORE re-probing (the old src path no longer exists on
+        disk — never mark it "missing"); affected paths are then re-probed
+        asynchronously via the existing probe queue, and completion repaints
+        the row through the normal probe-completed path. Rows with staged
+        (unsaved) edits are never stomped: they get a stale badge and a
+        reload offer instead. A move whose old matches a deferred *target*
+        (a second remote rename while the first is still stale-deferred)
+        extends that entry's chain instead of being dropped.
+        """
+        if not moves:
+            return
+        staged = self._staged_paths_by_norm()
+        relocated: List[str] = []
+        deferred = 0
+        for move in moves:
+            if not isinstance(move, dict):
+                continue
+            old = move.get("old") or ""
+            new = move.get("new") or ""
+            if not isinstance(old, str) or not isinstance(new, str) or not old or not new:
+                continue
+            old_norm = os.path.normpath(old)
+            if old_norm in staged:
+                if self._defer_row_as_stale(old, new):
+                    deferred += 1
+                continue
+            chained_key = self._chained_stale_key(old_norm)
+            if chained_key is not None:
+                self._stale_moves[chained_key] = new
+                deferred += 1
+                self._update_stale_reload_button()
+                continue
+            if self.table_controller.relocate_video(old, new) is None:
+                self.logger.warning("Live rescan: no row for renamed path %r", old)
+                continue
+            relocated.append(new)
+        if relocated:
+            self._enqueue_rescan_probe(relocated)
+        self._toast_rescan_result(relocated=len(relocated), deferred=deferred, kind="renamed")
+
+    def _chained_stale_key(self, old_norm: str) -> Optional[str]:
+        """Deferred-entry key whose *target* the move's old path continues.
+
+        ``_stale_moves`` is keyed by normpath(old path) -> new path. When a
+        row is stale-deferred as old->new1, the row still references the
+        original old path — so a later remote move new1->new2 finds no row
+        and would be dropped. Returning the entry's key lets the caller
+        extend the chain (old->new2) instead.
+        """
+        for key, target in self._stale_moves.items():
+            if isinstance(target, str) and os.path.normpath(target) == old_norm:
+                return key
+        return None
+
+    def _rescan_clip_paths(self, paths: List[Any]) -> None:
+        """Re-probes clips another instance edited (clip_edit-shaped events)."""
+        if not paths:
+            return
+        staged = self._staged_paths_by_norm()
+        to_probe: List[str] = []
+        deferred = 0
+        for path in paths:
+            if not isinstance(path, str) or not path:
+                continue
+            if os.path.normpath(path) in staged:
+                if self._defer_row_as_stale(path, None):
+                    deferred += 1
+                continue
+            row = self.table_controller.row_for_path(path)
+            if row is None:
+                self.logger.warning("Live rescan: no row for edited path %r", path)
+                continue
+            self.table_controller.refresh_row(row)
+            to_probe.append(path)
+        if to_probe:
+            self._enqueue_rescan_probe(to_probe)
+        self._toast_rescan_result(relocated=len(to_probe), deferred=deferred, kind="updated")
+
+    def _toast_rescan_result(self, relocated: int, deferred: int, kind: str) -> None:
+        """One summary toast per rescan batch — never per row."""
+        if deferred:
+            self.statusBar().showMessage(
+                f"{deferred} row(s) changed elsewhere but have your unsaved edits "
+                "\u2014 kept your edits, marked stale. Click \u2018Reload stale "
+                "row(s)\u2019 to refresh.",
+                8000,
+            )
+        elif relocated:
+            self.statusBar().showMessage(f"Live rescan: refreshed {relocated} {kind} row(s).", 5000)
+
+    def _defer_row_as_stale(self, old_path: str, new_path: Optional[str]) -> bool:
+        """Badges a staged-edit row stale instead of stomping it.
+
+        Returns True when the row was badged. The deferred change
+        (old path -> new path, or None for an in-place re-probe) waits in
+        _stale_moves for the one-click reload.
+        """
+        row = self.table_controller.row_for_path(old_path)
+        if row is None:
+            self.logger.warning("Live rescan: no row for stale path %r", old_path)
+            return False
+        self.table_controller.mark_row_stale(row)
+        self._stale_moves[os.path.normpath(old_path)] = new_path
+        self._update_stale_reload_button()
+        return True
+
+    def _update_stale_reload_button(self) -> None:
+        """Shows the one-click reload affordance only while stale rows exist."""
+        btn = getattr(self, "_stale_reload_btn", None)
+        if btn is None:
+            return
+        for old_norm in [k for k in self._stale_moves if self.table_controller.row_for_path(k) is None]:
+            del self._stale_moves[old_norm]
+        count = len(self._stale_moves)
+        btn.setText(f"\u21bb Reload stale row(s) ({count})")
+        btn.setVisible(count > 0)
+
+    @Slot()
+    def _reload_stale_rows(self) -> None:
+        """One-click reload for stale-badged rows.
+
+        Applies each deferred remote change (path swap or in-place re-probe),
+        re-probes asynchronously, clears the badge, and rebinds the inspector
+        so the form mirrors the reloaded rows. This is the user's explicit
+        consent to refresh — the previously protected staged view is
+        discarded in favor of the remote state.
+        """
+        if not self._stale_moves:
+            return
+        pending = dict(self._stale_moves)
+        self._stale_moves.clear()
+        to_probe: List[str] = []
+        reloaded = 0
+        for old_norm, new_path in pending.items():
+            row = self.table_controller.row_for_path(old_norm)
+            if row is None:
+                continue  # row removed meanwhile; its badge paint went with it
+            self.table_controller.mark_row_stale(row, False)
+            if new_path:
+                if self.table_controller.relocate_video(old_norm, new_path) is None:
+                    continue
+                to_probe.append(new_path)
+            else:
+                self.table_controller.refresh_row(row)
+                to_probe.append(old_norm)
+            reloaded += 1
+        # The inspector may still show the discarded staged form: rebind it
+        # onto the fresh clips so the form mirrors the reloaded rows.
+        try:
+            if self.table_controller.has_selection():
+                self.on_file_select_table()
+        except Exception as exc:
+            self.logger.warning("Stale reload: could not rebind inspector: %s", exc)
+        if to_probe:
+            self._enqueue_rescan_probe(to_probe)
+        self._update_stale_reload_button()
+        self.statusBar().showMessage(f"Reloaded {reloaded} stale row(s).", 5000)
+
+    def _enqueue_rescan_probe(self, filepaths: List[str]) -> None:
+        """Re-probes paths asynchronously via the existing probe queue.
+
+        Never blocks the UI thread: completion flows through the normal
+        _on_async_probe_complete -> update_probe_result path, which repaints
+        the media cells and regenerates the preview. The queue dedupes
+        already-pending paths, so a rescan racing an in-flight probe is a
+        safe no-op.
+        """
+        if not filepaths:
+            return
+        self._ensure_backend_tools_detected()
+        self.probe_queue.enqueue_batch(
+            [os.path.normpath(p) for p in filepaths],
+            use_standard_res=self.res_action.isChecked(),
+            include_media_format=self.media_format_action.isChecked(),
+            probe_enabled=self.ffprobe_available,
+            thumb_enabled=self.ffmpeg_available,
+            cache_dir=self.thumbnail_cache_dir,
+            tools=ToolAvailability(ffmpeg=self.ffmpeg_available, ffprobe=self.ffprobe_available),
+        )
+
+    def _reload_codebook_cache(self) -> None:
+        """Rebuilds the in-memory Codebook working set from the repository."""
+        self.heroine_data = self._heroine_data_from_repo()
+        self.heroine_names = sorted(list(self.heroine_data.keys()))
+        self.rename_engine.resolver.invalidate()
+
+    def _push_codebook_to_dialog(self) -> None:
+        """Pushes fresh codebook data into the open Actress Manager, if any.
+
+        Never stomps the user's staged edits: refresh_from_repo() returns
+        False when the working set is dirty, and we toast instead — the
+        dialog keeps its view while the cache underneath is fresh.
+        """
+        if self._actress_dialog is None:
+            return
+        if not self._actress_dialog.refresh_from_repo():
+            self.statusBar().showMessage("Actress Manager has unsaved changes \u2014 kept your edits.", 5000)
+
+    def _reload_template_presets(self) -> None:
+        """Reloads naming presets after another instance saved templates.
+
+        Reads the settings file fresh (the remote gui.template_save wrote it
+        via save_settings), then applies exactly the post-save treatment the
+        local template dialog uses: combo refresh, controller format options,
+        preview regeneration. Never raises.
+        """
+        try:
+            store = getattr(self, "settings_store", None)
+            if store is None:
+                return
+            cfg = store.load()
+            self.custom_naming_presets = dict(cfg.custom_naming_presets or {})
+            self.all_naming_presets = {**FACTORY_PRESETS, **self.custom_naming_presets}
+            if self.active_template_preset not in self.all_naming_presets:
+                self.active_template_preset = "Canonical (Default)"
+            self.active_template_pattern = self.all_naming_presets[self.active_template_preset]
+            self._refresh_preset_combo()
+            self._sync_controller_format_options()
+            self.preview_all()
+        except Exception as exc:
+            self.logger.warning("Live rescan: could not reload template presets: %s", exc)
+            return
+        self.statusBar().showMessage("Template presets updated from another instance.", 5000)
+
+    # ------------------------------------------------------------------
+    # Phase 3 — read-only live GUI snapshot (build plan §3.3)
+    # ------------------------------------------------------------------
+    # The GUI main thread publishes ONE dict on self._latest_snapshot
+    # (reference swap, atomic in CPython); the loopback listener thread only
+    # reads it. Every method below is a pure read: no DB writes, no registry
+    # writes, no widget mutation. Observation only — there is deliberately no
+    # code path here that can click, focus, or type.
+
+    def _refresh_snapshot(self, *args: Any) -> None:
+        """Republish the live snapshot. Best-effort: never raises, never mutates.
+
+        Connected to selection/form/probe-queue signals (extra signal args are
+        ignored) and called explicitly on dialog open/close.
+        """
+        try:
+            self._latest_snapshot = self._build_snapshot()
+        except Exception as exc:
+            # The listener keeps serving the last good snapshot; a failed
+            # rebuild must never disturb the GUI.
+            self.logger.warning("Could not rebuild GUI snapshot: %s", exc)
+
+    def _build_snapshot(self) -> Dict[str, Any]:
+        """Read current in-memory GUI state into a fresh JSON-able dict."""
+        selection: List[str] = []
+        controller = getattr(self, "table_controller", None)
+        if controller is not None:
+            try:
+                selection = [v.filepath for v in (controller.selected_videos() or []) if getattr(v, "filepath", None)]
+            except Exception:
+                selection = []
+
+        open_dialogs: List[str] = []
+        if getattr(self, "_history_dialog", None) is not None:
+            open_dialogs.append("history")
+        if getattr(self, "_actress_dialog", None) is not None:
+            open_dialogs.append("actress_manager")
+
+        pending = 0
+        active: Optional[str] = None
+        queue = getattr(self, "probe_queue", None)
+        if queue is not None:
+            try:
+                pending = int(queue.pending_count() or 0)
+            except Exception:
+                pending = 0
+            try:
+                active_paths = sorted(queue.active_filepaths())
+                active = active_paths[0] if active_paths else None
+            except Exception:
+                active = None
+
+        focused_table: Optional[str] = None
+        try:
+            widget = QApplication.focusWidget()
+            table = getattr(controller, "table", None)
+            while widget is not None and table is not None:
+                if widget is table:
+                    focused_table = "clips"
+                    break
+                widget = widget.parent()
+        except Exception:
+            focused_table = None
+
+        return {
+            "selection": selection,
+            "open_dialogs": open_dialogs,
+            "staged_edits": self._snapshot_staged_edits(),
+            "probe_queue": {"pending": pending, "active": active},
+            "focused_table": focused_table,
+        }
+
+    def _snapshot_staged_edits(self) -> Dict[str, Dict[str, Any]]:
+        """Typed-but-unapplied inspector form values, keyed by clip src path.
+
+        After ``bind()`` the form mirrors the clip, so only user-typed
+        differences show up here. In bulk mode blank fields keep each clip's
+        own value (the apply rule), so blanks are not reported as staged.
+        """
+        panel = getattr(self, "inspector_panel", None)
+        if panel is None or getattr(panel, "mode", "empty") == "empty":
+            return {}
+        try:
+            edit = panel.collect()
+        except Exception:
+            return {}
+        bulk = bool(getattr(panel, "is_bulk", False))
+        staged: Dict[str, Dict[str, Any]] = {}
+        for clip in panel.bound_clips:
+            own = ClipEdit.from_clip(clip)
+            diff: Dict[str, Any] = {}
+            for name in ("movie", "year", "source", "heroines", "scene_tag"):
+                new_value = getattr(edit, name)
+                if bulk and not new_value:
+                    continue
+                if new_value != getattr(own, name):
+                    diff[name] = new_value
+            if diff:
+                path = getattr(clip, "filepath", "") or ""
+                if not path:
+                    continue  # filepath-less clips must not collapse onto one "" key
+                staged[path] = diff
+        return staged
+
+    # ------------------------------------------------------------------
+    # Tier 2 — main-window screenshot for visual QA (gui.screenshot)
+    # ------------------------------------------------------------------
+    # The privacy boundary is structural: the ONLY capture in this path is
+    # ``self.grab()`` on this main window. No QScreen/desktop API exists
+    # here, so nothing outside the application window can ever be served,
+    # and any failure raises instead of widening the capture. Rendering the
+    # window into a pixmap mutates no state: no DB, no registry, no widget
+    # changes — the snapshot purity guarantee is untouched. Note the
+    # capture renders the WIDGET, not the screen: visible, occluded,
+    # minimized, or not-yet-shown, it serves the window's own rendering —
+    # never a picture of what is on the desktop.
+
+    def _capture_window_payload(self) -> Dict[str, Any]:
+        """Listener-thread provider for window captures. Blocks, bounded.
+
+        Runs on a snapshot-handler thread: hands the grab to the GUI thread
+        via the bridge and waits for the answer. Raises on timeout or
+        capture failure — the transport turns that into a clean error
+        envelope; the GUI is never disturbed either way.
+        """
+        holder: Dict[str, Any] = {}
+        done = threading.Event()
+        self._screenshot_bridge.requested.emit(holder, done)
+        if not done.wait(timeout=_SCREENSHOT_HOP_TIMEOUT_S):
+            # Nobody is waiting for this capture any more: flag it so the
+            # queued slot, when the GUI thread eventually delivers it,
+            # skips the grab + PNG encode instead of burning GUI-thread
+            # time on a payload no one will read.
+            holder["abandoned"] = True
+            raise RuntimeError("the GUI thread did not answer the capture request in time")
+        if "error" in holder:
+            raise RuntimeError(holder["error"])
+        return holder["payload"]
+
+    @Slot(object, object)
+    def _serve_screenshot_request(self, holder: Dict[str, Any], done: threading.Event) -> None:
+        """GUI-thread slot: grab this window and hand the payload back."""
+        if holder.get("abandoned"):
+            # The requester already timed out and raised; do not spend
+            # GUI-thread time grabbing and encoding for no reader.
+            done.set()
+            return
+        try:
+            holder["payload"] = self._grab_window_png()
+        except Exception as exc:
+            holder["error"] = str(exc)
+        finally:
+            done.set()
+
+    def _grab_window_png(self) -> Dict[str, Any]:
+        """PNG-encode THIS window. Runs on the GUI thread."""
+        pixmap = self.grab()
+        if pixmap.isNull() or pixmap.width() <= 0 or pixmap.height() <= 0:
+            raise RuntimeError("the main window could not be rendered for capture")
+        if pixmap.width() > _SCREENSHOT_MAX_SIDE or pixmap.height() > _SCREENSHOT_MAX_SIDE:
+            pixmap = pixmap.scaled(
+                _SCREENSHOT_MAX_SIDE,
+                _SCREENSHOT_MAX_SIDE,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        data = self._encode_png_base64(pixmap)
+        if len(data) > _SCREENSHOT_MAX_BASE64:
+            # One halving retry before giving up: a dense capture at the
+            # side cap can still exceed the payload bound as PNG.
+            pixmap = pixmap.scaled(
+                max(1, pixmap.width() // 2),
+                max(1, pixmap.height() // 2),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            data = self._encode_png_base64(pixmap)
+        if len(data) > _SCREENSHOT_MAX_BASE64:
+            raise RuntimeError("the window capture exceeds the payload size bound")
+        return {
+            "format": "png",
+            "encoding": "base64",
+            "width": pixmap.width(),
+            "height": pixmap.height(),
+            "data": data,
+        }
+
+    @staticmethod
+    def _encode_png_base64(pixmap: QPixmap) -> str:
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        if not pixmap.save(buffer, "PNG"):
+            raise RuntimeError("PNG encoding of the window capture failed")
+        return base64.b64encode(bytes(buffer.data())).decode("ascii")
+
+    def start_snapshot_listener(self) -> None:
+        """Bind the loopback snapshot listener (best-effort; never breaks startup).
+
+        Called from ``main()`` before instance registration so the port and
+        token land in the registry entry. Idempotent.
+        """
+        if self._snapshot_server is not None:
+            return
+        try:
+            server = SnapshotServer(
+                get_snapshot=lambda: self._latest_snapshot,
+                get_screenshot=self._capture_window_payload,
+            )
+            server.start()
+            self._snapshot_server = server
+            self.logger.info("GUI snapshot listener on %s:%d", LOOPBACK_HOST, server.port)
+        except Exception as exc:
+            self.logger.warning("Could not start GUI snapshot listener: %s", exc)
+            self._snapshot_server = None
+
+    def stop_snapshot_listener(self) -> None:
+        """Close the listener. Wired to ``QApplication.aboutToQuit``.
+
+        The accept thread is a daemon and the socket close unblocks it
+        immediately, so this can never wedge GUI shutdown.
+        """
+        server, self._snapshot_server = self._snapshot_server, None
+        if server is not None:
+            try:
+                server.stop()
+            except Exception as exc:
+                self.logger.warning("Could not stop GUI snapshot listener: %s", exc)
+
+    def snapshot_endpoint(self) -> tuple:
+        """``(port, token)`` of the live listener, or ``(None, None)``."""
+        server = self._snapshot_server
+        if server is None:
+            return (None, None)
+        return (server.port, server.token)
 
     def show_manage_actresses_dialog(self):
         dialog = ManageActressesDialog(
@@ -1624,10 +2326,12 @@ class ClipRenamerApp(QMainWindow):
             actress_repo=getattr(self, "actress_repo", None),
         )
         self._actress_dialog = dialog
+        self._refresh_snapshot()
         try:
             accepted = dialog.exec() == QDialog.DialogCode.Accepted
         finally:
             self._actress_dialog = None
+            self._refresh_snapshot()
         if accepted:
             # The dialog owns persistence (SQLite only). Rebuild the working
             # set from the repository so Cancel (and a failed Save) cannot
@@ -1637,6 +2341,7 @@ class ClipRenamerApp(QMainWindow):
             self.heroine_names = sorted(list(self.heroine_data.keys()))
             self.table_controller.refresh_heroine_completer_widgets(self.heroine_names, self.heroine_data)
             self.inspector_panel.set_heroine_data(self.heroine_data, self.heroine_names)
+            self._record_user_activity("gui.codebook_edit", "Updated codebook in Actress Manager")
             # A selected TMDB person is deliberately not enriched until Save:
             # cancelling management must not mutate the offline cache either.
             for name, data in self.heroine_data.items():
@@ -1652,6 +2357,124 @@ class ClipRenamerApp(QMainWindow):
         from ui.dialogs.tmdb_token_dialog import TmdbTokenDialog
 
         TmdbTokenDialog(self).exec()
+
+    def _update_library_indicator(self) -> None:
+        """Refresh the Settings entry's connected / not configured indicator."""
+        path = (getattr(self, "library_catalogue_path", None) or "").strip()
+        action = getattr(self, "library_catalogue_action", None)
+        if action is None:
+            return
+        if path:
+            action.setText(f"Library Catalogue: Connected ({os.path.basename(path)})")
+            action.setStatusTip(f"Publish Clip Records to {path} after each rename")
+        else:
+            action.setText("Library Catalogue: Not configured")
+            action.setStatusTip("Choose V.FaP's catalogue.sqlite to publish Clip Records after each rename")
+        clear_action = getattr(self, "clear_library_catalogue_action", None)
+        if clear_action is not None:
+            clear_action.setEnabled(bool(path))
+
+    @Slot()
+    def choose_library_catalogue(self):
+        """File picker for the library catalogue (#23): the path persists in settings."""
+        current = (getattr(self, "library_catalogue_path", None) or "").strip()
+        start_dir = os.path.dirname(current) if current else getattr(self, "last_selected_dir", os.path.expanduser("~"))
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Choose Library Catalogue",
+            start_dir,
+            "SQLite databases (*.sqlite *.sqlite3 *.db);;All files (*)",
+        )
+        if not path:
+            return
+        self.library_catalogue_path = path
+        self.save_settings()
+        self._update_library_indicator()
+        self.statusBar().showMessage(f"Library catalogue set: {path}", 4000)
+
+    @Slot()
+    def clear_library_catalogue(self):
+        """Forget the library catalogue path (#23): back to not configured."""
+        self.library_catalogue_path = None
+        self.save_settings()
+        self._update_library_indicator()
+        self.statusBar().showMessage("Library catalogue cleared: auto-publish disabled.", 4000)
+
+    def _auto_publish_after_rename(self, current_path: str) -> None:
+        """Start a background publish for one renamed clip, best-effort (#23).
+
+        The Clip Record is read on the GUI thread (its SQLite connection is
+        owned there), then the library write runs on a worker thread. A locked
+        or offline library can therefore never freeze the rename loop. A
+        failure is visible in the activity feed and the status bar; it never
+        rolls back the rename that just succeeded.
+        """
+        library_path = (getattr(self, "library_catalogue_path", None) or "").strip()
+        if not library_path:
+            return
+        try:
+            record = self.clip_repo.get(current_path)
+        except Exception as exc:  # never let the publish path break the rename flow
+            self.logger.warning("Library auto-publish skipped for %s: %s", current_path, exc)
+            return
+        if record is None:
+            return
+
+        signals = SeqSignals(self)
+        signals.done.connect(lambda _seq, result: self._finish_auto_publish(current_path, result))
+        signals.failed.connect(
+            lambda _seq, error: self._finish_auto_publish(
+                current_path,
+                library_publisher.PublishResult(
+                    clip_id=record.clip_id or "",
+                    published=False,
+                    reason="error",
+                    error=error,
+                ),
+            )
+        )
+        start_seq_job(
+            0,
+            lambda: library_publisher.publish_record_best_effort(record, library_path),
+            signals,
+        )
+
+    def _finish_auto_publish(self, current_path: str, result) -> None:
+        """Surface one background publish result on the GUI thread."""
+        if result is None:
+            return
+        if result.reason == "error":
+            summary = f"Library publish failed for {os.path.basename(current_path)}: {result.error}"
+            self._record_user_activity(
+                "library.publish.failed",
+                summary,
+                affected={"clip_id": result.clip_id, "path": current_path, "error": result.error},
+            )
+            self.statusBar().showMessage(summary, 6000)
+        elif result.reason == "conflict":
+            summary = (
+                f"Library publish skipped for {os.path.basename(current_path)}: "
+                f"the path already carries a different Clip ID ({result.conflict_clip_id})"
+            )
+            self.logger.warning("Library auto-publish conflict for %s: %s", result.clip_id, result.conflict_clip_id)
+            self._record_user_activity(
+                "library.publish.conflict",
+                summary,
+                affected={
+                    "clip_id": result.clip_id,
+                    "path": current_path,
+                    "conflict_clip_id": result.conflict_clip_id,
+                },
+            )
+            self.statusBar().showMessage(summary, 6000)
+        else:
+            self.logger.info(
+                "Library auto-publish: %s -> scene %s (%s)",
+                result.clip_id,
+                result.scene_id,
+                result.reason,
+            )
+        self.library_publish_finished.emit(current_path, result)
 
     def _resolve_codebook_key(self, name: str) -> Optional[str]:
         """Canonical Codebook key for a name that may be an alias spelling."""
@@ -1675,6 +2498,7 @@ class ClipRenamerApp(QMainWindow):
         key = self._resolve_codebook_key(name)
         entry = self.heroine_data.get(key) if key else None
         new_aliases = [a for a in (person.get("aliases") or []) if a and a.casefold() != name.casefold()]
+        was_new_codebook_entry = entry is None
         if entry is None:
             entry = self.heroine_data[name] = {
                 "aliases": new_aliases,
@@ -1699,7 +2523,7 @@ class ClipRenamerApp(QMainWindow):
                     entry["aliases"].append(a)
         if hasattr(self, "actress_repo") and self.actress_repo:
             # Merge-safe: keeps biography/photo/favourites the entry does not carry.
-            self.actress_repo.apply_codebook_entry(
+            model = self.actress_repo.apply_codebook_entry(
                 name,
                 {
                     "code": code,
@@ -1708,6 +2532,7 @@ class ClipRenamerApp(QMainWindow):
                     "aliases": list(entry.get("aliases") or []),
                 },
             )
+            self._log_codebook_pick(name, code, was_new_codebook_entry, getattr(model, "id", None))
 
         # The repository changed: drop the resolvers' built indexes so both
         # the filename path and the Clip Record projection see it.
@@ -1719,6 +2544,13 @@ class ClipRenamerApp(QMainWindow):
         # Fetch the full record + photo into the local cache (background).
         if person.get("source") != "cache":
             self._enrich_tmdb_cache(name, tid, person.get("known_for") or "")
+
+    def _log_codebook_pick(self, name: str, code: str, was_new: bool, model_id: Optional[int]) -> None:
+        """Log a TMDB-pick codebook write as the user's own feed event."""
+        operation = "gui.codebook_add" if was_new else "gui.codebook_edit"
+        summary = f"Added codebook entry '{name}' ({code})" if was_new else f"Updated codebook entry '{name}' ({code})"
+        affected = {"codebook_ids": [model_id]} if model_id is not None else {}
+        self._record_user_activity(operation, summary, affected=affected)
 
     def _enrich_tmdb_cache(self, name: str, tid: int, known_for: str):
         client = getattr(self, "tmdb_client", None)
@@ -1783,6 +2615,11 @@ class ClipRenamerApp(QMainWindow):
             self._on_project_mutation()
             self._refresh_preset_combo()
             self.save_settings()
+            self._record_user_activity(
+                "gui.template_save",
+                f"Saved template preset '{self.active_template_preset}'",
+                affected={"templates": [self.active_template_preset]},
+            )
             self._sync_controller_format_options()
             self.preview_all()
             self.statusBar().showMessage(f"Applied template pattern: {self.active_template_preset}", 4000)
@@ -1849,6 +2686,7 @@ class ClipRenamerApp(QMainWindow):
             edit.scene_tag,
             video.ext,
             video.media_info.get('media_format', ''),
+            clip_id=self.rename_engine.resolve_clip_id(video),
         )
         self.inspector_panel.set_raw_preview(new_filename)
 
@@ -1887,6 +2725,11 @@ class ClipRenamerApp(QMainWindow):
             self._record_field_changes([(video, before_subset, changed)], "Inspector edit")
 
         self._record_clip(video, current_path=video.filepath)
+        self._record_user_activity(
+            "gui.clip_edit",
+            f"Updated details for '{video.filename}'",
+            affected={"paths": [video.filepath]},
+        )
         self.statusBar().showMessage(f"Details updated for '{video.filename}'. Preview generated.")
 
     def _rename_options(self) -> RenameOptions:
@@ -1915,6 +2758,7 @@ class ClipRenamerApp(QMainWindow):
         scene_tag: str,
         ext: str,
         media_format: str = "",
+        clip_id: str = "",
     ) -> str:
         """Preview the filename these fields would produce under the current policy."""
         options = self._rename_options()
@@ -1929,6 +2773,7 @@ class ClipRenamerApp(QMainWindow):
             media_format=media_format,
             include_media_format=options.include_media_format,
             template_pattern=options.template_pattern,
+            clip_id=clip_id,
         )
 
     def _selected_rows(self) -> List[int]:
@@ -1971,14 +2816,30 @@ class ClipRenamerApp(QMainWindow):
         options = self._rename_options()
 
         def on_collision_prompt(src_path: str, dst_path: str) -> str:
+            owner = None
+            try:
+                record = self.clip_repo.get(dst_path)
+                owner = record.clip_id if record and record.clip_id else clip_identity.extract_clip_id(dst_path)
+            except Exception:
+                owner = None
+            if owner:
+                message = (
+                    f"File '{os.path.basename(dst_path)}' already belongs to clip {owner}.\n"
+                    "Overwriting replaces that clip's file; its identity will not be merged.\n\nOverwrite?"
+                )
+            else:
+                message = f"File '{os.path.basename(dst_path)}' already exists.\nOverwrite?"
             overwrite_reply = QMessageBox.warning(
                 self,
                 "File Exists",
-                f"File '{os.path.basename(dst_path)}' already exists.\nOverwrite?",
+                message,
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.No,
             )
             if overwrite_reply == QMessageBox.StandardButton.Yes:
+                # The user explicitly confirmed replacing this destination;
+                # that consent also covers a destination with another Clip ID.
+                options.force_overwrite_different_clip = True
                 return 'overwrite'
             elif overwrite_reply == QMessageBox.StandardButton.Cancel:
                 return 'cancel'
@@ -2028,8 +2889,32 @@ class ClipRenamerApp(QMainWindow):
                 original_path=op.get('src'),
                 renamed=True,
             )
+            # A configured library gets the renamed clip automatically. The
+            # publish is best-effort: a failure is surfaced in activity and
+            # never rolls back the rename.
+            self._auto_publish_after_rename(op.get('dst', ''))
 
         self.rename_history = self.load_history()
+
+        if batch_result.renamed > 0 or batch_result.errors_count > 0:
+            # The moves payload is observability, not the rename: build it
+            # inside a guarded region (control-plane op_undo standard) so a
+            # payload problem can never swallow the "Renamed N/M" status below.
+            affected: Dict[str, Any] = {"moves": []}
+            try:
+                affected["moves"] = [
+                    {"old": op.get("src", ""), "new": op.get("dst", "")}
+                    for op in batch_result.operations
+                    if op.get("status") in ("renamed", "success")
+                ]
+            except Exception as exc:
+                self.logger.warning("Could not build execute affected moves: %s", exc)
+            self._record_user_activity(
+                "gui.execute",
+                f"Renamed {batch_result.renamed} file(s)"
+                + (f", skipped {batch_result.skipped}" if batch_result.skipped else ""),
+                affected=affected,
+            )
 
         if batch_result.renamed > 0:
             msg = f"Renamed {batch_result.renamed}/{batch_result.total_considered}"
@@ -2140,6 +3025,7 @@ class ClipRenamerApp(QMainWindow):
 
         changed_count = 0
         changes = []
+        changed_paths: List[str] = []
         for row in target_rows:
             video = self.table_controller.video_for_row(row)
             if not video:
@@ -2155,11 +3041,18 @@ class ClipRenamerApp(QMainWindow):
                 self.table_controller.set_field_cells(row, video, changed)
                 self.table_controller.update_preview_for_video(video)
                 self._record_clip(video, current_path=video.filepath)
+                changed_paths.append(video.filepath)
                 changed_count += 1
 
         if changes:
             self._record_field_changes(changes, f"Bulk edit ({len(changes)} clips)")
 
+        if changed_count:
+            self._record_user_activity(
+                "gui.clip_edit",
+                f"Bulk-edited {changed_count} clip(s)",
+                affected={"paths": changed_paths},
+            )
         self.statusBar().showMessage(f"Bulk edit applied to {changed_count} files.")
         if changed_count > 0 and self.table_controller.has_selection():
             self.on_file_select_table()
@@ -2295,18 +3188,35 @@ class ClipRenamerApp(QMainWindow):
             self.undo_history_entry,
             self.reapply_history_entry,
             self,
+            data_edits=self._load_data_edit_dicts(),
         )
         self._history_dialog = dialog
+        self._refresh_snapshot()
         try:
             dialog.exec()
         finally:
             self._history_dialog = None
+            self._refresh_snapshot()
             # Rebuild the cached list — the dialog (or an external actor)
             # may have changed what the repository holds.
             self.rename_history = self.load_history()
 
-    @Slot(int)
-    def undo_history_entry(self, batch_id: int):
+    def _load_data_edit_dicts(self) -> List[Dict[str, Any]]:
+        """Data-edit rows for the History dialog (Phase 7), most recent first."""
+        if getattr(self, "history_repo", None) is None:
+            return []
+        try:
+            return [m.to_dict() for m in self.history_repo.list_data_edits()]
+        except Exception as exc:
+            self.logger.warning("Could not load data edits for history dialog: %s", exc)
+            return []
+
+    @Slot(int, str)
+    def undo_history_entry(self, undo_id: int, kind: str):
+        if kind == "data_edit":
+            self._undo_data_edit_entry(undo_id)
+            return
+        batch_id = undo_id
         known_ids = {entry.get("id") for entry in self.rename_history}
         if batch_id not in known_ids:
             return
@@ -2320,6 +3230,18 @@ class ClipRenamerApp(QMainWindow):
         # Same dirty contract as Ctrl+Z: the working set diverged from the file.
         if undo_result.success_count > 0:
             self.project_session.mark_dirty()
+            # Live-GUI feed (gui.undo): the guarded payload build is
+            # observability, not the undo itself.
+            affected: Dict[str, Any] = {"moves": []}
+            try:
+                affected["moves"] = self._undo_affected_moves(batch_id)
+            except Exception as exc:
+                self.logger.warning("Could not build undo affected moves: %s", exc)
+            self._record_user_activity(
+                "gui.undo",
+                f"Undid batch #{batch_id} ({undo_result.success_count} file(s) restored)",
+                affected=affected,
+            )
 
         if undo_result.issues:
             QMessageBox.warning(
@@ -2604,7 +3526,7 @@ class ClipRenamerApp(QMainWindow):
                 # A relink swaps the backing file, not just its location, so
                 # refresh the "From Filename" provenance from the new name.
                 video.retarget(replacement)
-                video.original_basename_no_ext = os.path.splitext(video.filename)[0]
+                video.original_basename_no_ext = os.path.splitext(clip_identity.strip_clip_id(video.filename))[0]
 
         for video in videos:
             if os.path.normcase(os.path.normpath(video.filepath)) in removed_norm:
@@ -2633,6 +3555,56 @@ class ClipRenamerApp(QMainWindow):
             )
         elif missing and not relinked and not removed:
             self.statusBar().showMessage(f"{len(missing)} clip(s) are still missing.", 6000)
+
+    def _undo_data_edit_entry(self, edit_id: int) -> None:
+        """Undo one captured data edit from the History dialog (Phase 7).
+
+        Routes through the control plane's data-edit undo — the same
+        revision-checked inverse path the MCP/CLI ``undo`` uses — reusing this
+        window's repo handles (no second DB connection). The dialog already
+        asked for confirmation, so confirmed=True; the activity event is
+        stamped with this GUI's instance_id so the 1s poll treats it as
+        own-instance (no self-rescan) while other GUIs on the same data dir
+        pick it up via the Phase 4 dispatch.
+        """
+        edit = self.history_repo.get_data_edit(edit_id)
+        if edit is None:
+            QMessageBox.warning(self, "Undo Data Edit", f"Unknown data edit #{edit_id}.")
+            return
+        plane = ControlPlane(
+            data_dir=self.data_dir,
+            db=self.db,
+            actress_repo=self.actress_repo,
+            clip_repo=self.clip_repo,
+            history_repo=self.history_repo,
+            activity_repo=self.activity_repo,
+            tmdb_client=self.tmdb_client,
+            engine=self.rename_engine,
+            settings_path=str(self.data_dir.file(SETTINGS_NAME)),
+            read_only=False,
+            actor="user",
+            instance_id=getattr(self, "gui_instance_id", None),
+        )
+        try:
+            result = op_undo_data_edit(plane, edit_id, confirmed=True)
+        except Exception as exc:
+            QMessageBox.warning(self, "Undo Data Edit", f"Could not undo data edit #{edit_id}:\n{exc}")
+            return
+        # Immediate refresh of the affected surface — the same per-key
+        # treatment the Phase 4 dispatcher applies to remote events.
+        try:
+            operation = result.get("operation")
+            if operation == "clip.edit":
+                self._rescan_clip_paths([edit.target])
+            elif operation == "codebook.edit":
+                self._reload_codebook_cache()
+                self._push_codebook_to_dialog()
+            elif operation in ("template.edit", "template.add"):
+                self._reload_template_presets()
+        except Exception as exc:
+            self.logger.warning("Data-edit undo refresh failed: %s", exc)
+        self.rename_history = self.load_history()
+        self.statusBar().showMessage(f"Undid data edit #{edit_id} ({result.get('operation')}).", 5000)
 
     def _apply_project_recipe(self, recipe: Dict[str, Any]) -> None:
         preset = str(recipe.get("template_preset") or "")
@@ -2838,6 +3810,52 @@ def _application_args(argv: Optional[List[str]]) -> List[str]:
     return list(sys.argv[1:] if argv is None else argv)
 
 
+def _argv_label() -> str:
+    """Short label for this process's invocation, for the instance registry."""
+    if sys.argv and sys.argv[0]:
+        return os.path.basename(sys.argv[0])
+    return "gui"
+
+
+def _register_gui_instance(
+    app,
+    data_dir: DataDirectory,
+    window=None,
+    *,
+    snapshot_port: Optional[int] = None,
+    snapshot_token: Optional[str] = None,
+) -> Optional[str]:
+    """Register this GUI process in the shared instance registry.
+
+    Best-effort by design: a registry failure must never stop the GUI from
+    starting. Returns the instance_id, or None when registration failed.
+    ``snapshot_port``/``snapshot_token`` are the Phase 3 loopback listener's
+    endpoint; None when the listener could not bind. When ``window`` is
+    given, its snapshot listener is also closed on ``aboutToQuit`` (the
+    thread is a daemon and the socket close unblocks it, so shutdown can
+    never wedge).
+    """
+    try:
+        instance_id = register_instance(
+            data_dir=data_dir.root,
+            argv_label=_argv_label(),
+            snapshot_port=snapshot_port,
+            snapshot_token=snapshot_token,
+        )
+    except Exception as exc:
+        logger.warning("Could not register GUI instance: %s", exc)
+        return None
+    try:
+        # Clean shutdown removes the entry; a hard kill leaves it for the
+        # reaper (PID-liveness check on the next list).
+        app.aboutToQuit.connect(lambda: unregister_instance(instance_id))
+        if window is not None:
+            app.aboutToQuit.connect(window.stop_snapshot_listener)
+    except Exception as exc:
+        logger.warning("Could not hook GUI instance unregistration: %s", exc)
+    return instance_id
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """Entry point: resolve the Data Directory, migrate legacy artefacts once, then start the GUI."""
     args = _application_args(argv)
@@ -2873,6 +3891,17 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     main_window = ClipRenamerApp(data_dir=data_dir)
     main_window.show()
+    # Phase 3: start the loopback snapshot listener BEFORE registering, so
+    # its port/token land in the registry entry agents read. aboutToQuit
+    # closes the listener (daemon thread + socket close: it can never wedge
+    # GUI shutdown) and removes the registry entry.
+    main_window.start_snapshot_listener()
+    snapshot_port, snapshot_token = main_window.snapshot_endpoint()
+    # The feed stamps this instance_id on every gui.* row the user writes,
+    # so Phase 4's rescan can filter out this instance's own events.
+    main_window.gui_instance_id = _register_gui_instance(
+        app, data_dir, main_window, snapshot_port=snapshot_port, snapshot_token=snapshot_token
+    )
     return app.exec()
 
 

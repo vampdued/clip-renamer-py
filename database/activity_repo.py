@@ -1,34 +1,52 @@
 """database/activity_repo.py — Data Access Layer for the activity event feed.
 
-The control plane (CLI / MCP) records one row per mutation here; a running
-GUI polls this table to surface those mutations live. Writers are the
-control-plane operations only — the GUI never writes to this table.
+The control plane (CLI / MCP) records one row per mutation here, and (Phase 2)
+the GUI records its own user actions too — ``actor="user"`` rows with the
+GUI's ``instance_id``. A running GUI polls this table to surface mutations
+live. Writers are the control-plane operations and the GUI's user-action
+hooks; readers are the GUI poll and the MCP/CLI history tools.
+
+Every feed write is best-effort: the feed is observability, not the operation.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from .connection import AppDatabase
 
+logger = logging.getLogger(__name__)
+
+#: Amortized retention: prune only when the new row id is a multiple of this,
+#: keeping the most recent this-many rows per data dir.
+FEED_RETENTION_ROWS = 10_000
+FEED_PRUNE_EVERY = 500
+
 
 @dataclass
 class ActivityEvent:
-    """One recorded mutation from a headless actor."""
+    """One recorded mutation, from a headless actor or the user's own GUI."""
 
     id: Optional[int] = None
     created_at: str = ""
-    actor: str = ""  # 'cli' | 'mcp' (the GUI never writes here)
-    operation: str = ""  # 'execute' | 'undo' | 'codebook_add'
+    actor: str = ""  # 'cli' | 'mcp' | 'user'
+    operation: str = ""  # 'execute' | 'undo' | 'codebook_add' | 'gui.*' | ...
     summary: str = ""
     details: Dict[str, Any] = field(default_factory=dict)
+    #: Live-GUI instance that performed the action; None for CLI/MCP rows
+    #: (unless the call targeted a GUI instance's data dir).
+    instance_id: Optional[str] = None
+    #: Structured rescan targets: {"paths": [...]}, {"codebook_ids": [...]},
+    #: {"templates": [...]}, or {"moves": [{"old": ..., "new": ...}]}.
+    affected: Dict[str, Any] = field(default_factory=dict)
 
 
 class ActivityRepository:
-    """Append-only feed of control-plane mutations."""
+    """Append-only feed of control-plane and GUI-user mutations."""
 
     def __init__(self, db: AppDatabase) -> None:
         self.db = db
@@ -39,29 +57,67 @@ class ActivityRepository:
         operation: str,
         summary: str,
         details: Optional[Dict[str, Any]] = None,
+        *,
+        instance_id: Optional[str] = None,
+        affected: Optional[Dict[str, Any]] = None,
     ) -> ActivityEvent:
-        """Append one event; returns it with its id."""
+        """Append one event; returns it with its id.
+
+        ``instance_id`` is the live-GUI instance performing the action (None
+        for CLI/MCP); ``affected`` is the structured targets dict. May raise
+        on a failed insert (e.g. a closed DB): the never-raises guarantee
+        lives at the two callers — the control plane's ``_record_activity``
+        and the GUI's ``_record_user_activity`` — which treat the feed as
+        observability, not the operation. Only the amortized prune below is
+        guarded inside this class.
+        """
         event = ActivityEvent(
             created_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
             actor=actor,
             operation=operation,
             summary=summary,
             details=dict(details or {}),
+            instance_id=instance_id,
+            affected=dict(affected or {}),
         )
         with self.db.transaction() as conn:
             cur = conn.execute(
-                "INSERT INTO activity_events (created_at, actor, operation, summary, details_json)"
-                " VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO activity_events"
+                " (created_at, actor, operation, summary, details_json, instance_id, affected_json)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     event.created_at,
                     event.actor,
                     event.operation,
                     event.summary,
                     json.dumps(event.details, ensure_ascii=False),
+                    event.instance_id,
+                    json.dumps(event.affected, ensure_ascii=False),
                 ),
             )
             event.id = cur.lastrowid
+        # Amortized retention, outside the operation's transaction: prune only
+        # every 500th row, as a PK-bound delete (never a NOT-IN scan).
+        if event.id and event.id % FEED_PRUNE_EVERY == 0:
+            self._prune(event.id)
         return event
+
+    def _prune(self, new_row_id: int) -> None:
+        """Drop rows older than the retention window. Best-effort, never raises.
+
+        Committed immediately (via the transaction manager), not left open:
+        a bare ``db.execute(DELETE)`` would linger uncommitted under Python's
+        legacy isolation mode and break the *next* transaction with
+        "cannot start a transaction within a transaction".
+        """
+        try:
+            with self.db.transaction() as conn:
+                conn.execute(
+                    "DELETE FROM activity_events WHERE id <= (? - ?)",
+                    (new_row_id, FEED_RETENTION_ROWS),
+                )
+        except Exception as exc:  # retention must never break the operation
+            logger.warning("Activity feed prune failed: %s", exc)
 
     def latest_id(self) -> int:
         """Highest event id, or 0 when the feed is empty."""
@@ -71,7 +127,8 @@ class ActivityRepository:
     def since(self, event_id: int, limit: int = 100) -> List[ActivityEvent]:
         """Events after ``event_id``, oldest first."""
         rows = self.db.fetchall(
-            "SELECT id, created_at, actor, operation, summary, details_json"
+            "SELECT id, created_at, actor, operation, summary, details_json,"
+            " instance_id, affected_json"
             " FROM activity_events WHERE id > ? ORDER BY id ASC LIMIT ?",
             (event_id, max(1, limit)),
         )
@@ -81,6 +138,10 @@ class ActivityRepository:
                 details = json.loads(row["details_json"] or "{}")
             except Exception:
                 details = {}
+            try:
+                affected = json.loads(row["affected_json"] or "{}")
+            except Exception:
+                affected = {}
             events.append(
                 ActivityEvent(
                     id=row["id"],
@@ -89,6 +150,8 @@ class ActivityRepository:
                     operation=row["operation"],
                     summary=row["summary"],
                     details=details if isinstance(details, dict) else {},
+                    instance_id=row["instance_id"],
+                    affected=affected if isinstance(affected, dict) else {},
                 )
             )
         return events

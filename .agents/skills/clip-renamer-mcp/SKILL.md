@@ -33,7 +33,7 @@ These rules are not optional:
    folder" is not approval to execute a specific plan.
 4. **Only then call `execute`** with `confirm: true`. Never set `confirm` before the human
    has approved the exact plan.
-5. `undo` and `codebook_add` also change state. Ask before calling either one.
+5. `undo`, `codebook_add`, `clip.publish`, `clip.backfill` with `apply: true`, and the revision-checked `clip.edit`/`codebook.edit`/`template.edit`/`template.add` tools also change state. Ask before calling any of them.
 6. If the plan is wrong, revise it with another `plan` call. Do not hand-edit a plan file
    unless the user explicitly asks you to and you can validate the result.
 
@@ -82,11 +82,14 @@ is how `execute` can address the plan by `plan_id`.
 | `templates` | List naming presets | No |
 | `codebook_lookup` | Prefix search the Actress Codebook | No |
 | `codebook_add` | Add an Actress Codebook entry | `confirm: true` |
+| `clip.publish` | Publish one Clip Record (or all with `all_clips`) to the V.FaP library catalogue (idempotent, best-effort) | `confirm: true` |
+| `clip.backfill` | Mint missing Clip IDs; dry-run by default; optionally rename and publish | `confirm: true` to apply |
 
 ## Gotchas
 
-- `--read-only` blocks `execute`, `undo`, and `codebook_add`, but it still initializes the
-  Data Directory, saves plan JSON, and may write the TMDB cache. It is not a no-write mode.
+- `--read-only` blocks `execute`, `undo`, `codebook_add`, `clip.publish`, and `clip.backfill` with
+  `apply: true`, but it still initializes the Data Directory, saves plan JSON, and may write the
+  TMDB cache. It is not a no-write mode.
 - MCP works on folders on disk. It does not open the GUI's `.crproj` project or see unsaved
   GUI edits. Do not assume the GUI's current table is the source of truth.
 - `enrich_movie` is cache-first. A cache hit works without a TMDB token; a network lookup

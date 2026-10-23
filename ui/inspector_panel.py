@@ -467,6 +467,11 @@ class ClipInspectorPanel(QWidget):
         return self._focus_clip
 
     @property
+    def bound_clips(self) -> List[Any]:
+        """Every clip the panel is currently bound to (read-only view)."""
+        return list(self._clips)
+
+    @property
     def use_original_scene(self) -> bool:
         return self.bulk_use_original_for_scene_checkbox.isChecked()
 

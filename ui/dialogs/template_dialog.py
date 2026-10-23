@@ -248,6 +248,7 @@ class TemplateBuilderDialog(DSDialog):
             scene_tag="Kiara vs Hrithik fight scene",
             ext=".mkv",
             media_format="DOVI",
+            clip_id="cr_7k3m2q9xrt",
         )
         self.preview_output_label.setText(f"Result: {sample_rendered}")
 

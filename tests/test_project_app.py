@@ -291,7 +291,8 @@ def test_open_follows_renames_recorded_after_save(app_factory, tmp_path, monkeyp
     project_path = tmp_path / "Renamed Clips.crproj"
 
     window = app_factory()
-    _add_clip(window, original, movie="Follow Me")
+    video = _add_clip(window, original, movie="Follow Me")
+    video.original_basename_no_ext = "import-time name"
     _stub_save_dialog(monkeypatch, project_path)
     window.save_project()
     window.close()
@@ -312,6 +313,40 @@ def test_open_follows_renames_recorded_after_save(app_factory, tmp_path, monkeyp
     assert [clip.filepath for clip in clips] == [str(renamed)]
     assert clips[0].missing is False
     assert clips[0].movie_name == "Follow Me"
+    # Following the rename moves the path; the persisted, filename-divergent
+    # import-time provenance must survive the save -> reopen -> follow trip.
+    assert clips[0].original_basename_no_ext == "import-time name"
+
+
+def test_open_refreshes_provenance_when_relinking_to_a_different_file(app_factory, tmp_path, monkeypatch):
+    original = tmp_path / "Original Name.mkv"
+    original.write_bytes(b"1234567890")
+    replacement = tmp_path / "Replacement Name.mkv"
+    replacement.write_bytes(b"1234567890")
+    project_path = tmp_path / "Relinked.crproj"
+
+    window = app_factory()
+    video = _add_clip(window, original, movie="Relink Me")
+    video.original_basename_no_ext = "import-time name"
+    _stub_save_dialog(monkeypatch, project_path)
+    window.save_project()
+    window.close()
+    os.remove(original)
+
+    reopened = app_factory()
+    seen_provenance = []
+
+    def resolve(missing):
+        seen_provenance.extend(clip.original_basename_no_ext for clip, _size in missing)
+        return {str(original): str(replacement)}, []
+
+    reopened._resolve_missing_clips = resolve
+    reopened._open_project_path(str(project_path))
+    clips = reopened.table_controller.clips
+    assert [clip.filepath for clip in clips] == [str(replacement)]
+    # The divergent value survived save -> reopen, then relinking replaced it.
+    assert seen_provenance == ["import-time name"]
+    assert clips[0].original_basename_no_ext == "Replacement Name"
 
 
 def test_keep_as_missing_clips_fail_planning_with_a_clear_status(app_factory, tmp_path, monkeypatch):

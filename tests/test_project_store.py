@@ -1,8 +1,10 @@
 """Headless tests for project_store.py: schema, atomic I/O, and restore helpers."""
 
+import ctypes
 import json
 import os
 import sys
+from unittest.mock import Mock
 
 import pytest
 
@@ -16,6 +18,9 @@ from project_store import (
     ProjectFormatError,
     ProjectStore,
     ProjectTooNewError,
+    _own_process_created_filetime,
+    _pid_alive,
+    _windows_pid_alive,
     build_rename_map,
     clip_from_dict,
     clip_to_dict,
@@ -76,6 +81,37 @@ def test_clip_from_dict_canonicalises_source():
     assert clip_from_dict({"path": "a.mkv", "source": None}).source == ""
 
 
+def test_clip_round_trip_preserves_original_basename_provenance(tmp_path):
+    video = _sample_video(tmp_path)
+    video.original_basename_no_ext = "import-time name"
+
+    record = clip_to_dict(video)
+    assert record["original_basename_no_ext"] == "import-time name"
+
+    restored = clip_from_dict(record)
+    assert restored.original_basename_no_ext == "import-time name"
+
+
+def test_clip_from_dict_derives_provenance_for_old_projects(tmp_path):
+    video = _sample_video(tmp_path)
+    record = clip_to_dict(video)
+    record.pop("original_basename_no_ext")
+
+    restored = clip_from_dict(record)
+    assert restored.original_basename_no_ext == "Sample Clip 2024"
+
+
+def test_clip_from_dict_ignores_non_string_original_basename(tmp_path):
+    video = _sample_video(tmp_path)
+    record = clip_to_dict(video)
+    record["original_basename_no_ext"] = ["not", "a", "string"]
+
+    restored = clip_from_dict(record)
+
+    # Corrupt provenance must not stringify into "['not', ...]".
+    assert restored.original_basename_no_ext == "Sample Clip 2024"
+
+
 def test_clip_from_dict_tolerates_garbage():
     restored = clip_from_dict({"path": None, "heroines": "nope", "media_info": [1, 2], "year": 2024})
     assert restored.filepath == ""
@@ -85,6 +121,30 @@ def test_clip_from_dict_tolerates_garbage():
 
 
 # --- store I/O --------------------------------------------------------------
+
+
+def test_store_round_trip_preserves_original_basename(tmp_path):
+    video = _sample_video(tmp_path)
+    video.original_basename_no_ext = "import-time name"
+    store = ProjectStore(str(tmp_path / "Provenance.crproj"))
+
+    store.save(ProjectData(clips=[clip_to_dict(video)]))
+    loaded = store.load()
+
+    assert loaded.clips[0]["original_basename_no_ext"] == "import-time name"
+    assert clip_from_dict(loaded.clips[0]).original_basename_no_ext == "import-time name"
+
+
+def test_store_accepts_projects_without_original_basename(tmp_path):
+    video = _sample_video(tmp_path)
+    record = clip_to_dict(video)
+    record.pop("original_basename_no_ext")
+    store = ProjectStore(str(tmp_path / "Legacy.crproj"))
+
+    store.save(ProjectData(clips=[record]))
+    loaded = store.load()
+
+    assert clip_from_dict(loaded.clips[0]).original_basename_no_ext == "Sample Clip 2024"
 
 
 def test_store_round_trip_and_atomic_write(tmp_path):
@@ -274,3 +334,189 @@ def test_resolve_existing_path_rejects_wrong_size_on_follow():
         resolve_existing_path("C:/v/b.mkv", rename_map, exists=exists, expected_size=123, getsize=sizes.__getitem__)
         == "C:/v/b.mkv"
     )
+
+
+# --- Windows PID probe ------------------------------------------------------
+
+
+def _fake_kernel32(*, handle=123, exit_code=259, get_exit=True, created_filetime=None, get_times=True):
+    kernel32 = Mock()
+    kernel32.OpenProcess.return_value = handle
+
+    def _get_exit_code(_handle, pointer):
+        if not get_exit:
+            return 0
+        pointer._obj.value = exit_code
+        return 1
+
+    kernel32.GetExitCodeProcess.side_effect = _get_exit_code
+
+    def _get_process_times(_handle, creation_pointer, *_ignored):
+        if not get_times:
+            return 0
+        value = created_filetime or 0
+        creation_pointer._obj.dwLowDateTime = value & 0xFFFFFFFF
+        creation_pointer._obj.dwHighDateTime = (value >> 32) & 0xFFFFFFFF
+        return 1
+
+    kernel32.GetProcessTimes.side_effect = _get_process_times
+    kernel32.CloseHandle.return_value = 1
+    return kernel32
+
+
+def _use_fake_kernel32(monkeypatch, kernel32, *, last_error=0):
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *_args, **_kwargs: kernel32, raising=False)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: last_error, raising=False)
+
+
+def test_windows_pid_alive_reports_still_active_process(monkeypatch):
+    kernel32 = _fake_kernel32(exit_code=259)
+    _use_fake_kernel32(monkeypatch, kernel32)
+
+    assert _windows_pid_alive(123) is True
+    kernel32.CloseHandle.assert_called_once()
+
+
+def test_windows_pid_alive_reports_exited_process(monkeypatch):
+    kernel32 = _fake_kernel32(exit_code=0)
+    _use_fake_kernel32(monkeypatch, kernel32)
+
+    assert _windows_pid_alive(123) is False
+    kernel32.CloseHandle.assert_called_once()
+
+
+def test_windows_pid_alive_treats_access_denied_as_alive(monkeypatch):
+    kernel32 = _fake_kernel32(handle=0)
+    _use_fake_kernel32(monkeypatch, kernel32, last_error=5)
+
+    assert _windows_pid_alive(123) is True
+    kernel32.CloseHandle.assert_not_called()
+
+
+def test_windows_pid_alive_reports_missing_process(monkeypatch):
+    kernel32 = _fake_kernel32(handle=0)
+    _use_fake_kernel32(monkeypatch, kernel32, last_error=1168)
+
+    assert _windows_pid_alive(123) is False
+
+
+def test_windows_pid_alive_returns_false_when_query_fails(monkeypatch):
+    kernel32 = _fake_kernel32(get_exit=False)
+    _use_fake_kernel32(monkeypatch, kernel32)
+
+    assert _windows_pid_alive(123) is False
+    kernel32.CloseHandle.assert_called_once()
+
+
+# --- Windows PID-recycling guard (creation-time matching) --------------------
+
+#: An arbitrary process creation FILETIME (100ns ticks since 1601).
+_CREATED = 133_500_000_000_000_000
+_ONE_SECOND_TICKS = 10_000_000
+
+
+def test_windows_pid_alive_accepts_process_created_at_recorded_time(monkeypatch):
+    kernel32 = _fake_kernel32(exit_code=259, created_filetime=_CREATED)
+    _use_fake_kernel32(monkeypatch, kernel32)
+
+    assert _windows_pid_alive(123, _CREATED) is True
+    kernel32.CloseHandle.assert_called_once()
+
+
+def test_windows_pid_alive_rejects_recycled_pid(monkeypatch):
+    # Still active, but created a minute after the sidecar's writer: the PID
+    # was recycled by an unrelated process, so the sidecar is stale.
+    kernel32 = _fake_kernel32(exit_code=259, created_filetime=_CREATED + 60 * _ONE_SECOND_TICKS)
+    _use_fake_kernel32(monkeypatch, kernel32)
+
+    assert _windows_pid_alive(123, _CREATED) is False
+    kernel32.CloseHandle.assert_called_once()
+
+
+def test_windows_pid_alive_tolerates_subsecond_creation_drift(monkeypatch):
+    kernel32 = _fake_kernel32(exit_code=259, created_filetime=_CREATED + _ONE_SECOND_TICKS // 2)
+    _use_fake_kernel32(monkeypatch, kernel32)
+
+    assert _windows_pid_alive(123, _CREATED) is True
+    kernel32.CloseHandle.assert_called_once()
+
+
+def test_windows_pid_alive_without_recorded_time_never_queries_times(monkeypatch):
+    # Legacy sidecars carry no creation time: the probe stays unguarded and
+    # must not consult GetProcessTimes at all.
+    kernel32 = _fake_kernel32(exit_code=259, get_times=False)
+    _use_fake_kernel32(monkeypatch, kernel32)
+
+    assert _windows_pid_alive(123) is True
+    kernel32.GetProcessTimes.assert_not_called()
+    kernel32.CloseHandle.assert_called_once()
+
+
+def test_windows_pid_alive_returns_false_when_times_query_fails(monkeypatch):
+    kernel32 = _fake_kernel32(exit_code=259, get_times=False)
+    _use_fake_kernel32(monkeypatch, kernel32)
+
+    assert _windows_pid_alive(123, _CREATED) is False
+    kernel32.CloseHandle.assert_called_once()
+
+
+def test_windows_pid_alive_access_denied_stays_alive_with_recorded_time(monkeypatch):
+    kernel32 = _fake_kernel32(handle=0)
+    _use_fake_kernel32(monkeypatch, kernel32, last_error=5)
+
+    assert _windows_pid_alive(123, _CREATED) is True
+    kernel32.CloseHandle.assert_not_called()
+
+
+def test_own_process_created_filetime_combines_filetime_parts(monkeypatch):
+    kernel32 = _fake_kernel32(created_filetime=_CREATED)
+    _use_fake_kernel32(monkeypatch, kernel32)
+    monkeypatch.setattr(os, "name", "nt")
+
+    assert _own_process_created_filetime() == _CREATED
+    kernel32.CloseHandle.assert_called_once()
+
+
+def test_own_process_created_filetime_is_none_when_open_fails(monkeypatch):
+    kernel32 = _fake_kernel32(handle=0)
+    _use_fake_kernel32(monkeypatch, kernel32, last_error=1168)
+    monkeypatch.setattr(os, "name", "nt")
+
+    assert _own_process_created_filetime() is None
+    kernel32.CloseHandle.assert_not_called()
+
+
+def test_own_process_created_filetime_is_none_when_times_query_fails(monkeypatch):
+    kernel32 = _fake_kernel32(get_times=False)
+    _use_fake_kernel32(monkeypatch, kernel32)
+    monkeypatch.setattr(os, "name", "nt")
+
+    assert _own_process_created_filetime() is None
+    kernel32.CloseHandle.assert_called_once()
+
+
+def test_windows_pid_alive_tolerance_boundary_is_inclusive(monkeypatch):
+    # Exactly one second of drift still counts as the same process (<=),
+    # in either direction; one tick beyond it does not.
+    for drift, expected in (
+        (_ONE_SECOND_TICKS, True),
+        (-_ONE_SECOND_TICKS, True),
+        (_ONE_SECOND_TICKS + 1, False),
+        (-_ONE_SECOND_TICKS - 1, False),
+    ):
+        kernel32 = _fake_kernel32(exit_code=259, created_filetime=_CREATED + drift)
+        _use_fake_kernel32(monkeypatch, kernel32)
+
+        assert _windows_pid_alive(123, _CREATED) is expected
+        kernel32.CloseHandle.assert_called_once()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX has no process creation time to record")
+def test_own_process_created_filetime_is_none_on_posix():
+    assert _own_process_created_filetime() is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX probe ignores recorded creation times")
+def test_pid_alive_posix_ignores_recorded_creation_time():
+    assert _pid_alive(os.getpid(), 1) is True
+    assert _pid_alive(999999999, 1) is False

@@ -1,7 +1,15 @@
-"""database/history_repo.py — Domain repository for Rename Batches and Item histories."""
+"""database/history_repo.py — Domain repository for Rename Batches and Item histories.
+
+Also owns the Phase 6 data-edit undo capture: every agent data edit
+(``clip.edit`` / ``codebook.edit`` / ``template.edit`` / ``template.add``)
+records one :class:`DataEditModel` row here carrying the inverse payload.
+Phase 7 wired ``op_undo`` to consume these rows. See ``schema.py`` v6
+for the row-shape contract.
+"""
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -29,6 +37,10 @@ class RenameItemModel:
     duration: Optional[str] = None
     resolution: Optional[str] = None
     media_format: Optional[str] = None
+    #: The clip's immutable Clip ID, so history remains joinable to identity
+    #: after later renames. NULL for items recorded before the identity
+    #: migration or for plans without an ID.
+    clip_id: Optional[str] = None
     # Per-item undo state: 'applied' while the file sits at dst_path,
     # 'undone' once it has been moved back to src_path. A batch is sealed
     # (is_undone) only when every successful item is undone.
@@ -41,6 +53,7 @@ class RenameItemModel:
             "dst": self.dst_path,
             "original_name": os.path.basename(self.src_path),
             "new_name": os.path.basename(self.dst_path) if self.dst_path else "",
+            "clip_id": self.clip_id,
             "undo_state": self.undo_state,
         }
         if self.status not in ("success", "renamed"):
@@ -83,11 +96,143 @@ class RenameBatchModel:
         }
 
 
+@dataclass
+class DataEditModel:
+    """One captured agent data edit: the inverse payload Phase 7's undo applies.
+
+    ``id`` is the stable undo id Phase 7 addresses. ``revision_before`` /
+    ``revision_after`` are TEXT (ints for clips/codebook, SHA-256 hex for
+    templates — see ``revision_type``). ``inverse_json`` holds the previous
+    values; applying them restores the pre-edit state. ``forward_json``
+    holds the values the edit applied, for audit display.
+    """
+
+    operation: str = ""  # 'clip.edit' | 'codebook.edit' | 'template.edit' | 'template.add'
+    target: str = ""  # clip path_key | 'codebook:<id>' | 'template:<name>'
+    revision_type: str = "int"  # 'int' | 'sha256'
+    revision_after: str = ""
+    actor: str = ""
+    summary: str = ""
+    id: Optional[int] = None
+    batch_uuid: str = ""
+    kind: str = "data_edit"
+    created_at: str = ""
+    revision_before: Optional[str] = None
+    inverse: Dict[str, Any] = field(default_factory=dict)
+    forward: Dict[str, Any] = field(default_factory=dict)
+    is_undone: bool = False
+    undone_at: Optional[str] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "batch_uuid": self.batch_uuid,
+            "kind": self.kind,
+            "created_at": self.created_at,
+            "actor": self.actor,
+            "operation": self.operation,
+            "target": self.target,
+            "revision_type": self.revision_type,
+            "revision_before": self.revision_before,
+            "revision_after": self.revision_after,
+            "inverse": dict(self.inverse),
+            "forward": dict(self.forward),
+            "summary": self.summary,
+            "is_undone": self.is_undone,
+            "undone_at": self.undone_at,
+        }
+
+
 class HistoryRepository:
     """Data Access Layer for batch rename history and undo tracking."""
 
-    def __init__(self, db: AppDatabase) -> None:
+    def __init__(self, db: AppDatabase, clip_repo: Any = None) -> None:
         self.db = db
+        #: When wired, undo and re-apply rekey the Clip Record alongside the
+        #: file move, so identity survives both directions. Optional so the
+        #: repository can be exercised on its own.
+        self.clip_repo = clip_repo
+
+    # ------------------------------------------------------------------
+    # Clip identity across undo / re-apply
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _item_clip_id(item: RenameItemModel, path_hint: str = "") -> Optional[str]:
+        """The identity to carry, from the batch item or the filename token."""
+        import clip_identity
+
+        clip_id = clip_identity.normalize_clip_id(item.clip_id)
+        if clip_id is not None:
+            return clip_id
+        return clip_identity.extract_clip_id(path_hint)
+
+    def _clip_conflict(self, path: str, clip_id: Optional[str]) -> Optional[str]:
+        """The different Clip ID occupying ``path``, if any.
+
+        Undo/re-apply must never silently merge two clips: if the path is owned
+        by a different identity, the move is refused and reported.
+        """
+        if not path or not clip_id:
+            return None
+        if self.clip_repo is not None:
+            # A lookup failure must refuse the move, not silently fall back to
+            # filename parsing: identity arbitration needs the database.
+            occupant = self.clip_repo.get(path)
+            if occupant is not None and occupant.clip_id:
+                return occupant.clip_id if occupant.clip_id != clip_id else None
+        import clip_identity
+
+        named = clip_identity.extract_clip_id(path)
+        if named is not None and named != clip_id:
+            return named
+        return None
+
+    def _rekey_clip(
+        self,
+        old_path: str,
+        new_path: str,
+        clip_id: Optional[str],
+        *,
+        original_path: str = "",
+    ) -> None:
+        """Move the Clip Record with the file, preserving identity and metadata.
+
+        When the batch predates identity (or the record was pruned), a minimal
+        record is created rather than leaving the moved file unidentified.
+        """
+        if self.clip_repo is None:
+            return
+        from .clip_repo import ClipRecordModel
+
+        now = time.strftime("%Y-%m-%dT%H:%M:%S")
+        try:
+            moved = self.clip_repo.rekey(
+                old_path,
+                new_path,
+                filename=os.path.basename(new_path),
+                renamed_at=now,
+                clip_id=clip_id,
+            )
+            if moved is not None:
+                return
+            if not clip_id:
+                return
+            self.clip_repo.upsert(
+                ClipRecordModel(
+                    path=new_path,
+                    clip_id=clip_id,
+                    # Undo passes the batch's original path: the record is being
+                    # re-created, and the renamed path is not provenance.
+                    original_path=original_path or new_path,
+                    filename=os.path.basename(new_path),
+                    renamed_at=now,
+                    last_seen_at=now,
+                    updated_at=now,
+                )
+            )
+        except Exception as exc:
+            raise RuntimeError(str(exc)) from exc
 
     def count(self) -> int:
         """Returns total count of rename batches in the database."""
@@ -126,8 +271,8 @@ class HistoryRepository:
                     """
                     INSERT INTO rename_items (
                         batch_id, src_path, dst_path, nfo_path, status,
-                        file_size, duration, resolution, media_format, undo_state
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        file_size, duration, resolution, media_format, clip_id, undo_state
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         batch.id,
@@ -139,6 +284,7 @@ class HistoryRepository:
                         item.duration,
                         item.resolution,
                         item.media_format,
+                        item.clip_id,
                         item.undo_state,
                     ),
                 )
@@ -165,6 +311,7 @@ class HistoryRepository:
                 duration=r["duration"],
                 resolution=r["resolution"],
                 media_format=r["media_format"],
+                clip_id=r["clip_id"],
                 undo_state=r["undo_state"],
             )
             for r in item_rows
@@ -207,6 +354,7 @@ class HistoryRepository:
                     duration=r["duration"],
                     resolution=r["resolution"],
                     media_format=r["media_format"],
+                    clip_id=r["clip_id"],
                     undo_state=r["undo_state"],
                 )
                 for r in item_rows
@@ -375,8 +523,13 @@ class HistoryRepository:
                 continue
             src = item.src_path
             dst = item.dst_path
+            clip_id = self._item_clip_id(item, dst)
 
             try:
+                conflict = self._clip_conflict(src, clip_id) or self._clip_conflict(dst, clip_id)
+                if conflict is not None:
+                    issues.append(f"Refusing to undo {os.path.basename(dst)}: a path belongs to clip {conflict}.")
+                    continue
                 if os.path.exists(dst):
                     if not os.path.exists(src):
                         shutil.move(dst, src)
@@ -389,6 +542,13 @@ class HistoryRepository:
                         src_nfo = os.path.splitext(src)[0] + ".nfo"
                         if os.path.exists(dst_nfo) and not os.path.exists(src_nfo):
                             shutil.move(dst_nfo, src_nfo)
+
+                        # Identity follows the file back. The row keeps its Clip
+                        # ID, cast, TMDB identity, original path, and stats.
+                        try:
+                            self._rekey_clip(dst, src, clip_id, original_path=src)
+                        except Exception as exc:
+                            issues.append(f"Moved {os.path.basename(dst)} but could not rekey its Clip Record: {exc}")
 
                         # Clean up created subfolder if it is now empty
                         dst_dir = os.path.dirname(dst)
@@ -438,8 +598,13 @@ class HistoryRepository:
         for item in candidates:
             src = item.src_path
             dst = item.dst_path
+            clip_id = self._item_clip_id(item, src)
 
             try:
+                conflict = self._clip_conflict(dst, clip_id) or self._clip_conflict(src, clip_id)
+                if conflict is not None:
+                    issues.append(f"Refusing to re-apply {os.path.basename(src)}: a path belongs to clip {conflict}.")
+                    continue
                 if os.path.exists(dst):
                     issues.append(f"Renamed file already exists: {os.path.basename(dst)}")
                     continue
@@ -459,6 +624,12 @@ class HistoryRepository:
                 dst_nfo = item.nfo_path or (os.path.splitext(dst)[0] + ".nfo")
                 if os.path.exists(src_nfo) and not os.path.exists(dst_nfo):
                     shutil.move(src_nfo, dst_nfo)
+
+                # Identity follows the file forward again.
+                try:
+                    self._rekey_clip(src, dst, clip_id, original_path=src)
+                except Exception as exc:
+                    issues.append(f"Moved {os.path.basename(src)} but could not rekey its Clip Record: {exc}")
             except Exception as e:
                 issues.append(f"Failed to re-apply {os.path.basename(src)}: {e}")
 
@@ -466,3 +637,113 @@ class HistoryRepository:
             self.mark_items_applied(applied_ids)
 
         return success_count, issues
+
+    # ------------------------------------------------------------------
+    # Data-edit undo capture (Phase 6 capture side; Phase 7 consumes)
+    # ------------------------------------------------------------------
+
+    def record_data_edit(self, edit: DataEditModel) -> DataEditModel:
+        """Persist one captured data edit; returns it with its stable id.
+
+        Raises on failure — the caller (the control-plane op) treats this as
+        load-bearing, not observability: an edit whose capture row cannot be
+        written is rolled back rather than left un-undoable.
+        """
+        if not edit.batch_uuid:
+            edit.batch_uuid = str(uuid.uuid4())
+        if not edit.created_at:
+            edit.created_at = time.strftime("%Y-%m-%dT%H:%M:%S")
+        with self.db.transaction() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO data_edit_history (
+                    batch_uuid, kind, created_at, actor, operation, target,
+                    revision_type, revision_before, revision_after,
+                    inverse_json, forward_json, summary, is_undone, undone_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    edit.batch_uuid,
+                    edit.kind,
+                    edit.created_at,
+                    edit.actor,
+                    edit.operation,
+                    edit.target,
+                    edit.revision_type,
+                    edit.revision_before,
+                    edit.revision_after,
+                    json.dumps(edit.inverse, ensure_ascii=False),
+                    json.dumps(edit.forward, ensure_ascii=False),
+                    edit.summary,
+                    1 if edit.is_undone else 0,
+                    edit.undone_at,
+                ),
+            )
+            edit.id = cur.lastrowid
+        return edit
+
+    def _data_edit_row_to_model(self, row: Any) -> DataEditModel:
+        try:
+            inverse = json.loads(row["inverse_json"] or "{}")
+        except (TypeError, ValueError):
+            inverse = {}
+        try:
+            forward = json.loads(row["forward_json"] or "{}")
+        except (TypeError, ValueError):
+            forward = {}
+        return DataEditModel(
+            id=row["id"],
+            batch_uuid=row["batch_uuid"],
+            kind=row["kind"],
+            created_at=row["created_at"],
+            actor=row["actor"],
+            operation=row["operation"],
+            target=row["target"],
+            revision_type=row["revision_type"],
+            revision_before=row["revision_before"],
+            revision_after=row["revision_after"],
+            inverse=inverse if isinstance(inverse, dict) else {},
+            forward=forward if isinstance(forward, dict) else {},
+            summary=row["summary"],
+            is_undone=bool(row["is_undone"]),
+            undone_at=row["undone_at"],
+        )
+
+    def get_data_edit(self, edit_id: int) -> Optional[DataEditModel]:
+        """Fetch one captured data edit by its stable undo id."""
+        row = self.db.fetchone("SELECT * FROM data_edit_history WHERE id = ?", (edit_id,))
+        return self._data_edit_row_to_model(row) if row else None
+
+    def list_data_edits(self, limit: int = 100) -> List[DataEditModel]:
+        """Captured data edits, most recent first (for the History dialog, Phase 7)."""
+        rows = self.db.fetchall("SELECT * FROM data_edit_history ORDER BY id DESC LIMIT ?", (max(1, limit),))
+        return [self._data_edit_row_to_model(r) for r in rows]
+
+    def mark_data_edit_undone(self, edit_id: int) -> bool:
+        """Flag a captured data edit as undone (Phase 7's undo calls this)."""
+        now = time.strftime("%Y-%m-%dT%H:%M:%S")
+        with self.db.transaction() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "UPDATE data_edit_history SET is_undone = 1, undone_at = ? WHERE id = ?",
+                (now, edit_id),
+            )
+            return cur.rowcount > 0
+
+    def newer_data_edit_for(self, target: str, revision_after: str) -> Optional[DataEditModel]:
+        """The newest non-undone data edit that moved ``target`` OFF ``revision_after``.
+
+        Phase 7's out-of-order error names this id: it is the edit that must
+        be undone first (its ``revision_before`` is the failed edit's
+        ``revision_after`` — undo is a stack per record). None when the
+        record changed outside the undoable edit stack (e.g. a direct GUI
+        edit), in which case the caller says so explicitly.
+        """
+        row = self.db.fetchone(
+            "SELECT * FROM data_edit_history"
+            " WHERE target = ? AND revision_before = ? AND is_undone = 0"
+            " ORDER BY id DESC LIMIT 1",
+            (target, revision_after),
+        )
+        return self._data_edit_row_to_model(row) if row else None
