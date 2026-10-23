@@ -19,12 +19,10 @@ from design_system.components import (
     DSButton,
     DSLineEdit,
     DSSearchInput,
-    DSBadge,
     DSCard,
     DSSegmentedTabs,
     DSTableWidget,
     DSMenu,
-    DSProgressBar,
     DSDialog,
 )
 
@@ -86,11 +84,9 @@ __all__ = [
     "DSButton",
     "DSLineEdit",
     "DSSearchInput",
-    "DSBadge",
     "DSCard",
     "DSSegmentedTabs",
     "DSTableWidget",
     "DSMenu",
-    "DSProgressBar",
     "DSDialog",
 ]

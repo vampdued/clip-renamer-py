@@ -1,6 +1,6 @@
 """ui.dialogs package — Modal workflows, managers, and preview tools."""
 
-from ui.dialogs.actress_manager_dialog import ManageActressesDialog, _calculate_age
+from ui.dialogs.actress_manager_dialog import ManageActressesDialog
 from ui.dialogs.dry_run_dialog import RenamePlanDialog
 from ui.dialogs.history_dialog import RenameHistoryDialog
 from ui.dialogs.summary_dialog import RenameSummaryDialog
@@ -10,7 +10,6 @@ from ui.dialogs.tmdb_token_dialog import TmdbTokenDialog
 
 __all__ = [
     "ManageActressesDialog",
-    "_calculate_age",
     "RenamePlanDialog",
     "RenameHistoryDialog",
     "RenameSummaryDialog",

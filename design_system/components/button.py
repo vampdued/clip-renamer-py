@@ -85,14 +85,18 @@ class DSButton(QPushButton):
         elif self._variant == "commit":
             color = tokens.TEXT_ON_COMMIT
         elif self._variant == "danger":
-            # outline red normally, but the hover fill is solid red
+            # outline red normally, but the hover fill is solid red.
+            # F-131: the "#ffffff" here pairs with the
+            # QPushButton[variant="danger"]:hover QSS rule, which hardcodes
+            # the same value — keep the two in sync (no TEXT_ON_DANGER
+            # token exists yet).
             color = "#ffffff" if self._hovered else tokens.ACCENT_DANGER
         elif self.isChecked():
             color = tokens.SELECTION_FG
         else:
             color = None  # global themed icon color
 
-        icon_px = 14 if self._size == "sm" else (20 if self._size == "lg" else 16)
+        icon_px = self._icon_px()[0]  # F-130: single source via the helper
         self.setIcon(self._compose_icon(self._icon_name, color, icon_px))
 
     def _compose_icon(self, name: str, color: Optional[str], px: int) -> QIcon:

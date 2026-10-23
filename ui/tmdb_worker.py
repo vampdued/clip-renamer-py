@@ -1,4 +1,8 @@
-"""tmdb_worker.py — Async background worker for bulk actress TMDB enrichment."""
+"""ui/tmdb_worker.py — Async background worker for bulk actress TMDB enrichment.
+
+Lives at ui/ level alongside seq_worker.py (F-066): it is a database-touching
+worker thread, not a widget.
+"""
 
 from __future__ import annotations
 

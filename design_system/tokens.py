@@ -45,7 +45,7 @@ class ColorTokens:
     ACCENT_COMMIT_HOVER: str
     ACCENT_DANGER: str
     ACCENT_DANGER_HOVER: str
-    ACCENT_WARNING: str
+    ACCENT_WARNING: str  # no _HOVER variant: warning states are static (F-134)
     ACCENT_INFO: str
 
     # Selection & Highlights

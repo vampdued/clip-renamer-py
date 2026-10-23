@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
 
 import tmdb
 from ui.dialogs.tmdb_import_dialog import TmdbImportDialog
-from ui.widgets.tmdb_worker import TmdbEnrichmentWorker
+from ui.tmdb_worker import TmdbEnrichmentWorker
 from design_system import DSButton
 from design_system.components.input import DSSearchInput
 from design_system.icons import get_icon
@@ -974,6 +974,11 @@ class ManageActressesDialog(QDialog):
         for row, cache_key, data in batch:
             icon = self._icon_cache.get(cache_key)
             if icon is None:
+                # F-077: same cap/eviction as _drawer_pix_cache — the icon
+                # cache is appended on every populate_table and would
+                # otherwise grow without bound across filter/open cycles.
+                if len(self._icon_cache) > 256:
+                    self._icon_cache.clear()
                 icon = _load_portrait_icon(data, tmdb_cache=self.tmdb_cache, tmdb_client=self.tmdb_client)
                 self._icon_cache[cache_key] = icon
             item = table.item(row, 0)

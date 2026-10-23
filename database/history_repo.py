@@ -19,6 +19,9 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .connection import AppDatabase
+from .clip_repo import ClipRecordModel
+
+import clip_identity
 
 logger = logging.getLogger(__name__)
 
@@ -160,8 +163,6 @@ class HistoryRepository:
     @staticmethod
     def _item_clip_id(item: RenameItemModel, path_hint: str = "") -> Optional[str]:
         """The identity to carry, from the batch item or the filename token."""
-        import clip_identity
-
         clip_id = clip_identity.normalize_clip_id(item.clip_id)
         if clip_id is not None:
             return clip_id
@@ -181,8 +182,6 @@ class HistoryRepository:
             occupant = self.clip_repo.get(path)
             if occupant is not None and occupant.clip_id:
                 return occupant.clip_id if occupant.clip_id != clip_id else None
-        import clip_identity
-
         named = clip_identity.extract_clip_id(path)
         if named is not None and named != clip_id:
             return named
@@ -203,7 +202,6 @@ class HistoryRepository:
         """
         if self.clip_repo is None:
             return
-        from .clip_repo import ClipRecordModel
 
         now = time.strftime("%Y-%m-%dT%H:%M:%S")
         try:

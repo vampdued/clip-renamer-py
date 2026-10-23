@@ -78,9 +78,6 @@ class DSSearchInput(DSLineEdit):
 
         self.textChanged.connect(self._on_search_text_changed)
 
-    def isClearButtonEnabled(self) -> bool:
-        return True
-
     def set_clear_icon(self, color: Optional[str] = None):
         """Sets the tint color of the vector clear action icon (defaults to the muted text token)."""
         self._clear_color = color

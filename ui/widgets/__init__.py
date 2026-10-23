@@ -1,4 +1,4 @@
-"""ui.widgets package — Specialized input controls, background workers, and view delegates."""
+"""ui.widgets package — Specialized input controls, completers, and view delegates."""
 
 from ui.widgets.completer_edit import CommaSeparatedCompleterLineEdit
 from ui.widgets.modern_widgets import (
@@ -11,7 +11,6 @@ from ui.widgets.modern_widgets import (
     ResponsiveThumbnailLabel,
 )
 from ui.widgets.tmdb_widgets import TmdbHeroineEdit
-from ui.widgets.tmdb_worker import TmdbEnrichmentWorker
 
 __all__ = [
     "CommaSeparatedCompleterLineEdit",
@@ -23,5 +22,4 @@ __all__ = [
     "MonospaceItemDelegate",
     "ResponsiveThumbnailLabel",
     "TmdbHeroineEdit",
-    "TmdbEnrichmentWorker",
 ]

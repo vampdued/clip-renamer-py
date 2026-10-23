@@ -14,7 +14,6 @@ from design_system import (
     DSButton,
     DSLineEdit,
     DSSearchInput,
-    DSBadge,
     DSSegmentedTabs,
     DSTableWidget,
     DSDialog,
@@ -104,7 +103,8 @@ def test_radius_role_map():
         "QToolTip",
         "QMenu",
         "QComboBox QAbstractItemView",
-        "QFrame#DSCard, QFrame#PreviewCard",
+        "QFrame#DSCard",
+        "QFrame#PreviewCard",
         "QFrame#DSCardElevated",
         "QFrame#DropZoneCard",
         "QFrame.panel-inset",
@@ -171,15 +171,6 @@ def test_ds_line_edit_and_search_input():
     esc_event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
     search.keyPressEvent(esc_event)
     assert search.text() == ""
-
-
-def test_ds_badge_variants():
-    badge = DSBadge("4K", variant="4k", theme="dark")
-    assert "4K" in badge.text()
-
-    # Re-apply for light mode
-    badge.apply_variant("1080p", theme="light")
-    assert "#e3edfc" in badge.styleSheet()
 
 
 def test_ds_segmented_tabs():

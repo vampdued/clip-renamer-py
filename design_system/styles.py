@@ -681,7 +681,9 @@ def build_stylesheet(
         }}
 
         /* === Cards & Container Panels === */
-        QFrame#DSCard, QFrame#PreviewCard {{
+        /* F-128: PreviewCard's background lives in its own rule below
+           (BG_CANVAS); it is not part of this selector. */
+        QFrame#DSCard {{
             background-color: {c.BG_SURFACE};
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_LG}px;
@@ -693,6 +695,8 @@ def build_stylesheet(
         }}
         QFrame#PreviewCard {{
             background-color: {c.BG_CANVAS};
+            border: 1px solid {c.BORDER_DEFAULT};
+            border-radius: {s.RADIUS_LG}px;
         }}
         QLabel#PreviewCardTitle {{
             font-weight: {t.WEIGHT_BOLD};

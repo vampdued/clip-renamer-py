@@ -32,17 +32,16 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QTableWidgetItem,
     QLayout,
+    QProgressBar,
 )
 
 from design_system import (
     DSCard,
-    DSBadge,
     DSButton,
     DSLineEdit,
     DSSearchInput,
     DSSegmentedTabs,
     DSTableWidget,
-    DSProgressBar,
     DSMenu,
     ThemeManager,
     get_icon,
@@ -261,7 +260,6 @@ class StyleGallery(QMainWindow):
         self.theme_manager = ThemeManager()
         self.current_theme = "light"
         self._icon_buttons: list = []  # (DSButton, icon_name)
-        self._badges: list = []  # (DSBadge, variant)
         self._searches: list = []  # DSSearchInput
         self._tinted_labels: list = []  # (QLabel, icon_name, size)
 
@@ -309,15 +307,6 @@ class StyleGallery(QMainWindow):
         lbl = QLabel(text)
         lbl.setProperty("class", css_class)
         return lbl
-
-    def _cell_badge(self, text: str, variant: str) -> QWidget:
-        holder = QWidget()
-        h = QHBoxLayout(holder)
-        h.setContentsMargins(6, 0, 6, 0)
-        badge = DSBadge(text, variant=variant, theme=self.current_theme)
-        self._badges.append((badge, variant))
-        h.addWidget(badge, 0, Qt.AlignmentFlag.AlignCenter)
-        return holder
 
     # ------------------------------------------------------------------ sections
     def _build_header(self):
@@ -439,8 +428,10 @@ class StyleGallery(QMainWindow):
             for c, value in enumerate(values):
                 if value is not None:
                     table.setItem(r, c, QTableWidgetItem(value))
-            table.setCellWidget(r, 5, self._cell_badge(res, RESOLUTION_VARIANT[res]))
-            table.setCellWidget(r, 6, self._cell_badge(fmt, FORMAT_VARIANT[fmt]))
+            table.setCellWidget(r, 5, self._pill(res, f"badge-pill badge-{RESOLUTION_VARIANT[res]}"))
+            # F-124: DSBadge deleted — table cells use the QSS badge classes.
+            fmt_class = {"hdr": "badge-hdr", "dovi": "badge-dovi", "neutral": "badge-sdr"}[FORMAT_VARIANT[fmt]]
+            table.setCellWidget(r, 6, self._pill(fmt, f"badge-pill {fmt_class}"))
 
         table.setMinimumHeight(6 * SpatialTokens.ROW_HEIGHT + 34)
         table.selectRow(1)
@@ -635,27 +626,6 @@ class StyleGallery(QMainWindow):
         layout = QVBoxLayout()
         layout.setSpacing(12)
 
-        badge_row = QHBoxLayout()
-        badge_row.setSpacing(6)
-        for variant, text in (
-            ("4k", "4K"),
-            ("1080p", "1080p"),
-            ("720p", "720p"),
-            ("hdr", "HDR10"),
-            ("dovi", "DoVi"),
-            ("neutral", "SDR"),
-            ("accent", "NEW"),
-            ("success", "RENAMED"),
-            ("warning", "COLLISION"),
-            ("danger", "ERROR"),
-        ):
-            badge = DSBadge(text, variant=variant, theme=self.current_theme)
-            self._badges.append((badge, variant))
-            badge_row.addWidget(badge)
-        badge_row.addStretch(1)
-        layout.addWidget(self._field_label("MEDIA & STATE BADGES (DSBadge)"))
-        layout.addLayout(badge_row)
-
         layout.addWidget(self._field_label("STYLESHEET CHIP CLASSES (badge-*)"))
         class_row = QHBoxLayout()
         class_row.setSpacing(6)
@@ -690,10 +660,12 @@ class StyleGallery(QMainWindow):
 
         progress_row = QHBoxLayout()
         progress_row.setSpacing(16)
-        p1 = DSProgressBar()
+        # F-125: DSProgressBar deleted — app progress bars are plain
+        # QProgressBar styled by the global QSS rules.
+        p1 = QProgressBar()
         p1.setValue(68)
         p1.setFixedWidth(280)
-        p2 = DSProgressBar()
+        p2 = QProgressBar()
         p2.setValue(100)
         p2.setFixedWidth(280)
         progress_row.addWidget(p1)
@@ -763,8 +735,6 @@ class StyleGallery(QMainWindow):
 
         for btn, icon in self._icon_buttons:
             btn.set_vector_icon(icon)
-        for badge, variant in self._badges:
-            badge.apply_variant(variant, theme=theme_name)
         for search in self._searches:
             search.update_icons(icon_color=tokens.ICON_COLOR, clear_color=tokens.TEXT_MUTED)
         for lbl, icon, size in self._tinted_labels:

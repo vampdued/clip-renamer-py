@@ -12,7 +12,7 @@ app = QApplication.instance() or QApplication([])
 
 from ui import ManageActressesDialog, TmdbHeroineEdit, CommaSeparatedCompleterLineEdit
 from ui.dialogs.actress_manager_dialog import _calculate_age
-from ui.widgets.tmdb_worker import TmdbEnrichmentWorker
+from ui.tmdb_worker import TmdbEnrichmentWorker
 from database.connection import AppDatabase
 from database.actress_repo import ActressModel, ActressRepository
 

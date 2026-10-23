@@ -6,7 +6,10 @@ GUI's ``instance_id``. A running GUI polls this table to surface mutations
 live. Writers are the control-plane operations and the GUI's user-action
 hooks; readers are the GUI poll and the MCP/CLI history tools.
 
-Every feed write is best-effort: the feed is observability, not the operation.
+Feed writes are observability, not the operation: ``record()`` may raise on a
+failed insert (e.g. a closed DB), and the never-raises guarantee lives at its
+two callers — the control plane's ``_record_activity`` and the GUI's
+``_record_user_activity``. (F-101: the old "best-effort" line contradicted this.)
 """
 
 from __future__ import annotations

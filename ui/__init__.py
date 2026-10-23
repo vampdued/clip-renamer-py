@@ -2,7 +2,8 @@
 
 Organized into:
 - ui.dialogs: Modal workflows (actress hub, template builder, history/undo, dry-run)
-- ui.widgets: Specialized input controls, completers, and thumbnail workers
+- ui.widgets: Specialized input controls, completers, and view delegates
+- ui.tmdb_worker: Background worker for bulk actress TMDB enrichment
 - ui.controllers: Table lifecycle and background probing
 
 Theming and vector icons are owned by the canonical design_system package.
@@ -19,6 +20,7 @@ from ui.dialogs import (
     TmdbTokenDialog,
 )
 from ui.inspector_panel import FIELD_ATTRS, ClipEdit, ClipInspectorPanel, display_value, highlight_filename_syntax
+from ui.tmdb_worker import TmdbEnrichmentWorker
 from ui.widgets import (
     VIDEO_EXTENSIONS,
     BadgeItemDelegate,
@@ -28,7 +30,6 @@ from ui.widgets import (
     EmptyDropZoneOverlay,
     MonospaceItemDelegate,
     ResponsiveThumbnailLabel,
-    TmdbEnrichmentWorker,
     TmdbHeroineEdit,
 )
 from ui.controllers import (
