@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from design_system import DSCard, DSDialog
+from design_system import DSCard, DSDialog, DSTableWidget
 from design_system.tokens import active_tokens
 from library_publisher import PublishPreflightReport
 
@@ -67,18 +67,28 @@ class PublishPreflightDialog(DSDialog):
         self.content_layout.addLayout(metrics_layout)
 
         # Candidates Table
-        self.table = QTableWidget()
+        self.table = DSTableWidget()
         self.table.setColumnCount(5)
         self.table.setHorizontalHeaderLabels(["Clip ID", "Movie / Title", "Action", "Duplicate", "Details / Path"])
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
 
+        # Center-align headers for Clip ID, Action, Duplicate
+        for col_idx in [0, 2, 3]:
+            item = self.table.horizontalHeaderItem(col_idx)
+            if item:
+                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+
         header = self.table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(0, 120)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.setColumnWidth(1, 180)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(2, 120)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(3, 85)
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
 
         self.content_layout.addWidget(self.table, 1)
@@ -114,12 +124,14 @@ class PublishPreflightDialog(DSDialog):
     def _populate_table(self) -> None:
         tokens = active_tokens()
         self.table.setRowCount(len(self.report.candidates))
+        mono_font = QFont("Consolas", 10)
 
         for row, candidate in enumerate(self.report.candidates):
             rec = candidate.record
 
             # Col 0: Clip ID
             item_id = QTableWidgetItem(rec.clip_id or "—")
+            item_id.setFont(mono_font)
             item_id.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             self.table.setItem(row, 0, item_id)
 
@@ -139,6 +151,9 @@ class PublishPreflightDialog(DSDialog):
             }.get(candidate.action, candidate.action)
             item_action = QTableWidgetItem(action_label)
             item_action.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            font = item_action.font()
+            font.setBold(True)
+            item_action.setFont(font)
 
             if candidate.action == "create_title_and_scene":
                 item_action.setForeground(QColor(tokens.ACCENT_COMMIT))
