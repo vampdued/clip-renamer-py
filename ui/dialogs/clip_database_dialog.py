@@ -194,8 +194,8 @@ class ClipDatabaseDialog(DSDialog):
         # Right Detail Drawer (~30% width)
         # ------------------------------------------------------------------
         self.drawer_card = DSCard()
-        self.drawer_layout = QVBoxLayout(self.drawer_card)
-        self.drawer_layout.setContentsMargins(12, 12, 12, 12)
+        self.drawer_card.setMinimumWidth(320)
+        self.drawer_layout = self.drawer_card.body_layout
         self.drawer_layout.setSpacing(10)
 
         # Empty Mode Widget
@@ -309,8 +309,11 @@ class ClipDatabaseDialog(DSDialog):
         self.drawer_layout.addWidget(self.multi_view)
 
         splitter.addWidget(self.drawer_card)
+        splitter.setCollapsible(0, False)
+        splitter.setCollapsible(1, False)
         splitter.setStretchFactor(0, 7)
         splitter.setStretchFactor(1, 3)
+        splitter.setSizes([850, 380])
 
         # Close button in footer
         self.add_action_button("Close", callback=self.close)
@@ -327,6 +330,9 @@ class ClipDatabaseDialog(DSDialog):
         self._apply_client_filter()
         self._update_pagination_ui()
         self._trigger_presence_probe()
+        if self.displayed_records and self.table.rowCount() > 0:
+            if not self.table.selected_row_indices():
+                self.table.selectRow(0)
 
     def _inspect_v_fap_statuses_for_records(self) -> None:
         if not self.library_path or not os.path.exists(str(self.library_path)):

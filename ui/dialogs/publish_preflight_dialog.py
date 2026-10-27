@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QTableWidget,
     QTableWidgetItem,
-    QVBoxLayout,
     QWidget,
 )
 
@@ -97,9 +96,8 @@ class PublishPreflightDialog(DSDialog):
 
     def _create_metric_card(self, label_text: str, value_text: str, color_hex: str) -> QWidget:
         card = DSCard()
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(2)
+        card.root_layout.setContentsMargins(12, 10, 12, 10)
+        card.body_layout.setSpacing(2)
 
         val_label = QLabel(value_text)
         val_label.setStyleSheet(f"font-size: 20px; font-weight: 700; color: {color_hex};")
@@ -109,8 +107,8 @@ class PublishPreflightDialog(DSDialog):
             f"font-size: 11px; font-weight: 600; color: {tokens.TEXT_MUTED}; text-transform: uppercase;"
         )
 
-        layout.addWidget(val_label)
-        layout.addWidget(title_label)
+        card.body_layout.addWidget(val_label)
+        card.body_layout.addWidget(title_label)
         return card
 
     def _populate_table(self) -> None:

@@ -103,10 +103,12 @@ class DSButton(QPushButton):
         """Builds the button icon; labelled buttons get a right inset so the glyph
         doesn't touch the text (the QSS style draws icon and label with no gap)."""
         icon = get_icon(name, color_override=color, size=px)
-        if not self.text():
+        if not self.text() or icon.isNull():
             return icon
 
         base = icon.pixmap(px)
+        if base.isNull() or base.width() == 0 or base.height() == 0:
+            return icon
         dpr = base.devicePixelRatio() or 1.0
         gap = max(1, round(4 * dpr))
         padded = QPixmap(base.width() + gap, base.height())

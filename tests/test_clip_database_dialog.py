@@ -151,14 +151,9 @@ def test_clip_database_dialog_detail_drawer_and_save(dialog_env):
         thread_pool=pool,
     )
     try:
-        # Initially empty drawer
-        assert dlg.empty_view.isVisible()
-        assert not dlg.single_view.isVisible()
-
-        # Select first row
-        dlg.table.selectRow(0)
-        assert not dlg.empty_view.isVisible()
-        assert dlg.single_view.isVisible()
+        # Row 0 is auto-selected on initial load
+        assert dlg.empty_view.isHidden()
+        assert not dlg.single_view.isHidden()
         assert dlg.selected_record is not None
 
         # Verify fields populated
@@ -210,9 +205,9 @@ def test_clip_database_dialog_multi_selection_mode(dialog_env):
         # Select rows 0 and 1 using range selection
         dlg.table.setRangeSelected(QTableWidgetSelectionRange(0, 0, 1, dlg.table.columnCount() - 1), True)
 
-        assert not dlg.empty_view.isVisible()
-        assert not dlg.single_view.isVisible()
-        assert dlg.multi_view.isVisible()
+        assert dlg.empty_view.isHidden()
+        assert dlg.single_view.isHidden()
+        assert not dlg.multi_view.isHidden()
         assert "clips selected" in dlg.multi_summary_label.text()
     finally:
         dlg.cancel_token.set()
