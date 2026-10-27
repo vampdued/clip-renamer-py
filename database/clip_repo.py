@@ -26,7 +26,7 @@ import os
 import sqlite3
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import clip_identity
 from .connection import AppDatabase
@@ -163,6 +163,24 @@ class ClipRecordModel:
     def is_stale(self) -> bool:
         """True when the clip has not been seen since it was last recorded."""
         return bool(self.path) and not os.path.exists(self.path)
+
+
+_ALLOWED_SORT_COLUMNS = frozenset({"updated_at", "movie_title", "filename", "clip_id", "year"})
+
+
+@dataclass
+class ClipQueryFilter:
+    """Structured search, filter, and pagination options for querying Clip Records."""
+
+    search_text: Optional[str] = None
+    movie_title: Optional[str] = None
+    year: Optional[str] = None
+    media_format: Optional[str] = None
+    source: Optional[str] = None
+    sort_by: str = "updated_at"
+    sort_order: str = "desc"
+    limit: int = 100
+    offset: int = 0
 
 
 class ClipRepository:
@@ -308,6 +326,66 @@ class ClipRepository:
         # Escape LIKE wildcards so the filter is a plain substring match.
         escaped = path_substring.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         return " WHERE path LIKE ? ESCAPE '\\'", (f"%{escaped}%",)
+
+    def query_records(
+        self,
+        filter_spec: Optional[ClipQueryFilter] = None,
+    ) -> Tuple[List[ClipRecordModel], int]:
+        """Returns (page_records, total_count) matching the filter criteria strictly within clip_records."""
+        spec = filter_spec or ClipQueryFilter()
+        where_clauses: List[str] = []
+        params: List[Any] = []
+
+        if spec.search_text and spec.search_text.strip():
+            tokens = spec.search_text.strip().split()
+            for token in tokens:
+                escaped = token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                pattern = f"%{escaped}%"
+                token_clauses = [
+                    "movie_title LIKE ? ESCAPE '\\'",
+                    "year LIKE ? ESCAPE '\\'",
+                    "filename LIKE ? ESCAPE '\\'",
+                    "scene_tag LIKE ? ESCAPE '\\'",
+                    "clip_id LIKE ? ESCAPE '\\'",
+                    "cast_json LIKE ? ESCAPE '\\'",
+                ]
+                where_clauses.append(f"({' OR '.join(token_clauses)})")
+                params.extend([pattern] * len(token_clauses))
+
+        if spec.movie_title and spec.movie_title.strip():
+            escaped_title = spec.movie_title.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            where_clauses.append("movie_title LIKE ? ESCAPE '\\'")
+            params.append(f"%{escaped_title}%")
+
+        if spec.year and spec.year.strip():
+            where_clauses.append("year = ?")
+            params.append(spec.year.strip())
+
+        if spec.media_format and spec.media_format.strip():
+            where_clauses.append("media_format = ?")
+            params.append(spec.media_format.strip())
+
+        if spec.source and spec.source.strip():
+            where_clauses.append("source = ?")
+            params.append(spec.source.strip())
+
+        where_str = f" WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+
+        count_sql = f"SELECT COUNT(*) FROM clip_records{where_str}"
+        count_row = self.db.fetchone(count_sql, tuple(params))
+        total_count = int(count_row[0]) if count_row else 0
+
+        sort_col = spec.sort_by if spec.sort_by in _ALLOWED_SORT_COLUMNS else "updated_at"
+        sort_dir = "ASC" if spec.sort_order.lower() == "asc" else "DESC"
+        order_by = f"ORDER BY {sort_col} {sort_dir}, rowid DESC"
+
+        limit = max(1, spec.limit)
+        offset = max(0, spec.offset)
+        data_sql = f"SELECT rowid AS record_id, * FROM clip_records{where_str} {order_by} LIMIT ? OFFSET ?"
+        data_params = tuple(params) + (limit, offset)
+        rows = self.db.fetchall(data_sql, data_params)
+        records = [self._row_to_model(row) for row in rows]
+        return records, total_count
 
     def update_checked(
         self,

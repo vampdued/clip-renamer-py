@@ -38,7 +38,13 @@ from control_plane import (
     op_undo,
 )
 from database.clip_repo import CastMember, ClipRecordModel
-from library_publisher import PublishResult, publish_record_best_effort
+from library_publisher import (
+    PublishResult,
+    publish_record_best_effort,
+    inspect_publish_conflicts,
+    PublishPreflightReport,
+    LibraryPublishError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1388,3 +1394,121 @@ def test_full_loop_rename_record_catalogue_php_undo(tmp_path):
     final = plane.clip_repo.get_by_path(str(clip))
     assert final is not None
     assert final.clip_id == clip_id
+
+
+def test_inspect_publish_conflicts_scenarios(tmp_path):
+    """Test read-only preflight simulation across create, link, adopt, conflict, and duplicate scenarios."""
+    lib = make_library(tmp_path)
+    make_plane(tmp_path)
+
+    # Pre-populate catalogue with:
+    # 1. Existing title (id 1, name "Existing Title", year 2020, tmdb_id 1111)
+    # 2. Legacy scene at "/media/legacy.mp4" (no clip_id)
+    # 3. Conflicting scene at "/media/conflict.mp4" with clip_id "cr_1111111111"
+    # 4. Same-file scene for duplicate detection (size_bytes=9999, mtime=12345678)
+    conn = sqlite3.connect(str(lib))
+    conn.execute(
+        "INSERT INTO titles (id, name, year, tmdb_id, created_at, updated_at) VALUES (1, 'Existing Title', 2020, 1111, 100, 100)"
+    )
+    conn.execute(
+        "INSERT INTO scenes (id, title_id, title, video_path, created_at, updated_at, size_bytes, mtime) "
+        "VALUES (10, 1, 'Legacy Scene', '/media/legacy.mp4', 100, 100, 5000, 100)"
+    )
+    conn.execute(
+        "INSERT INTO scenes (id, title_id, title, video_path, clip_id, created_at, updated_at) "
+        "VALUES (20, 1, 'Conflict Scene', '/media/conflict.mp4', 'cr_1111111111', 100, 100)"
+    )
+    conn.execute(
+        "INSERT INTO scenes (id, title_id, title, video_path, clip_id, created_at, updated_at, size_bytes, mtime) "
+        "VALUES (30, 1, 'Duplicate Base Scene', '/media/dup_base.mp4', 'cr_2222222222', 100, 100, 9999, 12345678)"
+    )
+    conn.commit()
+    conn.close()
+
+    # Create candidate records
+    # Candidate A: Brand new title and scene
+    rec_fresh = ClipRecordModel(
+        path="/media/brand_new.mp4",
+        clip_id="cr_3333333333",
+        movie_title="Brand New Movie",
+        year="2024",
+    )
+    # Candidate B: Links existing title (matching TMDB ID 1111)
+    rec_link_title = ClipRecordModel(
+        path="/media/linked_scene.mp4",
+        clip_id="cr_4444444444",
+        movie_title="Different Name",
+        year="2020",
+        tmdb_movie_id=1111,
+    )
+    # Candidate C: Adopts legacy scene at /media/legacy.mp4
+    rec_adopt = ClipRecordModel(
+        path="/media/legacy.mp4",
+        clip_id="cr_5555555555",
+        movie_title="Existing Title",
+        year="2020",
+    )
+    # Candidate D: Hard conflict at /media/conflict.mp4
+    rec_conflict = ClipRecordModel(
+        path="/media/conflict.mp4",
+        clip_id="cr_6666666666",
+        movie_title="Existing Title",
+        year="2020",
+    )
+    # Candidate E: Duplicate signature (matches duplicate base scene size/mtime)
+    rec_dup = ClipRecordModel(
+        path="/media/dup_copy.mp4",
+        clip_id="cr_7777777777",
+        movie_title="Existing Title",
+        year="2020",
+        size_bytes=9999,
+        mtime=12345678,
+    )
+
+    report = inspect_publish_conflicts(
+        [rec_fresh, rec_link_title, rec_adopt, rec_conflict, rec_dup],
+        lib,
+    )
+
+    assert isinstance(report, PublishPreflightReport)
+    assert report.total_ready == 4  # fresh, link_title, adopt, dup
+    assert report.total_conflicts == 1  # rec_conflict
+    assert report.total_adoptions == 1  # rec_adopt
+
+    c_map = {c.record.path: c for c in report.candidates}
+
+    assert c_map["/media/brand_new.mp4"].action == "create_title_and_scene"
+    assert c_map["/media/brand_new.mp4"].duplicate_pending is False
+
+    assert c_map["/media/linked_scene.mp4"].action == "link_existing_title"
+    assert c_map["/media/linked_scene.mp4"].duplicate_pending is False
+
+    assert c_map["/media/legacy.mp4"].action == "adopt_legacy"
+    assert c_map["/media/legacy.mp4"].existing_scene_id == 10
+
+    assert c_map["/media/conflict.mp4"].action == "conflict_skip"
+    assert "cr_1111111111" in (c_map["/media/conflict.mp4"].conflict_reason or "")
+
+    assert c_map["/media/dup_copy.mp4"].action == "link_existing_title"
+    assert c_map["/media/dup_copy.mp4"].duplicate_pending is True
+
+    # Verify report is JSON serializable
+    dict_repr = report.to_dict()
+    assert dict_repr["total_ready"] == 4
+    assert dict_repr["total_conflicts"] == 1
+    assert dict_repr["total_adoptions"] == 1
+
+    # Verify zero-write guarantee: catalogue row counts must be identical
+    check_conn = sqlite3.connect(str(lib))
+    title_count = check_conn.execute("SELECT COUNT(*) FROM titles").fetchone()[0]
+    scene_count = check_conn.execute("SELECT COUNT(*) FROM scenes").fetchone()[0]
+    check_conn.close()
+    assert title_count == 1
+    assert scene_count == 3
+
+
+def test_inspect_publish_conflicts_missing_catalogue(tmp_path):
+    """Refuses inspection if library path does not exist."""
+    rec = ClipRecordModel(path="/media/test.mp4", clip_id="cr_9999999999")
+    with pytest.raises(LibraryPublishError):
+        inspect_publish_conflicts([rec], tmp_path / "does_not_exist.sqlite")

@@ -31,7 +31,8 @@ import os
 import sqlite3
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, Literal, Optional
+import pathlib
+from typing import Any, Dict, Iterable, List, Literal, Optional
 
 import clip_identity
 from database.clip_repo import CastMember, ClipRecordModel
@@ -41,6 +42,46 @@ logger = logging.getLogger(__name__)
 #: The publish outcome. ``Literal`` keeps the four states the dataclass comment
 #: used to carry as a string union.
 PublishReason = Literal["published", "no_library_configured", "conflict", "error"]
+
+#: Preflight action classification for V.FaP catalogue conflict simulation.
+PreflightAction = Literal["create_title_and_scene", "link_existing_title", "adopt_legacy", "conflict_skip"]
+
+
+@dataclass
+class PreflightCandidate:
+    record: ClipRecordModel
+    action: PreflightAction
+    duplicate_pending: bool = False
+    conflict_reason: Optional[str] = None
+    existing_scene_id: Optional[int] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "clip_id": self.record.clip_id,
+            "path": self.record.path,
+            "movie_title": self.record.movie_title,
+            "action": self.action,
+            "duplicate_pending": self.duplicate_pending,
+            "conflict_reason": self.conflict_reason,
+            "existing_scene_id": self.existing_scene_id,
+        }
+
+
+@dataclass
+class PublishPreflightReport:
+    candidates: List[PreflightCandidate]
+    total_ready: int
+    total_conflicts: int
+    total_adoptions: int
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "candidates": [c.to_dict() for c in self.candidates],
+            "total_ready": self.total_ready,
+            "total_conflicts": self.total_conflicts,
+            "total_adoptions": self.total_adoptions,
+        }
+
 
 #: Tables the publisher needs in the library catalogue.
 _REQUIRED_TABLES = ("titles", "scenes", "actresses", "scene_cast", "scene_links")
@@ -457,6 +498,128 @@ def publish_clip_record(record: ClipRecordModel, library_path: Any) -> PublishRe
     except Exception as exc:
         conn.rollback()
         raise LibraryPublishError(f"Could not write to the library catalogue: {exc}") from exc
+    finally:
+        conn.close()
+
+
+def inspect_publish_conflicts(
+    records: List[ClipRecordModel],
+    library_path: Any,
+) -> PublishPreflightReport:
+    """Performs read-only simulation of V.FaP catalogue upsert using sqlite3 mode=ro.
+
+    Inspects proposed publications against V.FaP's catalogue.sqlite without modifying
+    any database or filesystem state. Returns a breakdown of ready, adoption, and
+    conflict candidates.
+    """
+    if not library_path or not os.path.exists(str(library_path)):
+        raise LibraryPublishError(f"Library catalogue does not exist at '{library_path}'.")
+
+    uri = pathlib.Path(str(library_path)).resolve().as_uri() + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=30)
+    try:
+        conn.row_factory = sqlite3.Row
+        check_library_schema(conn)
+
+        candidates: List[PreflightCandidate] = []
+        for record in records:
+            clip_id = clip_identity.normalize_clip_id(record.clip_id)
+            video_path = (record.path or "").strip()
+            if not clip_id or not video_path:
+                candidates.append(
+                    PreflightCandidate(
+                        record=record,
+                        action="conflict_skip",
+                        conflict_reason="Cannot publish without both a Clip ID and a file path.",
+                    )
+                )
+                continue
+
+            scene = conn.execute(
+                "SELECT * FROM scenes WHERE clip_id = ? COLLATE NOCASE LIMIT 1",
+                (clip_id,),
+            ).fetchone()
+
+            conflict = _find_path_conflict(
+                conn,
+                video_path,
+                clip_id,
+                exclude_scene_id=int(scene["id"]) if scene is not None else None,
+            )
+            if conflict is not None:
+                raw_conflict_id = (conflict["clip_id"] or "").strip()
+                norm_conflict_id = clip_identity.normalize_clip_id(raw_conflict_id) or raw_conflict_id
+                candidates.append(
+                    PreflightCandidate(
+                        record=record,
+                        action="conflict_skip",
+                        conflict_reason=f"Path already carries different Clip ID: {norm_conflict_id}",
+                        existing_scene_id=int(conflict["id"]),
+                    )
+                )
+                continue
+
+            existing_scene_id: Optional[int] = None
+            action: PreflightAction
+            if scene is not None:
+                existing_scene_id = int(scene["id"])
+                action = "link_existing_title"
+            else:
+                legacy = conn.execute(
+                    "SELECT * FROM scenes WHERE video_path = ? ORDER BY created_at ASC, id ASC LIMIT 1",
+                    (video_path,),
+                ).fetchone()
+                if legacy is not None:
+                    existing_scene_id = int(legacy["id"])
+                    action = "adopt_legacy"
+                else:
+                    movie_id = _coerce_int(record.tmdb_movie_id)
+                    title_row = None
+                    if movie_id is not None:
+                        title_row = conn.execute(
+                            "SELECT id FROM titles WHERE tmdb_id = ? LIMIT 1", (movie_id,)
+                        ).fetchone()
+                    if title_row is None:
+                        title_name = _display_title(record)
+                        year_val = _year_int(record.year)
+                        title_row = conn.execute(
+                            "SELECT id FROM titles WHERE name = ? AND year IS ?",
+                            (title_name, year_val),
+                        ).fetchone()
+                    if title_row is not None:
+                        action = "link_existing_title"
+                    else:
+                        action = "create_title_and_scene"
+
+            duplicate_pending = False
+            if record.size_bytes is not None and record.mtime is not None:
+                dup_rows = conn.execute(
+                    "SELECT id FROM scenes WHERE size_bytes = ? AND mtime = ?",
+                    (record.size_bytes, record.mtime),
+                ).fetchall()
+                other_scenes = [r for r in dup_rows if existing_scene_id is None or int(r["id"]) != existing_scene_id]
+                if len(other_scenes) > 0:
+                    duplicate_pending = True
+
+            candidates.append(
+                PreflightCandidate(
+                    record=record,
+                    action=action,
+                    duplicate_pending=duplicate_pending,
+                    existing_scene_id=existing_scene_id,
+                )
+            )
+
+        total_ready = sum(1 for c in candidates if c.action != "conflict_skip")
+        total_conflicts = sum(1 for c in candidates if c.action == "conflict_skip")
+        total_adoptions = sum(1 for c in candidates if c.action == "adopt_legacy")
+
+        return PublishPreflightReport(
+            candidates=candidates,
+            total_ready=total_ready,
+            total_conflicts=total_conflicts,
+            total_adoptions=total_adoptions,
+        )
     finally:
         conn.close()
 

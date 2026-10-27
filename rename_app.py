@@ -59,6 +59,7 @@ from ui import (
     ClipTableController,
     CommandToolBar,
     EmptyDropZoneOverlay,
+    ClipDatabaseDialog,
     ManageActressesDialog,
     MediaProbeQueue,
     MovieEnrichment,
@@ -1025,6 +1026,10 @@ class ClipRenamerApp(QMainWindow):
         tools_menu.addAction(self.dry_run_action)
         tools_action_templates = tools_menu.addAction("Naming Templates…")
         tools_action_templates.triggered.connect(self.show_template_dialog)
+        tools_menu.addSeparator()
+        self.clip_database_action = tools_menu.addAction("Clip Database Manager…")
+        self.clip_database_action.setShortcut("Ctrl+Shift+D")
+        self.clip_database_action.triggered.connect(self.open_clip_database_dialog)
         tools_menu.addSeparator()
         tools_menu.addAction(self.open_log_action)
         help_menu = DSMenu("&Help", self)
@@ -2362,6 +2367,89 @@ class ClipRenamerApp(QMainWindow):
         if server is None:
             return (None, None)
         return (server.port, server.token)
+
+    def open_clip_database_dialog(self):
+        """Opens the Clip Database Manager dialog to browse, edit, and stage records."""
+        dlg = ClipDatabaseDialog(
+            clip_repo=self.clip_repo,
+            history_repo=self.history_repo,
+            activity_repo=self.activity_repo,
+            library_path=getattr(self, "library_catalogue_path", None),
+            thread_pool=self.thread_pool,
+            rescan_callback=self._rescan_clip_paths,
+            instance_id=getattr(self, "gui_instance_id", None),
+            parent=self,
+        )
+        if dlg.exec():
+            staged = dlg.get_staged_records()
+            if staged:
+                self.stage_database_clips(staged)
+
+    def stage_database_clips(self, records: List[ClipRecordModel]) -> None:
+        """Stages records from the Clip Database Manager into the active rename table.
+
+        Deduplicates against the current working set by clip_id and normalized path.
+        For new clips, creates a VideoFile, hydrates it via ClipMetadataReconciler.hydrate(),
+        and appends it to the table.
+        """
+        if not records:
+            return
+
+        existing_by_clip_id = {}
+        existing_by_path = {}
+        for row, v in enumerate(self.table_controller.video_files):
+            cid = clip_identity.normalize_clip_id(getattr(v, "clip_id", None))
+            if cid:
+                existing_by_clip_id[cid] = (row, v)
+            if v.path:
+                norm_p = os.path.normcase(os.path.normpath(v.path))
+                existing_by_path[norm_p] = (row, v)
+
+        new_videos: List[VideoFile] = []
+        rows_to_select: List[int] = []
+
+        for rec in records:
+            cid = clip_identity.normalize_clip_id(rec.clip_id)
+            norm_p = os.path.normcase(os.path.normpath(rec.path))
+
+            matched_row = None
+            if cid and cid in existing_by_clip_id:
+                matched_row = existing_by_clip_id[cid][0]
+            elif norm_p in existing_by_path:
+                matched_row = existing_by_path[norm_p][0]
+
+            if matched_row is not None:
+                rows_to_select.append(matched_row)
+            else:
+                video = VideoFile(rec.path)
+                self.metadata_reconciler.hydrate(video, rec)
+                new_videos.append(video)
+
+        if new_videos:
+            for video in new_videos:
+                self._add_video_to_table(video)
+                self.table_controller.update_preview_for_video(video)
+
+            self.undo_stack.push(
+                ClipsCommand(
+                    add_fn=self._add_clip_entry,
+                    remove_fn=self._remove_clip_entry,
+                    row_fn=self._video_row,
+                    added=new_videos,
+                    description=f"Stage {len(new_videos)} clip(s) from Database",
+                )
+            )
+            start_row = self.table_controller.row_count() - len(new_videos)
+            rows_to_select.extend(range(start_row, self.table_controller.row_count()))
+
+        if rows_to_select:
+            self.table_controller.select_row(rows_to_select[0])
+
+        self._update_empty_state()
+        self.update_selection_counter()
+        self.activateWindow()
+        self.raise_()
+        self.statusBar().showMessage(f"Staged {len(new_videos)} new clip(s) from database ({len(records)} selected).")
 
     def show_manage_actresses_dialog(self):
         dialog = ManageActressesDialog(

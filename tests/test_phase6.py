@@ -59,7 +59,7 @@ from control_plane import (
     op_templates_detail,
 )
 from database import ActressModel
-from database.clip_repo import ClipRecordModel
+from database.clip_repo import ClipRecordModel, ClipRepository
 from database.connection import AppDatabase
 from database.history_repo import DataEditModel, HistoryRepository
 from database.schema import (
@@ -168,7 +168,7 @@ def test_migration_v5_to_v6_creates_data_edit_history(tmp_path):
         row = db.fetchone("SELECT revision FROM clip_records WHERE path_key = '/tmp/old.mp4'")
         assert row["revision"] == 1
         # And the capture table is writable.
-        hr = HistoryRepository(db)
+        hr = HistoryRepository(db, ClipRepository(db))
         edit = hr.record_data_edit(
             DataEditModel(
                 operation="clip.edit",

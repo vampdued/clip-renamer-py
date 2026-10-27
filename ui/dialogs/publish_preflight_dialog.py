@@ -1,0 +1,173 @@
+"""publish_preflight_dialog.py — Preflight conflict and adoption review modal before writing to V.FaP."""
+
+from __future__ import annotations
+
+from typing import Optional
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from design_system import DSCard, DSDialog
+from design_system.tokens import active_tokens
+from library_publisher import PublishPreflightReport
+
+
+class PublishPreflightDialog(DSDialog):
+    """Modal dialog displaying pre-publish conflict breakdown and simulation report."""
+
+    def __init__(
+        self,
+        report: PublishPreflightReport,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        subtitle = (
+            f"{report.total_ready} ready to publish • "
+            f"{report.total_adoptions} legacy adoption(s) • "
+            f"{report.total_conflicts} conflict(s)"
+        )
+        super().__init__(
+            title="Publish Preflight Review",
+            subtitle=subtitle,
+            icon_name="database",
+            parent=parent,
+        )
+        self.setMinimumSize(950, 580)
+        self.report = report
+
+        tokens = active_tokens()
+
+        # Summary Metric Cards Header
+        metrics_layout = QHBoxLayout()
+        metrics_layout.setSpacing(12)
+
+        duplicate_count = sum(1 for c in report.candidates if c.duplicate_pending)
+
+        metrics_layout.addWidget(
+            self._create_metric_card("Ready to Publish", str(report.total_ready), tokens.ACCENT_COMMIT)
+        )
+        metrics_layout.addWidget(
+            self._create_metric_card("Legacy Adoptions", str(report.total_adoptions), tokens.ACCENT_WARNING)
+        )
+        metrics_layout.addWidget(
+            self._create_metric_card("Hard Conflicts", str(report.total_conflicts), tokens.ACCENT_DANGER)
+        )
+        if duplicate_count > 0:
+            metrics_layout.addWidget(
+                self._create_metric_card("Duplicate Signatures", str(duplicate_count), tokens.ACCENT_PRIMARY)
+            )
+
+        self.content_layout.addLayout(metrics_layout)
+
+        # Candidates Table
+        self.table = QTableWidget()
+        self.table.setColumnCount(5)
+        self.table.setHorizontalHeaderLabels(["Clip ID", "Movie / Title", "Action", "Duplicate", "Details / Path"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+
+        self.content_layout.addWidget(self.table, 1)
+        self._populate_table()
+
+        # Action Buttons in Footer
+        self.add_action_button("Cancel", callback=self.reject)
+        self.confirm_btn = self.add_action_button(
+            "Proceed with Publication",
+            variant="commit",
+            callback=self.accept,
+        )
+        if report.total_ready == 0:
+            self.confirm_btn.setEnabled(False)
+
+    def _create_metric_card(self, label_text: str, value_text: str, color_hex: str) -> QWidget:
+        card = DSCard()
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(2)
+
+        val_label = QLabel(value_text)
+        val_label.setStyleSheet(f"font-size: 20px; font-weight: 700; color: {color_hex};")
+        title_label = QLabel(label_text)
+        tokens = active_tokens()
+        title_label.setStyleSheet(
+            f"font-size: 11px; font-weight: 600; color: {tokens.TEXT_MUTED}; text-transform: uppercase;"
+        )
+
+        layout.addWidget(val_label)
+        layout.addWidget(title_label)
+        return card
+
+    def _populate_table(self) -> None:
+        tokens = active_tokens()
+        self.table.setRowCount(len(self.report.candidates))
+
+        for row, candidate in enumerate(self.report.candidates):
+            rec = candidate.record
+
+            # Col 0: Clip ID
+            item_id = QTableWidgetItem(rec.clip_id or "—")
+            item_id.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.table.setItem(row, 0, item_id)
+
+            # Col 1: Movie / Title
+            display_title = rec.movie_title or rec.filename or "—"
+            if rec.year:
+                display_title += f" ({rec.year})"
+            item_title = QTableWidgetItem(display_title)
+            self.table.setItem(row, 1, item_title)
+
+            # Col 2: Action
+            action_label = {
+                "create_title_and_scene": "Create New",
+                "link_existing_title": "Link Title",
+                "adopt_legacy": "Adopt Legacy",
+                "conflict_skip": "Conflict (Skip)",
+            }.get(candidate.action, candidate.action)
+            item_action = QTableWidgetItem(action_label)
+            item_action.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+
+            if candidate.action == "create_title_and_scene":
+                item_action.setForeground(QColor(tokens.ACCENT_COMMIT))
+            elif candidate.action == "link_existing_title":
+                item_action.setForeground(QColor(tokens.ACCENT_PRIMARY))
+            elif candidate.action == "adopt_legacy":
+                item_action.setForeground(QColor(tokens.ACCENT_WARNING))
+            else:
+                item_action.setForeground(QColor(tokens.ACCENT_DANGER))
+            self.table.setItem(row, 2, item_action)
+
+            # Col 3: Duplicate
+            dup_text = "Pending" if candidate.duplicate_pending else "No"
+            item_dup = QTableWidgetItem(dup_text)
+            item_dup.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            if candidate.duplicate_pending:
+                item_dup.setForeground(QColor(tokens.ACCENT_PRIMARY))
+            else:
+                item_dup.setForeground(QColor(tokens.TEXT_MUTED))
+            self.table.setItem(row, 3, item_dup)
+
+            # Col 4: Details / Path
+            if candidate.conflict_reason:
+                details = f"{candidate.conflict_reason} • {rec.path}"
+            elif candidate.action == "adopt_legacy":
+                details = f"Adopting scene id {candidate.existing_scene_id} • {rec.path}"
+            else:
+                details = rec.path
+            item_details = QTableWidgetItem(details)
+            self.table.setItem(row, 4, item_details)

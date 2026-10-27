@@ -10,8 +10,10 @@ Theming and vector icons are owned by the canonical design_system package.
 """
 
 from ui.dialogs import (
+    ClipDatabaseDialog,
     ManageActressesDialog,
     RenameHistoryDialog,
+    PublishPreflightDialog,
     RenamePlanDialog,
     RenameSummaryDialog,
     TemplateBuilderDialog,
@@ -48,8 +50,10 @@ __all__ = [
     "ClipEdit",
     "display_value",
     "highlight_filename_syntax",
+    "ClipDatabaseDialog",
     "ManageActressesDialog",
     "RenameHistoryDialog",
+    "PublishPreflightDialog",
     "RenamePlanDialog",
     "RenameSummaryDialog",
     "TemplateBuilderDialog",

@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from database.connection import AppDatabase
 from database.actress_repo import ActressModel, ActressRepository
-from database.clip_repo import ClipRecordModel, ClipRepository
+from database.clip_repo import ClipRecordModel, ClipRepository, ClipQueryFilter, CastMember
 from database.history_repo import HistoryRepository, RenameBatchModel, RenameItemModel
 from database.migration import FirstRunSeeder
 from database.schema import MIGRATIONS
@@ -438,3 +438,102 @@ def test_rename_history_round_trips_the_clip_id(temp_db):
     assert fetched.items[0].clip_id == "cr_7k3m2q9xrt"
     assert fetched.items[0].to_legacy_dict()["clip_id"] == "cr_7k3m2q9xrt"
     assert repo.as_legacy_history()[0]["renames"][0]["clip_id"] == "cr_7k3m2q9xrt"
+
+
+def test_clip_repo_query_records_search_and_pagination(temp_db):
+    """Test query_records filtering, token search, wildcard escaping, and pagination."""
+    repo = ClipRepository(temp_db)
+
+    # Insert 3 test clips
+    repo.upsert(
+        ClipRecordModel(
+            path="/media/Aravinda.Sametha.2018.Anaganaganaga.mkv",
+            filename="Aravinda.Sametha.2018.Anaganaganaga.mkv",
+            movie_title="Aravinda Sametha Veera Raghava",
+            year="2018",
+            scene_tag="Anaganaganaga",
+            media_format="mkv",
+            source="BDREMUX",
+            cast=[CastMember(code="HN587", name="Pooja Hegde", tmdb_person_id=587753)],
+        )
+    )
+    repo.upsert(
+        ClipRecordModel(
+            path="/media/Aravinda.Sametha.2018.Peniviti.mkv",
+            filename="Aravinda.Sametha.2018.Peniviti.mkv",
+            movie_title="Aravinda Sametha Veera Raghava",
+            year="2018",
+            scene_tag="Peniviti",
+            media_format="mkv",
+            source="WEB-DL",
+        )
+    )
+    repo.upsert(
+        ClipRecordModel(
+            path="/media/Ala.Vaikunthapurramuloo.2020.Samajavaragamana.mp4",
+            filename="Ala.Vaikunthapurramuloo.2020.Samajavaragamana.mp4",
+            movie_title="Ala Vaikunthapurramuloo",
+            year="2020",
+            scene_tag="Samajavaragamana",
+            media_format="mp4",
+            source="BDREMUX",
+            cast=[CastMember(code="HN587", name="Pooja Hegde", tmdb_person_id=587753)],
+        )
+    )
+
+    # 1. Total count with default filter
+    records, total = repo.query_records()
+    assert total == 3
+    assert len(records) == 3
+
+    # 2. Search token across movie_title / scene_tag
+    records, total = repo.query_records(ClipQueryFilter(search_text="Peniviti"))
+    assert total == 1
+    assert records[0].scene_tag == "Peniviti"
+
+    # Multi-token search (movie + year)
+    records, total = repo.query_records(ClipQueryFilter(search_text="Aravinda 2018"))
+    assert total == 2
+    assert {r.scene_tag for r in records} == {"Anaganaganaga", "Peniviti"}
+
+    # Search token matching cast member name in cast_json
+    records, total = repo.query_records(ClipQueryFilter(search_text="Pooja"))
+    assert total == 2
+    assert {r.movie_title for r in records} == {"Aravinda Sametha Veera Raghava", "Ala Vaikunthapurramuloo"}
+
+    # 3. Dedicated column filters
+    records, total = repo.query_records(ClipQueryFilter(year="2020"))
+    assert total == 1
+    assert records[0].year == "2020"
+
+    records, total = repo.query_records(ClipQueryFilter(media_format="mp4"))
+    assert total == 1
+    assert records[0].media_format == "mp4"
+
+    records, total = repo.query_records(ClipQueryFilter(source="BDREMUX"))
+    assert total == 2
+
+    # 4. Sorting & whitelist fallback
+    # Invalid sort column falls back to updated_at
+    records, total = repo.query_records(ClipQueryFilter(sort_by="malicious_col; DROP TABLE--", sort_order="asc"))
+    assert total == 3
+
+    # Valid sort column: movie_title asc
+    records, total = repo.query_records(ClipQueryFilter(sort_by="movie_title", sort_order="asc"))
+    assert records[0].movie_title == "Ala Vaikunthapurramuloo"
+
+    # Valid sort column: year desc
+    records, total = repo.query_records(ClipQueryFilter(sort_by="year", sort_order="desc"))
+    assert records[0].year == "2020"
+
+    # 5. Pagination (limit + offset)
+    records, total = repo.query_records(ClipQueryFilter(limit=2, offset=0, sort_by="year", sort_order="asc"))
+    assert total == 3
+    assert len(records) == 2
+    assert records[0].year == "2018"
+    assert records[1].year == "2018"
+
+    records, total = repo.query_records(ClipQueryFilter(limit=2, offset=2, sort_by="year", sort_order="asc"))
+    assert total == 3
+    assert len(records) == 1
+    assert records[0].year == "2020"
