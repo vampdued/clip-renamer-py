@@ -510,7 +510,12 @@ class CastChipsBar(QWidget):
         active_set = {h.strip().lower() for h in active_text.split(",") if h.strip()}
 
         for person in self._cast:
-            name = person.get("name", "").strip()
+            if isinstance(person, str):
+                name = person.strip()
+            elif isinstance(person, dict):
+                name = str(person.get("name", "")).strip()
+            else:
+                continue
             if not name:
                 continue
             is_active = name.lower() in active_set

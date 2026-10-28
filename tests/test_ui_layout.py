@@ -96,25 +96,20 @@ def test_command_bar_clusters_and_undo_redo_sync(renamer_window):
 def test_footer_buttons_modernization_and_selection_reactivity(renamer_window):
     """Verify footer action buttons use DSButton, emerald commit variant, and update labels dynamically."""
     rename_btn = renamer_window.rename_btn
-    preview_btn = renamer_window.preview_all_btn
     history_btn = renamer_window.history_btn
 
+    assert not hasattr(renamer_window, "preview_all_btn")
     assert isinstance(rename_btn, DSButton)
-    assert isinstance(preview_btn, DSButton)
     assert isinstance(history_btn, DSButton)
 
     assert rename_btn.property("variant") == "commit"
     assert rename_btn.property("buttonSize") == "sm"
-    assert preview_btn.property("variant") == "default"
-    assert preview_btn.property("buttonSize") == "sm"
     assert history_btn.property("variant") == "ghost"
     assert history_btn.property("buttonSize") == "sm"
 
     # Initial state (0 files loaded)
     assert rename_btn.text() == "Rename Selected"
     assert not rename_btn.isEnabled()
-    assert preview_btn.text() == "Preview All"
-    assert not preview_btn.isEnabled()
 
     # Add 3 videos
     for i in range(3):
@@ -122,8 +117,6 @@ def test_footer_buttons_modernization_and_selection_reactivity(renamer_window):
         renamer_window._add_video_to_table(v)
 
     renamer_window.update_selection_counter()
-    assert preview_btn.text() == "Preview All (3)"
-    assert preview_btn.isEnabled()
     assert rename_btn.text() == "Rename Selected"
     assert not rename_btn.isEnabled()
 

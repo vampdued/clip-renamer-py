@@ -101,7 +101,7 @@ def test_status_bar_unified_actions(renamer_app):
 
     # Global action buttons are permanently embedded in the status bar
     assert hasattr(renamer_app, "status_actions_widget")
-    assert renamer_app.preview_all_btn.parent() == renamer_app.status_actions_widget
+    assert not hasattr(renamer_app, "preview_all_btn")
     assert renamer_app.history_btn.parent() == renamer_app.status_actions_widget
     assert renamer_app.rename_btn.parent() == renamer_app.status_actions_widget
 
@@ -442,3 +442,14 @@ def test_on_file_select_table_restores_cached_movie_cast(renamer_app):
 
     assert renamer_app.inspector_panel.tmdb_movie_link_btn.isHidden()
     assert renamer_app.inspector_panel.cast_chips_bar.isHidden()
+
+
+def test_cast_chips_accepts_string_items():
+    from ui.widgets.tmdb_widgets import CastChipsBar
+
+    bar = CastChipsBar()
+    bar.set_cast(["Kajal Aggarwal", {"name": "Samantha Ruth Prabhu"}])
+    assert not bar.isHidden()
+    assert len(bar._chips) == 2
+    assert "kajal aggarwal" in bar._chips
+    assert "samantha ruth prabhu" in bar._chips

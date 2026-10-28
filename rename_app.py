@@ -721,9 +721,6 @@ class ClipRenamerApp(QMainWindow):
             if hasattr(self, 'rename_btn'):
                 self.rename_btn.setText("Rename Selected")
                 self.rename_btn.setEnabled(False)
-        if hasattr(self, 'preview_all_btn'):
-            self.preview_all_btn.setText(f"Preview All ({total})" if total > 0 else "Preview All")
-            self.preview_all_btn.setEnabled(total > 0)
 
     def create_widgets(self):
         self.central_widget = QWidget()
@@ -919,8 +916,6 @@ class ClipRenamerApp(QMainWindow):
         self.movie_enrichment.previewRefreshRequested.connect(self.update_preview_from_form)
 
         # Global action buttons (status bar)
-        self.preview_all_btn = DSButton("Preview All", variant="default", size="sm", icon_name="preview")
-        self.preview_all_btn.setEnabled(False)
         self.history_btn = DSButton("History", variant="ghost", size="sm", icon_name="history")
         self.rename_btn = DSButton("Rename Selected", variant="commit", size="sm", icon_name="sparkles")
         self.rename_btn.setEnabled(False)
@@ -1228,7 +1223,6 @@ class ClipRenamerApp(QMainWindow):
         actions_layout.setSpacing(6)
         actions_layout.addWidget(self.selection_count_label)
         actions_layout.addWidget(_create_vsep())
-        actions_layout.addWidget(self.preview_all_btn)
         actions_layout.addWidget(self.history_btn)
         actions_layout.addWidget(self.rename_btn)
         status_bar.addPermanentWidget(self.status_actions_widget)
@@ -1265,7 +1259,6 @@ class ClipRenamerApp(QMainWindow):
         # Phase 3: selection changes republish the live GUI snapshot.
         self.table_controller.selection_changed.connect(self._refresh_snapshot)
         self.rename_btn.clicked.connect(self.rename_files)
-        self.preview_all_btn.clicked.connect(self.preview_all)
         self.history_btn.clicked.connect(self.show_history_window)
         # Align the table controller's live-preview formatter with the active template
         self._sync_controller_format_options()
@@ -1369,7 +1362,6 @@ class ClipRenamerApp(QMainWindow):
             self.select_none_btn.setIcon(get_icon("clear"))
         if hasattr(self, 'invert_action'):
             self.invert_action.setIcon(get_icon("invert"))
-        self.preview_all_btn.setIcon(get_icon("preview"))
         self.history_btn.setIcon(get_icon("history"))
         self.rename_btn.setIcon(get_icon("rename", color_override=tokens.TEXT_ON_COMMIT))
         if hasattr(self, 'empty_drop_zone'):
