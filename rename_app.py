@@ -3765,7 +3765,12 @@ class ClipRenamerApp(QMainWindow):
 
     def _on_project_mutation(self, *_args) -> None:
         if not self._loading_project and not self._applying_probe:
-            self.project_session.mark_dirty()
+            session = getattr(self, "project_session", None)
+            if session is not None:
+                has_clips = bool(getattr(self, "table_controller", None) and self.table_controller.clips)
+                is_named = bool(session.path)
+                if has_clips or is_named:
+                    session.mark_dirty()
 
     def _on_clips_changed(self, clips) -> None:
         """Mark the project dirty only when the clip *set* changes.
@@ -3777,7 +3782,11 @@ class ClipRenamerApp(QMainWindow):
         changed = paths != self._clip_path_set
         self._clip_path_set = paths
         if changed:
-            self._on_project_mutation()
+            session = getattr(self, "project_session", None)
+            if session is not None and not session.path and not paths:
+                session.clear_dirty()
+            else:
+                self._on_project_mutation()
 
     def _maybe_offer_recovery(self) -> None:
         """Startup: launch blank, then offer the sidecar an unclean exit left behind."""

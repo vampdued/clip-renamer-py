@@ -372,3 +372,41 @@ def test_keep_as_missing_clips_fail_planning_with_a_clear_status(app_factory, tm
     assert plan.items[0].status == "missing"
     assert plan.pending_items == []
     assert plan.missing_count == 1
+
+
+def test_untitled_empty_session_recipe_changes_never_mark_dirty(app_factory):
+    """Changing template preset or settings on an empty untitled workspace stays clean."""
+    window = app_factory()
+    assert window.project_session.path is None
+    assert window.table_controller.row_count() == 0
+    assert window.project_session.is_dirty is False
+
+    # Switching presets on empty table must not dirty untitled session
+    presets = list(window.all_naming_presets.keys())
+    alt_preset = presets[1] if len(presets) > 1 else presets[0]
+    window._on_preset_changed(alt_preset)
+    assert window.project_session.is_dirty is False
+    assert "*" not in window.windowTitle()
+
+    # Changing collision strategy must not dirty untitled session
+    window.set_collision_strategy("overwrite")
+    assert window.project_session.is_dirty is False
+    assert "*" not in window.windowTitle()
+
+
+def test_untitled_session_clearing_all_clips_resets_dirty(app_factory, tmp_path):
+    """Adding clips dirties untitled session; clearing them all reverts dirty state."""
+    clip = tmp_path / "Temporary.mkv"
+    clip.write_bytes(b"x")
+
+    window = app_factory()
+    assert window.project_session.is_dirty is False
+
+    _add_clip(window, clip)
+    assert window.project_session.is_dirty is True
+    assert "Untitled *" in window.windowTitle()
+
+    # Clear all clips
+    window.table_controller.clear()
+    assert window.project_session.is_dirty is False
+    assert "*" not in window.windowTitle()
