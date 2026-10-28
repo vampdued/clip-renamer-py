@@ -308,6 +308,14 @@ class DSTemplateSelectButton(DSButton):
         return super().blockSignals(b)
 
 
+def _create_vsep() -> QFrame:
+    sep = QFrame()
+    sep.setFrameShape(QFrame.Shape.VLine)
+    sep.setFrameShadow(QFrame.Shadow.Plain)
+    sep.setStyleSheet("color: palette(midlight); max-height: 16px; margin: 6px 0px;")
+    return sep
+
+
 class ClipRenamerApp(QMainWindow):
     #: Emitted on the GUI thread after a background auto-publish finishes.
     #: (current path, PublishResult) — tests and status surfaces can await it.
@@ -672,11 +680,22 @@ class ClipRenamerApp(QMainWindow):
         )
 
     def toggle_sidebar(self):
-        if not hasattr(self, 'sidebar_widget'):
+        if not hasattr(self, 'sidebar_widget') or not hasattr(self, 'main_splitter'):
             return
         is_visible = not self.sidebar_widget.isHidden()
         new_state = not is_visible
-        self.sidebar_widget.setVisible(new_state)
+        if not new_state:
+            sizes = self.main_splitter.sizes()
+            if len(sizes) > 1 and sizes[1] > 100:
+                self._last_sidebar_width = sizes[1]
+            self.sidebar_widget.setVisible(False)
+        else:
+            self.sidebar_widget.setVisible(True)
+            last_w = getattr(self, '_last_sidebar_width', 380)
+            sizes = self.main_splitter.sizes()
+            if len(sizes) > 1:
+                total_w = sum(sizes)
+                self.main_splitter.setSizes([max(100, total_w - last_w), last_w])
         if hasattr(self, 'sidebar_toggle_btn'):
             self.sidebar_toggle_btn.setChecked(new_state)
         if hasattr(self, 'toggle_sidebar_action'):
@@ -708,13 +727,6 @@ class ClipRenamerApp(QMainWindow):
         # Command toolbar (top 3-zone layout)
         self.command_bar = CommandToolBar()
         self.command_bar.setObjectName("CommandBar")
-
-        def _create_vsep() -> QFrame:
-            sep = QFrame()
-            sep.setFrameShape(QFrame.Shape.VLine)
-            sep.setFrameShadow(QFrame.Shadow.Plain)
-            sep.setStyleSheet("color: palette(midlight); max-height: 16px; margin: 6px 0px;")
-            return sep
 
         # Left zone: Add Files, Undo, Redo, Select dropdown, Remove
         left_box = QWidget()
@@ -813,12 +825,6 @@ class ClipRenamerApp(QMainWindow):
 
         right_layout.addWidget(template_group)
         right_layout.addWidget(_create_vsep())
-
-        self.selection_count_label = QLabel("0 files")
-        self.selection_count_label.setObjectName("SelectionCountPill")
-        self.selection_count_label.setFixedHeight(28)
-        self.selection_count_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        right_layout.addWidget(self.selection_count_label)
 
         self.sidebar_toggle_btn = DSButton("Inspector", variant="default", size="sm", icon_name="sidebar")
         self.sidebar_toggle_btn.setObjectName("InspectorToggleBtn")
@@ -1206,10 +1212,17 @@ class ClipRenamerApp(QMainWindow):
         status_bar.setSizeGripEnabled(False)
         status_bar.showMessage("Ready. Drag and drop video files here or use 'Select Files'.")
 
+        self.selection_count_label = QLabel("0 files")
+        self.selection_count_label.setObjectName("SelectionCountPill")
+        self.selection_count_label.setFixedHeight(22)
+        self.selection_count_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
         self.status_actions_widget = QWidget()
         actions_layout = QHBoxLayout(self.status_actions_widget)
         actions_layout.setContentsMargins(0, 0, 12, 0)
         actions_layout.setSpacing(6)
+        actions_layout.addWidget(self.selection_count_label)
+        actions_layout.addWidget(_create_vsep())
         actions_layout.addWidget(self.preview_all_btn)
         actions_layout.addWidget(self.history_btn)
         actions_layout.addWidget(self.rename_btn)

@@ -252,10 +252,10 @@ class ClipInspectorPanel(QWidget):
 
         self.sidebar_close_btn = QPushButton()
         self.sidebar_close_btn.setObjectName("InspectorCloseBtn")
-        self.sidebar_close_btn.setToolTip("Close Inspector (Ctrl+B)")
-        self.sidebar_close_btn.setFixedSize(22, 22)
-        self.sidebar_close_btn.setIcon(get_icon("close"))
-        self.sidebar_close_btn.setIconSize(QSize(13, 13))
+        self.sidebar_close_btn.setToolTip("Collapse Inspector (Ctrl+B)")
+        self.sidebar_close_btn.setFixedSize(24, 24)
+        self.sidebar_close_btn.setIcon(get_icon("panel_right_close", size=16))
+        self.sidebar_close_btn.setIconSize(QSize(16, 16))
         self.sidebar_close_btn.clicked.connect(self.closeRequested.emit)
         header_hlayout.addWidget(self.sidebar_close_btn)
 
@@ -708,7 +708,7 @@ class ClipInspectorPanel(QWidget):
         self.current_theme = theme_name
         self.preview_label.setStyleSheet("")
         self.thumbnail_label.setStyleSheet("")  # style via QSS object name
-        self.sidebar_close_btn.setIcon(get_icon("close"))
+        self.sidebar_close_btn.setIcon(get_icon("panel_right_close", size=16))
         if self._raw_preview_text:
             self.set_raw_preview(self._raw_preview_text)
 

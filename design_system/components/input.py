@@ -62,11 +62,13 @@ class DSSearchInput(DSLineEdit):
     textCleared = Signal()
 
     def __init__(self, placeholder: str = "Search… (Ctrl+F)", parent: Optional[QWidget] = None):
-        super().__init__(placeholder=placeholder, leading_icon="search", clearable=False, parent=parent)
+        super().__init__(placeholder=placeholder, leading_icon=None, clearable=False, parent=parent)
         self.setObjectName("PillSearch")
         self.setMinimumWidth(240)
         self.setMaximumWidth(420)
         self._clear_color: Optional[str] = None
+        self.set_leading_icon("search", color_override=active_tokens().TEXT_SECONDARY, size=16)
+        self.setTextMargins(8, 0, 8, 0)
 
         # Setup live vector clear action
         self._clear_action = QAction(self)
@@ -87,7 +89,9 @@ class DSSearchInput(DSLineEdit):
 
     def refresh_vector_icon(self):
         """Re-renders both the leading search icon and trailing clear icon."""
-        super().refresh_vector_icon()
+        self.set_leading_icon(
+            "search", color_override=self._leading_icon_color or active_tokens().TEXT_SECONDARY, size=16
+        )
         if self._clear_action:
             self.set_clear_icon(self._clear_color)
 
