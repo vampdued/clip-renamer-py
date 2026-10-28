@@ -7,6 +7,8 @@ import tempfile
 import pytest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from design_system.font_config import configure_font_engine
+
 # Set offscreen platform for headless, stable execution if not explicitly specified
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -18,8 +20,10 @@ os.environ["CLIP_RENAMER_DATA_DIR"] = _TEST_DATA_DIR
 os.environ["APPDATA"] = _TEST_DATA_DIR
 os.environ["XDG_DATA_HOME"] = _TEST_DATA_DIR
 
-# Ensure single application instance for the entire test session
+# Ensure single application instance for the entire test session with configured font engine
+configure_font_engine()
 _qapp = QApplication.instance() or QApplication([])
+configure_font_engine()
 
 
 @pytest.fixture(autouse=True)

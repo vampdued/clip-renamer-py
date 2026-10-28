@@ -76,7 +76,14 @@ from ui.controllers.undo_commands import (
     RenameBatchCommand,
 )
 from undo_stack import UndoStack
-from design_system import DSTableWidget, DSButton, DSSearchInput, DSMenu, ThemeManager
+from design_system import (
+    DSTableWidget,
+    DSButton,
+    DSSearchInput,
+    DSMenu,
+    ThemeManager,
+    configure_font_engine,
+)
 from design_system.icons import get_icon
 from design_system.tokens import active_tokens
 from version import __version__
@@ -4489,8 +4496,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                 data_dir.root,
                 ", ".join(sorted(path.name for path in moved)),
             )
+    configure_font_engine()
     program = sys.argv[0] if sys.argv else "clip-renamer"
     app = QApplication(_qt_argv([program] + args))
+    configure_font_engine()
     app.setWindowIcon(get_app_icon())
 
     available_styles = QStyleFactory.keys()

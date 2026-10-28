@@ -256,3 +256,24 @@ def test_ds_search_input_live_clear_and_signals():
     search.update_icons(icon_color="#ffffff", clear_color="#ef4444")
     assert not search._leading_action.icon().isNull()
     assert not search._clear_action.icon().isNull()
+
+
+def test_font_engine_configuration_and_tokens():
+    from design_system.tokens import TypographyTokens
+    from design_system.font_config import configure_font_engine
+    from PySide6.QtCore import QLoggingCategory
+    from PySide6.QtGui import QFont
+
+    # 1. Verify TypographyTokens contains Nirmala UI for complex Indic scripts
+    tokens = TypographyTokens()
+    assert '"Segoe UI Variable"' in tokens.FONT_FAMILY_SANS
+    assert '"Nirmala UI"' in tokens.FONT_FAMILY_SANS
+
+    # 2. Configure font engine and verify substitutions and logging rules
+    configure_font_engine()
+
+    substitutes = [s.lower() for s in QFont.substitutes("Segoe UI Variable")]
+    assert "nirmala ui" in substitutes or "segoe ui" in substitutes
+
+    cat = QLoggingCategory("qt.text.font.db")
+    assert not cat.isWarningEnabled()

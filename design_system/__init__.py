@@ -26,6 +26,7 @@ from design_system.components import (
     DSDialog,
     clamp_dialog_to_screen,
 )
+from design_system.font_config import configure_font_engine
 
 
 class ThemeManager:
@@ -35,6 +36,7 @@ class ThemeManager:
         self.current_theme: Literal["dark", "light"] = "light"
 
     def apply(self, app: QApplication, theme_name: Literal["dark", "light"] = "light"):
+        configure_font_engine()
         self.current_theme = theme_name
         tokens = get_tokens(theme_name)
         set_active_theme(theme_name)
@@ -91,4 +93,5 @@ __all__ = [
     "DSMenu",
     "DSDialog",
     "clamp_dialog_to_screen",
+    "configure_font_engine",
 ]
