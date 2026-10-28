@@ -87,11 +87,29 @@ flowchart TD
 
 #### 1. Core Clamping Engine: `clamp_dialog_to_screen()`
 Located in `design_system/components/dialog.py`:
+```python
+def clamp_dialog_to_screen(
+    dialog: QWidget,
+    target_size: Optional[QSize] = None,
+    max_pct_w: float = 0.94,
+    max_pct_h: float = 0.92,
+    center: bool = True,
+    available_geometry: Optional[QRect] = None,
+) -> None:
+    """Clamps a window dialog within its active screen's available geometry.
+
+    Supports injection of available_geometry for deterministic offscreen unit testing.
+    Accounts for device pixel ratio, taskbars, dock positions, and multi-monitor offsets.
+    Relaxes rigid minimum size constraints if they exceed physical screen bounds.
+    """
+```
 * **Screen Resolution Pipeline**:
-  1. `parent = dialog.parent()`
-  2. `screen = dialog.screen() or (parent.screen() if parent and hasattr(parent, 'screen') else None) or QApplication.primaryScreen()`
-  3. If `screen is None`, returns safely without exception.
-  4. `avail = screen.availableGeometry()`
+  1. `avail = available_geometry` if provided (e.g. for deterministic unit testing).
+  2. Otherwise:
+     - `parent = dialog.parent()`
+     - `screen = dialog.screen() or (parent.screen() if parent and hasattr(parent, 'screen') else None) or QApplication.primaryScreen()`
+     - If `screen is None`, returns safely without exception.
+     - `avail = screen.availableGeometry()`
 * **Dimension Calculation**:
   - `max_w = int(avail.width() * max_pct_w)`
   - `max_h = int(avail.height() * max_pct_h)`
@@ -123,8 +141,8 @@ Located in `design_system/components/dialog.py`:
 
 #### 3. Detail Drawer Scroll Containment (`ManageActressesDialog`)
 In `ui/dialogs/actress_manager_dialog.py`:
-* Wraps the inner contents of `_build_detail_drawer()` inside a `QScrollArea` with `widgetResizable=True` and horizontal scrollbar disabled.
-* Subclasses `DSDialog` or ensures standalone instances run `clamp_dialog_to_screen` on `showEvent`.
+* Wraps the inner contents of `_build_detail_drawer()` inside a `QScrollArea` with `widgetResizable=True`, `horizontalScrollBarPolicy = ScrollBarAlwaysOff`, and `frameShape = QFrame.Shape.NoFrame` to prevent double borders.
+* Retains `ManageActressesDialog(QDialog)` as its base class (preserving its bespoke search pills, splitter, and commit footer) and implements `showEvent()` to call `clamp_dialog_to_screen(self, target_size=QSize(1060, 680))` when `not getattr(self, "embedded", False)`.
 
 ---
 
@@ -176,7 +194,7 @@ During design synthesis, four alternative approaches were evaluated and rejected
 |---|---|---|---|
 | 1 | `design_system/components/dialog.py` | Modify | Implement `clamp_dialog_to_screen()`, add `showEvent` clamping in `DSDialog` guarded by `isWindow()` and `_clamped_once`, and add `set_preferred_size()`. |
 | 2 | `design_system/__init__.py` | Modify | Export `clamp_dialog_to_screen` for direct consumption by tests and standalone widgets. |
-| 3 | `ui/dialogs/actress_manager_dialog.py` | Modify | Wrap `_build_detail_drawer()` contents in a `QScrollArea` (`widgetResizable=True`), relax `setMinimumSize` to `860×500`, set preferred size `1060×680`, and add `showEvent` clamping in standalone mode. |
+| 3 | `ui/dialogs/actress_manager_dialog.py` | Modify | Retain `ManageActressesDialog(QDialog)` base class; wrap `_build_detail_drawer()` in `QScrollArea` (`widgetResizable=True`, `frameShape=NoFrame`), relax `setMinimumSize` to `860×500`, set preferred size `1060×680`, and add `showEvent` clamping in standalone mode. |
 | 4 | `ui/dialogs/database_dialog.py` | Modify | Update `DatabaseManagerDialog` to use preferred size `1240×760` and relaxed `setMinimumSize(960, 520)` instead of rigid `1300×840` / `1080×680`. |
 | 5 | `ui/dialogs/clip_database_dialog.py` | Modify | Update `ClipDatabaseDialog` to use preferred size `1240×760` and relaxed `setMinimumSize(920, 520)` instead of rigid `1280×800` / `1050×650`. |
 | 6 | `ui/dialogs/history_dialog.py` | Modify | Set preferred size `900×580` and relax `setMinimumSize` from `750×550` to `720×460`. |
