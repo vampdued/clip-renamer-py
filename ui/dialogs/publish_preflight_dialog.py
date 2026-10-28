@@ -39,7 +39,8 @@ class PublishPreflightDialog(DSDialog):
             icon_name="database",
             parent=parent,
         )
-        self.setMinimumSize(950, 580)
+        self.set_preferred_size(950, 580)
+        self.setMinimumSize(820, 480)
         self.report = report
 
         tokens = active_tokens()

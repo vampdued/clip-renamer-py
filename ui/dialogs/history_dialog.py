@@ -55,7 +55,8 @@ class RenameHistoryDialog(DSDialog):
             icon_name="history",
             parent=parent,
         )
-        self.setMinimumSize(750, 550)
+        self.set_preferred_size(900, 580)
+        self.setMinimumSize(720, 460)
         self.history_data = history_data
         self.undo_callback = undo_callback
         self.reapply_callback = reapply_callback

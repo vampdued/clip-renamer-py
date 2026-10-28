@@ -34,7 +34,8 @@ class RenameSummaryDialog(DSDialog):
             icon_name="check_square",
             parent=parent,
         )
-        self.setMinimumSize(650, 450)
+        self.set_preferred_size(650, 450)
+        self.setMinimumSize(560, 380)
 
         # Summary metrics
         metrics_html_parts: List[str] = []

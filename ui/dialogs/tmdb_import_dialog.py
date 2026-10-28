@@ -408,8 +408,8 @@ class TmdbImportDialog(DSDialog):
             icon_name="sparkles",
             parent=parent,
         )
-        self.setMinimumSize(680, 540)
-        self.resize(720, 600)
+        self.set_preferred_size(720, 600)
+        self.setMinimumSize(640, 480)
 
         self.tmdb_cache = tmdb_cache
         self.existing_heroines = existing_heroines or {}

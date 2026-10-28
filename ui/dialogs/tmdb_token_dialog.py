@@ -168,7 +168,8 @@ class TmdbTokenDialog(DSDialog):
         self.footer_layout.addWidget(self.clear_button)
         self.add_action_button("Close", callback=self.reject)
         self.footer_layout.addWidget(self.save_button)
-        self.resize(600, 260)
+        self.set_preferred_size(560, 360)
+        self.setMinimumSize(480, 300)
 
         # Useful stable aliases
         self.token_input = self.token_edit

@@ -36,8 +36,8 @@ class TemplateBuilderDialog(DSDialog):
             icon_name="template",
             parent=parent,
         )
-        self.setMinimumSize(720, 520)
-        self.resize(760, 540)
+        self.set_preferred_size(760, 540)
+        self.setMinimumSize(680, 460)
 
         self.custom_presets = dict(custom_presets or {})
         self.all_presets: Dict[str, str] = {**FACTORY_PRESETS, **self.custom_presets}

@@ -260,8 +260,8 @@ class DatabaseManagerDialog(DSDialog):
             icon_name="database",
             parent=parent,
         )
-        self.resize(1300, 840)
-        self.setMinimumSize(1080, 680)
+        self.set_preferred_size(1240, 760)
+        self.setMinimumSize(960, 520)
 
         self.clip_repo = clip_repo
         self.history_repo = history_repo

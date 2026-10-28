@@ -6,7 +6,7 @@ from design_system.components.card import DSCard
 from design_system.components.tabs import DSSegmentedTabs
 from design_system.components.table import DSTableWidget
 from design_system.components.menu import DSMenu
-from design_system.components.dialog import DSDialog
+from design_system.components.dialog import DSDialog, clamp_dialog_to_screen
 
 __all__ = [
     "DSButton",
@@ -17,4 +17,5 @@ __all__ = [
     "DSTableWidget",
     "DSMenu",
     "DSDialog",
+    "clamp_dialog_to_screen",
 ]

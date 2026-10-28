@@ -30,7 +30,8 @@ class RenamePlanDialog(DSDialog):
             icon_name="preview",
             parent=parent,
         )
-        self.setMinimumSize(900, 500)
+        self.set_preferred_size(920, 540)
+        self.setMinimumSize(780, 440)
         self.plan = plan
         self.execute_plan = False
 

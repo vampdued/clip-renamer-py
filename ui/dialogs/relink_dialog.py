@@ -46,7 +46,8 @@ class RelinkDialog(DSDialog):
             icon_name="link",
             parent=parent,
         )
-        self.setMinimumSize(880, 520)
+        self.set_preferred_size(880, 520)
+        self.setMinimumSize(740, 440)
         self._missing: List[Tuple[str, Optional[int]]] = [(str(path), size) for path, size in missing_clips]
         self._decisions: Dict[str, Tuple[str, Optional[str]]] = {path: (KEEP, None) for path, _size in self._missing}
 

@@ -24,6 +24,7 @@ from design_system.components import (
     DSTableWidget,
     DSMenu,
     DSDialog,
+    clamp_dialog_to_screen,
 )
 
 
@@ -89,4 +90,5 @@ __all__ = [
     "DSTableWidget",
     "DSMenu",
     "DSDialog",
+    "clamp_dialog_to_screen",
 ]

@@ -18,7 +18,7 @@ import os
 from typing import Any, Dict, List, Optional, Set
 
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap, QShowEvent
 from PySide6.QtWidgets import (
     QDialog,
     QFormLayout,
@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -42,7 +43,7 @@ from PySide6.QtWidgets import (
 import tmdb
 from ui.dialogs.tmdb_import_dialog import TmdbImportDialog
 from ui.tmdb_worker import TmdbEnrichmentWorker
-from design_system import DSButton
+from design_system import DSButton, clamp_dialog_to_screen
 from design_system.components.input import DSSearchInput
 from design_system.icons import get_icon
 from design_system.tokens import active_tokens, SpatialTokens
@@ -357,7 +358,7 @@ class ManageActressesDialog(QDialog):
             self.setWindowFlags(Qt.WindowType.Widget)
         else:
             self.setWindowTitle("Manage Actresses & Identity Hub")
-            self.setMinimumSize(920, 600)
+            self.setMinimumSize(860, 500)
             self.resize(1060, 680)
 
         self.tmdb_cache = tmdb_cache
@@ -383,6 +384,12 @@ class ManageActressesDialog(QDialog):
 
         self._build_ui()
         self.populate_table()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if not getattr(self, "embedded", False) and not getattr(self, "_clamped_once", False):
+            self._clamped_once = True
+            clamp_dialog_to_screen(self, target_size=QSize(1060, 680))
 
     def _build_ui(self) -> None:
         main_layout = QVBoxLayout(self)
@@ -610,7 +617,13 @@ class ManageActressesDialog(QDialog):
         self.drawer_bio_text.setPlaceholderText("No biography available.")
         layout.addWidget(self.drawer_bio_text, 1)
 
-        return drawer
+        scroll = QScrollArea()
+        scroll.setObjectName("DetailDrawerScrollArea")
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(drawer)
+        return scroll
 
     def _set_filter_tag(self, tag: Optional[str], favorites_only: bool = False) -> None:
         """Sets active filter pill and refreshes table."""

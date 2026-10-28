@@ -89,8 +89,8 @@ class ClipDatabaseDialog(DSDialog):
             self.setWindowFlags(Qt.WindowType.Widget)
             self.root_layout.setContentsMargins(0, 0, 0, 0)
         else:
-            self.resize(1280, 800)
-            self.setMinimumSize(1050, 650)
+            self.set_preferred_size(1240, 760)
+            self.setMinimumSize(920, 520)
 
         self.clip_repo = clip_repo
         self.history_repo = history_repo
