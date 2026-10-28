@@ -504,6 +504,7 @@ def build_stylesheet(
         /* Main clip grid: docked flush under the command bar */
         QTableWidget#ClipTable {{
             border: none;
+            border-top: none;
             border-right: 1px solid {c.BORDER_DEFAULT};
         }}
         QHeaderView::section {{

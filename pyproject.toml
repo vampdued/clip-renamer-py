@@ -47,3 +47,9 @@ line-ending = "auto"
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+addopts = "-n auto --dist=loadfile"
+
+[dependency-groups]
+dev = [
+    "pytest-xdist>=3.8.0",
+]

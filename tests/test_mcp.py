@@ -269,6 +269,7 @@ def live_instance(tmp_path, monkeypatch):
     home = tmp_path / "xdg"
     home.mkdir()
     monkeypatch.setenv("XDG_DATA_HOME", str(home))
+    monkeypatch.setenv("APPDATA", str(home))
     other = tmp_path / "other"
     other.mkdir()
     iid = register_instance(data_dir=other, argv_label="gui")

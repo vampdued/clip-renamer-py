@@ -13,8 +13,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # Force every test run into a throwaway Data Directory. This is deliberately an
 # assignment rather than a setdefault: a test run must never read or write the
 # developer's real data directory, whatever the ambient environment says.
-_TEST_DATA_DIR = tempfile.mkdtemp(prefix="clip-renamer-tests-")
+_TEST_DATA_DIR = tempfile.mkdtemp(prefix=f"clip-renamer-tests-{os.getpid()}-")
 os.environ["CLIP_RENAMER_DATA_DIR"] = _TEST_DATA_DIR
+os.environ["APPDATA"] = _TEST_DATA_DIR
+os.environ["XDG_DATA_HOME"] = _TEST_DATA_DIR
 
 # Ensure single application instance for the entire test session
 _qapp = QApplication.instance() or QApplication([])
@@ -28,8 +30,16 @@ def clean_qt_widgets():
     if app is not None:
         app.processEvents()
         for widget in app.topLevelWidgets():
-            widget.close()
-            widget.deleteLater()
+            if hasattr(widget, "shutdown") and callable(widget.shutdown):
+                try:
+                    widget.shutdown()
+                except Exception:
+                    pass
+            try:
+                widget.close()
+                widget.deleteLater()
+            except RuntimeError:
+                pass
         app.processEvents()
         gc.collect()
 
@@ -82,7 +92,15 @@ def pytest_sessionfinish(session, exitstatus):
     if app is not None:
         app.processEvents()
         for widget in app.topLevelWidgets():
-            widget.close()
-            widget.deleteLater()
+            if hasattr(widget, "shutdown") and callable(widget.shutdown):
+                try:
+                    widget.shutdown()
+                except Exception:
+                    pass
+            try:
+                widget.close()
+                widget.deleteLater()
+            except RuntimeError:
+                pass
         app.processEvents()
         gc.collect()

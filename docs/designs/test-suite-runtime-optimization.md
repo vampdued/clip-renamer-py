@@ -368,6 +368,7 @@ Cache `ffmpeg` and `ffprobe` detection at the class level using double-checked l
       with cls._cache_lock:
           cls._cached_tools = None
 
+
   @classmethod
   @contextlib.contextmanager
   def mock_tool_availability(cls, ffmpeg: bool = True, ffprobe: bool = True):

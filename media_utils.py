@@ -9,12 +9,14 @@ Consolidates:
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
 import os
 import re
 import subprocess
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -59,6 +61,9 @@ class MediaProbeResult:
 class MediaInspector:
     """Deep module coordinating media analysis and thumbnail creation."""
 
+    _cached_tools: Optional[ToolAvailability] = None
+    _cache_lock: threading.Lock = threading.Lock()
+
     def __init__(
         self,
         ffmpeg_path: str = FFMPEG_PATH,
@@ -71,25 +76,57 @@ class MediaInspector:
         self.probe_timeout = probe_timeout
         self.thumb_timeout = thumb_timeout
 
-    def check_tools(self) -> ToolAvailability:
-        """Checks if ffmpeg and ffprobe are available and executable."""
+    def check_tools(self, force_refresh: bool = False) -> ToolAvailability:
+        """Checks if ffmpeg and ffprobe are available and executable (cached per-process)."""
+        is_default_paths = self.ffmpeg_path == FFMPEG_PATH and self.ffprobe_path == FFPROBE_PATH
+        if is_default_paths and not force_refresh and MediaInspector._cached_tools is not None:
+            return MediaInspector._cached_tools
 
-        def tool_exists(cmd: str) -> bool:
-            try:
-                proc = subprocess.run(
-                    [cmd, '-version'],
-                    capture_output=True,
-                    text=True,
-                    encoding='utf-8',
-                    errors='replace',
-                    timeout=5,
-                    startupinfo=self._get_startupinfo(),
-                )
-                return proc.returncode == 0
-            except Exception:
-                return False
+        with MediaInspector._cache_lock:
+            if is_default_paths and not force_refresh and MediaInspector._cached_tools is not None:
+                return MediaInspector._cached_tools
 
-        return ToolAvailability(ffmpeg=tool_exists(self.ffmpeg_path), ffprobe=tool_exists(self.ffprobe_path))
+            def tool_exists(cmd: str) -> bool:
+                try:
+                    proc = subprocess.run(
+                        [cmd, '-version'],
+                        capture_output=True,
+                        text=True,
+                        encoding='utf-8',
+                        errors='replace',
+                        timeout=5,
+                        startupinfo=self._get_startupinfo(),
+                    )
+                    return proc.returncode == 0
+                except Exception:
+                    return False
+
+            availability = ToolAvailability(
+                ffmpeg=tool_exists(self.ffmpeg_path),
+                ffprobe=tool_exists(self.ffprobe_path),
+            )
+            if is_default_paths:
+                MediaInspector._cached_tools = availability
+            return availability
+
+    @classmethod
+    def reset_tool_cache(cls) -> None:
+        """Reset the cached tool availability."""
+        with cls._cache_lock:
+            cls._cached_tools = None
+
+    @classmethod
+    @contextlib.contextmanager
+    def mock_tool_availability(cls, ffmpeg: bool = True, ffprobe: bool = True):
+        """Scoped context manager for negative tool availability tests."""
+        with cls._cache_lock:
+            previous = cls._cached_tools
+            cls._cached_tools = ToolAvailability(ffmpeg=ffmpeg, ffprobe=ffprobe)
+        try:
+            yield cls._cached_tools
+        finally:
+            with cls._cache_lock:
+                cls._cached_tools = previous
 
     def determine_media_format(
         self,

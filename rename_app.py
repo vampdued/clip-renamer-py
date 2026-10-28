@@ -4288,23 +4288,75 @@ class ClipRenamerApp(QMainWindow):
         finally:
             self._suppress_recording = False
 
+    def _close_logging_handlers(self) -> None:
+        """Closes and removes file handlers from logger so Windows releases file locks."""
+        logger = logging.getLogger("clip_renamer")
+        for handler in list(logger.handlers):
+            if isinstance(handler, logging.FileHandler):
+                try:
+                    handler.close()
+                except Exception:
+                    pass
+                logger.removeHandler(handler)
+
+    def shutdown(self) -> None:
+        """Idempotently release durable handles, timers, and threads before destruction."""
+        if getattr(self, "_is_shut_down", False):
+            return
+        self._is_shut_down = True
+        self._closing = True
+
+        # 1. Stop background polling timers
+        if hasattr(self, "_activity_timer") and self._activity_timer.isActive():
+            self._activity_timer.stop()
+
+        # 2. Cancel probe queue and drain thread pool
+        if hasattr(self, "probe_queue"):
+            self.probe_queue.cancel_all()
+        if hasattr(self, "thread_pool"):
+            self.thread_pool.clear()
+            self.thread_pool.waitForDone(500)
+
+        # 3. Close active project session (releases QLockFile and recovery sidecar)
+        session = getattr(self, "project_session", None)
+        if session is not None:
+            try:
+                session.close()
+            except Exception:
+                pass
+
+        # 4. Close database and TMDB network/cache clients
+        if getattr(self, "tmdb_client", None) is not None:
+            try:
+                self.tmdb_client.close()
+            except Exception:
+                pass
+        if getattr(self, "tmdb_cache", None) is not None:
+            try:
+                self.tmdb_cache.close()
+            except Exception:
+                pass
+        if getattr(self, "db", None) is not None:
+            try:
+                self.db.close()
+            except Exception:
+                pass
+
+        # 5. Flush and detach logging file handlers
+        self._close_logging_handlers()
+
     def closeEvent(self, event):
         session = getattr(self, "project_session", None)
         if session is not None and session.is_dirty:
             if not self._confirm_unsaved_changes("closing Clip Renamer"):
                 event.ignore()
                 return
-        self._closing = True
-        if hasattr(self, "probe_queue"):
-            self.probe_queue.cancel_all()
-        if session is not None:
-            session.close()  # drop the recovery sidecar, then release the project lock
-        if getattr(self, "tmdb_client", None):
-            self.tmdb_client.close()
         try:
             self.save_settings()
         except Exception as exc:
-            self.logger.warning("Could not save settings on close: %s", exc)
+            if hasattr(self, "logger"):
+                self.logger.warning("Could not save settings on close: %s", exc)
+        self.shutdown()
         super().closeEvent(event)
 
     def _confirm_unsaved_changes(self, action: str) -> bool:

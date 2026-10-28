@@ -69,3 +69,19 @@ def test_check_tools_returns_status():
     assert isinstance(tools, ToolAvailability)
     assert isinstance(tools.ffmpeg, bool)
     assert isinstance(tools.ffprobe, bool)
+
+
+def test_check_tools_memoization_and_mocking():
+    MediaInspector.reset_tool_cache()
+    inspector = _inspector()
+    tools1 = inspector.check_tools()
+    assert MediaInspector._cached_tools is not None
+    assert inspector.check_tools() is tools1
+
+    with MediaInspector.mock_tool_availability(ffmpeg=False, ffprobe=False) as mocked:
+        assert mocked.ffmpeg is False
+        assert mocked.ffprobe is False
+        assert inspector.check_tools().ffmpeg is False
+        assert inspector.check_tools().ffprobe is False
+
+    assert inspector.check_tools() is tools1

@@ -43,18 +43,15 @@ def registry_home(tmp_path, monkeypatch):
     home = tmp_path / "xdg"
     home.mkdir()
     monkeypatch.setenv("XDG_DATA_HOME", str(home))
+    monkeypatch.setenv("APPDATA", str(home))
     return home
 
 
 def _dead_pid() -> int:
     """A PID that is (almost certainly) not a live process."""
     for pid in range(60000, 65000):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
+        if not is_pid_alive(pid, 0):
             return pid
-        except OSError:
-            continue
     pytest.skip("could not find a dead PID for the reaping test")
 
 
