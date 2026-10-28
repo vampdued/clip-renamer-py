@@ -46,7 +46,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QStyleFactory,
     QSplitter,
-    QComboBox,
     QFrame,
 )
 
@@ -241,6 +240,72 @@ class _ScreenshotBridge(QObject):
     """
 
     requested = Signal(object, object)
+
+
+class DSTemplateSelectButton(DSButton):
+    """Accessible dropdown menu button for naming template preset selection."""
+
+    currentTextChanged = Signal(str)
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__("Canonical (Default)", variant="default", size="sm", icon_name="template", parent=parent)
+        self.setObjectName("ToolbarPresetCombo")
+        self.setMinimumWidth(150)
+        self.setFixedHeight(28)
+        self._menu = DSMenu(self)
+        self.setMenu(self._menu)
+        self._items: List[str] = []
+        self._signals_blocked: bool = False
+
+    def clear(self) -> None:
+        self._items.clear()
+        self._menu.clear()
+
+    def addItems(self, items: List[str]) -> None:
+        for item in items:
+            self.addItem(item)
+
+    def addItem(self, text: str) -> None:
+        self._items.append(text)
+        action = self._menu.addAction(text)
+        action.setCheckable(True)
+        if text == self.text():
+            action.setChecked(True)
+        action.triggered.connect(lambda checked=False, t=text: self._on_item_triggered(t))
+
+    def _on_item_triggered(self, text: str) -> None:
+        self.setCurrentText(text)
+        if not self._signals_blocked:
+            self.currentTextChanged.emit(text)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemText(self, idx: int) -> str:
+        return self._items[idx] if 0 <= idx < len(self._items) else ""
+
+    def currentText(self) -> str:
+        return self.text()
+
+    def findText(self, text: str) -> int:
+        try:
+            return self._items.index(text)
+        except ValueError:
+            return -1
+
+    def setCurrentIndex(self, idx: int) -> None:
+        if 0 <= idx < len(self._items):
+            self.setCurrentText(self._items[idx])
+
+    def setCurrentText(self, text: str) -> None:
+        self.setText(text)
+        self.set_vector_icon("template")
+        for action in self._menu.actions():
+            action.setChecked(action.text() == text)
+
+    def blockSignals(self, b: bool) -> bool:
+        self._signals_blocked = b
+        return super().blockSignals(b)
 
 
 class ClipRenamerApp(QMainWindow):
@@ -690,7 +755,7 @@ class ClipRenamerApp(QMainWindow):
         self.select_all_btn = self.select_all_action
         self.select_none_btn = self.select_none_action
 
-        self.select_btn = DSButton("Select", variant="default", size="sm")
+        self.select_btn = DSButton("Select", variant="default", size="sm", icon_name="check_square")
         self.select_btn.setFixedHeight(28)
         self.select_btn.setMenu(self.select_menu)
         left_layout.addWidget(self.select_btn)
@@ -731,7 +796,7 @@ class ClipRenamerApp(QMainWindow):
         template_lbl.setStyleSheet("font-size: 11px; font-weight: 600; color: palette(text);")
         t_layout.addWidget(template_lbl)
 
-        self.preset_combo = QComboBox()
+        self.preset_combo = DSTemplateSelectButton(self)
         self.preset_combo.setObjectName("ToolbarPresetCombo")
         self.preset_combo.setMinimumWidth(150)
         self.preset_combo.setFixedHeight(28)
@@ -900,25 +965,25 @@ class ClipRenamerApp(QMainWindow):
         self._update_empty_state()
 
     def create_actions(self):
-        self.quit_action = QAction("&Quit", self)
+        self.quit_action = QAction(get_icon("log_out"), "&Quit", self)
         self.quit_action.setShortcut(QKeySequence.StandardKey.Quit)
         self.quit_action.triggered.connect(self.close)
 
-        self.select_files_action = QAction("Select &Files...")
+        self.select_files_action = QAction(get_icon("folder"), "Select &Files...", self)
         self.select_files_action.setShortcut("Ctrl+O")
         self.select_files_action.triggered.connect(self.select_files)
 
         # Project file actions (ADR-0007). Ctrl+O stays "Select Files".
-        self.new_project_action = QAction("&New Project", self)
+        self.new_project_action = QAction(get_icon("file_plus"), "&New Project", self)
         self.new_project_action.setShortcut("Ctrl+N")
         self.new_project_action.triggered.connect(self.new_project)
-        self.open_project_action = QAction("&Open Project...", self)
+        self.open_project_action = QAction(get_icon("folder"), "&Open Project...", self)
         self.open_project_action.setShortcut("Ctrl+Shift+O")
         self.open_project_action.triggered.connect(self.open_project_dialog)
-        self.save_project_action = QAction("&Save Project", self)
+        self.save_project_action = QAction(get_icon("save"), "&Save Project", self)
         self.save_project_action.setShortcut("Ctrl+S")
         self.save_project_action.triggered.connect(self.save_project)
-        self.save_project_as_action = QAction("Save Project &As...", self)
+        self.save_project_as_action = QAction(get_icon("save"), "Save Project &As...", self)
         self.save_project_as_action.setShortcut("Ctrl+Shift+S")
         self.save_project_as_action.triggered.connect(self.save_project_as_dialog)
 
@@ -926,11 +991,11 @@ class ClipRenamerApp(QMainWindow):
         self.preview_all_action.triggered.connect(self.preview_all)
         self.dry_run_action = QAction("Dry-Run Rename Plan", self)
         self.dry_run_action.triggered.connect(self.show_dry_run_dialog)
-        self.undo_action = QAction("&Undo", self)
+        self.undo_action = QAction(get_icon("undo"), "&Undo", self)
         self.undo_action.setShortcut(QKeySequence("Ctrl+Z"))
         self.undo_action.setEnabled(False)
         self.undo_action.triggered.connect(self.undo_session_command)
-        self.redo_action = QAction("&Redo", self)
+        self.redo_action = QAction(get_icon("redo"), "&Redo", self)
         self.redo_action.setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
         self.redo_action.setEnabled(False)
         self.redo_action.triggered.connect(self.redo_session_command)
@@ -995,13 +1060,13 @@ class ClipRenamerApp(QMainWindow):
         self.about_action.triggered.connect(self.show_about_dialog)
 
         # Edit menu remove clips action
-        self.remove_clips_action = QAction("&Remove Selected Clips", self)
+        self.remove_clips_action = QAction(get_icon("trash"), "&Remove Selected Clips", self)
         self.remove_clips_action.setShortcut(QKeySequence.StandardKey.Delete)
         self.remove_clips_action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.remove_clips_action.triggered.connect(self.remove_selected_files)
 
         # View menu preview refresh
-        self.refresh_previews_action = QAction("&Refresh Previews", self)
+        self.refresh_previews_action = QAction(get_icon("refresh"), "&Refresh Previews", self)
         self.refresh_previews_action.setShortcut(QKeySequence("F5"))
         self.refresh_previews_action.triggered.connect(self.preview_all)
 
@@ -1013,6 +1078,7 @@ class ClipRenamerApp(QMainWindow):
         file_menu.addAction(self.new_project_action)
         file_menu.addAction(self.open_project_action)
         self.recent_projects_menu = DSMenu("Recent &Projects", file_menu)
+        self.recent_projects_menu.setIcon(get_icon("history"))
         file_menu.addMenu(self.recent_projects_menu)
         file_menu.addAction(self.save_project_action)
         file_menu.addAction(self.save_project_as_action)
@@ -1038,9 +1104,11 @@ class ClipRenamerApp(QMainWindow):
     def _create_view_menu(self, menubar) -> None:
         view_menu = DSMenu("&View", self)
         menubar.addMenu(view_menu)
+        self.toggle_sidebar_action.setIcon(get_icon("sidebar"))
         view_menu.addAction(self.toggle_sidebar_action)
         view_menu.addSeparator()
         self.columns_menu = DSMenu("&Columns", view_menu)
+        self.columns_menu.setIcon(get_icon("sliders"))
         self.columns_menu.aboutToShow.connect(self._sync_view_columns_menu)
         self._sync_view_columns_menu()
         view_menu.addMenu(self.columns_menu)
@@ -1232,6 +1300,36 @@ class ClipRenamerApp(QMainWindow):
         """
         tokens = active_tokens()
         self.select_files_action.setIcon(get_icon("folder"))
+        if hasattr(self, "new_project_action"):
+            self.new_project_action.setIcon(get_icon("file_plus"))
+        if hasattr(self, "open_project_action"):
+            self.open_project_action.setIcon(get_icon("folder"))
+        if hasattr(self, "recent_projects_menu"):
+            self.recent_projects_menu.setIcon(get_icon("history"))
+        if hasattr(self, "save_project_action"):
+            self.save_project_action.setIcon(get_icon("save"))
+        if hasattr(self, "save_project_as_action"):
+            self.save_project_as_action.setIcon(get_icon("save"))
+        if hasattr(self, "quit_action"):
+            self.quit_action.setIcon(get_icon("log_out"))
+        if hasattr(self, "remove_clips_action"):
+            self.remove_clips_action.setIcon(get_icon("trash"))
+        if hasattr(self, "toggle_sidebar_action"):
+            self.toggle_sidebar_action.setIcon(get_icon("sidebar"))
+        if hasattr(self, "columns_menu"):
+            self.columns_menu.setIcon(get_icon("sliders"))
+        if hasattr(self, "refresh_previews_action"):
+            self.refresh_previews_action.setIcon(get_icon("refresh"))
+        if hasattr(self, "about_action"):
+            self.about_action.setIcon(get_icon("info"))
+        if hasattr(self, "docs_action"):
+            self.docs_action.setIcon(get_icon("external_link"))
+        if hasattr(self, "select_btn"):
+            self.select_btn.set_vector_icon("check_square")
+        if hasattr(self, "undo_action"):
+            self.undo_action.setIcon(get_icon("undo"))
+        if hasattr(self, "redo_action"):
+            self.redo_action.setIcon(get_icon("redo"))
         self.preview_all_action.setIcon(get_icon("preview"))
         self.dry_run_action.setIcon(get_icon("play"))
         if hasattr(self, "clip_database_action"):

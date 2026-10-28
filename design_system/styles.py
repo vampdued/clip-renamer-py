@@ -194,6 +194,12 @@ def build_stylesheet(
             width: 10px;
             height: 10px;
         }}
+        QPushButton[hasMenu="true"] {{
+            padding-right: 24px;
+        }}
+        QPushButton[hasMenu="true"][buttonSize="sm"] {{
+            padding-right: 24px;
+        }}
         QPushButton::menu-indicator:hover {{
             image: url("{chevron_down_accent}");
         }}

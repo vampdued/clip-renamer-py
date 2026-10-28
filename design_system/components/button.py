@@ -46,6 +46,12 @@ class DSButton(QPushButton):
         self.toggled.connect(self._on_toggled)
         register_icon_target(self)
 
+    def setMenu(self, menu):
+        super().setMenu(menu)
+        self.setProperty("hasMenu", "true")
+        self.style().unpolish(self)
+        self.style().polish(self)
+
     def set_variant(self, variant: ButtonVariant):
         self._variant = variant
         self.setProperty("variant", variant)
