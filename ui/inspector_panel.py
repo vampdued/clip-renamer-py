@@ -236,13 +236,14 @@ class ClipInspectorPanel(QWidget):
         sidebar_layout.setContentsMargins(0, 0, 0, 0)
         sidebar_layout.setSpacing(6)
 
-        # 1. Inspector Header bar with title and close button
+        # 1. Inspector Header bar with title and close button (height matches table header)
         inspector_header = QFrame()
         inspector_header.setObjectName("InspectorHeader")
-        inspector_header.setFixedHeight(28)
+        inspector_header.setFixedHeight(32)
         header_hlayout = QHBoxLayout(inspector_header)
-        header_hlayout.setContentsMargins(8, 0, 8, 0)
+        header_hlayout.setContentsMargins(10, 0, 8, 0)
         header_hlayout.setSpacing(6)
+        header_hlayout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
 
         inspector_title = QLabel("CLIP INSPECTOR")
         inspector_title.setObjectName("InspectorTitle")

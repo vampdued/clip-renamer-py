@@ -638,6 +638,7 @@ class ClipRenamerApp(QMainWindow):
 
     def create_widgets(self):
         self.central_widget = QWidget()
+        self.central_widget.setObjectName("CentralWidget")
         self.setCentralWidget(self.central_widget)
         # Command toolbar (top 3-zone layout)
         self.command_bar = CommandToolBar()
@@ -647,7 +648,7 @@ class ClipRenamerApp(QMainWindow):
             sep = QFrame()
             sep.setFrameShape(QFrame.Shape.VLine)
             sep.setFrameShadow(QFrame.Shadow.Plain)
-            sep.setStyleSheet("color: palette(midlight); max-height: 18px;")
+            sep.setStyleSheet("color: palette(midlight); max-height: 16px; margin: 6px 0px;")
             return sep
 
         # Left zone: Add Files, Undo, Redo, Select dropdown, Remove
@@ -657,18 +658,21 @@ class ClipRenamerApp(QMainWindow):
         left_layout.setSpacing(6)
 
         self.select_files_btn = DSButton("Add Files…", variant="primary", size="sm", icon_name="plus")
+        self.select_files_btn.setFixedHeight(28)
         self.select_files_btn.clicked.connect(self.select_files)
         left_layout.addWidget(self.select_files_btn)
 
         left_layout.addWidget(_create_vsep())
 
         self.undo_btn = DSButton("", variant="ghost", size="sm", icon_name="undo")
+        self.undo_btn.setFixedSize(28, 28)
         self.undo_btn.setToolTip("Undo (Ctrl+Z)")
         self.undo_btn.clicked.connect(self.undo_session_command)
         self.undo_btn.setEnabled(False)
         left_layout.addWidget(self.undo_btn)
 
         self.redo_btn = DSButton("", variant="ghost", size="sm", icon_name="redo")
+        self.redo_btn.setFixedSize(28, 28)
         self.redo_btn.setToolTip("Redo (Ctrl+Y)")
         self.redo_btn.clicked.connect(self.redo_session_command)
         self.redo_btn.setEnabled(False)
@@ -687,10 +691,12 @@ class ClipRenamerApp(QMainWindow):
         self.select_none_btn = self.select_none_action
 
         self.select_btn = DSButton("Select", variant="default", size="sm")
+        self.select_btn.setFixedHeight(28)
         self.select_btn.setMenu(self.select_menu)
         left_layout.addWidget(self.select_btn)
 
         self.remove_files_btn = DSButton("Remove", variant="ghost", size="sm", icon_name="trash")
+        self.remove_files_btn.setFixedHeight(28)
         self.remove_files_btn.setToolTip("Remove selected clips from workspace (Delete)")
         self.remove_files_btn.clicked.connect(self.remove_selected_files)
         left_layout.addWidget(self.remove_files_btn)
@@ -715,23 +721,33 @@ class ClipRenamerApp(QMainWindow):
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(6)
 
+        # Clustered template group
+        template_group = QWidget()
+        t_layout = QHBoxLayout(template_group)
+        t_layout.setContentsMargins(0, 0, 0, 0)
+        t_layout.setSpacing(4)
+
         template_lbl = QLabel("Template:")
         template_lbl.setStyleSheet("font-size: 11px; font-weight: 600; color: palette(text);")
-        right_layout.addWidget(template_lbl)
+        t_layout.addWidget(template_lbl)
 
         self.preset_combo = QComboBox()
         self.preset_combo.setObjectName("ToolbarPresetCombo")
-        self.preset_combo.setMinimumWidth(160)
+        self.preset_combo.setMinimumWidth(150)
         self.preset_combo.setFixedHeight(28)
         self.preset_combo.setToolTip("Active naming template preset")
         self._refresh_preset_combo()
         self.preset_combo.currentTextChanged.connect(self._on_preset_changed)
-        right_layout.addWidget(self.preset_combo)
+        t_layout.addWidget(self.preset_combo)
 
         self.template_config_btn = DSButton("", variant="ghost", size="sm", icon_name="template")
         self.template_config_btn.setToolTip("Customize Naming Templates & Presets")
+        self.template_config_btn.setFixedSize(28, 28)
         self.template_config_btn.clicked.connect(self.show_template_dialog)
-        right_layout.addWidget(self.template_config_btn)
+        t_layout.addWidget(self.template_config_btn)
+
+        right_layout.addWidget(template_group)
+        right_layout.addWidget(_create_vsep())
 
         self.selection_count_label = QLabel("0 files")
         self.selection_count_label.setObjectName("SelectionCountPill")
@@ -741,6 +757,7 @@ class ClipRenamerApp(QMainWindow):
 
         self.sidebar_toggle_btn = DSButton("Inspector", variant="default", size="sm", icon_name="sidebar")
         self.sidebar_toggle_btn.setObjectName("InspectorToggleBtn")
+        self.sidebar_toggle_btn.setFixedHeight(28)
         self.sidebar_toggle_btn.setCheckable(True)
         self.sidebar_toggle_btn.setChecked(True)
         self.sidebar_toggle_btn.setToolTip("Toggle Right Sidebar Inspector (Ctrl+B)")
@@ -1123,7 +1140,7 @@ class ClipRenamerApp(QMainWindow):
 
         self.status_actions_widget = QWidget()
         actions_layout = QHBoxLayout(self.status_actions_widget)
-        actions_layout.setContentsMargins(0, 0, 4, 0)
+        actions_layout.setContentsMargins(0, 0, 8, 0)
         actions_layout.setSpacing(6)
         actions_layout.addWidget(self.preview_all_btn)
         actions_layout.addWidget(self.history_btn)

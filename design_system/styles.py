@@ -110,9 +110,9 @@ def build_stylesheet(
         }}
 
         /* === Top Command Bar === */
-        QFrame#CommandBar {{
-            background-color: {c.BG_SURFACE};
-            border-bottom: 1px solid {c.BORDER_DEFAULT};
+        QFrame#CommandBar, QWidget#CommandBar {{
+            background-color: transparent;
+            border: none;
         }}
         QLineEdit#PillSearch, QLineEdit#CommandBarSearch, QLineEdit#SearchFilterEdit {{
             background-color: {c.BG_CANVAS};
@@ -500,10 +500,12 @@ def build_stylesheet(
             color: {c.TEXT_MUTED};
             font-weight: {t.WEIGHT_SEMIBOLD};
             font-size: {t.SIZE_CAPTION}pt;
-            padding: 6px 8px;
+            padding: 0px 8px;
             border: none;
             border-bottom: 1px solid {c.BORDER_DEFAULT};
             border-right: 1px solid {c.BORDER_SUBTLE};
+            min-height: 32px;
+            max-height: 32px;
         }}
         QHeaderView::section:hover {{
             background-color: {c.BG_HOVER};
@@ -898,9 +900,10 @@ def build_stylesheet(
             border-left: none;
         }}
         QFrame#InspectorHeader {{
+            background-color: {c.BG_CANVAS};
             border-bottom: 1px solid {c.BORDER_DEFAULT};
-            min-height: 28px;
-            max-height: 28px;
+            min-height: 31px;
+            max-height: 31px;
         }}
         QLabel#InspectorTitle {{
             font-weight: {t.WEIGHT_BOLD};

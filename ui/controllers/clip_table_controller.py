@@ -122,7 +122,8 @@ class ClipTableController(QObject):
 
         # Header interactive sizing and sorting
         header = self.table.horizontalHeader()
-        header.setMinimumSectionSize(55)
+        header.setFixedHeight(32)
+        header.setMinimumSectionSize(50)
         for col in range(self.TOTAL_COLUMNS):
             header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(True)
@@ -131,18 +132,18 @@ class ClipTableController(QObject):
         header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         header.customContextMenuRequested.connect(self._show_header_context_menu)
 
-        # Default clean column widths
+        # Default clean column widths (fits cleanly without initial horizontal overflow)
         default_widths = {
-            self.COL_ORIGINAL: 200,
-            self.COL_MOVIE: 160,
-            self.COL_YEAR: 65,
-            self.COL_RESOLUTION: 85,
-            self.COL_SOURCE: 95,
-            self.COL_MEDIA_FORMAT: 80,
-            self.COL_HEROINES: 140,
-            self.COL_SCENE: 110,
-            self.COL_DURATION: 85,
-            self.COL_NEW_NAME: 220,
+            self.COL_ORIGINAL: 140,
+            self.COL_MOVIE: 120,
+            self.COL_YEAR: 50,
+            self.COL_RESOLUTION: 60,
+            self.COL_SOURCE: 70,
+            self.COL_MEDIA_FORMAT: 60,
+            self.COL_HEROINES: 100,
+            self.COL_SCENE: 75,
+            self.COL_DURATION: 60,
+            self.COL_NEW_NAME: 120,
         }
         for col, width in default_widths.items():
             self.table.setColumnWidth(col, width)
