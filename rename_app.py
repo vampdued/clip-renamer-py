@@ -623,8 +623,17 @@ class ClipRenamerApp(QMainWindow):
         selected = self.table_controller.selected_count()
         if selected > 0:
             self.selection_count_label.setText(f"{selected} of {total} selected")
+            if hasattr(self, 'rename_btn'):
+                self.rename_btn.setText(f"Rename Selected ({selected})")
+                self.rename_btn.setEnabled(True)
         else:
             self.selection_count_label.setText(f"{total} files")
+            if hasattr(self, 'rename_btn'):
+                self.rename_btn.setText("Rename Selected")
+                self.rename_btn.setEnabled(False)
+        if hasattr(self, 'preview_all_btn'):
+            self.preview_all_btn.setText(f"Preview All ({total})" if total > 0 else "Preview All")
+            self.preview_all_btn.setEnabled(total > 0)
 
     def create_widgets(self):
         self.central_widget = QWidget()
@@ -633,36 +642,38 @@ class ClipRenamerApp(QMainWindow):
         self.command_bar = CommandToolBar()
         self.command_bar.setObjectName("CommandBar")
 
-        # Left zone: Brand chip, Add Files, Select dropdown, Remove
+        def _create_vsep() -> QFrame:
+            sep = QFrame()
+            sep.setFrameShape(QFrame.Shape.VLine)
+            sep.setFrameShadow(QFrame.Shadow.Plain)
+            sep.setStyleSheet("color: palette(midlight); max-height: 18px;")
+            return sep
+
+        # Left zone: Add Files, Undo, Redo, Select dropdown, Remove
         left_box = QWidget()
         left_layout = QHBoxLayout(left_box)
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(6)
 
-        # Sleek Brand Chip
-        self.brand_badge = QFrame()
-        self.brand_badge.setObjectName("BrandBadge")
-        brand_layout = QHBoxLayout(self.brand_badge)
-        brand_layout.setContentsMargins(4, 2, 8, 2)
-        brand_layout.setSpacing(6)
-
-        self.brand_logo_label = QLabel()
-        self.brand_logo_label.setObjectName("BrandLogoLabel")
-        logo_pm = get_app_logo_pixmap(22, 22)
-        if logo_pm:
-            self.brand_logo_label.setPixmap(logo_pm)
-        brand_layout.addWidget(self.brand_logo_label)
-
-        self.brand_title_label = QLabel("Clip Renamer")
-        self.brand_title_label.setObjectName("BrandTitleLabel")
-        self.brand_title_label.setStyleSheet("font-weight: 700; font-size: 11px; letter-spacing: 0.3px;")
-        brand_layout.addWidget(self.brand_title_label)
-
-        left_layout.addWidget(self.brand_badge)
-
         self.select_files_btn = DSButton("Add Files…", variant="primary", size="sm", icon_name="plus")
         self.select_files_btn.clicked.connect(self.select_files)
         left_layout.addWidget(self.select_files_btn)
+
+        left_layout.addWidget(_create_vsep())
+
+        self.undo_btn = DSButton("", variant="ghost", size="sm", icon_name="undo")
+        self.undo_btn.setToolTip("Undo (Ctrl+Z)")
+        self.undo_btn.clicked.connect(self.undo_session_command)
+        self.undo_btn.setEnabled(False)
+        left_layout.addWidget(self.undo_btn)
+
+        self.redo_btn = DSButton("", variant="ghost", size="sm", icon_name="redo")
+        self.redo_btn.setToolTip("Redo (Ctrl+Y)")
+        self.redo_btn.clicked.connect(self.redo_session_command)
+        self.redo_btn.setEnabled(False)
+        left_layout.addWidget(self.redo_btn)
+
+        left_layout.addWidget(_create_vsep())
 
         self.select_menu = DSMenu(self)
         self.select_all_action = self.select_menu.addAction("Select All", self.select_all_files)
@@ -670,13 +681,13 @@ class ClipRenamerApp(QMainWindow):
         self.select_none_action = self.select_menu.addAction("Select None", self.select_no_files)
         self.invert_action = self.select_menu.addAction("Invert Selection", self.invert_selection)
 
-        self.select_btn = DSButton("Select", variant="default", size="sm", icon_name="select_all")
-        self.select_btn.setMenu(self.select_menu)
-        left_layout.addWidget(self.select_btn)
-
         # Backwards-compatibility aliases for tests and icon manager
         self.select_all_btn = self.select_all_action
         self.select_none_btn = self.select_none_action
+
+        self.select_btn = DSButton("Select", variant="default", size="sm", icon_name="select_all")
+        self.select_btn.setMenu(self.select_menu)
+        left_layout.addWidget(self.select_btn)
 
         self.remove_files_btn = DSButton("Remove", variant="danger", size="sm", icon_name="trash")
         self.remove_files_btn.clicked.connect(self.remove_selected_files)
@@ -695,15 +706,15 @@ class ClipRenamerApp(QMainWindow):
 
         self.command_bar.add_spacer()
 
-        # Center-Right zone: Template Preset Selector
-        template_box = QWidget()
-        template_layout = QHBoxLayout(template_box)
-        template_layout.setContentsMargins(0, 0, 0, 0)
-        template_layout.setSpacing(6)
+        # Right zone: Template Preset Selector + Selection count pill + Inspector toggle
+        right_box = QWidget()
+        right_layout = QHBoxLayout(right_box)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(6)
 
         template_lbl = QLabel("Template:")
         template_lbl.setStyleSheet("font-size: 11px; font-weight: 600; color: palette(text);")
-        template_layout.addWidget(template_lbl)
+        right_layout.addWidget(template_lbl)
 
         self.preset_combo = QComboBox()
         self.preset_combo.setObjectName("ToolbarPresetCombo")
@@ -712,21 +723,12 @@ class ClipRenamerApp(QMainWindow):
         self.preset_combo.setToolTip("Active naming template preset")
         self._refresh_preset_combo()
         self.preset_combo.currentTextChanged.connect(self._on_preset_changed)
-        template_layout.addWidget(self.preset_combo)
+        right_layout.addWidget(self.preset_combo)
 
         self.template_config_btn = DSButton("", variant="ghost", size="sm", icon_name="template")
         self.template_config_btn.setToolTip("Customize Naming Templates & Presets")
         self.template_config_btn.clicked.connect(self.show_template_dialog)
-        template_layout.addWidget(self.template_config_btn)
-
-        self.command_bar._layout.addWidget(template_box)
-        self.command_bar.add_spacer()
-
-        # Right zone: Selection count pill + Inspector toggle
-        right_box = QWidget()
-        right_layout = QHBoxLayout(right_box)
-        right_layout.setContentsMargins(0, 0, 0, 0)
-        right_layout.setSpacing(8)
+        right_layout.addWidget(self.template_config_btn)
 
         self.selection_count_label = QLabel("0 files")
         self.selection_count_label.setObjectName("SelectionCountPill")
@@ -818,11 +820,12 @@ class ClipRenamerApp(QMainWindow):
         self.movie_enrichment.movieCastReady.connect(self.inspector_panel.set_movie_cast)
         self.movie_enrichment.previewRefreshRequested.connect(self.update_preview_from_form)
 
-        # Global action buttons
-        self.rename_btn = QPushButton(" Rename Selected Files")
-        self.preview_all_btn = QPushButton(" Preview All")
-        self.history_btn = QPushButton(" View History")
-        self.rename_btn.setProperty("class", "primary-action")
+        # Global action buttons (status bar)
+        self.preview_all_btn = DSButton("Preview All", variant="default", size="sm", icon_name="preview")
+        self.preview_all_btn.setEnabled(False)
+        self.history_btn = DSButton("History", variant="ghost", size="sm", icon_name="history")
+        self.rename_btn = DSButton("Rename Selected", variant="commit", size="sm", icon_name="sparkles")
+        self.rename_btn.setEnabled(False)
 
     def restore_ui_state(self):
         # Called after widgets and layouts are created
@@ -969,8 +972,18 @@ class ClipRenamerApp(QMainWindow):
         self.about_action = QAction("About Clip Renamer", self)
         self.about_action.triggered.connect(self.show_about_dialog)
 
-    def create_menus(self):
-        menubar = self.menuBar()
+        # Edit menu remove clips action
+        self.remove_clips_action = QAction("&Remove Selected Clips", self)
+        self.remove_clips_action.setShortcut(QKeySequence.StandardKey.Delete)
+        self.remove_clips_action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self.remove_clips_action.triggered.connect(self.remove_selected_files)
+
+        # View menu preview refresh
+        self.refresh_previews_action = QAction("&Refresh Previews", self)
+        self.refresh_previews_action.setShortcut(QKeySequence("F5"))
+        self.refresh_previews_action.triggered.connect(self.preview_all)
+
+    def _create_file_menu(self, menubar) -> None:
         file_menu = DSMenu("&File", self)
         menubar.addMenu(file_menu)
         file_menu.addAction(self.select_files_action)
@@ -982,16 +995,50 @@ class ClipRenamerApp(QMainWindow):
         file_menu.addAction(self.save_project_action)
         file_menu.addAction(self.save_project_as_action)
         file_menu.addSeparator()
-        file_menu.addAction(self.history_action)
-        file_menu.addAction(self.undo_action)
-        file_menu.addAction(self.redo_action)
-        file_menu.addSeparator()
         file_menu.addAction(self.quit_action)
 
+    def _create_edit_menu(self, menubar) -> None:
+        edit_menu = DSMenu("&Edit", self)
+        menubar.addMenu(edit_menu)
+        edit_menu.addAction(self.undo_action)
+        edit_menu.addAction(self.redo_action)
+        edit_menu.addSeparator()
+        edit_menu.addAction(self.select_all_action)
+        edit_menu.addAction(self.select_none_action)
+        edit_menu.addAction(self.invert_action)
+        edit_menu.addSeparator()
+        edit_menu.addAction(self.remove_clips_action)
+
+    def _sync_view_columns_menu(self) -> None:
+        if hasattr(self, 'table_controller') and hasattr(self, 'columns_menu'):
+            self.table_controller.populate_column_menu(self.columns_menu)
+
+    def _create_view_menu(self, menubar) -> None:
         view_menu = DSMenu("&View", self)
         menubar.addMenu(view_menu)
         view_menu.addAction(self.toggle_sidebar_action)
+        view_menu.addSeparator()
+        self.columns_menu = DSMenu("&Columns", view_menu)
+        self.columns_menu.aboutToShow.connect(self._sync_view_columns_menu)
+        self._sync_view_columns_menu()
+        view_menu.addMenu(self.columns_menu)
+        view_menu.addSeparator()
+        view_menu.addAction(self.refresh_previews_action)
 
+    def _create_tools_menu(self, menubar) -> None:
+        tools_menu = DSMenu("&Tools", self)
+        menubar.addMenu(tools_menu)
+        tools_menu.addAction(self.preview_all_action)
+        tools_menu.addAction(self.dry_run_action)
+        tools_menu.addSeparator()
+        self.clip_database_action = tools_menu.addAction("Clip Database Manager…")
+        self.clip_database_action.setShortcut("Ctrl+Shift+D")
+        self.clip_database_action.triggered.connect(self.open_clip_database_dialog)
+        tools_menu.addAction(self.history_action)
+        tools_menu.addSeparator()
+        tools_menu.addAction(self.open_log_action)
+
+    def _create_settings_menu(self, menubar) -> None:
         settings_menu = DSMenu("&Settings", self)
         menubar.addMenu(settings_menu)
         theme_menu = DSMenu("&Theme", settings_menu)
@@ -1008,34 +1055,41 @@ class ClipRenamerApp(QMainWindow):
         settings_menu.addAction(self.media_format_action)
         settings_menu.addAction(self.nfo_generation_action)
         settings_menu.addSeparator()
-        manage_actresses_action = settings_menu.addAction("Manage Actresses")
+        manage_actresses_action = settings_menu.addAction("Manage Actresses…")
         manage_actresses_action.triggered.connect(self.show_manage_actresses_dialog)
-        templates_action = settings_menu.addAction("Custom Naming Templates…")
+        templates_action = settings_menu.addAction("Naming Templates & Presets…")
         templates_action.triggered.connect(self.show_template_dialog)
-        tmdb_token_action = settings_menu.addAction("TMDB API Token\u2026")
+        tmdb_token_action = settings_menu.addAction("TMDB API Token…")
         tmdb_token_action.triggered.connect(self.show_tmdb_token_dialog)
-        self.library_catalogue_action = settings_menu.addAction("")
+        settings_menu.addSeparator()
+        self.library_menu = DSMenu("Library Catalogue", settings_menu)
+        settings_menu.addMenu(self.library_menu)
+        self.library_catalogue_action = self.library_menu.addAction("")
         self.library_catalogue_action.triggered.connect(self.choose_library_catalogue)
-        self.clear_library_catalogue_action = settings_menu.addAction("Clear Library Catalogue")
+        self.clear_library_catalogue_action = self.library_menu.addAction("Clear Library Catalogue")
         self.clear_library_catalogue_action.triggered.connect(self.clear_library_catalogue)
         self._update_library_indicator()
 
-        tools_menu = DSMenu("&Tools", self)
-        menubar.addMenu(tools_menu)
-        tools_menu.addAction(self.preview_all_action)
-        tools_menu.addAction(self.dry_run_action)
-        tools_action_templates = tools_menu.addAction("Naming Templates…")
-        tools_action_templates.triggered.connect(self.show_template_dialog)
-        tools_menu.addSeparator()
-        self.clip_database_action = tools_menu.addAction("Clip Database Manager…")
-        self.clip_database_action.setShortcut("Ctrl+Shift+D")
-        self.clip_database_action.triggered.connect(self.open_clip_database_dialog)
-        tools_menu.addSeparator()
-        tools_menu.addAction(self.open_log_action)
+    def _create_help_menu(self, menubar) -> None:
+        from PySide6.QtGui import QDesktopServices
+
         help_menu = DSMenu("&Help", self)
         menubar.addMenu(help_menu)
         help_menu.addAction(self.about_action)
+        self.docs_action = QAction("Documentation & GitHub…", self)
+        self.docs_action.triggered.connect(
+            lambda: QDesktopServices.openUrl(QUrl("https://github.com/vampdued/clip-renamer-py"))
+        )
+        help_menu.addAction(self.docs_action)
 
+    def create_menus(self):
+        menubar = self.menuBar()
+        self._create_file_menu(menubar)
+        self._create_edit_menu(menubar)
+        self._create_view_menu(menubar)
+        self._create_tools_menu(menubar)
+        self._create_settings_menu(menubar)
+        self._create_help_menu(menubar)
         self._refresh_recent_projects_menu()
 
     def show_about_dialog(self):
@@ -1214,14 +1268,23 @@ class ClipRenamerApp(QMainWindow):
 
     def _refresh_undo_redo_actions(self) -> None:
         """Keeps the Undo/Redo actions (labels + enabled state) in step."""
-        if not hasattr(self, "undo_action"):
-            return
         undo_label = self.undo_stack.undo_label
-        self.undo_action.setText(f"&Undo {undo_label}" if undo_label else "&Undo")
-        self.undo_action.setEnabled(self.undo_stack.can_undo)
+        undo_text = f"&Undo {undo_label}" if undo_label else "&Undo"
+        if hasattr(self, "undo_action"):
+            self.undo_action.setText(undo_text)
+            self.undo_action.setEnabled(self.undo_stack.can_undo)
+        if hasattr(self, "undo_btn"):
+            self.undo_btn.setEnabled(self.undo_stack.can_undo)
+            self.undo_btn.setToolTip(f"Undo {undo_label} (Ctrl+Z)" if undo_label else "Undo (Ctrl+Z)")
+
         redo_label = self.undo_stack.redo_label
-        self.redo_action.setText(f"&Redo {redo_label}" if redo_label else "&Redo")
-        self.redo_action.setEnabled(self.undo_stack.can_redo)
+        redo_text = f"&Redo {redo_label}" if redo_label else "&Redo"
+        if hasattr(self, "redo_action"):
+            self.redo_action.setText(redo_text)
+            self.redo_action.setEnabled(self.undo_stack.can_redo)
+        if hasattr(self, "redo_btn"):
+            self.redo_btn.setEnabled(self.undo_stack.can_redo)
+            self.redo_btn.setToolTip(f"Redo {redo_label} (Ctrl+Y)" if redo_label else "Redo (Ctrl+Y)")
 
     @Slot()
     def undo_session_command(self) -> None:
@@ -2498,11 +2561,16 @@ class ClipRenamerApp(QMainWindow):
         if action is None:
             return
         if path:
-            action.setText(f"Library Catalogue: Connected ({os.path.basename(path)})")
+            basename = os.path.basename(path)
+            action.setText(f"Library Catalogue: Connected ({basename})")
             action.setStatusTip(f"Publish Clip Records to {path} after each rename")
+            if hasattr(self, "library_menu"):
+                self.library_menu.setTitle(f"Library Catalogue: Connected ({basename})")
         else:
             action.setText("Library Catalogue: Not configured")
             action.setStatusTip("Choose V.FaP's catalogue.sqlite to publish Clip Records after each rename")
+            if hasattr(self, "library_menu"):
+                self.library_menu.setTitle("Library Catalogue: Not configured")
         clear_action = getattr(self, "clear_library_catalogue_action", None)
         if clear_action is not None:
             clear_action.setEnabled(bool(path))

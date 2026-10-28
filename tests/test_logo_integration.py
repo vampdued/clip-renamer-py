@@ -47,12 +47,6 @@ def test_window_icon_and_brand_elements(renamer_app):
     assert isinstance(win_icon, QIcon)
     assert not win_icon.isNull()
 
-    # Command bar brand chip
-    assert hasattr(renamer_app, "brand_badge")
-    assert hasattr(renamer_app, "brand_logo_label")
-    assert renamer_app.brand_logo_label.pixmap() is not None
-    assert not renamer_app.brand_logo_label.pixmap().isNull()
-
     # Empty drop zone hero logo
     assert hasattr(renamer_app, "empty_drop_zone")
     drop_pixmap = renamer_app.empty_drop_zone.icon_label.pixmap()

@@ -1093,14 +1093,12 @@ class ClipTableController(QObject):
     @Slot(QPoint)
     def _show_header_context_menu(self, pos: QPoint) -> None:
         """Renders custom context menu for toggling column visibility."""
-        menu = self._build_column_menu()
+        menu = self.create_column_menu()
         menu.exec(self.table.horizontalHeader().mapToGlobal(pos))
 
-    def _build_column_menu(self):
-        """Builds the column-visibility context menu (shared by exec and tests)."""
-        from design_system import DSMenu
-
-        menu = DSMenu(self.table)
+    def populate_column_menu(self, menu) -> None:
+        """Populates an existing menu with column visibility toggle actions."""
+        menu.clear()
         for col_id, _key, label, locked in self.COLUMNS_SPEC:
             if locked:
                 action = menu.addAction(f"{label} (Locked)")
@@ -1117,7 +1115,18 @@ class ClipTableController(QObject):
         menu.addSeparator()
         reset_action = menu.addAction("Reset Column Visibility")
         reset_action.triggered.connect(self.reset_column_visibility)
+
+    def create_column_menu(self, parent=None):
+        """Builds the column-visibility menu (shared by header context menu, View menu, and tests)."""
+        from design_system import DSMenu
+
+        menu = DSMenu(parent or self.table)
+        self.populate_column_menu(menu)
         return menu
+
+    def _build_column_menu(self, parent=None):
+        """Backwards-compatible alias for create_column_menu."""
+        return self.create_column_menu(parent)
 
     def set_column_visible(self, col: int, visible: bool) -> None:
         """Shows or hides a column (unless locked)."""
