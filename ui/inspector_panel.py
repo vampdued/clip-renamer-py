@@ -239,8 +239,9 @@ class ClipInspectorPanel(QWidget):
         # 1. Inspector Header bar with title and close button
         inspector_header = QFrame()
         inspector_header.setObjectName("InspectorHeader")
+        inspector_header.setFixedHeight(28)
         header_hlayout = QHBoxLayout(inspector_header)
-        header_hlayout.setContentsMargins(8, 4, 8, 4)
+        header_hlayout.setContentsMargins(8, 0, 8, 0)
         header_hlayout.setSpacing(6)
 
         inspector_title = QLabel("CLIP INSPECTOR")
@@ -307,7 +308,7 @@ class ClipInspectorPanel(QWidget):
 
         unified_form_widget = QWidget()
         unified_form_layout = QFormLayout(unified_form_widget)
-        unified_form_layout.setContentsMargins(6, 8, 6, 8)
+        unified_form_layout.setContentsMargins(8, 8, 8, 8)
         unified_form_layout.setSpacing(8)
 
         movie_layout = QHBoxLayout()
@@ -387,7 +388,7 @@ class ClipInspectorPanel(QWidget):
         preview_card = QFrame()
         preview_card.setObjectName("PreviewCard")
         preview_card_layout = QVBoxLayout(preview_card)
-        preview_card_layout.setContentsMargins(10, 8, 10, 8)
+        preview_card_layout.setContentsMargins(8, 8, 8, 8)
         preview_card_layout.setSpacing(6)
 
         preview_header = QHBoxLayout()

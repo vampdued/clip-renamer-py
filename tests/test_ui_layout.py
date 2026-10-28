@@ -193,7 +193,7 @@ def test_native_six_menu_hierarchy(renamer_window):
     tools_action_texts = [a.text() for a in tools_menu.actions() if not a.isSeparator()]
     assert any("Preview" in t for t in tools_action_texts)
     assert any("Dry-Run" in t for t in tools_action_texts)
-    assert any("Clip Database Manager" in t for t in tools_action_texts)
+    assert any("Database Manager" in t for t in tools_action_texts)
     assert any("History" in t for t in tools_action_texts)
     assert any("Log" in t for t in tools_action_texts)
 

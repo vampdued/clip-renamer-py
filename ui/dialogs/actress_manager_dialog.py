@@ -349,11 +349,16 @@ class ManageActressesDialog(QDialog):
         parent: Optional[QWidget] = None,
         tmdb_cache: Any = None,
         actress_repo: Any = None,
+        embedded: bool = False,
     ):
         super().__init__(parent)
-        self.setWindowTitle("Manage Actresses & Identity Hub")
-        self.setMinimumSize(920, 600)
-        self.resize(1060, 680)
+        self.embedded = embedded
+        if embedded:
+            self.setWindowFlags(Qt.WindowType.Widget)
+        else:
+            self.setWindowTitle("Manage Actresses & Identity Hub")
+            self.setMinimumSize(920, 600)
+            self.resize(1060, 680)
 
         self.tmdb_cache = tmdb_cache
         self.actress_repo = actress_repo or (getattr(parent, "actress_repo", None) if parent else None)
@@ -381,7 +386,10 @@ class ManageActressesDialog(QDialog):
 
     def _build_ui(self) -> None:
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(16, 16, 16, 16)
+        if getattr(self, "embedded", False):
+            main_layout.setContentsMargins(0, 0, 0, 0)
+        else:
+            main_layout.setContentsMargins(16, 16, 16, 16)
         main_layout.setSpacing(12)
 
         # 1. Top Bar: Search, Quick Filter Pills, and Count Badge

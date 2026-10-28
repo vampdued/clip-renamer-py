@@ -60,6 +60,7 @@ from ui import (
     CommandToolBar,
     EmptyDropZoneOverlay,
     ClipDatabaseDialog,
+    DatabaseManagerDialog,
     ManageActressesDialog,
     MediaProbeQueue,
     MovieEnrichment,
@@ -685,11 +686,12 @@ class ClipRenamerApp(QMainWindow):
         self.select_all_btn = self.select_all_action
         self.select_none_btn = self.select_none_action
 
-        self.select_btn = DSButton("Select", variant="default", size="sm", icon_name="select_all")
+        self.select_btn = DSButton("Select", variant="default", size="sm")
         self.select_btn.setMenu(self.select_menu)
         left_layout.addWidget(self.select_btn)
 
-        self.remove_files_btn = DSButton("Remove", variant="danger", size="sm", icon_name="trash")
+        self.remove_files_btn = DSButton("Remove", variant="ghost", size="sm", icon_name="trash")
+        self.remove_files_btn.setToolTip("Remove selected clips from workspace (Delete)")
         self.remove_files_btn.clicked.connect(self.remove_selected_files)
         left_layout.addWidget(self.remove_files_btn)
 
@@ -699,6 +701,7 @@ class ClipRenamerApp(QMainWindow):
         # Center zone: Search pill with Ctrl+F shortcut
         self.search_edit = DSSearchInput(placeholder="Search clips… (Ctrl+F)")
         self.search_edit.setObjectName("PillSearch")
+        self.search_edit.setFixedHeight(28)
         self.search_edit.searchChanged.connect(self.filter_table)
         self.search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
         self.search_shortcut.activated.connect(lambda: (self.search_edit.setFocus(), self.search_edit.selectAll()))
@@ -732,6 +735,8 @@ class ClipRenamerApp(QMainWindow):
 
         self.selection_count_label = QLabel("0 files")
         self.selection_count_label.setObjectName("SelectionCountPill")
+        self.selection_count_label.setFixedHeight(28)
+        self.selection_count_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         right_layout.addWidget(self.selection_count_label)
 
         self.sidebar_toggle_btn = DSButton("Inspector", variant="default", size="sm", icon_name="sidebar")
@@ -1031,9 +1036,9 @@ class ClipRenamerApp(QMainWindow):
         tools_menu.addAction(self.preview_all_action)
         tools_menu.addAction(self.dry_run_action)
         tools_menu.addSeparator()
-        self.clip_database_action = tools_menu.addAction("Clip Database Manager…")
+        self.clip_database_action = tools_menu.addAction("Database Manager…")
         self.clip_database_action.setShortcut("Ctrl+Shift+D")
-        self.clip_database_action.triggered.connect(self.open_clip_database_dialog)
+        self.clip_database_action.triggered.connect(lambda: self.open_database_manager(initial_tab=0))
         tools_menu.addAction(self.history_action)
         tools_menu.addSeparator()
         tools_menu.addAction(self.open_log_action)
@@ -1055,12 +1060,12 @@ class ClipRenamerApp(QMainWindow):
         settings_menu.addAction(self.media_format_action)
         settings_menu.addAction(self.nfo_generation_action)
         settings_menu.addSeparator()
-        manage_actresses_action = settings_menu.addAction("Manage Actresses…")
-        manage_actresses_action.triggered.connect(self.show_manage_actresses_dialog)
-        templates_action = settings_menu.addAction("Naming Templates & Presets…")
-        templates_action.triggered.connect(self.show_template_dialog)
-        tmdb_token_action = settings_menu.addAction("TMDB API Token…")
-        tmdb_token_action.triggered.connect(self.show_tmdb_token_dialog)
+        self.manage_actresses_action = settings_menu.addAction("Manage Actresses…")
+        self.manage_actresses_action.triggered.connect(lambda: self.open_database_manager(initial_tab=1))
+        self.templates_action = settings_menu.addAction("Naming Templates && Presets…")
+        self.templates_action.triggered.connect(self.show_template_dialog)
+        self.tmdb_token_action = settings_menu.addAction("TMDB API Token…")
+        self.tmdb_token_action.triggered.connect(self.show_tmdb_token_dialog)
         settings_menu.addSeparator()
         self.library_menu = DSMenu("Library Catalogue", settings_menu)
         settings_menu.addMenu(self.library_menu)
@@ -1211,7 +1216,20 @@ class ClipRenamerApp(QMainWindow):
         tokens = active_tokens()
         self.select_files_action.setIcon(get_icon("folder"))
         self.preview_all_action.setIcon(get_icon("preview"))
+        self.dry_run_action.setIcon(get_icon("play"))
+        if hasattr(self, "clip_database_action"):
+            self.clip_database_action.setIcon(get_icon("database"))
         self.history_action.setIcon(get_icon("history"))
+        if hasattr(self, "open_log_action"):
+            self.open_log_action.setIcon(get_icon("file_text"))
+        if hasattr(self, "manage_actresses_action"):
+            self.manage_actresses_action.setIcon(get_icon("users"))
+        if hasattr(self, "templates_action"):
+            self.templates_action.setIcon(get_icon("template"))
+        if hasattr(self, "tmdb_token_action"):
+            self.tmdb_token_action.setIcon(get_icon("sparkles"))
+        if hasattr(self, "library_catalogue_action"):
+            self.library_catalogue_action.setIcon(get_icon("book_open"))
         if hasattr(self, 'select_all_btn'):
             self.select_all_btn.setIcon(get_icon("check_square"))
         if hasattr(self, 'select_none_btn'):
@@ -2431,22 +2449,74 @@ class ClipRenamerApp(QMainWindow):
             return (None, None)
         return (server.port, server.token)
 
-    def open_clip_database_dialog(self):
-        """Opens the Clip Database Manager dialog to browse, edit, and stage records."""
-        dlg = ClipDatabaseDialog(
+    def open_database_manager(self, initial_tab: int = 0):
+        """Opens the consolidated Database Manager dialog (Clips, Performers, Library)."""
+        dlg = DatabaseManagerDialog(
             clip_repo=self.clip_repo,
             history_repo=self.history_repo,
             activity_repo=self.activity_repo,
+            heroine_data=self.heroine_data,
             library_path=getattr(self, "library_catalogue_path", None),
+            tmdb_cache=getattr(self, "tmdb_cache", None),
+            actress_repo=getattr(self, "actress_repo", None),
             thread_pool=self.thread_pool,
             rescan_callback=self._rescan_clip_paths,
             instance_id=getattr(self, "gui_instance_id", None),
+            initial_tab=initial_tab,
             parent=self,
         )
-        if dlg.exec():
-            staged = dlg.get_staged_records()
-            if staged:
-                self.stage_database_clips(staged)
+        dlg.libraryPathChanged.connect(self._on_database_manager_library_path_changed)
+
+        self._refresh_snapshot()
+        try:
+            dlg.exec()
+        finally:
+            self._refresh_snapshot()
+
+        staged = dlg.get_staged_records()
+        if staged:
+            self.stage_database_clips(staged)
+
+        if dlg.has_actress_changes():
+            self.heroine_data = self._heroine_data_from_repo()
+            self.rename_engine.resolver.invalidate()
+            self.heroine_names = sorted(list(self.heroine_data.keys()))
+            self.table_controller.refresh_heroine_completer_widgets(self.heroine_names, self.heroine_data)
+            self.inspector_panel.set_heroine_data(self.heroine_data, self.heroine_names)
+            self._record_user_activity("gui.codebook_edit", "Updated codebook in Database Manager")
+            for name, data in self.heroine_data.items():
+                tid = data.get("tmdb_id")
+                if tid:
+                    self._enrich_tmdb_cache(name, int(tid), "")
+            self.clip_recorder.invalidate()
+
+    @Slot(str)
+    def _on_database_manager_library_path_changed(self, new_path: str):
+        self.library_catalogue_path = new_path or None
+        self.save_settings()
+        self._update_library_indicator()
+
+    def open_clip_database_dialog(self):
+        """Opens the Clip Database Manager dialog to browse, edit, and stage records."""
+        import ui
+
+        if ClipDatabaseDialog is not ui.ClipDatabaseDialog:
+            dlg = ClipDatabaseDialog(
+                clip_repo=self.clip_repo,
+                history_repo=self.history_repo,
+                activity_repo=self.activity_repo,
+                library_path=getattr(self, "library_catalogue_path", None),
+                thread_pool=self.thread_pool,
+                rescan_callback=self._rescan_clip_paths,
+                instance_id=getattr(self, "gui_instance_id", None),
+                parent=self,
+            )
+            if dlg.exec():
+                staged = dlg.get_staged_records()
+                if staged:
+                    self.stage_database_clips(staged)
+            return
+        self.open_database_manager(initial_tab=0)
 
     def stage_database_clips(self, records: List[ClipRecordModel]) -> None:
         """Stages records from the Clip Database Manager into the active rename table.
@@ -2515,6 +2585,38 @@ class ClipRenamerApp(QMainWindow):
         self.statusBar().showMessage(f"Staged {len(new_videos)} new clip(s) from database ({len(records)} selected).")
 
     def show_manage_actresses_dialog(self):
+        import ui
+
+        if ManageActressesDialog is not ui.ManageActressesDialog:
+            dialog = ManageActressesDialog(
+                self.heroine_data,
+                self,
+                tmdb_cache=getattr(self, "tmdb_cache", None),
+                actress_repo=getattr(self, "actress_repo", None),
+            )
+            self._actress_dialog = dialog
+            self._refresh_snapshot()
+            try:
+                accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            finally:
+                self._actress_dialog = None
+                self._refresh_snapshot()
+            if accepted:
+                self.heroine_data = self._heroine_data_from_repo()
+                self.rename_engine.resolver.invalidate()
+                self.heroine_names = sorted(list(self.heroine_data.keys()))
+                self.table_controller.refresh_heroine_completer_widgets(self.heroine_names, self.heroine_data)
+                self.inspector_panel.set_heroine_data(self.heroine_data, self.heroine_names)
+                self._record_user_activity("gui.codebook_edit", "Updated codebook in Actress Manager")
+                for name, data in self.heroine_data.items():
+                    tid = data.get("tmdb_id")
+                    if tid:
+                        self._enrich_tmdb_cache(name, int(tid), "")
+                self.clip_recorder.invalidate()
+            return
+        self.open_database_manager(initial_tab=1)
+
+    def _legacy_show_manage_actresses_dialog(self):
         dialog = ManageActressesDialog(
             self.heroine_data,
             self,

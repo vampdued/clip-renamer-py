@@ -73,15 +73,24 @@ class ClipDatabaseDialog(DSDialog):
         rescan_callback: Optional[Callable[[List[str]], None]] = None,
         instance_id: Optional[str] = None,
         parent: Optional[QWidget] = None,
+        embedded: bool = False,
     ) -> None:
+        title = "" if embedded else "Clip Database Manager"
+        subtitle = None if embedded else "Operational Archive & V.FaP Library Projection"
+        icon_name = None if embedded else "database"
         super().__init__(
-            title="Clip Database Manager",
-            subtitle="Operational Archive & V.FaP Library Projection",
-            icon_name="database",
+            title=title,
+            subtitle=subtitle,
+            icon_name=icon_name,
             parent=parent,
         )
-        self.resize(1280, 800)
-        self.setMinimumSize(1050, 650)
+        self.embedded = embedded
+        if embedded:
+            self.setWindowFlags(Qt.WindowType.Widget)
+            self.root_layout.setContentsMargins(0, 0, 0, 0)
+        else:
+            self.resize(1280, 800)
+            self.setMinimumSize(1050, 650)
 
         self.clip_repo = clip_repo
         self.history_repo = history_repo

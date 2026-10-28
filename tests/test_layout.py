@@ -122,7 +122,7 @@ def test_modern_command_bar_and_invert_selection(renamer_app):
 
     assert hasattr(renamer_app, "remove_files_btn")
     assert isinstance(renamer_app.remove_files_btn, DSButton)
-    assert renamer_app.remove_files_btn.property("variant") == "danger"
+    assert renamer_app.remove_files_btn.property("variant") == "ghost"
     assert renamer_app.remove_files_btn.property("buttonSize") == "sm"
 
     assert isinstance(renamer_app.search_edit, DSSearchInput)

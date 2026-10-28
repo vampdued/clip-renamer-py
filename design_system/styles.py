@@ -889,6 +889,9 @@ def build_stylesheet(
         /* === Clip Inspector Panel === */
         #SidebarWidget {{
             background-color: {c.BG_SURFACE};
+            border-top: none;
+            border-right: 1px solid {c.BORDER_DEFAULT};
+            border-bottom: 1px solid {c.BORDER_DEFAULT};
         }}
         /* Split-pane text views: the divider line is owned by the left pane */
         QTextEdit#HistoryDetailsView {{
@@ -896,6 +899,8 @@ def build_stylesheet(
         }}
         QFrame#InspectorHeader {{
             border-bottom: 1px solid {c.BORDER_DEFAULT};
+            min-height: 28px;
+            max-height: 28px;
         }}
         QLabel#InspectorTitle {{
             font-weight: {t.WEIGHT_BOLD};
