@@ -298,7 +298,13 @@ class ClipInspectorPanel(QWidget):
         meta_info_layout.addStretch(1)
 
         preview_box_layout.addLayout(meta_info_layout)
-        sidebar_layout.addWidget(preview_box)
+
+        preview_container = QWidget()
+        preview_container_layout = QVBoxLayout(preview_container)
+        preview_container_layout.setContentsMargins(8, 8, 8, 0)
+        preview_container_layout.setSpacing(0)
+        preview_container_layout.addWidget(preview_box)
+        sidebar_layout.addWidget(preview_container)
 
         # 3. Form Scroll Area (Zero horizontal scrollbars)
         self.inspector_scroll = QScrollArea()

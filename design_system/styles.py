@@ -111,8 +111,8 @@ def build_stylesheet(
 
         /* === Top Command Bar === */
         QFrame#CommandBar, QWidget#CommandBar {{
-            background-color: transparent;
-            border: none;
+            background-color: {c.BG_SURFACE};
+            border-bottom: 1px solid {c.BORDER_DEFAULT};
         }}
         QLineEdit#PillSearch, QLineEdit#CommandBarSearch, QLineEdit#SearchFilterEdit {{
             background-color: {c.BG_CANVAS};
@@ -491,9 +491,10 @@ def build_stylesheet(
         QTableWidget:focus, QTableView:focus {{
             border-color: {c.BORDER_FOCUS};
         }}
-        /* Main clip grid: the command bar's bottom border is the shared top edge */
+        /* Main clip grid: docked flush under the command bar */
         QTableWidget#ClipTable {{
-            border-top: none;
+            border: none;
+            border-right: 1px solid {c.BORDER_DEFAULT};
         }}
         QHeaderView::section {{
             background-color: {c.BG_CANVAS};
@@ -891,9 +892,7 @@ def build_stylesheet(
         /* === Clip Inspector Panel === */
         #SidebarWidget {{
             background-color: {c.BG_SURFACE};
-            border-top: none;
-            border-right: 1px solid {c.BORDER_DEFAULT};
-            border-bottom: 1px solid {c.BORDER_DEFAULT};
+            border: none;
         }}
         /* Split-pane text views: the divider line is owned by the left pane */
         QTextEdit#HistoryDetailsView {{

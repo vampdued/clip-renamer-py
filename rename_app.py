@@ -881,8 +881,8 @@ class ClipRenamerApp(QMainWindow):
 
     def setup_layouts(self):
         main_layout = QVBoxLayout(self.central_widget)
-        main_layout.setContentsMargins(8, 6, 8, 4)
-        main_layout.setSpacing(6)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
 
         # 1. Top command toolbar
         main_layout.addWidget(self.command_bar)
@@ -1140,7 +1140,7 @@ class ClipRenamerApp(QMainWindow):
 
         self.status_actions_widget = QWidget()
         actions_layout = QHBoxLayout(self.status_actions_widget)
-        actions_layout.setContentsMargins(0, 0, 8, 0)
+        actions_layout.setContentsMargins(0, 0, 12, 0)
         actions_layout.setSpacing(6)
         actions_layout.addWidget(self.preview_all_btn)
         actions_layout.addWidget(self.history_btn)
