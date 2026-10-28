@@ -145,7 +145,11 @@ def build_stylesheet(
         QPushButton#InspectorToggleBtn {{
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_MD}px;
-            padding: 4px 10px;
+            min-width: 28px;
+            max-width: 28px;
+            min-height: 28px;
+            max-height: 28px;
+            padding: 0px;
             font-weight: {t.WEIGHT_SEMIBOLD};
         }}
         QPushButton#InspectorToggleBtn:hover {{

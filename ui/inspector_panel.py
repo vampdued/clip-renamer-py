@@ -250,14 +250,11 @@ class ClipInspectorPanel(QWidget):
         header_hlayout.addWidget(inspector_title)
         header_hlayout.addStretch(1)
 
-        self.sidebar_close_btn = QPushButton()
+        self.sidebar_close_btn = QPushButton(inspector_header)
         self.sidebar_close_btn.setObjectName("InspectorCloseBtn")
         self.sidebar_close_btn.setToolTip("Collapse Inspector (Ctrl+B)")
-        self.sidebar_close_btn.setFixedSize(24, 24)
-        self.sidebar_close_btn.setIcon(get_icon("panel_right_close", size=16))
-        self.sidebar_close_btn.setIconSize(QSize(16, 16))
         self.sidebar_close_btn.clicked.connect(self.closeRequested.emit)
-        header_hlayout.addWidget(self.sidebar_close_btn)
+        self.sidebar_close_btn.setVisible(False)
 
         sidebar_layout.addWidget(inspector_header)
 

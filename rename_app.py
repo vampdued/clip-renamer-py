@@ -243,18 +243,19 @@ class _ScreenshotBridge(QObject):
 
 
 class DSTemplateSelectButton(DSButton):
-    """Accessible dropdown menu button for naming template preset selection."""
+    """Accessible dropdown menu button for naming template preset selection with fixed width."""
 
     currentTextChanged = Signal(str)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__("Canonical (Default)", variant="default", size="sm", icon_name="template", parent=parent)
         self.setObjectName("ToolbarPresetCombo")
-        self.setMinimumWidth(150)
+        self.setFixedWidth(200)
         self.setFixedHeight(28)
         self._menu = DSMenu(self)
         self.setMenu(self._menu)
         self._items: List[str] = []
+        self._full_text: str = "Canonical (Default)"
         self._signals_blocked: bool = False
 
     def clear(self) -> None:
@@ -269,7 +270,7 @@ class DSTemplateSelectButton(DSButton):
         self._items.append(text)
         action = self._menu.addAction(text)
         action.setCheckable(True)
-        if text == self.text():
+        if text == self.currentText():
             action.setChecked(True)
         action.triggered.connect(lambda checked=False, t=text: self._on_item_triggered(t))
 
@@ -285,7 +286,7 @@ class DSTemplateSelectButton(DSButton):
         return self._items[idx] if 0 <= idx < len(self._items) else ""
 
     def currentText(self) -> str:
-        return self.text()
+        return getattr(self, "_full_text", self.text())
 
     def findText(self, text: str) -> int:
         try:
@@ -298,7 +299,11 @@ class DSTemplateSelectButton(DSButton):
             self.setCurrentText(self._items[idx])
 
     def setCurrentText(self, text: str) -> None:
-        self.setText(text)
+        self._full_text = text
+        fm = self.fontMetrics()
+        elided = fm.elidedText(text, Qt.TextElideMode.ElideRight, 136)
+        self.setText(elided)
+        self.setToolTip(f"Active naming template preset: {text}")
         self.set_vector_icon("template")
         for action in self._menu.actions():
             action.setChecked(action.text() == text)
@@ -810,7 +815,7 @@ class ClipRenamerApp(QMainWindow):
 
         self.preset_combo = DSTemplateSelectButton(self)
         self.preset_combo.setObjectName("ToolbarPresetCombo")
-        self.preset_combo.setMinimumWidth(150)
+        self.preset_combo.setFixedWidth(200)
         self.preset_combo.setFixedHeight(28)
         self.preset_combo.setToolTip("Active naming template preset")
         self._refresh_preset_combo()
@@ -826,9 +831,9 @@ class ClipRenamerApp(QMainWindow):
         right_layout.addWidget(template_group)
         right_layout.addWidget(_create_vsep())
 
-        self.sidebar_toggle_btn = DSButton("Inspector", variant="default", size="sm", icon_name="sidebar")
+        self.sidebar_toggle_btn = DSButton("", variant="default", size="sm", icon_name="sidebar")
         self.sidebar_toggle_btn.setObjectName("InspectorToggleBtn")
-        self.sidebar_toggle_btn.setFixedHeight(28)
+        self.sidebar_toggle_btn.setFixedSize(28, 28)
         self.sidebar_toggle_btn.setCheckable(True)
         self.sidebar_toggle_btn.setChecked(True)
         self.sidebar_toggle_btn.setToolTip("Toggle Right Sidebar Inspector (Ctrl+B)")
