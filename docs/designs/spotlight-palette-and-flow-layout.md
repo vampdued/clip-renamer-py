@@ -2,7 +2,7 @@
 
 * **Author:** Clip Renamer Pro Team
 * **Date:** 2026-10-29
-* **Status:** Remediated Technical Design (Post-Critic Review)
+* **Status:** Finalized Technical Design (Post-Implementation Readiness Review)
 
 ---
 
@@ -181,70 +181,108 @@ A pure PySide6 layout manager implementing standard height-for-width calculation
 The implementation is executed in four sequential, verified phases:
 
 ```
-[Phase 1: DSFlowLayout] ──► [Phase 2: CastChipsBar] ──► [Phase 3: Spotlight Palette] ──► [Phase 4: Wire Ctrl+K]
+[Phase 1: DSFlowLayout] ──► [Phase 2: CastChipsBar] ──► [Phase 3: Spotlight Palette] ──► [Phase 4: Wire Ctrl+K & Lifecycle]
 ```
 
 ### 6.1 Unified File Manifest & Rationales
 
 | File Path | Action | Rationale |
 | :--- | :--- | :--- |
-| `design_system/components/flow_layout.py` | **Create** | Implements the native PySide6 `DSFlowLayout(QLayout)` height-for-width calculation and wrapping contract (`expandingDirections`, `hasHeightForWidth`, `heightForWidth`, `setGeometry`). |
+| `design_system/components/flow_layout.py` | **Create** | Implements the native PySide6 `DSFlowLayout(QLayout)` height-for-width calculation and wrapping contract (`_do_layout`, `expandingDirections`, `hasHeightForWidth`, `heightForWidth`, `setGeometry`). |
 | `design_system/components/__init__.py` | **Modify** | Exports `DSFlowLayout` from the components subpackage. |
 | `design_system/__init__.py` | **Modify** | Re-exports `DSFlowLayout` at top-level package namespace and updates `__all__`. |
-| `ui/widgets/tmdb_widgets.py` | **Modify** | Refactors `CastChipsBar`: replaces rigid 28px scroll container with `DSFlowLayout` attached to `_chips_container`, fixes button insertion (`addWidget`) and clear loop. |
-| `ui/dialogs/spotlight_palette.py` | **Create** | Implements the two-tier `SpotlightSearchPalette(DSDialog)` with debounced search, `QStyledItemDelegate` candidate cards, live preview inspector, and GUI-thread-safe poster worker. |
+| `ui/widgets/tmdb_widgets.py` | **Modify** | Refactors `CastChipsBar`: replaces rigid 28px scroll container with `DSFlowLayout` attached to `_chips_container` added to `main_layout`, fixes button insertion (`addWidget`), widget deletion in clear loop, and sets `Preferred` vertical size policy. |
+| `ui/dialogs/spotlight_palette.py` | **Create** | Implements the two-tier `SpotlightSearchPalette(DSDialog)`: suppresses default header (`title=""`), expands `DSSearchInput` to full width, debounces candidate-only search without clip mutations, renders cards via `QStyledItemDelegate`, and loads posters safely on the GUI thread. |
 | `ui/dialogs/__init__.py` | **Modify** | Re-exports `SpotlightSearchPalette`. |
-| `ui/inspector_panel.py` | **Modify** | Replaces legacy `TmdbMoviePopup` with `SpotlightSearchPalette` invocation and wires selection to `announce_movie` undo pipeline. |
-| `rename_app.py` | **Modify** | Binds application-wide keyboard shortcut `Ctrl+K` to `_open_spotlight_search`. |
-| `tests/test_flow_layout.py` | **Create** | Comprehensive unit tests for `DSFlowLayout`: height-for-width calculations, wrapping thresholds, item mutations, and reflow geometry. |
-| `tests/test_spotlight_palette.py` | **Create** | Unit tests for `SpotlightSearchPalette`: query debouncing, candidate list selection, inspector binding, keyboard shortcuts, and thread-safe pixmap caching. |
-| `tests/test_tmdb_widgets.py` | **Modify** | Validates that `CastChipsBar` wraps into multiple rows and maintains button toggle signals. |
+| `ui/inspector_panel.py` | **Modify** | Replaces legacy `TmdbMoviePopup` with `movieChosen = Signal(dict)`; implements candidate palette presentation upon `show_movie_candidates(candidates)` while preserving 0ms single-hit auto-apply on Enter/🔍. |
+| `rename_app.py` | **Modify** | Updates line 918 connection from `movie_popup.movie_chosen` to `inspector_panel.movieChosen`; binds application-wide keyboard shortcut `Ctrl+K` to `_open_spotlight_search` pre-populated with focused clip context. |
+| `tests/test_flow_layout.py` | **Create** | Comprehensive unit tests for `DSFlowLayout`: height-for-width calculations, wrapping thresholds, item mutations, hidden widget handling, and reflow geometry. |
+| `tests/test_tmdb_widgets.py` | **Create** | Unit tests for `CastChipsBar`: multi-row height expansion under varied widths, button toggle signals (`actress_toggled`), and active state synchronization. |
+| `tests/test_spotlight_palette.py` | **Create** | Unit tests for `SpotlightSearchPalette`: query debouncing, pre-filled text on open, candidate list selection, inspector binding, keyboard shortcuts, and thread-safe pixmap caching. |
 
 ### 6.2 Step-by-Step Execution Sequence
 
 #### Step 1: Implement `DSFlowLayout` & Unit Tests
 1. Create `design_system/components/flow_layout.py` inheriting `QLayout`.
-2. Implement methods:
-   - `addItem(item)`: Appends to internal `_item_list`.
-   - `count()`: Returns length of `_item_list`.
-   - `itemAt(index)`: Returns item at index or `None`.
-   - `takeAt(index)`: Removes and returns item at index.
+2. Implement core methods:
+   - `addItem(item: QLayoutItem)`: Appends item to internal `_item_list`.
+   - `count() -> int`: Returns length of `_item_list`.
+   - `itemAt(index: int) -> Optional[QLayoutItem]`: Returns item at index or `None`.
+   - `takeAt(index: int) -> Optional[QLayoutItem]`: Removes and returns item at index.
    - `hasHeightForWidth() -> bool`: Returns `True`.
-   - `heightForWidth(width: int) -> int`: Returns calculated height by simulating line wrapping.
    - `expandingDirections() -> Qt.Orientations`: Returns `Qt.Orientation(0)`.
-   - `setGeometry(rect: QRect)`: Sets effective item geometries across wrapped lines.
-   - `sizeHint() -> QSize` & `minimumSize() -> QSize`: Returns bounding sizes based on items and margins.
+   - `_do_layout(rect: QRect, test_only: bool) -> int`: Unified layout calculator.
+     - Iterates through `_item_list`. Skips items where `item.widget() and not item.widget().isVisible()`.
+     - Advances horizontal position `x += item.sizeHint().width() + self.horizontalSpacing()`.
+     - If `x > rect.right()` and current line has items, wraps to `y += line_height + self.verticalSpacing()`, resetting `x` and line height.
+     - If `not test_only`, positions each item: `item.setGeometry(QRect(QPoint(x, y), item.sizeHint()))`.
+     - Returns total computed height including margins.
+   - `heightForWidth(width: int) -> int`: Calls `_do_layout(QRect(0, 0, width, 0), test_only=True)`.
+   - `setGeometry(rect: QRect) -> None`: Calls `super().setGeometry(rect)` and `_do_layout(rect, test_only=False)`.
+   - `sizeHint() -> QSize` & `minimumSize() -> QSize`: Returns minimum bounding box.
 3. Export `DSFlowLayout` in `design_system/components/__init__.py` and `design_system/__init__.py`.
-4. Create `tests/test_flow_layout.py` and verify 100% test pass.
+4. Create `tests/test_flow_layout.py` testing item addition, wrapping thresholds, hidden widgets, and dynamic height changes. Verify with `uv run pytest tests/test_flow_layout.py`.
 
 #### Step 2: Refactor `CastChipsBar` to Responsive Flow
 1. In `ui/widgets/tmdb_widgets.py`, refactor `CastChipsBar.__init__`:
-   - Keep `main_layout = QVBoxLayout(self)` and `_title_label`.
-   - Eliminate `QScrollArea` container and fixed height `28px`.
-   - Initialize `self._chips_container = QWidget()` and `self._chips_layout = DSFlowLayout(self._chips_container, margin=0, h_spacing=4, v_spacing=4)`.
-   - Set size policy `Preferred, MinimumExpanding`.
-2. In `set_cast()`: insert chip buttons via `self._chips_layout.addWidget(btn)`. Update clear loop to `while count() > 0`.
-3. Verify with `pytest tests/test_tmdb_widgets.py tests/test_inspector_panel.py`.
+   - Retain `main_layout = QVBoxLayout(self)` and `self._title_label = QLabel("Quick-add cast:")`.
+   - Eliminate `QScrollArea` container and its fixed height `28px`.
+   - Initialize `self._chips_container = QWidget()` and add directly to `main_layout`:
+     ```python
+     main_layout.addWidget(self._chips_container)
+     self._chips_layout = DSFlowLayout(self._chips_container, margin=0, h_spacing=4, v_spacing=4)
+     ```
+   - Set size policy: `self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)` (relies on `hasHeightForWidth() -> True` to allow natural height expansion without expanding vertical gaps in `QFormLayout`).
+2. In `set_cast()`:
+   - Insert chip buttons directly via `self._chips_layout.addWidget(btn)` (removing `insertWidget` and trailing `addStretch`).
+   - Clean up existing widgets in clear loop:
+     ```python
+     while self._chips_layout.count() > 0:
+         item = self._chips_layout.takeAt(0)
+         if item and item.widget():
+             item.widget().deleteLater()
+     ```
+3. Create `tests/test_tmdb_widgets.py` validating that `CastChipsBar` wraps into multiple rows when narrowed, emits `actress_toggled` on button clicks, and correctly updates active button styles (`✓ Name` vs `+ Name`).
+4. Verify with `uv run pytest tests/test_tmdb_widgets.py tests/test_inspector_panel.py`.
 
 #### Step 3: Implement `SpotlightSearchPalette` Dialog
 1. Create `ui/dialogs/spotlight_palette.py` inheriting `DSDialog`:
-   - Set preferred size `(880, 560)` with `clamp_dialog_to_screen()`.
-   - Reset root layout margins `(0, 0, 0, 0)` for flush header HUD.
-   - Construct top search header with `DSSearchInput` and status label; install event filter for Up/Down/Enter navigation.
-   - Construct left candidate `QListWidget` using `QStyledItemDelegate` (44×66 poster, title, year badge, format tag).
-   - Construct right inspector panel with 140×210 poster well (`DSCard`), canonical title, release date, media tag, and plot synopsis `QLabel(wordWrap=True)`.
-   - Construct bottom footer bar with legend pills, `Ctrl+O` TMDB browser link, and `Select Movie` button.
-2. Implement thread-safe image loading:
-   - Worker downloads file to `DataDirectory.file("tmdb_posters")` as `poster_{tmdb_id}.jpg` and emits local path signal.
-   - GUI thread constructs `QPixmap` safely upon signal reception.
-3. Add `tests/test_spotlight_palette.py` and verify all dialog actions and keyboard shortcuts.
+   - Initialize `super().__init__(title="", parent=parent)` to suppress default `DSDialog` title, subtitle, and divider line.
+   - Configure root layout: reset margins to `(0, 0, 0, 0)` and spacing to `0` for an edge-to-edge command palette HUD.
+   - Set preferred geometry: `self.set_preferred_size(880, 560)` clamped via `clamp_dialog_to_screen()`.
+2. Construct search header:
+   - `DSSearchInput` with `self.search_input.setMaximumWidth(16777215)` and `QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)` to override the default 420px maximum width.
+   - Search status label (`"Searching…"`, `"6 results"`, `"Offline"`).
+   - Install event filter on `search_input` forwarding `Key_Up`, `Key_Down`, `Key_PageUp`, `Key_PageDown`, and `Key_Return` directly to the candidate list without losing cursor focus.
+3. Construct split body:
+   - **Left Tier (Candidate List - 360px)**: `QListWidget` styled with custom `QStyledItemDelegate` importing `active_tokens()`. Card size: `360×74px`. Renders 44×66 poster thumbnail (with placeholder fallback), title (`tokens.TEXT_PRIMARY`), release year badge (`tokens.BADGE_MUTED_BG`), media tag (`MOVIE`/`TV`), and selection highlight (`tokens.SELECTION_BG`).
+   - **Vertical Hairline**: 1px rule in `tokens.BORDER_SUBTLE`.
+   - **Right Tier (Inspector Preview - 520px)**: Poster well (`DSCard`, 140×210px), title (`tokens.SIZE_DISPLAY`), release date, media tag badge, and overview synopsis `QLabel(wordWrap=True)`.
+4. Construct bottom action footer:
+   - Keyboard legend pills (`↑↓ Navigate`, `↵ Select`, `Esc Close`).
+   - Action buttons: `DSButton("Open on TMDB", variant="ghost")` wired to `Ctrl+O` via `QDesktopServices.openUrl`, and `DSButton("Select Movie", variant="primary")` emitting `movieChosen(data)`.
+5. Implement thread-safe poster image loader:
+   - Resolve target directory: `poster_dir = get_data_directory().file("tmdb_posters")`; ensure creation with `poster_dir.mkdir(parents=True, exist_ok=True)`.
+   - Worker thread downloads file to `poster_dir / f"poster_{tmdb_id}.jpg"` and emits local filepath signal to the GUI thread.
+   - GUI thread constructs `QPixmap(str(filepath))` safely, caches in memory, and updates active card and preview well.
+6. Create `tests/test_spotlight_palette.py` testing debounced query submission, pre-filling search input, candidate list selection, inspector synchronization, keyboard navigation forwarding, and placeholder fallback.
 
-#### Step 4: UI Integration & Global Shortcut
-1. In `ui/inspector_panel.py`:
-   - Connect movie search button to open `SpotlightSearchPalette`.
-   - Route candidate selection to `announce_movie(movie_data)` to trigger `editsApplied` undo capture.
-2. In `rename_app.py`:
-   - Register global shortcut `Ctrl+K` in main window action registry.
+#### Step 4: UI Integration & Dual Search Lifecycle
+1. Bifurcate Movie Enrichment into two distinct lifecycles:
+   - **Path A (Inspector Search - Auto-Apply First)**:
+     - User presses Enter or clicks 🔍 in `ClipInspectorPanel`'s `movie_edit`.
+     - Emits `movieSearchRequested(query)`, invoking `MovieEnrichment.search_movie(query)`.
+     - If query yields exactly 1 match: auto-applies immediately to selected clips with 0ms delay and zero modal dialog.
+     - If query yields multiple matches (>1): emits `candidatesReady`, which triggers `ClipInspectorPanel.show_movie_candidates(candidates)` to open `SpotlightSearchPalette` pre-loaded.
+   - **Path B (Palette Interactive Search - Browsing First)**:
+     - User presses `Ctrl+K`: opens `SpotlightSearchPalette` centered on screen, pre-filling search input with the focused clip's `movie_name` (selected for instant overwrite).
+     - Live typing in the palette queries TMDB in read-only candidate mode (`TmdbClient.search_media` or dedicated candidate query) and **never** calls `apply_movie()` or mutates clips in the background.
+     - Candidate selection (Enter / double-click / "Select Movie" button) closes palette, emits `movieChosen(movie_data)`, and routes to `MovieEnrichment.announce_movie(movie_data)` and `ClipInspectorPanel._on_movie_chosen` to trigger `editsApplied` (which pushes `ClipFieldsCommand` to `UndoStack`).
+2. Update Seams & Wiring:
+   - In `ui/inspector_panel.py`: Replace `self.movie_popup = TmdbMoviePopup(self)` with `movieChosen = Signal(dict)`. Wire candidate selection to emit `self.movieChosen.emit(data)`.
+   - In `rename_app.py`:
+     - Update line 918 from `self.inspector_panel.movie_popup.movie_chosen.connect(...)` to `self.inspector_panel.movieChosen.connect(self.movie_enrichment.announce_movie)` to prevent startup `AttributeError`.
+     - Register application-wide shortcut `Ctrl+K` wired to `_open_spotlight_search()`. Wire palette's `movieChosen` to `self.movie_enrichment.announce_movie` and `self.inspector_panel._on_movie_chosen`.
 3. Run full pre-push gate:
    - `uv run ruff check .`
    - `uv run ruff format --check .`
