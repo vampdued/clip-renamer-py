@@ -47,7 +47,6 @@ from PySide6.QtWidgets import (
 
 from data_directory import get_data_directory
 from design_system import (
-    DSCard,
     DSButton,
     DSDialog,
     DSSearchInput,
@@ -160,8 +159,8 @@ class CandidateCardDelegate(QStyledItemDelegate):
         thumb_y = rect.top() + 4
         thumb_rect = QRect(thumb_x, thumb_y, thumb_w, thumb_h)
 
-        tmdb_id = data.get("id")
-        pix = self._palette.get_poster_pixmap(tmdb_id) if tmdb_id else None
+        tmdb_id = data.get("id") or data.get("tmdb_id")
+        pix = self._palette.get_poster_pixmap(int(tmdb_id)) if tmdb_id else None
 
         path = QPainterPath()
         path.addRoundedRect(thumb_rect, 4, 4)
@@ -301,6 +300,7 @@ class SpotlightSearchPalette(DSDialog):
         # Pass empty title to suppress default DSDialog title label and divider line
         super().__init__(title="", parent=parent)
         self.setObjectName("SpotlightSearchPalette")
+        self.setWindowTitle("Spotlight Search")
         self.set_preferred_size(880, 560)
 
         self._client = tmdb_client
@@ -337,6 +337,13 @@ class SpotlightSearchPalette(DSDialog):
 
     def _build_palette_ui(self) -> None:
         """Constructs the flush header HUD, two-tier split body, and action footer."""
+        # Clear default DSDialog content and footer placeholders to eliminate empty space on top
+        while self.root_layout.count():
+            item = self.root_layout.takeAt(0)
+            w = item.widget()
+            if w:
+                w.deleteLater()
+
         # Reset root layout to flush edges
         self.root_layout.setContentsMargins(0, 0, 0, 0)
         self.root_layout.setSpacing(0)
@@ -439,13 +446,14 @@ class SpotlightSearchPalette(DSDialog):
         header_row.setSpacing(16)
 
         # Poster well
-        self.poster_card = DSCard()
+        self.poster_card = QFrame()
+        self.poster_card.setObjectName("DSCard")
         self.poster_card.setFixedSize(144, 214)
         poster_card_layout = QVBoxLayout(self.poster_card)
         poster_card_layout.setContentsMargins(2, 2, 2, 2)
         poster_card_layout.setSpacing(0)
 
-        self.preview_poster_lbl = QLabel()
+        self.preview_poster_lbl = QLabel(self.poster_card)
         self.preview_poster_lbl.setFixedSize(140, 210)
         self.preview_poster_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview_poster_lbl.setPixmap(self._create_placeholder_pixmap(140, 210))
@@ -765,46 +773,56 @@ class SpotlightSearchPalette(DSDialog):
     # --------------------------------------------------------------------------
 
     def get_poster_pixmap(self, tmdb_id: int) -> Optional[QPixmap]:
-        """Returns cached pixmap for a TMDB ID, or None if pending."""
-        return self._pixmap_cache.get(tmdb_id)
+        """Returns cached pixmap for a TMDB ID, checking memory cache then disk."""
+        tid = int(tmdb_id)
+        if tid in self._pixmap_cache:
+            return self._pixmap_cache[tid]
+        poster_dir = get_data_directory().file("tmdb_posters")
+        local_file = poster_dir / f"tmdb_{tid}.jpg"
+        if local_file.exists() and local_file.stat().st_size > 0:
+            try:
+                pix = QPixmap(str(local_file))
+                if not pix.isNull():
+                    self._pixmap_cache[tid] = pix
+                    return pix
+            except Exception as err:
+                logger.debug("Failed loading cached poster pixmap for %s: %s", tid, err)
+        return None
 
     def _queue_poster_download(self, tmdb_id: int, poster_path: str) -> None:
         if self._search_mode == "cache_only":
             return
-        if tmdb_id in self._pending_posters or self._client is None:
+        tid = int(tmdb_id)
+        if tid in self._pending_posters or self._client is None:
             return
-        self._pending_posters.add(tmdb_id)
+        self._pending_posters.add(tid)
         poster_dir = get_data_directory().file("tmdb_posters")
         poster_dir.mkdir(parents=True, exist_ok=True)
         job = _PosterDownloadJob(
             self._poster_signals,
             self._client,
             poster_path,
-            tmdb_id,
+            tid,
             str(poster_dir),
         )
         QThreadPool.globalInstance().start(job)
 
     @Slot(int, str)
     def _on_poster_loaded(self, tmdb_id: int, path: str) -> None:
-        self._pending_posters.discard(tmdb_id)
+        tid = int(tmdb_id)
+        self._pending_posters.discard(tid)
         try:
             pix = QPixmap(path)
             if not pix.isNull():
-                self._pixmap_cache[tmdb_id] = pix
+                self._pixmap_cache[tid] = pix
                 # Trigger list repaint
                 self.candidate_list.viewport().update()
 
                 # If currently previewing this movie, update preview well
                 selected = self.selected_movie()
-                if selected and selected.get("id") == tmdb_id:
-                    scaled = pix.scaled(
-                        140,
-                        210,
-                        Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                        Qt.TransformationMode.SmoothTransformation,
-                    )
-                    self.preview_poster_lbl.setPixmap(scaled)
+                sel_id = (selected.get("id") or selected.get("tmdb_id")) if selected else None
+                if sel_id is not None and int(sel_id) == tid:
+                    self._update_preview_poster(pix)
         except Exception as err:
             logger.debug("Failed constructing pixmap from %s: %s", path, err)
 
@@ -821,6 +839,30 @@ class SpotlightSearchPalette(DSDialog):
             icon.paint(painter, rect)
         painter.end()
         return pix
+
+    def _update_preview_poster(self, pix: Optional[QPixmap]) -> None:
+        if pix and not pix.isNull():
+            w, h = 140, 210
+            scaled = pix.scaled(
+                w,
+                h,
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            target = QPixmap(w, h)
+            target.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(target)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            path = QPainterPath()
+            path.addRoundedRect(0, 0, w, h, 6, 6)
+            painter.setClipPath(path)
+            crop_x = max(0, (scaled.width() - w) // 2)
+            crop_y = max(0, (scaled.height() - h) // 2)
+            painter.drawPixmap(0, 0, scaled, crop_x, crop_y, w, h)
+            painter.end()
+            self.preview_poster_lbl.setPixmap(target)
+        else:
+            self.preview_poster_lbl.setPixmap(self._create_placeholder_pixmap(140, 210))
 
     def _on_candidate_row_changed(self, row: int) -> None:
         if row < 0:
@@ -842,7 +884,7 @@ class SpotlightSearchPalette(DSDialog):
             self.preview_type_badge.setText("")
             self.preview_type_badge.setVisible(False)
             self.preview_overview_lbl.setText("Type a title to search TMDB movies and series.")
-            self.preview_poster_lbl.setPixmap(self._create_placeholder_pixmap(140, 210))
+            self._update_preview_poster(None)
             self._current_url = ""
             return
 
@@ -850,9 +892,10 @@ class SpotlightSearchPalette(DSDialog):
         year = str(data.get("year", "")).strip()
         m_type = str(data.get("media_type") or "movie").upper()
         overview = str(data.get("overview", "")).strip() or "No overview available for this title."
+        tmdb_id = data.get("id") or data.get("tmdb_id")
 
         self.preview_title_lbl.setText(title)
-        self.preview_sub_lbl.setText(f"{year} • {m_type}" if year else m_type)
+        self.preview_sub_lbl.setText(f"TMDB ID: {tmdb_id}" if tmdb_id else "")
 
         if year:
             self.preview_year_badge.setText(year)
@@ -869,18 +912,8 @@ class SpotlightSearchPalette(DSDialog):
         self.preview_overview_lbl.setText(overview)
         self._current_url = str(data.get("url", ""))
 
-        tmdb_id = data.get("id")
         pix = self.get_poster_pixmap(int(tmdb_id)) if tmdb_id else None
-        if pix and not pix.isNull():
-            scaled = pix.scaled(
-                140,
-                210,
-                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            self.preview_poster_lbl.setPixmap(scaled)
-        else:
-            self.preview_poster_lbl.setPixmap(self._create_placeholder_pixmap(140, 210))
+        self._update_preview_poster(pix)
 
     # --------------------------------------------------------------------------
     # Selection & Keyboard Navigation

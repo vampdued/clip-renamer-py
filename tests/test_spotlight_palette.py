@@ -39,11 +39,15 @@ SAMPLE_CANDIDATES = [
 
 def test_spotlight_palette_initial_state():
     palette = SpotlightSearchPalette()
+    assert palette.windowTitle() == "Spotlight Search"
+    assert palette.root_layout.itemAt(0).widget().objectName() == "SpotlightHeader"
     assert palette.candidate_list.count() == 0
     assert not palette.select_btn.isEnabled()
     assert palette.search_input.text() == ""
     assert palette._preferred_size.width() == 880
     assert palette._preferred_size.height() == 560
+    assert palette.preview_poster_lbl.parent() == palette.poster_card
+    assert palette.preview_poster_lbl.pixmap() is not None
 
 
 def test_spotlight_palette_open_for_query_with_candidates():
@@ -61,7 +65,8 @@ def test_spotlight_palette_open_for_query_with_candidates():
     assert selected is not None
     assert selected["id"] == 1072790
     assert palette.preview_title_lbl.text() == "Leo"
-    assert "2023" in palette.preview_sub_lbl.text()
+    assert palette.preview_year_badge.text() == "2023"
+    assert "1072790" in palette.preview_sub_lbl.text()
     assert "Parthiban" in palette.preview_overview_lbl.text()
 
 
