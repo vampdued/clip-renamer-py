@@ -38,7 +38,8 @@ from design_system import DSButton, DSLineEdit, DSMenu, SpatialTokens, active_to
 from design_system.icons import get_icon, register_icon_target
 from source_tags import menu_groups, normalize_source
 from ui.widgets.modern_widgets import ResponsiveThumbnailLabel
-from ui.widgets.tmdb_widgets import CastChipsBar, TmdbHeroineEdit, TmdbMoviePopup
+from ui.widgets.tmdb_widgets import CastChipsBar, TmdbHeroineEdit
+from ui.dialogs.spotlight_palette import SpotlightSearchPalette
 
 
 def highlight_filename_syntax(filename: str) -> str:
@@ -200,6 +201,7 @@ class ClipInspectorPanel(QWidget):
     personChosen = Signal(dict)
     movieSearchRequested = Signal(str)
     movieTmdbLinkRequested = Signal(str)
+    movieChosen = Signal(dict)
 
     def __init__(
         self,
@@ -220,11 +222,9 @@ class ClipInspectorPanel(QWidget):
         self._clips: List[Any] = []
         self._focus_clip: Optional[Any] = None
         self.mode = "empty"
+        self._movie_palette: Optional[SpotlightSearchPalette] = None
 
         self._build_ui(heroine_names or [], heroine_data or {}, tmdb_cache)
-
-        self.movie_popup = TmdbMoviePopup(self)
-        self.movie_popup.movie_chosen.connect(self._on_movie_chosen)
 
     def _build_ui(
         self,
@@ -831,8 +831,27 @@ class ClipInspectorPanel(QWidget):
         self.cast_chips_bar.clear_cast()
         self.set_movie_link(None)
 
+    @property
+    def movie_palette(self) -> SpotlightSearchPalette:
+        if self._movie_palette is None:
+            parent_window = self.window() if self.window() else self
+            self._movie_palette = SpotlightSearchPalette(
+                parent=parent_window,
+                tmdb_client=self._tmdb_client,
+                tmdb_cache=self._tmdb_cache,
+            )
+            self._movie_palette.movieChosen.connect(self._on_movie_chosen)
+        return self._movie_palette
+
+    @property
+    def movie_popup(self) -> SpotlightSearchPalette:
+        return self.movie_palette
+
     def show_movie_candidates(self, candidates: List[Dict[str, Any]]) -> None:
-        self.movie_popup.show_candidates(candidates, self.movie_edit)
+        query = self.movie_edit.text().strip()
+        palette = self.movie_palette
+        palette.open_for_query(query=query, candidates=candidates)
+        palette.exec()
 
     @Slot(dict)
     def _on_movie_chosen(self, movie_data: Dict[str, Any]) -> None:
@@ -845,3 +864,4 @@ class ClipInspectorPanel(QWidget):
             self.year_edit.setText(year)
         self.set_movie_link(url)
         self.editsApplied.emit()
+        self.movieChosen.emit(movie_data)

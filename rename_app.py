@@ -797,6 +797,8 @@ class ClipRenamerApp(QMainWindow):
         self.search_edit.searchChanged.connect(self.filter_table)
         self.search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
         self.search_shortcut.activated.connect(lambda: (self.search_edit.setFocus(), self.search_edit.selectAll()))
+        self.spotlight_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
+        self.spotlight_shortcut.activated.connect(self._open_spotlight_search)
         self.command_bar._layout.addWidget(self.search_edit)
 
         self.command_bar.add_spacer()
@@ -915,7 +917,7 @@ class ClipRenamerApp(QMainWindow):
         self.inspector_panel.formChanged.connect(self._refresh_snapshot)
         self.inspector_panel.movieSearchRequested.connect(self.movie_enrichment.search_movie)
         self.inspector_panel.movieTmdbLinkRequested.connect(self._on_tmdb_movie_link)
-        self.inspector_panel.movie_popup.movie_chosen.connect(self.movie_enrichment.announce_movie)
+        self.inspector_panel.movieChosen.connect(self.movie_enrichment.announce_movie)
         self.movie_enrichment.statusMessage.connect(self.statusBar().showMessage)
         self.movie_enrichment.candidatesReady.connect(self.inspector_panel.show_movie_candidates)
         self.movie_enrichment.movieIdentityReady.connect(self._on_movie_identity)
@@ -1107,6 +1109,11 @@ class ClipRenamerApp(QMainWindow):
         edit_menu.addAction(self.select_all_action)
         edit_menu.addAction(self.select_none_action)
         edit_menu.addAction(self.invert_action)
+        edit_menu.addSeparator()
+        self.spotlight_action = QAction("Spotlight &Search…", self)
+        self.spotlight_action.setShortcut(QKeySequence("Ctrl+K"))
+        self.spotlight_action.triggered.connect(self._open_spotlight_search)
+        edit_menu.addAction(self.spotlight_action)
         edit_menu.addSeparator()
         edit_menu.addAction(self.remove_clips_action)
 
@@ -2787,6 +2794,20 @@ class ClipRenamerApp(QMainWindow):
         from ui.dialogs.tmdb_token_dialog import TmdbTokenDialog
 
         TmdbTokenDialog(self).exec()
+
+    def _open_spotlight_search(self) -> None:
+        """Opens the Two-Tier Spotlight Search Palette pre-populated with focused clip context."""
+        query = ""
+        selected = self.table_controller.selected_videos() if hasattr(self, "table_controller") else []
+        if selected and getattr(selected[0], "movie_name", ""):
+            query = selected[0].movie_name
+        elif hasattr(self, "inspector_panel") and self.inspector_panel.movie_edit.text().strip():
+            query = self.inspector_panel.movie_edit.text().strip()
+
+        if hasattr(self, "inspector_panel"):
+            palette = self.inspector_panel.movie_palette
+            palette.open_for_query(query=query)
+            palette.exec()
 
     def _update_library_indicator(self) -> None:
         """Refresh the Settings entry's connected / not configured indicator."""

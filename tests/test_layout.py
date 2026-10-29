@@ -453,3 +453,53 @@ def test_cast_chips_accepts_string_items():
     assert len(bar._chips) == 2
     assert "kajal aggarwal" in bar._chips
     assert "samantha ruth prabhu" in bar._chips
+
+
+def test_spotlight_search_shortcut_registered(renamer_app):
+    assert hasattr(renamer_app, "spotlight_shortcut")
+    assert renamer_app.spotlight_shortcut.key().toString() == "Ctrl+K"
+    assert hasattr(renamer_app, "spotlight_action")
+    assert renamer_app.spotlight_action.shortcut().toString() == "Ctrl+K"
+
+
+def test_spotlight_search_prefills_focused_clip(renamer_app, monkeypatch):
+    from rename_engine import VideoFile
+
+    v = VideoFile("C:/fake/path/Leo_2023.mp4")
+    v.movie_name = "Leo"
+    v.year = "2023"
+    renamer_app._add_video_to_table(v)
+    renamer_app.file_table.selectRow(0)
+    renamer_app.on_file_select_table()
+
+    # Monkeypatch exec to avoid blocking dialog loop
+    monkeypatch.setattr(renamer_app.inspector_panel.movie_palette, "exec", lambda: None)
+
+    renamer_app._open_spotlight_search()
+    assert renamer_app.inspector_panel.movie_palette.search_input.text() == "Leo"
+
+
+def test_spotlight_search_selection_updates_inspector_and_clips(renamer_app):
+    from rename_engine import VideoFile
+
+    v = VideoFile("C:/fake/path/Sample_Clip.mp4")
+    renamer_app._add_video_to_table(v)
+    renamer_app.file_table.selectRow(0)
+    renamer_app.on_file_select_table()
+
+    # Emit movie chosen from palette
+    movie_payload = {
+        "id": 1072790,
+        "title": "Leo",
+        "year": "2023",
+        "media_type": "movie",
+        "url": "https://www.themoviedb.org/movie/1072790",
+    }
+    renamer_app.inspector_panel.movie_palette.movieChosen.emit(movie_payload)
+
+    assert renamer_app.inspector_panel.movie_edit.text() == "Leo"
+    assert renamer_app.inspector_panel.year_edit.text() == "2023"
+    clips = renamer_app.table_controller.clips
+    assert len(clips) == 1
+    assert clips[0].movie_name == "Leo"
+    assert clips[0].year == "2023"
