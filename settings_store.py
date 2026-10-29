@@ -24,6 +24,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_COLLISION_STRATEGY = "ask"
 VALID_COLLISION_STRATEGIES = {"ask", "skip", "suffix", "overwrite"}
 
+DEFAULT_MOVIE_SEARCH_MODE = "hybrid"
+VALID_MOVIE_SEARCH_MODES = {"hybrid", "cache_only", "live_only"}
+
 
 @dataclass
 class AppConfig:
@@ -46,6 +49,7 @@ class AppConfig:
     active_template_preset: str = "Canonical (Default)"
     custom_naming_presets: Dict[str, str] = field(default_factory=dict)
     recent_projects: List[str] = field(default_factory=list)
+    movie_search_mode: str = DEFAULT_MOVIE_SEARCH_MODE
     extra: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -86,6 +90,11 @@ class AppConfig:
         strat = kwargs.get("collision_strategy", DEFAULT_COLLISION_STRATEGY)
         if strat not in VALID_COLLISION_STRATEGIES:
             kwargs["collision_strategy"] = DEFAULT_COLLISION_STRATEGY
+
+        # Validate movie_search_mode
+        search_mode = kwargs.get("movie_search_mode", DEFAULT_MOVIE_SEARCH_MODE)
+        if search_mode not in VALID_MOVIE_SEARCH_MODES:
+            kwargs["movie_search_mode"] = DEFAULT_MOVIE_SEARCH_MODE
 
         kwargs["extra"] = extra
         return cls(**kwargs)

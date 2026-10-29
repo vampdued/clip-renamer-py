@@ -111,7 +111,11 @@ from media_utils import (
     MediaInspector,
     ToolAvailability,
 )
-from settings_store import SettingsStore
+from settings_store import (
+    DEFAULT_MOVIE_SEARCH_MODE,
+    SettingsStore,
+    VALID_MOVIE_SEARCH_MODES,
+)
 from template_engine import FACTORY_PRESETS
 from instance_registry import register_instance, unregister_instance
 from snapshot_transport import LOOPBACK_HOST, SnapshotServer
@@ -624,6 +628,11 @@ class ClipRenamerApp(QMainWindow):
         self.current_theme = cfg.theme
         self.last_selected_dir = cfg.last_dir
         self.collision_strategy = cfg.collision_strategy if cfg.collision_strategy in COLLISION_STRATEGIES else "ask"
+        self.movie_search_mode = (
+            getattr(cfg, "movie_search_mode", DEFAULT_MOVIE_SEARCH_MODE) or DEFAULT_MOVIE_SEARCH_MODE
+        )
+        if self.movie_search_mode not in VALID_MOVIE_SEARCH_MODES:
+            self.movie_search_mode = DEFAULT_MOVIE_SEARCH_MODE
         self.generate_nfo = cfg.generate_nfo
         self.library_catalogue_path = getattr(cfg, "library_catalogue_path", None) or None
         self.active_template_preset = getattr(cfg, "active_template_preset", "Canonical (Default)")
@@ -903,6 +912,7 @@ class ClipRenamerApp(QMainWindow):
             tmdb_cache=self.tmdb_cache,
             parent=self,
             tmdb_client=self.tmdb_client,
+            settings_store=getattr(self, "settings_store", None),
         )
         self.sidebar_widget = self.inspector_panel
 
@@ -918,6 +928,7 @@ class ClipRenamerApp(QMainWindow):
         self.inspector_panel.movieSearchRequested.connect(self.movie_enrichment.search_movie)
         self.inspector_panel.movieTmdbLinkRequested.connect(self._on_tmdb_movie_link)
         self.inspector_panel.movieChosen.connect(self.movie_enrichment.announce_movie)
+        self.inspector_panel.movie_palette.searchModeChanged.connect(self._on_search_mode_changed)
         self.movie_enrichment.statusMessage.connect(self.statusBar().showMessage)
         self.movie_enrichment.candidatesReady.connect(self.inspector_panel.show_movie_candidates)
         self.movie_enrichment.movieIdentityReady.connect(self._on_movie_identity)
@@ -1060,6 +1071,27 @@ class ClipRenamerApp(QMainWindow):
         if self.collision_strategy not in COLLISION_STRATEGIES:
             self.collision_strategy = 'ask'
         self.collision_actions[self.collision_strategy].setChecked(True)
+
+        # Movie Search Mode submenu actions
+        self.movie_search_mode = getattr(self, "movie_search_mode", DEFAULT_MOVIE_SEARCH_MODE)
+        self.movie_search_mode_group = QActionGroup(self)
+        self.movie_search_mode_actions = {}
+        modes = [
+            ("hybrid", "Hybrid (Default)"),
+            ("cache_only", "Cache Only (Offline)"),
+            ("live_only", "Live Only"),
+        ]
+        for mode_key, label in modes:
+            act = QAction(label, self)
+            act.setCheckable(True)
+            act.triggered.connect(lambda checked, m=mode_key: self.set_movie_search_mode(m))
+            self.movie_search_mode_group.addAction(act)
+            self.movie_search_mode_actions[mode_key] = act
+        if self.movie_search_mode in self.movie_search_mode_actions:
+            self.movie_search_mode_actions[self.movie_search_mode].setChecked(True)
+        else:
+            self.movie_search_mode = DEFAULT_MOVIE_SEARCH_MODE
+            self.movie_search_mode_actions[DEFAULT_MOVIE_SEARCH_MODE].setChecked(True)
         # Inspector / Sidebar
         self.toggle_sidebar_action = QAction("Toggle &Inspector", self)
         self.toggle_sidebar_action.setShortcut("Ctrl+B")
@@ -1164,6 +1196,11 @@ class ClipRenamerApp(QMainWindow):
         settings_menu.addAction(self.res_action)
         settings_menu.addAction(self.media_format_action)
         settings_menu.addAction(self.nfo_generation_action)
+        settings_menu.addSeparator()
+        movie_search_menu = DSMenu("Movie Search Mode", settings_menu)
+        settings_menu.addMenu(movie_search_menu)
+        for act in self.movie_search_mode_actions.values():
+            movie_search_menu.addAction(act)
         settings_menu.addSeparator()
         self.manage_actresses_action = settings_menu.addAction("Manage Actresses…")
         self.manage_actresses_action.triggered.connect(lambda: self.open_database_manager(initial_tab=1))
@@ -1405,6 +1442,30 @@ class ClipRenamerApp(QMainWindow):
         for strat, act in self.collision_actions.items():
             act.setChecked(strat == strategy)
         self.save_settings()
+
+    def set_movie_search_mode(self, mode: str) -> None:
+        if mode not in VALID_MOVIE_SEARCH_MODES:
+            return
+        self.movie_search_mode = mode
+        store = getattr(self, "settings_store", None)
+        if store is not None:
+            try:
+                store.update(movie_search_mode=mode, auto_save=True)
+            except Exception as err:
+                logger.debug("Failed saving movie_search_mode setting: %s", err)
+        if hasattr(self, "inspector_panel") and self.inspector_panel._movie_palette:
+            self.inspector_panel._movie_palette.set_search_mode(mode, persist=False)
+        if hasattr(self, "movie_search_mode_actions"):
+            act = self.movie_search_mode_actions.get(mode)
+            if act and not act.isChecked():
+                act.setChecked(True)
+
+    def _on_search_mode_changed(self, mode: str) -> None:
+        self.movie_search_mode = mode
+        if hasattr(self, "movie_search_mode_actions"):
+            act = self.movie_search_mode_actions.get(mode)
+            if act and not act.isChecked():
+                act.setChecked(True)
 
     def toggle_nfo_generation(self):
         """Toggle NFO file generation on/off."""

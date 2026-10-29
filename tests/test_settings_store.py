@@ -139,3 +139,22 @@ def test_library_catalogue_path_roundtrip(tmp_path):
     # Clearing the path persists as unconfigured, not as a stale value.
     store.update(library_catalogue_path=None)
     assert SettingsStore(settings_file).load().library_catalogue_path is None
+
+
+def test_movie_search_mode_default_and_validation(tmp_path):
+    assert AppConfig().movie_search_mode == "hybrid"
+
+    # Invalid mode sanitizes to default
+    invalid = AppConfig.from_dict({"movie_search_mode": "quantum"})
+    assert invalid.movie_search_mode == "hybrid"
+
+    # Valid modes persist
+    settings_file = str(tmp_path / "settings.json")
+    store = SettingsStore(settings_file)
+    store.update(movie_search_mode="cache_only")
+
+    loaded = SettingsStore(settings_file).load()
+    assert loaded.movie_search_mode == "cache_only"
+
+    store.update(movie_search_mode="live_only")
+    assert SettingsStore(settings_file).load().movie_search_mode == "live_only"

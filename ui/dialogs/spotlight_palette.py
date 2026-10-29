@@ -30,6 +30,7 @@ from PySide6.QtGui import (
     QPixmap,
 )
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -53,6 +54,7 @@ from design_system import (
     active_tokens,
     get_icon,
 )
+from settings_store import DEFAULT_MOVIE_SEARCH_MODE, VALID_MOVIE_SEARCH_MODES
 
 logger = logging.getLogger(__name__)
 
@@ -249,6 +251,26 @@ class CandidateCardDelegate(QStyledItemDelegate):
             painter.drawText(bp_rect, Qt.AlignmentFlag.AlignCenter, type_text.strip())
             curr_x += bw + 6
 
+        # Cached pill badge
+        if data.get("is_cached"):
+            c_text = " CACHED "
+            badge_font = QFont(option.font)
+            badge_font.setPointSize(8)
+            badge_font.setWeight(QFont.Weight.DemiBold)
+            painter.setFont(badge_font)
+            bfm = QFontMetrics(badge_font)
+            bw = bfm.horizontalAdvance(c_text) + 8
+            bh = 18
+            cp_rect = QRect(curr_x, badge_y, bw, bh)
+
+            painter.setBrush(QColor(tokens.BADGE_720_BG))
+            painter.setPen(QColor(tokens.BADGE_720_BORDER))
+            painter.drawRoundedRect(cp_rect, 4, 4)
+
+            painter.setPen(QColor(tokens.BADGE_720_FG))
+            painter.drawText(cp_rect, Qt.AlignmentFlag.AlignCenter, c_text.strip())
+            curr_x += bw + 6
+
         # Overview snippet / secondary metadata
         overview = str(data.get("overview", "")).strip().replace("\n", " ")
         if overview:
@@ -267,12 +289,14 @@ class SpotlightSearchPalette(DSDialog):
     """Two-tier command palette modal (880×560) for instant visual TMDB disambiguation."""
 
     movieChosen = Signal(dict)
+    searchModeChanged = Signal(str)
 
     def __init__(
         self,
         parent: Optional[QWidget] = None,
         tmdb_client: Optional[Any] = None,
         tmdb_cache: Optional[Any] = None,
+        settings_store: Optional[Any] = None,
     ):
         # Pass empty title to suppress default DSDialog title label and divider line
         super().__init__(title="", parent=parent)
@@ -281,6 +305,15 @@ class SpotlightSearchPalette(DSDialog):
 
         self._client = tmdb_client
         self._cache = tmdb_cache
+        self._settings_store = settings_store
+
+        initial_mode = DEFAULT_MOVIE_SEARCH_MODE
+        if self._settings_store is not None:
+            val = getattr(self._settings_store, "get", lambda k, d: d)("movie_search_mode", DEFAULT_MOVIE_SEARCH_MODE)
+            if val in VALID_MOVIE_SEARCH_MODES:
+                initial_mode = val
+        self._search_mode = initial_mode
+
         self._seq = 0
         self._current_url = ""
         self._pixmap_cache: Dict[int, QPixmap] = {}
@@ -322,6 +355,40 @@ class SpotlightSearchPalette(DSDialog):
         self.search_input.textChanged.connect(self._on_text_changed)
         self.search_input.installEventFilter(self)
         header_layout.addWidget(self.search_input, 1)
+
+        # Segmented mode pills in HUD
+        mode_container = QWidget()
+        mode_container.setObjectName("SearchModeSegment")
+        mode_layout = QHBoxLayout(mode_container)
+        mode_layout.setContentsMargins(0, 0, 0, 0)
+        mode_layout.setSpacing(4)
+
+        self._mode_group = QButtonGroup(self)
+        self._mode_group.setExclusive(True)
+
+        self._btn_hybrid = DSButton("Hybrid", variant="ghost", size="sm")
+        self._btn_hybrid.setCheckable(True)
+        self._btn_hybrid.setToolTip("Hybrid Search (Alt+1) — Local cache + live TMDB")
+        self._btn_hybrid.clicked.connect(lambda: self.set_search_mode("hybrid"))
+        mode_layout.addWidget(self._btn_hybrid)
+        self._mode_group.addButton(self._btn_hybrid)
+
+        self._btn_cache = DSButton("Cache", variant="ghost", size="sm")
+        self._btn_cache.setCheckable(True)
+        self._btn_cache.setToolTip("Cache Only (Alt+2) — Offline, instant local SQLite")
+        self._btn_cache.clicked.connect(lambda: self.set_search_mode("cache_only"))
+        mode_layout.addWidget(self._btn_cache)
+        self._mode_group.addButton(self._btn_cache)
+
+        self._btn_live = DSButton("Live", variant="ghost", size="sm")
+        self._btn_live.setCheckable(True)
+        self._btn_live.setToolTip("Live Only (Alt+3) — Direct TMDB, bypass cache")
+        self._btn_live.clicked.connect(lambda: self.set_search_mode("live_only"))
+        mode_layout.addWidget(self._btn_live)
+        self._mode_group.addButton(self._btn_live)
+
+        self.set_search_mode(self._search_mode, persist=False, retrigger=False)
+        header_layout.addWidget(mode_container)
 
         self.status_label = QLabel("")
         self.status_label.setProperty("class", "field-label")
@@ -457,7 +524,7 @@ class SpotlightSearchPalette(DSDialog):
         # Keyboard shortcuts legend
         legend_layout = QHBoxLayout()
         legend_layout.setSpacing(12)
-        for shortcut, desc in [("↑↓", "Navigate"), ("↵", "Select"), ("Esc", "Close")]:
+        for shortcut, desc in [("↑↓", "Navigate"), ("↵", "Select"), ("Alt+1/2/3", "Mode"), ("Esc", "Close")]:
             pill = QLabel(f"<b>{shortcut}</b> {desc}")
             pill.setStyleSheet("color: palette(mid); font-size: 8pt;")
             legend_layout.addWidget(pill)
@@ -486,6 +553,41 @@ class SpotlightSearchPalette(DSDialog):
     # Search & Candidate Lifecycle
     # --------------------------------------------------------------------------
 
+    @property
+    def search_mode(self) -> str:
+        return self._search_mode
+
+    def set_search_mode(self, mode: str, persist: bool = True, retrigger: bool = True) -> None:
+        if mode not in VALID_MOVIE_SEARCH_MODES:
+            return
+        self._search_mode = mode
+
+        btn_map = {
+            "hybrid": self._btn_hybrid,
+            "cache_only": self._btn_cache,
+            "live_only": self._btn_live,
+        }
+        for m, btn in btn_map.items():
+            btn.blockSignals(True)
+            btn.setChecked(m == mode)
+            btn.blockSignals(False)
+
+        if persist and self._settings_store is not None:
+            try:
+                self._settings_store.update(movie_search_mode=mode, auto_save=True)
+            except Exception as err:
+                logger.debug("Failed saving movie_search_mode setting: %s", err)
+
+        self.searchModeChanged.emit(mode)
+
+        if retrigger:
+            query = self.search_input.text().strip()
+            if len(query) >= 2:
+                self._run_search_for_mode(query, immediate_live=True)
+            elif not query:
+                self.set_candidates([])
+                self.status_label.setText("")
+
     def open_for_query(
         self,
         query: str = "",
@@ -502,24 +604,72 @@ class SpotlightSearchPalette(DSDialog):
             count = len(candidates)
             self.status_label.setText(f"{count} result{'s' if count != 1 else ''}" if count else "No results")
         elif query.strip():
-            self._trigger_search(query.strip())
+            self._run_search_for_mode(query.strip(), immediate_live=True)
         else:
             self.set_candidates([])
             self.status_label.setText("")
 
+    def _run_search_for_mode(self, query: str, immediate_live: bool = False) -> None:
+        self._debounce.stop()
+        if self._search_mode == "cache_only":
+            cached = self._client.search_cached_movies(query) if self._client else []
+            for c in cached:
+                c["is_cached"] = True
+            self.set_candidates(cached)
+            count = len(cached)
+            self.status_label.setText(
+                f"{count} cached result{'s' if count != 1 else ''}" if count else "No cached results"
+            )
+        elif self._search_mode == "live_only":
+            has_tok = self._client.has_token() if (self._client and hasattr(self._client, "has_token")) else False
+            if self._client is None or not has_tok:
+                cached = self._client.search_cached_movies(query) if self._client else []
+                for c in cached:
+                    c["is_cached"] = True
+                self.set_candidates(cached)
+                self.status_label.setText("⚠️ Offline (Cache Fallback)")
+                return
+            self.status_label.setText("Searching live…")
+            if immediate_live:
+                self._trigger_search(query)
+            else:
+                self._debounce.start()
+        else:  # hybrid
+            cached = self._client.search_cached_movies(query) if self._client else []
+            if cached:
+                for c in cached:
+                    c["is_cached"] = True
+                self.set_candidates(cached)
+                self.status_label.setText(f"{len(cached)} cached • Searching live…")
+            else:
+                self.status_label.setText("Searching live…")
+            if immediate_live:
+                self._trigger_search(query)
+            else:
+                self._debounce.start()
+
     def set_candidates(self, candidates: List[Dict[str, Any]]) -> None:
         """Populates candidate list cards and queues background poster downloads."""
         self.candidate_list.clear()
+        poster_dir = get_data_directory().file("tmdb_posters")
         for item_data in candidates:
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, item_data)
             self.candidate_list.addItem(item)
 
-            # Queue poster download if not in cache
-            tmdb_id = item_data.get("id")
+            tmdb_id = item_data.get("id") or item_data.get("tmdb_id")
             poster_path = item_data.get("poster_path")
-            if tmdb_id and poster_path and tmdb_id not in self._pixmap_cache:
-                self._queue_poster_download(int(tmdb_id), str(poster_path))
+            if tmdb_id and tmdb_id not in self._pixmap_cache:
+                local_file = poster_dir / f"tmdb_{tmdb_id}.jpg"
+                if local_file.exists() and local_file.stat().st_size > 0:
+                    try:
+                        pix = QPixmap(str(local_file))
+                        if not pix.isNull():
+                            self._pixmap_cache[int(tmdb_id)] = pix
+                    except Exception:
+                        pass
+                elif self._search_mode != "cache_only" and poster_path:
+                    self._queue_poster_download(int(tmdb_id), str(poster_path))
 
         if self.candidate_list.count() > 0:
             self.candidate_list.setCurrentRow(0)
@@ -536,18 +686,17 @@ class SpotlightSearchPalette(DSDialog):
         return None
 
     def _on_text_changed(self, text: str) -> None:
-        self._debounce.stop()
         trimmed = text.strip()
         if len(trimmed) >= 2:
-            self.status_label.setText("Searching…")
-            self._debounce.start()
+            self._run_search_for_mode(trimmed, immediate_live=False)
         else:
+            self._debounce.stop()
             self.set_candidates([])
             self.status_label.setText("")
 
     def _run_debounced_search(self) -> None:
         query = self.search_input.text().strip()
-        if len(query) >= 2:
+        if len(query) >= 2 and self._search_mode != "cache_only":
             self._trigger_search(query)
 
     def _trigger_search(self, query: str) -> None:
@@ -555,7 +704,7 @@ class SpotlightSearchPalette(DSDialog):
             self.status_label.setText("Offline")
             return
         self._seq += 1
-        self.status_label.setText("Searching…")
+        self.status_label.setText("Searching live…" if self._search_mode == "live_only" else "Searching…")
         job = _SearchJob(self._search_signals, self._seq, self._client, query)
         QThreadPool.globalInstance().start(job)
 
@@ -563,15 +712,53 @@ class SpotlightSearchPalette(DSDialog):
     def _on_search_results(self, seq: int, candidates: List[Dict[str, Any]]) -> None:
         if seq != self._seq:
             return  # Discard stale result
-        self.set_candidates(candidates)
-        count = len(candidates)
+
+        if self._search_mode == "live_only":
+            self.set_candidates(candidates)
+            count = len(candidates)
+            self.status_label.setText(f"{count} result{'s' if count != 1 else ''}" if count else "No results")
+            return
+
+        # Hybrid: Merge cached results at the top, followed by live TMDB network results (deduped by id)
+        query = self.search_input.text().strip()
+        cached = self._client.search_cached_movies(query) if self._client else []
+        seen_ids = set()
+        merged: List[Dict[str, Any]] = []
+
+        for item in cached:
+            item_copy = dict(item)
+            item_copy["is_cached"] = True
+            tid = item_copy.get("id") or item_copy.get("tmdb_id")
+            if tid:
+                seen_ids.add(int(tid))
+            merged.append(item_copy)
+
+        for item in candidates:
+            item_copy = dict(item)
+            tid = item_copy.get("id") or item_copy.get("tmdb_id")
+            if tid and int(tid) in seen_ids:
+                continue
+            if tid:
+                seen_ids.add(int(tid))
+            merged.append(item_copy)
+
+        self.set_candidates(merged)
+        count = len(merged)
         self.status_label.setText(f"{count} result{'s' if count != 1 else ''}" if count else "No results")
 
     @Slot(int, str)
     def _on_search_error(self, seq: int, error_msg: str) -> None:
         if seq != self._seq:
             return
-        self.status_label.setText("Search error")
+        query = self.search_input.text().strip()
+        cached = self._client.search_cached_movies(query) if self._client else []
+        if cached:
+            for c in cached:
+                c["is_cached"] = True
+            self.set_candidates(cached)
+            self.status_label.setText("⚠️ Offline (Cache Fallback)")
+        else:
+            self.status_label.setText("⚠️ Offline (0 cached)")
 
     # --------------------------------------------------------------------------
     # Preview & Poster Cache
@@ -582,6 +769,8 @@ class SpotlightSearchPalette(DSDialog):
         return self._pixmap_cache.get(tmdb_id)
 
     def _queue_poster_download(self, tmdb_id: int, poster_path: str) -> None:
+        if self._search_mode == "cache_only":
+            return
         if tmdb_id in self._pending_posters or self._client is None:
             return
         self._pending_posters.add(tmdb_id)
@@ -701,6 +890,17 @@ class SpotlightSearchPalette(DSDialog):
         if watched == self.search_input and event.type() == QEvent.Type.KeyPress:
             key_event: QKeyEvent = event
             key = key_event.key()
+            modifiers = key_event.modifiers()
+            if modifiers & Qt.KeyboardModifier.AltModifier:
+                if key == Qt.Key.Key_1:
+                    self.set_search_mode("hybrid")
+                    return True
+                elif key == Qt.Key.Key_2:
+                    self.set_search_mode("cache_only")
+                    return True
+                elif key == Qt.Key.Key_3:
+                    self.set_search_mode("live_only")
+                    return True
             if key == Qt.Key.Key_Up:
                 cur = self.candidate_list.currentRow()
                 if cur > 0:
@@ -723,6 +923,16 @@ class SpotlightSearchPalette(DSDialog):
         return super().eventFilter(watched, event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.modifiers() & Qt.KeyboardModifier.AltModifier:
+            if event.key() == Qt.Key.Key_1:
+                self.set_search_mode("hybrid")
+                return
+            elif event.key() == Qt.Key.Key_2:
+                self.set_search_mode("cache_only")
+                return
+            elif event.key() == Qt.Key.Key_3:
+                self.set_search_mode("live_only")
+                return
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier and event.key() == Qt.Key.Key_O:
             self._open_in_browser()
             return
@@ -734,6 +944,16 @@ class SpotlightSearchPalette(DSDialog):
     def _on_commit_selection(self) -> None:
         selected = self.selected_movie()
         if selected:
+            # Phase 1: Synchronous save to SQLite cache on selection confirmation
+            if self._client:
+                try:
+                    to_save = dict(selected)
+                    if "id" not in to_save and "tmdb_id" in to_save:
+                        to_save["id"] = to_save["tmdb_id"]
+                    if "id" in to_save and to_save["id"] is not None:
+                        self._client.save_movie(to_save)
+                except Exception as err:
+                    logger.debug("Failed Phase 1 save_movie on selection: %s", err)
             self.movieChosen.emit(selected)
             self.accept()
 

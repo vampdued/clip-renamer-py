@@ -150,23 +150,25 @@ def _movie(title="Dune", year=2021, tid=1, cast=None, media_type="movie"):
 # --------------------------------------------------------------------- search
 
 
-def test_cache_hit_with_cast_applies_immediately(coord, client, jobs):
+def test_cache_hit_emits_candidates_without_auto_apply(coord, client, jobs):
     cast = [{"name": "Zendaya"}]
-    client.cached_by_title["dune"] = _movie(cast=cast)
+    client.cached_search_hits = [_movie(cast=cast)]
     coord.search_movie("dune")
-    assert jobs.pending == []
-    assert coord._spy.identity == [("Dune", "2021", "https://www.themoviedb.org/movie/1")]
-    assert coord._spy.cast == [cast]
-    assert any("local cache" in text for text, _ in coord._spy.status)
+    assert len(coord._spy.candidates) >= 1
+    assert coord._spy.candidates[0][0]["title"] == "Dune"
+    # Never auto-applies silently without user selection
+    assert coord._spy.identity == []
 
 
-def test_single_network_result_auto_applies(coord, client, jobs):
+def test_single_network_result_shows_candidates_without_auto_apply(coord, client, jobs):
     client.media_by_query["dune"] = [_movie()]
     coord.search_movie("dune")
     assert len(jobs.pending) == 1
     jobs.run_all()
-    assert coord._spy.identity == [("Dune", "2021", "https://www.themoviedb.org/movie/1")]
-    assert coord._spy.candidates == []
+    # Always emits candidatesReady so user can choose in Spotlight Palette
+    assert len(coord._spy.candidates) == 1
+    assert coord._spy.candidates[0][0]["title"] == "Dune"
+    assert coord._spy.identity == []
 
 
 def test_multiple_results_show_candidates(coord, client, jobs):
@@ -226,7 +228,9 @@ def test_stale_search_result_is_rejected(coord, client, jobs):
     assert coord._spy.identity == []
     assert coord._spy.candidates == []
     jobs.run_next()  # current result for "b"
-    assert coord._spy.identity == [("B", "2021", "https://www.themoviedb.org/movie/2")]
+    assert len(coord._spy.candidates) == 1
+    assert [m["id"] for m in coord._spy.candidates[0]] == [2]
+    assert coord._spy.identity == []
 
 
 # --------------------------------------------------------------------- apply

@@ -210,6 +210,7 @@ class ClipInspectorPanel(QWidget):
         tmdb_cache=None,
         parent: Optional[QWidget] = None,
         tmdb_client=None,
+        settings_store: Optional[Any] = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("SidebarWidget")
@@ -219,6 +220,7 @@ class ClipInspectorPanel(QWidget):
         self._movie_tmdb_url = ""
         self._tmdb_cache = tmdb_cache
         self._tmdb_client = tmdb_client
+        self._settings_store = settings_store
         self._clips: List[Any] = []
         self._focus_clip: Optional[Any] = None
         self.mode = "empty"
@@ -685,15 +687,20 @@ class ClipInspectorPanel(QWidget):
     def _sync_movie_bridge(self) -> None:
         """Mirror the form's movie title onto the cache-backed cast chips and link."""
         movie = self.movie_edit.text().strip()
+        year = self.year_edit.text().strip()
         cached = None
-        if movie and self._tmdb_cache is not None:
+        if self._tmdb_cache is not None:
             try:
-                cached = self._tmdb_cache.find_movie_by_title(movie)
+                clip_tid = getattr(self._focus_clip, "tmdb_movie_id", None)
+                if clip_tid:
+                    cached = self._tmdb_cache.find_movie_by_id(int(clip_tid))
+                if not cached and movie:
+                    cached = self._tmdb_cache.find_movie_by_title(movie, year=year or None)
             except Exception:
                 cached = None
         if cached:
             self.set_movie_cast(cached.get("cast", []))
-            tmdb_id = cached.get("id")
+            tmdb_id = cached.get("id") or cached.get("tmdb_id")
             media_type = cached.get("media_type", "movie")
             url = cached.get("url") or (f"https://www.themoviedb.org/{media_type}/{tmdb_id}" if tmdb_id else "")
             self.set_movie_link(url)
@@ -751,8 +758,8 @@ class ClipInspectorPanel(QWidget):
     @Slot()
     def _on_movie_search_clicked(self) -> None:
         query = self.movie_edit.text().strip()
-        if query:
-            self.movieSearchRequested.emit(query)
+        self.movie_palette.open_for_query(query=query)
+        self.movie_palette.exec()
 
     @Slot()
     def _on_movie_link_clicked(self) -> None:
@@ -835,10 +842,12 @@ class ClipInspectorPanel(QWidget):
     def movie_palette(self) -> SpotlightSearchPalette:
         if self._movie_palette is None:
             parent_window = self.window() if self.window() else self
+            store = self._settings_store or getattr(parent_window, "settings_store", None)
             self._movie_palette = SpotlightSearchPalette(
                 parent=parent_window,
                 tmdb_client=self._tmdb_client,
                 tmdb_cache=self._tmdb_cache,
+                settings_store=store,
             )
             self._movie_palette.movieChosen.connect(self._on_movie_chosen)
         return self._movie_palette

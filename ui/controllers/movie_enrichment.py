@@ -65,15 +65,12 @@ class MovieEnrichment(QObject):
         self._last_query = query
 
         # 1. Local cache first — instant and offline.
-        cached = self._client.find_movie_by_title(query)
-        if cached and cached.get("cast"):
-            self.apply_movie(cached)
-            self.statusMessage.emit(f"Loaded '{cached['title']}' from local cache.", 3000)
-            return
+        cached_hits = self._client.search_cached_movies(query) if self._client else []
+        for c in cached_hits:
+            c["is_cached"] = True
 
         # 2. No token: fall back to whatever the cache holds.
         if not self._client.has_token():
-            cached_hits = self._client.search_cached_movies(query)
             if cached_hits:
                 self.candidatesReady.emit(cached_hits)
             else:
@@ -83,7 +80,11 @@ class MovieEnrichment(QObject):
                 )
             return
 
-        # 3. Network search, seq-guarded against stale results.
+        # 3. Emit cached hits immediately so UI can display in 0ms while live search runs.
+        if cached_hits:
+            self.candidatesReady.emit(cached_hits)
+
+        # 4. Network search, seq-guarded against stale results.
         self.statusMessage.emit(f"Searching TMDB for '{query}'…", 2000)
         self._seq += 1
         start_seq_job(self._seq, lambda: self._client.search_media(query), self._search_signals)
@@ -153,8 +154,6 @@ class MovieEnrichment(QObject):
         results = results or []
         if not results:
             self.statusMessage.emit(f"No TMDB matches found for '{self._last_query}'.", 3500)
-        elif len(results) == 1:
-            self.apply_movie(results[0])
         else:
             self.candidatesReady.emit(results)
 
