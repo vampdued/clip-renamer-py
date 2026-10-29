@@ -23,18 +23,17 @@ from typing import Any, Dict, List, Optional
 from PySide6.QtCore import Qt, QTimer, Signal, Slot, QRunnable, QThreadPool, QObject, QSize, QPoint
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QFrame,
-    QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QPushButton,
-    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
+
+from design_system.components.flow_layout import DSFlowLayout
 
 import tmdb
 
@@ -474,33 +473,21 @@ class CastChipsBar(QWidget):
         self._title_label.setProperty("class", "field-label")
         main_layout.addWidget(self._title_label)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setFixedHeight(28)
-
         self._chips_container = QWidget()
-        self._chips_layout = QHBoxLayout(self._chips_container)
-        self._chips_layout.setContentsMargins(0, 0, 0, 0)
-        self._chips_layout.setSpacing(4)
-        self._chips_layout.addStretch(1)
-
-        scroll.setWidget(self._chips_container)
-        main_layout.addWidget(scroll)
+        self._chips_layout = DSFlowLayout(self._chips_container, margin=0, h_spacing=4, v_spacing=4)
+        main_layout.addWidget(self._chips_container)
 
         # Keep the chips row at its natural height inside QFormLayout rows
-        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         self.setVisible(False)
 
     def set_cast(self, cast: List[Dict[str, Any]], active_text: str = "") -> None:
         self._cast = cast or []
         self._chip_buttons.clear()
 
-        while self._chips_layout.count() > 1:
+        while self._chips_layout.count() > 0:
             item = self._chips_layout.takeAt(0)
-            if item.widget():
+            if item and item.widget():
                 item.widget().deleteLater()
 
         if not self._cast:
@@ -525,7 +512,7 @@ class CastChipsBar(QWidget):
             btn.setFixedHeight(22)
             self._update_button_state(btn, name, is_active)
             btn.clicked.connect(lambda checked=False, n=name: self.actress_toggled.emit(n))
-            self._chips_layout.insertWidget(self._chips_layout.count() - 1, btn)
+            self._chips_layout.addWidget(btn)
             self._chip_buttons[name.lower()] = (btn, name)
 
         self.setVisible(True)
