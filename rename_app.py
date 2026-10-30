@@ -2134,6 +2134,8 @@ class ClipRenamerApp(QMainWindow):
         Two GUIs on one data dir stay covered by the instance_id check:
         GUI #1's user edit carries a different id and refreshes GUI #2.
         """
+        if ev.operation == "gui.copilot_update":
+            return
         if ev.instance_id == self.gui_instance_id and ev.actor == "user":
             return
         self._handle_remote_activity_event(ev)
