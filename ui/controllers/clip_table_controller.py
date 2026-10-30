@@ -61,9 +61,9 @@ class ClipTableController(QObject):
     cell_edit_committed = Signal(int, str, object, object)  # (row, field, old_value, new_value)
     # Emitted before rows disappear, so listeners can capture undo data.
     clips_about_to_remove = Signal(list)  # List[VideoFile]
-    item_play_requested = Signal(str)  # filepath
-    item_inspect_requested = Signal(str)  # filepath
-    item_open_folder_requested = Signal(str)  # filepath
+    item_play_requested = Signal(int)  # row index
+    item_inspect_requested = Signal(int)  # row index
+    item_open_folder_requested = Signal(int)  # row index
     column_visibility_changed = Signal(list)  # List[str] (visible column keys)
     add_files_requested = Signal()  # user asked to add files (drop zone / empty state)
 
@@ -232,6 +232,8 @@ class ClipTableController(QObject):
 
     def video_for_row(self, row: int) -> Optional[VideoFile]:
         """The clip shown at a table row, or None when the row is out of range."""
+        if not isinstance(row, int):
+            return None
         if 0 <= row < len(self.video_files):
             return self.video_files[row]
         return None
@@ -882,21 +884,15 @@ class ClipTableController(QObject):
 
     @Slot(int)
     def _on_play_requested(self, row: int) -> None:
-        video = self.get_video_for_row(row)
-        if video:
-            self.item_play_requested.emit(video.filepath)
+        self.item_play_requested.emit(row)
 
     @Slot(int)
     def _on_inspect_requested(self, row: int) -> None:
-        video = self.get_video_for_row(row)
-        if video:
-            self.item_inspect_requested.emit(video.filepath)
+        self.item_inspect_requested.emit(row)
 
     @Slot(int)
     def _on_open_folder_requested(self, row: int) -> None:
-        video = self.get_video_for_row(row)
-        if video:
-            self.item_open_folder_requested.emit(video.filepath)
+        self.item_open_folder_requested.emit(row)
 
     # -------------------------------------------------------------------------
     # Contextual Cluster Selection

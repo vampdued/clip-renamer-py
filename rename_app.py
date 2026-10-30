@@ -3951,11 +3951,28 @@ class ClipRenamerApp(QMainWindow):
             self.metadata_reconciler.hydrate(video, record)
         return record
 
-    def _play_clip_by_row(self, row: int):
-        video = self.table_controller.video_for_row(row)
-        if not video:
+    def _resolve_clip_target(self, target: Any) -> Tuple[Optional[int], str]:
+        """Resolves target (row int, filepath str, or VideoFile) to (row_index, filepath)."""
+        if isinstance(target, int):
+            video = self.table_controller.video_for_row(target)
+            return target, getattr(video, "filepath", "") if video else ""
+        if isinstance(target, str):
+            for idx, v in enumerate(getattr(self.table_controller, "video_files", [])):
+                if getattr(v, "filepath", "") == target:
+                    return idx, target
+            return None, target
+        if hasattr(target, "filepath"):
+            fp = getattr(target, "filepath", "")
+            for idx, v in enumerate(getattr(self.table_controller, "video_files", [])):
+                if v is target:
+                    return idx, fp
+            return None, fp
+        return None, ""
+
+    def _play_clip_by_row(self, target: Any):
+        _, filepath = self._resolve_clip_target(target)
+        if not filepath:
             return
-        filepath = video.filepath
         if os.path.exists(filepath):
             try:
                 if sys.platform == 'win32':
@@ -3970,11 +3987,10 @@ class ClipRenamerApp(QMainWindow):
         else:
             QMessageBox.warning(self, "File Not Found", f"Video file not found at:\n{filepath}")
 
-    def _open_folder_by_row(self, row: int):
-        video = self.table_controller.video_for_row(row)
-        if not video:
+    def _open_folder_by_row(self, target: Any):
+        _, filepath = self._resolve_clip_target(target)
+        if not filepath:
             return
-        filepath = video.filepath
         if os.path.exists(filepath):
             try:
                 if sys.platform == 'win32':
@@ -3989,11 +4005,13 @@ class ClipRenamerApp(QMainWindow):
         else:
             QMessageBox.warning(self, "File Not Found", f"File path not found:\n{filepath}")
 
-    def _inspect_clip_by_row(self, row: int):
+    def _inspect_clip_by_row(self, target: Any):
         if hasattr(self, 'sidebar_widget') and self.sidebar_widget.isHidden():
             self.toggle_sidebar()
-        self.table_controller.select_row(row)
-        self.inspector_panel.focus_movie_field()
+        row_idx, _ = self._resolve_clip_target(target)
+        if row_idx is not None and 0 <= row_idx < self.file_table.rowCount():
+            self.table_controller.select_row(row_idx)
+            self.inspector_panel.focus_movie_field()
 
     def _copy_table_items(self, rows: List[int], mode: str) -> str:
         lines: List[str] = []

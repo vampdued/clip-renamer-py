@@ -508,3 +508,20 @@ def test_spotlight_palette_hotkeys_switch_palette_modes():
     ctrl_k = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_K, Qt.KeyboardModifier.ControlModifier)
     palette.eventFilter(palette.search_input, ctrl_k)
     assert palette.palette_mode == "movies"
+
+
+def test_spotlight_shortcuts_legend_toggle_visibility():
+    palette = SpotlightSearchPalette(heroine_data=SAMPLE_HEROINE_DATA)
+    assert palette.palette_mode == "movies"
+    assert palette._legend_movies_widget.isHidden() is False
+    assert palette._legend_actresses_widget.isHidden() is True
+
+    # Switch to actresses mode
+    palette.set_palette_mode("actresses")
+    assert palette._legend_movies_widget.isHidden() is True
+    assert palette._legend_actresses_widget.isHidden() is False
+
+    # Switch back to movies mode
+    palette.set_palette_mode("movies")
+    assert palette._legend_movies_widget.isHidden() is False
+    assert palette._legend_actresses_widget.isHidden() is True

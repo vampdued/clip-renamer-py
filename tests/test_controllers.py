@@ -496,3 +496,30 @@ def test_plan_batch_carries_no_row_indices(table_controller):
     assert len(plan.items) == 1
     assert not hasattr(plan.items[0], "row")
     assert plan.items[0].src_path == "C:/fake/path/Clip1.mp4"
+
+
+def test_row_action_signals_and_video_for_row_safety(table_controller):
+    v1 = VideoFile("C:/fake/path/Clip1.mp4")
+    table_controller.add_video(v1)
+
+    # video_for_row safety with string or invalid types
+    assert table_controller.video_for_row(0) is v1
+    assert table_controller.video_for_row("not_an_int") is None
+    assert table_controller.video_for_row(None) is None
+    assert table_controller.video_for_row(99) is None
+
+    # Signals emit row index as int
+    played_rows = []
+    inspected_rows = []
+    opened_rows = []
+    table_controller.item_play_requested.connect(played_rows.append)
+    table_controller.item_inspect_requested.connect(inspected_rows.append)
+    table_controller.item_open_folder_requested.connect(opened_rows.append)
+
+    table_controller._on_play_requested(0)
+    table_controller._on_inspect_requested(0)
+    table_controller._on_open_folder_requested(0)
+
+    assert played_rows == [0]
+    assert inspected_rows == [0]
+    assert opened_rows == [0]

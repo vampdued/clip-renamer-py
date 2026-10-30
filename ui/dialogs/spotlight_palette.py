@@ -803,9 +803,31 @@ class SpotlightSearchPalette(DSDialog):
         footer_layout.setContentsMargins(16, 10, 16, 10)
         footer_layout.setSpacing(10)
 
-        # Keyboard shortcuts legend
+        # Keyboard shortcuts legend (persistent container widgets for each mode to prevent overlapping)
         self.legend_layout = QHBoxLayout()
-        self.legend_layout.setSpacing(12)
+        self.legend_layout.setContentsMargins(0, 0, 0, 0)
+        self.legend_layout.setSpacing(0)
+
+        self._legend_movies_widget = QWidget()
+        m_layout = QHBoxLayout(self._legend_movies_widget)
+        m_layout.setContentsMargins(0, 0, 0, 0)
+        m_layout.setSpacing(12)
+        for shortcut, desc in [("↑↓", "Navigate"), ("↵", "Select"), ("Alt+1/2/3", "Mode"), ("Esc", "Close")]:
+            pill = QLabel(f"<b>{shortcut}</b> {desc}")
+            pill.setStyleSheet("color: palette(mid); font-size: 8pt;")
+            m_layout.addWidget(pill)
+        self.legend_layout.addWidget(self._legend_movies_widget)
+
+        self._legend_actresses_widget = QWidget()
+        a_layout = QHBoxLayout(self._legend_actresses_widget)
+        a_layout.setContentsMargins(0, 0, 0, 0)
+        a_layout.setSpacing(12)
+        for shortcut, desc in [("↑↓", "Navigate"), ("Space", "Toggle"), ("↵", "Apply Cast"), ("Esc", "Close")]:
+            pill = QLabel(f"<b>{shortcut}</b> {desc}")
+            pill.setStyleSheet("color: palette(mid); font-size: 8pt;")
+            a_layout.addWidget(pill)
+        self.legend_layout.addWidget(self._legend_actresses_widget)
+
         self._update_shortcuts_legend(mode="movies")
         footer_layout.addLayout(self.legend_layout)
 
@@ -899,21 +921,11 @@ class SpotlightSearchPalette(DSDialog):
             self._set_actress_candidates(candidates)
 
     def _update_shortcuts_legend(self, mode: str) -> None:
-        while self.legend_layout.count():
-            item = self.legend_layout.takeAt(0)
-            w = item.widget()
-            if w:
-                w.deleteLater()
-
-        items = (
-            [("↑↓", "Navigate"), ("↵", "Select"), ("Alt+1/2/3", "Mode"), ("Esc", "Close")]
-            if mode == "movies"
-            else [("↑↓", "Navigate"), ("Space", "Toggle"), ("↵", "Apply Cast"), ("Esc", "Close")]
-        )
-        for shortcut, desc in items:
-            pill = QLabel(f"<b>{shortcut}</b> {desc}")
-            pill.setStyleSheet("color: palette(mid); font-size: 8pt;")
-            self.legend_layout.addWidget(pill)
+        is_movie = mode == "movies"
+        if hasattr(self, "_legend_movies_widget"):
+            self._legend_movies_widget.setVisible(is_movie)
+        if hasattr(self, "_legend_actresses_widget"):
+            self._legend_actresses_widget.setVisible(not is_movie)
 
     @property
     def search_mode(self) -> str:
