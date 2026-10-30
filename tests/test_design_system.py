@@ -1,6 +1,9 @@
 """Unit tests for the modular PySide6 Design System."""
 
+import dataclasses
 import re
+
+import pytest
 
 from PySide6.QtCore import Qt, QEvent
 from PySide6.QtGui import QKeyEvent
@@ -20,6 +23,13 @@ from design_system import (
     DSMenu,
 )
 from design_system.styles import build_stylesheet
+from design_system.tokens import (
+    ColorTokens,
+    DARK_TOKENS,
+    LIGHT_TOKENS,
+    active_tokens,
+    set_active_theme,
+)
 
 
 def test_design_system_tokens():
@@ -35,6 +45,51 @@ def test_design_system_tokens():
     assert light.ACCENT_PRIMARY == "#1d6fdb"
     assert light.ACCENT_COMMIT == "#047857"
     assert light.TEXT_PRIMARY == "#1f2328"
+
+
+def test_token_attribute_completeness_and_hex_validity():
+    """Verify that every field in ColorTokens is defined, valid 6-digit hex, and identical across themes."""
+    hex_pattern = re.compile(r"^#[0-9a-fA-F]{6}$")
+    fields = dataclasses.fields(ColorTokens)
+    assert len(fields) > 30
+
+    for f in fields:
+        dark_val = getattr(DARK_TOKENS, f.name)
+        light_val = getattr(LIGHT_TOKENS, f.name)
+
+        assert isinstance(dark_val, str) and dark_val, f"Dark token {f.name} must be a non-empty string"
+        assert isinstance(light_val, str) and light_val, f"Light token {f.name} must be a non-empty string"
+        assert hex_pattern.match(dark_val), f"Dark token {f.name} ({dark_val}) is not valid #RRGGBB hex"
+        assert hex_pattern.match(light_val), f"Light token {f.name} ({light_val}) is not valid #RRGGBB hex"
+
+
+def test_token_attribute_error_on_unknown_tokens():
+    """Verify that accessing non-existent tokens raises AttributeError (guards against BG_BASE bugs)."""
+    dark = get_tokens("dark")
+    light = get_tokens("light")
+
+    for obj in (dark, light, active_tokens()):
+        with pytest.raises(AttributeError):
+            _ = getattr(obj, "BG_BASE")
+        with pytest.raises(AttributeError):
+            _ = getattr(obj, "FG_PRIMARY")
+        with pytest.raises(AttributeError):
+            _ = getattr(obj, "BACKGROUND")
+
+        assert hasattr(obj, "BG_SURFACE")
+        assert hasattr(obj, "TEXT_PRIMARY")
+        assert not hasattr(obj, "BG_BASE")
+
+
+def test_active_theme_switching():
+    """Verify active_tokens tracks set_active_theme accurately."""
+    set_active_theme("dark")
+    assert active_tokens() is DARK_TOKENS
+    assert active_tokens().BG_CANVAS == DARK_TOKENS.BG_CANVAS
+
+    set_active_theme("light")
+    assert active_tokens() is LIGHT_TOKENS
+    assert active_tokens().BG_CANVAS == LIGHT_TOKENS.BG_CANVAS
 
 
 def test_design_system_stylesheet_compilation():

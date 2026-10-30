@@ -127,6 +127,10 @@ class DSFlowLayout(QLayout):
                 continue
 
             item_size = item.sizeHint()
+            if widget is not None:
+                if not item_size.isValid():
+                    item_size = widget.size()
+                item_size = item_size.boundedTo(widget.maximumSize()).expandedTo(widget.minimumSize())
             next_x = x + item_size.width() + h_space
 
             if next_x - h_space > effective_rect.right() and line_height > 0:

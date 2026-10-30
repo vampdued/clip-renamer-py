@@ -63,10 +63,10 @@ def test_flow_layout_height_for_width_wrapping():
     layout = DSFlowLayout(container, margin=0, h_spacing=4, v_spacing=4)
 
     # 4 widgets of fixed size 100x30
-    for i in range(4):
-        btn = QPushButton(f"Chip {i}")
-        btn.setFixedSize(100, 30)
-        layout.addWidget(btn)
+    for _ in range(4):
+        w = QWidget()
+        w.setFixedSize(100, 30)
+        layout.addWidget(w)
 
     # Wide width (500px): all 4 fit on one line (100*4 + 4*3 = 412 <= 500)
     assert layout.heightForWidth(500) == 30
@@ -84,44 +84,44 @@ def test_flow_layout_set_geometry():
     container = QWidget()
     layout = DSFlowLayout(container, margin=0, h_spacing=4, v_spacing=4)
 
-    buttons = []
-    for i in range(4):
-        btn = QPushButton(f"Chip {i}")
-        btn.setFixedSize(100, 30)
-        layout.addWidget(btn)
-        buttons.append(btn)
+    widgets = []
+    for _ in range(4):
+        w = QWidget()
+        w.setFixedSize(100, 30)
+        layout.addWidget(w)
+        widgets.append(w)
 
     # Lay out inside a 250px wide area -> 2x2 grid
     rect = QRect(0, 0, 250, 100)
     layout.setGeometry(rect)
 
     # First row: items 0 and 1
-    assert buttons[0].geometry() == QRect(0, 0, 100, 30)
-    assert buttons[1].geometry() == QRect(104, 0, 100, 30)
+    assert widgets[0].geometry() == QRect(0, 0, 100, 30)
+    assert widgets[1].geometry() == QRect(104, 0, 100, 30)
 
     # Second row: items 2 and 3
-    assert buttons[2].geometry() == QRect(0, 34, 100, 30)
-    assert buttons[3].geometry() == QRect(104, 34, 100, 30)
+    assert widgets[2].geometry() == QRect(0, 34, 100, 30)
+    assert widgets[3].geometry() == QRect(104, 34, 100, 30)
 
 
 def test_flow_layout_skips_hidden_widgets():
     container = QWidget()
     layout = DSFlowLayout(container, margin=0, h_spacing=4, v_spacing=4)
 
-    buttons = []
-    for i in range(3):
-        btn = QPushButton(f"Chip {i}")
-        btn.setFixedSize(100, 30)
-        layout.addWidget(btn)
-        buttons.append(btn)
+    widgets = []
+    for _ in range(3):
+        w = QWidget()
+        w.setFixedSize(100, 30)
+        layout.addWidget(w)
+        widgets.append(w)
 
-    # Hide the second button
-    buttons[1].setVisible(False)
+    # Hide the second widget
+    widgets[1].setVisible(False)
 
-    # At 250px, with button 1 hidden, only buttons 0 and 2 are laid out (100 + 4 + 100 = 204 <= 250)
+    # At 250px, with widget 1 hidden, only widgets 0 and 2 are laid out (100 + 4 + 100 = 204 <= 250)
     # So they fit in 1 line
     assert layout.heightForWidth(250) == 30
 
     layout.setGeometry(QRect(0, 0, 250, 100))
-    assert buttons[0].geometry() == QRect(0, 0, 100, 30)
-    assert buttons[2].geometry() == QRect(104, 0, 100, 30)
+    assert widgets[0].geometry() == QRect(0, 0, 100, 30)
+    assert widgets[2].geometry() == QRect(104, 0, 100, 30)

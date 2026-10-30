@@ -2,7 +2,7 @@
 
 ## Tooling & Commands
 Run all Python scripts, tools, and test suites with `uv run`:
-- Pre-push gate — mirrors the CI "Lint, Format & Test" job (`.github/workflows/ci.yml`), in order: `uv run ruff check .` → `uv run ruff format --check .` → `uv run pytest`, plus the Worker Gateway Tests job: `cd cloudflare-worker && node --test worker.test.js`
+- Pre-push gate — mirrors the CI "Lint, Format & Test" job (`.github/workflows/ci.yml`), in order: `uv run ruff check .` → `uv run ruff format --check .` → `uv run pytest`, plus the Worker Gateway Tests job: `cd cloudflare-worker && node --test worker.test.js` (`QT_QPA_PLATFORM=offscreen` is enforced in `tests/conftest.py` so parallel `pytest-xdist` workers run strictly headless without desktop window manager lockups; use `-o addopts=""` for fast single-threaded iteration).
 - The full-loop test (`tests/test_library_publisher.py::test_full_loop_rename_record_catalogue_php_undo`) always runs the Python path (plan, rename, record, catalogue, undo, same Clip ID); the PHP consumer lookup additionally needs `VFAP_LIB_DIR` pointing at a v-fap checkout and a `php` binary.
 - Run fast unit tests: `uv run pytest tests/test_rename_engine.py tests/test_template_engine.py tests/test_database.py tests/test_undo_stack.py tests/test_history_undo_state.py`
 - Run controller tests: `uv run pytest tests/test_controllers.py`
@@ -46,4 +46,5 @@ The V.FaP consumer seam (`lib/clip_lookup.php`, separate repository) implements 
 - **Terminology & Domain Models:** Consult [`GLOSSARY.md`](GLOSSARY.md) for domain concepts (*Movie Enrichment*, *Cast Bridge*, *Quick-Add Cast Chips*, *Semantic Natural Sorting*, *Cluster Selection*, *Radius Role-Map*, *Junction Hairline*).
 - **Architecture Decisions:** Consult [`docs/adr/`](docs/adr/) for ADR records.
 - **MCP:** Consult [`docs/mcp-setup.md`](docs/mcp-setup.md) for OpenCode, Antigravity, and Claude Desktop configuration; [`docs/mcp-usage-guide.md`](docs/mcp-usage-guide.md) for tool examples and the safety model; [`.agents/skills/clip-renamer-mcp/SKILL.md`](.agents/skills/clip-renamer-mcp/SKILL.md) for the agent workflow contract.
+- **Coding Standards & Styling:** Consult [`CODING_STANDARDS.md`](CODING_STANDARDS.md) for UI styling rules (centralized QSS in `styles.py`, prohibition against instance-level `setStyleSheet` on containers, token attribute safety, and early theme token sequencing).
 - **Canonical UI Modules:** All UI code lives under `ui/` (`ui/dialogs/`, `ui/widgets/`, `ui/controllers/`, `ui/inspector_panel.py`) plus `design_system/`; the legacy root re-export shims were retired in Stage 5 of the UI redesign — import canonical modules directly.

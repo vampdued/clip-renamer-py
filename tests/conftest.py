@@ -9,8 +9,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from design_system.font_config import configure_font_engine
 
-# Set offscreen platform for headless, stable execution if not explicitly specified
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# Force offscreen platform for headless, stable execution across all pytest runs and xdist workers
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 # Force every test run into a throwaway Data Directory. This is deliberately an
 # assignment rather than a setdefault: a test run must never read or write the
