@@ -40,7 +40,7 @@ import secrets
 import socket
 import threading
 import time
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -82,23 +82,37 @@ class SnapshotError(Exception):
         self.message = message
 
 
-def _read_line(conn: socket.socket, limit: int, deadline: float) -> bytes:
-    """Read one ``\\n``-terminated line, bounded by ``limit`` and ``deadline``."""
-    buf = bytearray()
+def _read_line(conn: socket.socket, limit: int, deadline: float, buffer: Optional[bytearray] = None) -> bytes:
+    """Read one ``\\n``-terminated line, bounded by ``limit`` and ``deadline``.
+
+    If ``buffer`` is provided, bytes after the newline delimiter are preserved
+    in the buffer across successive reads on the same connection.
+    """
+    buf = buffer if buffer is not None else bytearray()
     while True:
+        if b"\n" in buf:
+            break
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise TimeoutError("timed out waiting for snapshot response")
+            raise TimeoutError("timed out waiting for socket line")
         conn.settimeout(remaining)
         chunk = conn.recv(65536)
         if not chunk:
             break  # peer closed: return what we have
         buf += chunk
-        if b"\n" in buf:
-            break
-        if len(buf) > limit:
+        if len(buf) > limit and b"\n" not in buf:
             raise SnapshotError(f"snapshot line exceeded {limit} bytes", code="not_found")
-    line, _, _ = bytes(buf).partition(b"\n")
+
+    idx = buf.find(b"\n")
+    if idx >= 0:
+        line = bytes(buf[:idx])
+        del buf[: idx + 1]
+    else:
+        line = bytes(buf)
+        buf.clear()
+
+    if len(line) > limit:
+        raise SnapshotError(f"snapshot line exceeded {limit} bytes", code="not_found")
     return line
 
 
@@ -126,10 +140,14 @@ class SnapshotServer:
         host: str = LOOPBACK_HOST,
         get_screenshot: Optional[Callable[[], Dict[str, Any]]] = None,
         on_activate: Optional[Callable[[], Any]] = None,
+        get_working_set: Optional[Callable[[Optional[List[str]]], Dict[str, Any]]] = None,
+        update_working_set: Optional[Callable[[List[Dict[str, Any]], bool, float], Dict[str, Any]]] = None,
     ) -> None:
         self._get_snapshot = get_snapshot
         self._get_screenshot = get_screenshot
         self._on_activate = on_activate
+        self._get_working_set = get_working_set
+        self._update_working_set = update_working_set
         self._token = secrets.token_urlsafe(32)
         self._stop = threading.Event()
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -199,10 +217,11 @@ class SnapshotServer:
         # the request is bounded separately: the provider (the screenshot
         # hop has its own 4s timeout) and the client's overall budget.
         deadline = time.monotonic() + 5.0
+        buf = bytearray()
         try:
             with conn:
                 try:
-                    raw_line = _read_line(conn, MAX_TOKEN_LINE_BYTES, deadline)
+                    raw_line = _read_line(conn, MAX_TOKEN_LINE_BYTES, deadline, buffer=buf)
                 except SnapshotError as exc:
                     self._send(conn, {"error": {"code": exc.code, "message": exc.message}})
                     return
@@ -245,6 +264,74 @@ class SnapshotServer:
                         logger.warning("Snapshot activation handler failed: %s", exc)
                         self._send(
                             conn, {"error": {"code": "operational", "message": f"Window activation failed: {exc}"}}
+                        )
+                        return
+                    self._send(conn, payload)
+                    return
+                elif kind.startswith("working_set_list"):
+                    if self._get_working_set is None:
+                        self._send(
+                            conn,
+                            {"error": {"code": "not_found", "message": "This GUI does not serve working set."}},
+                        )
+                        return
+                    paths: Optional[List[str]] = None
+                    _, _sep, args_raw = kind.partition(" ")
+                    if args_raw.strip():
+                        try:
+                            parsed_args = json.loads(args_raw.strip())
+                            if isinstance(parsed_args, dict):
+                                paths = parsed_args.get("paths")
+                            elif isinstance(parsed_args, list):
+                                paths = parsed_args
+                        except Exception:
+                            pass
+                    try:
+                        payload = self._get_working_set(paths)
+                    except SnapshotError as exc:
+                        self._send(conn, {"error": {"code": exc.code, "message": exc.message}})
+                        return
+                    except Exception as exc:
+                        logger.warning("Working set list handler failed: %s", exc)
+                        self._send(
+                            conn, {"error": {"code": "operational", "message": f"Working set read failed: {exc}"}}
+                        )
+                        return
+                    self._send(conn, payload)
+                    return
+                elif kind == "working_set_update":
+                    if self._update_working_set is None:
+                        self._send(
+                            conn,
+                            {
+                                "error": {
+                                    "code": "not_found",
+                                    "message": "This GUI does not accept working set updates.",
+                                }
+                            },
+                        )
+                        return
+                    try:
+                        raw_payload = _read_line(conn, 2 * 1024 * 1024, deadline, buffer=buf)
+                        payload_data = json.loads(raw_payload.decode("utf-8"))
+                        if not isinstance(payload_data, dict):
+                            raise ValueError("Payload must be a JSON object")
+                    except Exception as exc:
+                        self._send(
+                            conn, {"error": {"code": "bad_request", "message": f"Malformed update payload: {exc}"}}
+                        )
+                        return
+                    updates = payload_data.get("updates", [])
+                    preserve_focused = bool(payload_data.get("preserve_focused", True))
+                    try:
+                        payload = self._update_working_set(updates, preserve_focused, deadline)
+                    except SnapshotError as exc:
+                        self._send(conn, {"error": {"code": exc.code, "message": exc.message}})
+                        return
+                    except Exception as exc:
+                        logger.warning("Working set update handler failed: %s", exc)
+                        self._send(
+                            conn, {"error": {"code": "operational", "message": f"Working set update failed: {exc}"}}
                         )
                         return
                     self._send(conn, payload)
@@ -378,3 +465,60 @@ def send_activation(
 ) -> Dict[str, Any]:
     """Send an authenticated activation signal to a running GUI window."""
     return _fetch_payload(host, port, f"{token} activate", timeout_ms, "activation")
+
+
+def fetch_working_set_list(
+    host: str,
+    port: int,
+    token: str,
+    paths: Optional[List[str]] = None,
+    timeout_ms: int = DEFAULT_TIMEOUT_MS,
+) -> Dict[str, Any]:
+    """Fetch live GUI table working set as JSON."""
+    req = f"{token} working_set_list"
+    if paths:
+        req += f" {json.dumps({'paths': paths})}"
+    return _fetch_payload(host, port, req, timeout_ms, "working_set_list")
+
+
+def send_working_set_update(
+    host: str,
+    port: int,
+    token: str,
+    updates: List[Dict[str, Any]],
+    preserve_focused: bool = True,
+    timeout_ms: int = 2000,
+) -> Dict[str, Any]:
+    """Send two-line working_set_update to a live GUI listener."""
+    timeout_s = max(0.05, timeout_ms / 1000.0)
+    deadline = time.monotonic() + timeout_s
+    header = f"{token} working_set_update\n"
+    payload_body = json.dumps({"updates": updates, "preserve_focused": preserve_focused}, ensure_ascii=False) + "\n"
+    wire_data = header.encode("utf-8") + payload_body.encode("utf-8")
+
+    try:
+        with socket.create_connection((host, port), timeout=timeout_s) as sock:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise SnapshotError("timed out connecting to the GUI working_set listener")
+            sock.settimeout(remaining)
+            sock.sendall(wire_data)
+            raw = _read_line(sock, MAX_RESPONSE_BYTES, deadline)
+    except SnapshotError:
+        raise
+    except (TimeoutError, socket.timeout) as exc:
+        raise SnapshotError(f"timed out waiting for GUI working_set response: {exc}", code="timeout") from None
+    except OSError as exc:
+        raise SnapshotError(f"could not reach GUI working_set listener: {exc}") from None
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise SnapshotError(f"undecodable working_set response: {exc}") from None
+    if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
+        err = payload["error"]
+        raise SnapshotError(
+            str(err.get("message", "working_set update rejected")), code=str(err.get("code", "operational"))
+        )
+    if not isinstance(payload, dict):
+        raise SnapshotError("working_set response was not a JSON object")
+    return payload

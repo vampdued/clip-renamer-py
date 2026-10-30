@@ -537,6 +537,48 @@ class ClipInspectorPanel(QWidget):
             heroines=self.heroines_input.heroines(),
         )
 
+    def get_focused_field_name(self) -> Optional[str]:
+        """Return the name of the input field currently focused, or None."""
+        focus_widget = QApplication.focusWidget()
+        field_map = {
+            getattr(self, "movie_edit", None): "movie",
+            getattr(self, "year_edit", None): "year",
+            getattr(self, "scene_tag_edit", None): "scene",
+            getattr(self, "source_edit", None): "source",
+        }
+        for widget, name in field_map.items():
+            if widget is not None:
+                if widget.hasFocus() or (
+                    focus_widget is not None and (widget is focus_widget or widget.isAncestorOf(focus_widget))
+                ):
+                    return name
+        heroines_input = getattr(self, "heroines_input", None)
+        if heroines_input is not None:
+            if heroines_input.hasFocus() or (
+                focus_widget is not None
+                and (heroines_input is focus_widget or heroines_input.isAncestorOf(focus_widget))
+            ):
+                return "heroines"
+        return None
+
+    def is_editing_clip(self, clip: Any) -> bool:
+        """Return True if clip is currently bound in the inspector and an input field has focus."""
+        if not getattr(self, "_clips", None):
+            return False
+        clip_id = getattr(clip, "clip_id", None)
+        clip_path = getattr(clip, "path", None)
+        matches = False
+        for bound in self._clips:
+            if clip_id and getattr(bound, "clip_id", None) == clip_id:
+                matches = True
+                break
+            if clip_path and getattr(bound, "path", None) == clip_path:
+                matches = True
+                break
+        if not matches:
+            return False
+        return self.get_focused_field_name() is not None
+
     def effective_edit(self) -> ClipEdit:
         """The edit that will actually land on the focused clip.
 

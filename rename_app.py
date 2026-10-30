@@ -4,6 +4,7 @@ import base64
 import subprocess
 import re
 import threading
+import time
 import logging
 from logging.handlers import RotatingFileHandler
 from typing import List, Dict, Any, Optional, Set, Tuple
@@ -120,7 +121,7 @@ from settings_store import (
 )
 from template_engine import FACTORY_PRESETS
 from instance_registry import get_instance, list_instances, register_instance, unregister_instance
-from snapshot_transport import LOOPBACK_HOST, SnapshotServer, send_activation
+from snapshot_transport import LOOPBACK_HOST, SnapshotError, SnapshotServer, send_activation
 from control_plane import ControlPlane, op_undo_data_edit
 from clip_metadata_reconciler import ClipMetadataReconciler, RevisionState
 from data_directory import (
@@ -259,6 +260,13 @@ class _ActivationBridge(QObject):
     """Cross-thread hop for window activation requests (live GUI copilot)."""
 
     requested = Signal(object, object)
+
+
+class _WorkingSetBridge(QObject):
+    """Cross-thread hop for live working set read and update requests (copilot)."""
+
+    get_requested = Signal(object, object, object)
+    update_requested = Signal(list, bool, float, object, object)
 
 
 class DSTemplateSelectButton(DSButton):
@@ -430,6 +438,9 @@ class ClipRenamerApp(QMainWindow):
         self._screenshot_bridge.requested.connect(self._serve_screenshot_request)
         self._activation_bridge = _ActivationBridge()
         self._activation_bridge.requested.connect(self._serve_activation_request)
+        self._working_set_bridge = _WorkingSetBridge()
+        self._working_set_bridge.get_requested.connect(self._serve_working_set_get_request)
+        self._working_set_bridge.update_requested.connect(self._serve_working_set_update_request)
         self._history_dialog = None
         self._actress_dialog = None
         # TMDB deep client: encapsulates credentials, proxy, SQLite cache, and photo storage.
@@ -1681,6 +1692,9 @@ class ClipRenamerApp(QMainWindow):
             "source": video.source,
             "heroines": list(video.heroines),
             "scene_tag": video.scene_tag,
+            "tmdb_movie_id": getattr(video, "tmdb_movie_id", None),
+            "media_type": getattr(video, "media_type", None),
+            "content_type": getattr(video, "content_type", None),
         }
 
     def _changed_fields(self, before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]:
@@ -1695,9 +1709,10 @@ class ClipRenamerApp(QMainWindow):
         """
         for name, value in fields.items():
             attr = FIELD_ATTRS.get(name)
-            if attr is None:
-                continue
-            setattr(video, attr, list(value) if name == "heroines" else value)
+            if attr is not None:
+                setattr(video, attr, list(value) if name == "heroines" else value)
+            elif name in ("tmdb_movie_id", "media_type", "content_type"):
+                setattr(video, name, value)
         row = self._video_row(video)
         if 0 <= row < self.table_controller.row_count():
             self.table_controller.set_field_cells(row, video, set(fields))
@@ -2598,6 +2613,229 @@ class ClipRenamerApp(QMainWindow):
         self.raise_()
         self.activateWindow()
 
+    def _handle_working_set_get_request(self, paths: Optional[List[str]] = None) -> Dict[str, Any]:
+        """Listener-thread provider for working set read requests. Blocks, bounded."""
+        holder: Dict[str, Any] = {}
+        done = threading.Event()
+        self._working_set_bridge.get_requested.emit(paths, holder, done)
+        if not done.wait(timeout=2.0):
+            raise SnapshotError(
+                "the GUI thread did not answer the working set read request in time", code="operational"
+            )
+        if "error" in holder:
+            err = holder["error"]
+            if isinstance(err, dict):
+                raise SnapshotError(err.get("message", "Working set read failed"), code=err.get("code", "operational"))
+            raise SnapshotError(str(err), code="operational")
+        return holder.get("payload", {})
+
+    @Slot(object, object, object)
+    def _serve_working_set_get_request(
+        self, paths: Optional[List[str]], holder: Dict[str, Any], done: threading.Event
+    ) -> None:
+        try:
+            holder["payload"] = self.get_working_set_state(paths)
+        except Exception as exc:
+            holder["error"] = {"code": "operational", "message": str(exc)}
+        finally:
+            done.set()
+
+    def get_working_set_state(self, paths: Optional[List[str]] = None) -> Dict[str, Any]:
+        """Read the live table working set into a JSON-serializable dictionary."""
+        videos = getattr(self.table_controller, "video_files", []) or []
+        filter_set = None
+        if paths:
+            filter_set = {os.path.normcase(os.path.normpath(p)) for p in paths if p}
+
+        serialized_clips: List[Dict[str, Any]] = []
+        for row_idx, v in enumerate(videos):
+            p = getattr(v, "filepath", "") or ""
+            norm_p = os.path.normcase(os.path.normpath(p)) if p else ""
+            if filter_set is not None and norm_p not in filter_set:
+                continue
+            media_info = getattr(v, "media_info", {}) or {}
+            proposed = getattr(v, "new_filename", None) or getattr(v, "filename", "") or ""
+            serialized_clips.append(
+                {
+                    "row_index": row_idx,
+                    "path": p,
+                    "clip_id": getattr(v, "clip_id", "") or "",
+                    "movie": getattr(v, "movie_name", "") or "",
+                    "year": getattr(v, "year", "") or "",
+                    "heroines": list(getattr(v, "heroines", []) or []),
+                    "source": getattr(v, "source", "") or "",
+                    "format": media_info.get("media_format", "") or "",
+                    "resolution": media_info.get("resolution", "") or "",
+                    "scene": getattr(v, "scene_tag", "") or "",
+                    "proposed_name": proposed,
+                }
+            )
+
+        project_session = getattr(self, "project_session", None)
+        return {
+            "instance_id": getattr(self, "gui_instance_id", None),
+            "project_path": getattr(project_session, "path", None) if project_session else None,
+            "is_dirty": bool(getattr(project_session, "is_dirty", False)) if project_session else False,
+            "total_count": len(videos),
+            "clips": serialized_clips,
+        }
+
+    def _handle_working_set_update_request(
+        self, updates: List[Dict[str, Any]], preserve_focused: bool, deadline: float
+    ) -> Dict[str, Any]:
+        """Listener-thread provider for working set update requests. Blocks, bounded."""
+        holder: Dict[str, Any] = {}
+        done = threading.Event()
+        self._working_set_bridge.update_requested.emit(updates, preserve_focused, deadline, holder, done)
+        remaining = max(0.1, deadline - time.monotonic())
+        if not done.wait(timeout=remaining):
+            raise SnapshotError(
+                "the GUI thread did not answer the working set update request in time", code="operational"
+            )
+        if "error" in holder:
+            err = holder["error"]
+            if isinstance(err, dict):
+                raise SnapshotError(
+                    err.get("message", "Working set update failed"), code=err.get("code", "operational")
+                )
+            raise SnapshotError(str(err), code="operational")
+        return holder.get("payload", {})
+
+    @Slot(list, bool, float, object, object)
+    def _serve_working_set_update_request(
+        self,
+        updates: List[Dict[str, Any]],
+        preserve_focused: bool,
+        deadline: float,
+        holder: Dict[str, Any],
+        done: threading.Event,
+    ) -> None:
+        if QApplication.activeModalWidget() is not None:
+            holder["error"] = {"code": "gui_busy", "message": "Cannot apply update while a modal dialog is open"}
+            done.set()
+            return
+        if time.monotonic() > deadline:
+            holder["error"] = {"code": "timeout", "message": "Working set update request deadline expired"}
+            done.set()
+            return
+        try:
+            holder["payload"] = self.apply_working_set_update(updates, preserve_focused)
+        except Exception as exc:
+            holder["error"] = {"code": "operational", "message": str(exc)}
+        finally:
+            done.set()
+
+    def apply_working_set_update(self, updates: List[Dict[str, Any]], preserve_focused: bool = True) -> Dict[str, Any]:
+        """Apply a batch of working set field updates to the live table with atomic undo."""
+        videos = getattr(self.table_controller, "video_files", []) or []
+        by_clip_id = {}
+        by_path = {}
+        for row, v in enumerate(videos):
+            cid = clip_identity.normalize_clip_id(getattr(v, "clip_id", None))
+            if cid:
+                by_clip_id[cid] = (row, v)
+            p = getattr(v, "filepath", None)
+            if p:
+                norm_p = os.path.normcase(os.path.normpath(p))
+                by_path[norm_p] = (row, v)
+
+        changes = []
+        preserved_conflicts: List[str] = []
+        unmatched_items: List[str] = []
+        applied_count = 0
+        affected_clip_ids: List[str] = []
+        affected_paths: List[str] = []
+
+        for item in updates:
+            raw_cid = item.get("clip_id")
+            cid = clip_identity.normalize_clip_id(raw_cid)
+            p = item.get("path") or item.get("filepath")
+            norm_p = os.path.normcase(os.path.normpath(p)) if p else None
+
+            matched_video: Optional[VideoFile] = None
+            matched_row: Optional[int] = None
+            if cid and cid in by_clip_id:
+                matched_row, matched_video = by_clip_id[cid]
+            elif norm_p and norm_p in by_path:
+                matched_row, matched_video = by_path[norm_p]
+
+            if matched_video is None or matched_row is None:
+                unmatched_items.append(raw_cid or p or "unknown")
+                continue
+
+            if preserve_focused and self.inspector_panel.is_editing_clip(matched_video):
+                conflict_id = getattr(matched_video, "clip_id", "") or getattr(matched_video, "filepath", "")
+                preserved_conflicts.append(conflict_id)
+                continue
+
+            before = self._snapshot_fields(matched_video)
+
+            if "movie" in item:
+                matched_video.movie_name = str(item["movie"]) if item["movie"] is not None else ""
+            elif "movie_name" in item:
+                matched_video.movie_name = str(item["movie_name"]) if item["movie_name"] is not None else ""
+
+            if "year" in item:
+                matched_video.year = str(item["year"]) if item["year"] is not None else ""
+
+            if "source" in item:
+                matched_video.source = str(item["source"]) if item["source"] is not None else ""
+
+            if "heroines" in item:
+                h = item["heroines"]
+                matched_video.heroines = list(h) if isinstance(h, (list, tuple)) else ([str(h)] if h else [])
+
+            if "scene" in item:
+                matched_video.scene_tag = str(item["scene"]) if item["scene"] is not None else ""
+            elif "scene_tag" in item:
+                matched_video.scene_tag = str(item["scene_tag"]) if item["scene_tag"] is not None else ""
+
+            if "tmdb_movie_id" in item:
+                matched_video.tmdb_movie_id = item["tmdb_movie_id"]
+            if "media_type" in item:
+                matched_video.media_type = item["media_type"]
+            if "content_type" in item:
+                matched_video.content_type = item["content_type"]
+
+            after = self._snapshot_fields(matched_video)
+            diff_after = self._changed_fields(before, after)
+            if diff_after:
+                changes.append((matched_video, {name: before[name] for name in diff_after}, diff_after))
+                self.table_controller.set_field_cells(matched_row, matched_video, set(diff_after))
+                self.table_controller.update_preview_for_video(matched_video)
+                applied_count += 1
+                if getattr(matched_video, "clip_id", None):
+                    affected_clip_ids.append(matched_video.clip_id)
+                if getattr(matched_video, "filepath", None):
+                    affected_paths.append(matched_video.filepath)
+            else:
+                applied_count += 1
+
+        if changes:
+            self._record_field_changes(changes, f"Copilot update ({len(changes)} clips)")
+            self.statusBar().showMessage(f"Copilot updated {applied_count} clips via MCP", 4000)
+            try:
+                self.activity_repo.record(
+                    "copilot",
+                    "gui.copilot_update",
+                    f"Copilot updated {applied_count} clip(s) via MCP",
+                    affected={"clip_ids": affected_clip_ids, "paths": affected_paths},
+                    instance_id=getattr(self, "gui_instance_id", None),
+                )
+            except Exception as exc:
+                self.logger.warning("Could not record copilot activity: %s", exc)
+            self._refresh_snapshot()
+            if self.table_controller.has_selection():
+                self.on_file_select_table()
+
+        return {
+            "status": "success",
+            "updated_count": applied_count,
+            "preserved_conflicts": preserved_conflicts,
+            "unmatched_items": unmatched_items,
+            "undo_available": True,
+        }
+
     @Slot(object, object)
     def _serve_screenshot_request(self, holder: Dict[str, Any], done: threading.Event) -> None:
         """GUI-thread slot: grab this window and hand the payload back."""
@@ -2667,6 +2905,8 @@ class ClipRenamerApp(QMainWindow):
                 get_snapshot=lambda: self._latest_snapshot,
                 get_screenshot=self._capture_window_payload,
                 on_activate=self._handle_activation_request,
+                get_working_set=self._handle_working_set_get_request,
+                update_working_set=self._handle_working_set_update_request,
             )
             server.start()
             self._snapshot_server = server
