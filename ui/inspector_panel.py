@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set
 
 from PySide6.QtCore import Qt, QSize, Signal, Slot, QTimer
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QCursor, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -38,7 +38,8 @@ from design_system import DSButton, DSLineEdit, DSMenu, SpatialTokens, active_to
 from design_system.icons import get_icon, register_icon_target
 from source_tags import menu_groups, normalize_source
 from ui.widgets.modern_widgets import ResponsiveThumbnailLabel
-from ui.widgets.tmdb_widgets import CastChipsBar, TmdbHeroineEdit
+from ui.widgets.tmdb_widgets import CastChipsBar
+from ui.widgets.heroine_chips_input import HeroineChipsInput
 from ui.dialogs.spotlight_palette import SpotlightSearchPalette
 
 
@@ -221,12 +222,14 @@ class ClipInspectorPanel(QWidget):
         self._tmdb_cache = tmdb_cache
         self._tmdb_client = tmdb_client
         self._settings_store = settings_store
+        self._heroine_names: List[str] = list(heroine_names or [])
+        self._heroine_data: Dict[str, Any] = dict(heroine_data or {})
         self._clips: List[Any] = []
         self._focus_clip: Optional[Any] = None
         self.mode = "empty"
         self._movie_palette: Optional[SpotlightSearchPalette] = None
 
-        self._build_ui(heroine_names or [], heroine_data or {}, tmdb_cache)
+        self._build_ui(self._heroine_names, self._heroine_data, tmdb_cache)
 
     def _build_ui(
         self,
@@ -362,12 +365,28 @@ class ClipInspectorPanel(QWidget):
         yr_src_layout.addWidget(self.source_menu_btn)
         unified_form_layout.addRow("Year:", yr_src_layout)
 
-        self.heroines_edit = TmdbHeroineEdit(
-            heroine_names, heroine_data, tmdb_cache, self, tmdb_client=self._tmdb_client
+        heroines_layout = QHBoxLayout()
+        heroines_layout.setSpacing(6)
+        self.heroines_input = HeroineChipsInput(
+            heroine_names=heroine_names,
+            heroine_data=heroine_data,
+            tmdb_cache=tmdb_cache,
+            parent=self,
+            tmdb_client=self._tmdb_client,
         )
-        self.heroines_edit.person_chosen.connect(self.personChosen.emit)
-        self.heroines_edit.textChanged.connect(self._on_heroines_text_changed)
-        unified_form_layout.addRow("Heroines:", self.heroines_edit)
+        self.heroines_input.browseRequested.connect(self._on_browse_heroines_clicked)
+        self.heroines_input.textChanged.connect(self._on_heroines_text_changed)
+        self.heroines_edit = self.heroines_input  # Backwards compatibility alias
+        heroines_layout.addWidget(self.heroines_input, 1)
+
+        self.browse_heroines_btn = DSButton(variant="ghost", size="sm", icon_name="search")
+        self.browse_heroines_btn.setFixedSize(26, 26)
+        self.browse_heroines_btn.setToolTip("Browse Actresses & Cast (Ctrl+Shift+K)")
+        self.browse_heroines_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.browse_heroines_btn.clicked.connect(self._on_browse_heroines_clicked)
+        heroines_layout.addWidget(self.browse_heroines_btn, 0, Qt.AlignmentFlag.AlignTop)
+
+        unified_form_layout.addRow("Heroines:", heroines_layout)
 
         self.cast_chips_bar = CastChipsBar(self)
         self.cast_chips_bar.actress_toggled.connect(self.toggle_heroine)
@@ -515,7 +534,7 @@ class ClipInspectorPanel(QWidget):
             year=self.year_edit.text().strip(),
             source=self.source_edit.text().strip(),
             scene_tag=self.scene_tag_edit.text().strip(),
-            heroines=[h.strip() for h in self.heroines_edit.text().split(",") if h.strip()],
+            heroines=self.heroines_input.heroines(),
         )
 
     def effective_edit(self) -> ClipEdit:
@@ -621,7 +640,7 @@ class ClipInspectorPanel(QWidget):
         self._set_field("movie", own.movie, "Movie or series title…")
         self._set_field("year", own.year, "YYYY")
         self._set_field("source", own.source, "e.g. JHS WEB-DL")
-        self._set_field("heroines", ", ".join(own.heroines), "Type a name — TMDB search with photos...")
+        self.heroines_input.set_heroines(own.heroines)
         self._set_field("scene_tag", own.scene_tag, "e.g. Song, Climax…")
 
     def _fill_bulk(self, clips: Sequence[Any]) -> None:
@@ -633,11 +652,10 @@ class ClipInspectorPanel(QWidget):
         )
         self._set_field("year", shared["year"], "YYYY" if shared["year"] else "Mixed")
         self._set_field("source", shared["source"], "e.g. JHS WEB-DL" if shared["source"] else "Mixed")
-        self._set_field(
-            "heroines",
-            shared["heroines"],
-            "Type a name…" if shared["heroines"] else "(Mixed — leave blank to keep)",
-        )
+        if shared["heroines"]:
+            self.heroines_input.set_heroines([h.strip() for h in shared["heroines"].split(",") if h.strip()])
+        else:
+            self.heroines_input.set_mixed(True)
         self.scene_tag_edit.clear()
         if shared["scene_tag"]:
             self.scene_tag_edit.setText(shared["scene_tag"])
@@ -713,6 +731,10 @@ class ClipInspectorPanel(QWidget):
         self.preview_label.setStyleSheet("")
         self.thumbnail_label.setStyleSheet("")  # style via QSS object name
         self.sidebar_close_btn.setIcon(get_icon("panel_right_close", size=16))
+        if hasattr(self, "browse_heroines_btn"):
+            self.browse_heroines_btn.setIcon(get_icon("search", size=14))
+        if hasattr(self, "heroines_input") and hasattr(self.heroines_input, "refresh_theme"):
+            self.heroines_input.refresh_theme(theme_name)
         if self._raw_preview_text:
             self.set_raw_preview(self._raw_preview_text)
 
@@ -791,17 +813,7 @@ class ClipInspectorPanel(QWidget):
 
     @Slot(str)
     def toggle_heroine(self, actress_name: str) -> None:
-        current = [h.strip() for h in self.heroines_edit.text().split(",") if h.strip()]
-        match_idx = -1
-        for idx, h in enumerate(current):
-            if h.lower() == actress_name.lower():
-                match_idx = idx
-                break
-        if match_idx >= 0:
-            current.pop(match_idx)
-        else:
-            current.append(actress_name)
-        self.heroines_edit.setText(", ".join(current))
+        self.heroines_input.toggle_heroine(actress_name)
         self.editsApplied.emit()
 
     def set_movie_link(self, url: Optional[str]) -> None:
@@ -824,15 +836,18 @@ class ClipInspectorPanel(QWidget):
                 editor.blockSignals(False)
 
     def set_heroine_data(self, heroine_data: Dict[str, Any], heroine_names: List[str]) -> None:
-        """Point the heroine autocomplete at a refreshed codebook."""
-        self.heroines_edit.heroine_data = heroine_data
-        self.heroines_edit.heroine_names = heroine_names
+        """Point the heroine autocomplete and palette at a refreshed codebook."""
+        self._heroine_data = dict(heroine_data or {})
+        self._heroine_names = list(heroine_names or sorted(self._heroine_data.keys()))
+        self.heroines_input.set_heroine_data(heroine_data, heroine_names)
+        if self._movie_palette:
+            self._movie_palette.set_heroine_data(heroine_data, heroine_names)
 
     def focus_movie_field(self) -> None:
         self.movie_edit.setFocus()
 
     def set_movie_cast(self, cast: List[Dict[str, Any]]) -> None:
-        self.cast_chips_bar.set_cast(cast, active_text=self.heroines_edit.text())
+        self.cast_chips_bar.set_cast(cast, active_text=self.heroines_input.text())
 
     def clear_movie_cast(self) -> None:
         self.cast_chips_bar.clear_cast()
@@ -848,9 +863,24 @@ class ClipInspectorPanel(QWidget):
                 tmdb_client=self._tmdb_client,
                 tmdb_cache=self._tmdb_cache,
                 settings_store=store,
+                heroine_data=self._heroine_data,
+                heroine_names=self._heroine_names,
             )
             self._movie_palette.movieChosen.connect(self._on_movie_chosen)
+            self._movie_palette.heroinesChosen.connect(self._on_heroines_chosen)
         return self._movie_palette
+
+    @Slot(list)
+    def _on_heroines_chosen(self, heroines: List[str]) -> None:
+        self.heroines_input.set_heroines(heroines)
+        self.editsApplied.emit()
+
+    @Slot()
+    def _on_browse_heroines_clicked(self) -> None:
+        active = self.heroines_input.heroines()
+        palette = self.movie_palette
+        palette.open_for_actresses(active_heroines=active)
+        palette.exec()
 
     @property
     def movie_popup(self) -> SpotlightSearchPalette:

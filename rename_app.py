@@ -83,6 +83,7 @@ from design_system import (
     DSMenu,
     ThemeManager,
     configure_font_engine,
+    set_active_theme,
 )
 from design_system.icons import get_icon
 from design_system.tokens import active_tokens
@@ -626,6 +627,8 @@ class ClipRenamerApp(QMainWindow):
             store = self.settings_store
         cfg = store.load()
         self.current_theme = cfg.theme
+        if self.current_theme in ("light", "dark"):
+            set_active_theme(self.current_theme)
         self.last_selected_dir = cfg.last_dir
         self.collision_strategy = cfg.collision_strategy if cfg.collision_strategy in COLLISION_STRATEGIES else "ask"
         self.movie_search_mode = (
@@ -808,6 +811,8 @@ class ClipRenamerApp(QMainWindow):
         self.search_shortcut.activated.connect(lambda: (self.search_edit.setFocus(), self.search_edit.selectAll()))
         self.spotlight_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
         self.spotlight_shortcut.activated.connect(self._open_spotlight_search)
+        self.spotlight_actresses_shortcut = QShortcut(QKeySequence("Ctrl+Shift+K"), self)
+        self.spotlight_actresses_shortcut.activated.connect(self._open_spotlight_actresses)
         self.command_bar._layout.addWidget(self.search_edit)
 
         self.command_bar.add_spacer()
@@ -1146,6 +1151,10 @@ class ClipRenamerApp(QMainWindow):
         self.spotlight_action.setShortcut(QKeySequence("Ctrl+K"))
         self.spotlight_action.triggered.connect(self._open_spotlight_search)
         edit_menu.addAction(self.spotlight_action)
+        self.spotlight_actresses_action = QAction("Spotlight &Actresses…", self)
+        self.spotlight_actresses_action.setShortcut(QKeySequence("Ctrl+Shift+K"))
+        self.spotlight_actresses_action.triggered.connect(self._open_spotlight_actresses)
+        edit_menu.addAction(self.spotlight_actresses_action)
         edit_menu.addSeparator()
         edit_menu.addAction(self.remove_clips_action)
 
@@ -2868,6 +2877,20 @@ class ClipRenamerApp(QMainWindow):
         if hasattr(self, "inspector_panel"):
             palette = self.inspector_panel.movie_palette
             palette.open_for_query(query=query)
+            palette.exec()
+
+    def _open_spotlight_actresses(self) -> None:
+        """Opens the Spotlight Palette pre-focused in Actresses mode with clip heroines."""
+        active_heroines = []
+        selected = self.table_controller.selected_videos() if hasattr(self, "table_controller") else []
+        if selected and getattr(selected[0], "heroines", None):
+            active_heroines = list(selected[0].heroines)
+        elif hasattr(self, "inspector_panel") and hasattr(self.inspector_panel, "heroines_input"):
+            active_heroines = self.inspector_panel.heroines_input.heroines()
+
+        if hasattr(self, "inspector_panel"):
+            palette = self.inspector_panel.movie_palette
+            palette.open_for_actresses(active_heroines=active_heroines)
             palette.exec()
 
     def _update_library_indicator(self) -> None:

@@ -280,3 +280,11 @@ def test_source_button_draws_its_own_chevron_icon():
     assert panel.source_menu_btn.arrowType() == Qt.ArrowType.NoArrow
     assert not panel.source_menu_btn.icon().isNull()
     assert panel.source_menu_btn.menu() is panel.source_menu
+
+
+def test_heroines_browse_button_sits_alongside_input():
+    panel = ClipInspectorPanel()
+    assert hasattr(panel, "browse_heroines_btn")
+    assert panel.browse_heroines_btn.width() == 26
+    assert panel.browse_heroines_btn.height() == 26
+    assert panel.heroines_input.minimumHeight() == 28

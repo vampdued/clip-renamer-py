@@ -992,6 +992,71 @@ def build_stylesheet(
             border-color: {c.ACCENT_PRIMARY};
         }}
 
+        /* === Heroine Chips Input Component === */
+        QFrame#HeroineChipsInput {{
+            background-color: {c.BG_SURFACE};
+            border: 1px solid {c.BORDER_DEFAULT};
+            border-radius: {s.RADIUS_MD}px;
+            min-height: 28px;
+        }}
+        QFrame#HeroineChipsInput:hover {{
+            border-color: {c.BORDER_STRONG};
+        }}
+        QFrame#HeroineChipsInput[focused="true"] {{
+            border: 2px solid {c.BORDER_FOCUS};
+            background-color: {c.BG_SURFACE};
+        }}
+        QFrame#HeroineChip {{
+            background-color: {c.BG_SUBTLE};
+            border: 1px solid {c.BORDER_DEFAULT};
+            border-radius: 4px;
+            min-height: 20px;
+            max-height: 22px;
+        }}
+        QFrame#HeroineChip:hover {{
+            border-color: {c.BORDER_STRONG};
+            background-color: {c.BG_HOVER};
+        }}
+        QFrame#HeroineChip QPushButton#HeroineChipRemoveBtn {{
+            border: none;
+            background: transparent;
+            color: {c.TEXT_MUTED};
+            font-size: 8pt;
+            font-weight: bold;
+            padding: 0;
+        }}
+        QFrame#HeroineChip QPushButton#HeroineChipRemoveBtn:hover {{
+            color: {c.ACCENT_DANGER};
+        }}
+        QLineEdit#InlineHeroineEdit {{
+            background: transparent;
+            border: none;
+            color: {c.TEXT_PRIMARY};
+            font-size: {t.SIZE_BODY}pt;
+            padding: 0px 4px;
+            min-height: 20px;
+        }}
+        QListWidget#HeroineCompleterPopup {{
+            background-color: {c.BG_ELEVATED};
+            border: 1px solid {c.BORDER_DEFAULT};
+            border-radius: {s.RADIUS_LG}px;
+            color: {c.TEXT_PRIMARY};
+            font-size: {t.SIZE_BODY}pt;
+            outline: none;
+            padding: 4px;
+        }}
+        QListWidget#HeroineCompleterPopup::item {{
+            padding: 6px 8px;
+            border-radius: {s.RADIUS_MD}px;
+        }}
+        QListWidget#HeroineCompleterPopup::item:hover {{
+            background-color: {c.BG_HOVER};
+        }}
+        QListWidget#HeroineCompleterPopup::item:selected {{
+            background-color: {c.SELECTION_BG};
+            color: {c.TEXT_PRIMARY};
+        }}
+
         /* === Progress Bars === */
         QProgressBar {{
             background-color: {c.BG_SUBTLE};
