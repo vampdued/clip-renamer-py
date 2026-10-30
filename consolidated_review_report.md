@@ -1,250 +1,254 @@
-# Consolidated Document Review Report: Desktop Layout, Menus & Action Modernization
+# Consolidated Review Report: Single-Instance Live GUI Copilot & Universal MCP Setup
 
-**Target File:** [`docs/designs/desktop-layout-and-menus.md`](file:///c:/Users/VampDued/Documents/clip-renamer-py/docs/designs/desktop-layout-and-menus.md)  
-**Feature Scope:** Lines 1–187  
-**Detailed Plan Scope:** Lines 188–252  
-**Evaluation Mode:** REVIEW (Full-Flow Audit)  
-**Reviewer Lenses:** `[egm-zoom-out, egm-comprehension, egm-design, egm-structural, egm-style, egm-implementation-readiness, egm-codebase-details]`  
-**Standards Evaluated Against:** `zoom-out-standard.md`, `re-implementation-standard.md`, `feature-spec-standard.md`, `implementation-readiness-standard.md`
-
----
-
-## Executive Summary & Triage Overview
-
-The design document outlines a much-needed visual and ergonomic modernization of Clip Renamer's presentation layer: eliminating toolbar clutter, standardizing the menu bar to a native 6-menu hierarchy, and modernizing footer commit actions.
-
-However, the evaluation across all 7 specialized Goldfish lenses identified **4 🔴 Blockers**, **7 🟡 Majors**, and **5 🟢 Nits**. The most critical deficiencies involve:
-1. Omitted signal-slot connections for new Undo/Redo toolbar buttons (resulting in non-functional buttons).
-2. Direct breach of Design System token semantics by assigning `variant="primary"` (blue) to `rename_btn` instead of `variant="commit"` (emerald).
-3. Leaving Open Question 2 unresolved while prescribing a stale, private `_build_column_menu()` call for the View menu.
-4. An incomplete code snippet for `_refresh_undo_redo_actions()` that, if applied, breaks existing `QAction` menu items and keyboard shortcuts.
-
-### Severity Breakdown
-* 🔴 **Blockers:** 4
-* 🟡 **Majors:** 7
-* 🟢 **Nits:** 5
-* **Total Prioritized Findings:** 16
+**Target Document:** `docs/designs/live-gui-copilot-and-mcp-setup.md` (Lines 1–411)  
+**Evaluation Standard:** Full EGM Goldfish Review Protocol (Preset 1: Consolidated Full Flow)  
+**Auditing Stages Synthesized:**
+- Stage 5: Initial Zoom Out Review (`zoom_out_report.md`) — `egm-zoom-out`
+- Stage 6: Comprehension Test (`comprehension_report.md`) — `egm-comprehension`
+- Stage 7: Critic Review (`critic_report.md`) — `egm-design`, `egm-structural`, `egm-style`
+- Stage 8: Intermediate Zoom Out Review (`intermediate_zoom_out_report.md`) — `egm-zoom-out`
+- Stage 9: Implementation Readiness Test (`implementation_readiness_report.md`) — `egm-implementation-readiness`, `egm-codebase-details`, `egm-style`
 
 ---
 
-## Traceability Matrix
+## 1. Executive Summary
 
-| Finding ID | Severity | Reviewer Lens | Target Scope | Evaluation Rubric | Short Description |
-|---|---|---|---|---|---|
-| **B1** | 🔴 Blocker | `egm-comprehension`, `egm-implementation-readiness` | Lines 79–80, 121, 123–129, 204, 207–208 | Re-Implementation (§Missing Signals) | Missing `clicked.connect` for `undo_btn` and `redo_btn` |
-| **B2** | 🔴 Blocker | `egm-codebase-details`, `egm-design` | Lines 57, 146, 218 | Feature Spec (§Design Tokens) | `rename_btn` assigned `variant="primary"` instead of `variant="commit"` |
-| **B3** | 🔴 Blocker | `egm-zoom-out`, `egm-structural`, `egm-comprehension` | Lines 45–46, 136, 213 | Zoom-Out (§Architecture & API Boundary) | Unresolved Open Question 2 leaves View column sync broken and private |
-| **B4** | 🔴 Blocker | `egm-codebase-details`, `egm-comprehension` | Lines 123–129, 207–208 | Re-Implementation (§Snippet Completeness) | `_refresh_undo_redo_actions()` snippet omits QAction text/enabled updates |
-| **M1** | 🟡 Major | `egm-zoom-out`, `egm-style` | Lines 136, 213 | Feature Spec (§Ergonomics & Shortcuts) | Sidebar toggle shortcut arbitrarily changed from `Ctrl+B` to `Ctrl+I` |
-| **M2** | 🟡 Major | `egm-implementation-readiness`, `egm-zoom-out` | Lines 188–224 | Implementation Readiness (§File Inventory) | File Modification Inventory missing `ui/controllers/clip_table_controller.py` |
-| **M3** | 🟡 Major | `egm-comprehension`, `egm-style` | Lines 146, 150, 218, 221 | Re-Implementation (§State Transitions) | `rename_btn` startup text flips between `"Rename Files"` and `"Rename Selected"` |
-| **M4** | 🟡 Major | `egm-structural`, `egm-implementation-readiness` | Lines 139, 216 | Feature Spec (§Completeness) | Phantom `Keyboard Shortcuts` Help item without dialog or implementation plan |
-| **M5** | 🟡 Major | `egm-zoom-out`, `egm-comprehension` | Lines 136–137, 213–214 | Zoom-Out (§Subsystem Semantics) | Semantic confusion between `Refresh All Previews` (View) and `Preview All` (Tools) |
-| **M6** | 🟡 Major | `egm-codebase-details`, `egm-comprehension` | Lines 135, 212 | Implementation Readiness (§Focus Collisions) | Window-scoped `Del` shortcut on Edit menu conflicts with cell/form text editing |
-| **M7** | 🟡 Major | `egm-codebase-details`, `egm-zoom-out` | Lines 138, 215 | Zoom-Out (§Subsystem Integration) | `Library Catalogue ▸` submenu redesign breaks `_update_library_indicator()` contract |
-| **N1** | 🟢 Nit | `egm-style` | Lines 138, 215 | Feature Spec (§Typography & HIG) | Misleading ellipsis `…` on checkable toggle options in Settings menu |
-| **N2** | 🟢 Nit | `egm-codebase-details` | Lines 120, 203 | Re-Implementation (§Dead Code) | Dead code risk for `get_app_logo_pixmap` after BrandBadge ejection |
-| **N3** | 🟢 Nit | `egm-implementation-readiness` | Line 245 | Implementation Readiness (§Verification) | Hardcoded test count (`928 tests`) creates immediate documentation drift |
-| **N4** | 🟢 Nit | `egm-codebase-details` | Lines 121, 184 | Implementation Readiness (§Compatibility) | Omission of legacy test aliases `select_all_btn` and `select_none_btn` |
-| **N5** | 🟢 Nit | `egm-design`, `egm-comprehension` | Lines 78, 81 | Re-Implementation (§Widget Layout) | Missing construction specification for `VLine` dividers in Command Bar |
+The proposal to deliver a single-instance live GUI copilot with bidirectional in-memory working-set synchronization and an automated MCP client setup utility addresses a genuine user friction in Clip Renamer. However, an exhaustive audit across the five specialized Goldfish perspectives reveals critical architectural flaws, layer boundary breaches, and codebase integration gaps.
+
+The primary issues are:
+1. **Layer Boundary Invariant Violation**: Introducing PySide6 signals (`_WorkingSetBridge(QObject)`) into `snapshot_transport.py`, which is strictly documented as a stdlib-only module with no Qt dependencies to allow clean headless execution.
+2. **Subsystem Sprawl & Lock Race Conditions**: Proposing a bespoke `instance_manager.py` with custom `gui.lock` files, manual PID verification, and TOCTOU race conditions, rather than leveraging the battle-tested, atomic `PySide6.QtCore.QLockFile` already used in `ui/controllers/project_session.py` and the existing `instance_registry.py`.
+3. **Control Plane Bypass**: Hand-rolling loopback TCP socket connections and speculative `last_focus_time` sorting inside `clip_mcp/server.py`, bypassing the single control plane choke (`control_plane.py`) mandated by repository conventions.
+4. **Main-Thread Concurrency Hazards**: A socket timeout returning `gui_busy` after 2000ms leaves stale queued slots in the Qt event loop that execute after the client has aborted, while nested modal dialog event loops fail to trigger the timeout.
+5. **Transport Framing Limit**: Exceeding the 256-byte `MAX_TOKEN_LINE_BYTES` limit of `snapshot_transport.py` by placing multi-kilobyte batch update JSON payloads on the command line.
+6. **Over-Engineered Setup Hierarchy**: Specifying an abstract class hierarchy (`ClientAdapter(ABC)` + 5 subclasses) to merge standard JSON dictionaries, while failing to address real syntax hazards like JSON with Comments (JSONC) and trailing commas.
+
+By replacing custom primitives with existing codebase infrastructure (`QLockFile`, `instance_registry.py`, `control_plane._resolve_snapshot_entry`, and `rename_app._record_field_changes`), the design can be radically simplified while eliminating all identified failure modes.
 
 ---
 
-## Prioritized Findings (Blockers ➔ Major ➔ Nits)
+## 2. Prioritized Consolidated Tasks
 
-### 🔴 Blockers
+### 🔴 Blockers (Must resolve before implementation)
 
-#### [B1] Missing Signal Connection for Undo & Redo Toolbar Buttons
-* **Reviewer Lens:** `egm-comprehension`, `egm-implementation-readiness`
-* **Affected Scope:** Lines 79–80, 121, 123–129, 204, 207–208
-* **Discrepancy Description**: Section 3 and the Detailed Implementation Plan specify creating `undo_btn` and `redo_btn` inside `left_box` and updating their `isEnabled()` status and tooltips in `_refresh_undo_redo_actions()`. However, nowhere does the specification connect their `clicked` signals to `self.undo_session_command` and `self.redo_session_command`.
-* **Rationale & Recommendation**: Without signal wiring, the buttons are non-interactive decorations. Explicitly specify the connection in `rename_app.py:create_widgets()`:
-  ```python
-  self.undo_btn.clicked.connect(self.undo_session_command)
-  self.redo_btn.clicked.connect(self.redo_session_command)
-  ```
-  Note that `connect_signals()` should NOT duplicate this connection, consistent with the existing policy documented at line 1089 of `rename_app.py`.
+#### TASK-B1: Restore Headless Isolation in `snapshot_transport.py`
+* **Finding References**: Stage 5 (F1), Stage 6 (F3), Stage 8 (F2), Stage 9 (F1)
+* **Problem**: Placing `_WorkingSetBridge(QObject)` inside `snapshot_transport.py` violates the module's core invariant: *"Stdlib only (socket, threading, secrets, hmac, json) and no Qt"*. Importing PySide6 in this module breaks headless MCP/CLI usage and headless test execution.
+* **Remediation**:
+  1. Keep `snapshot_transport.py` 100% headless stdlib.
+  2. Follow the established `_ScreenshotBridge` pattern: place `_WorkingSetBridge(QObject)` strictly in presentation-layer code (`rename_app.py`).
+  3. Parameterize `SnapshotServer.__init__` with generic Python callbacks:
+     - `get_working_set: Optional[Callable[[], Dict[str, Any]]] = None`
+     - `update_working_set: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None`
+     - `activate_window: Optional[Callable[[], Dict[str, Any]]] = None`
 
----
+#### TASK-B2: Replace `instance_manager.py` with Built-in `QLockFile` and `instance_registry.py`
+* **Finding References**: Stage 5 (F2), Stage 6 (F1, F2), Stage 7 (F3), Stage 8 (F1), Stage 9 (F7, F11)
+* **Problem**: Creating a new module `instance_manager.py` introduces TOCTOU race conditions in lock creation, schema incompatibilities (FILETIME ticks vs epoch timestamps), and directory path conflicts (`<data_dir>/instances/` vs `<default_root>/instances/`).
+* **Remediation**:
+  1. Eliminate `instance_manager.py` and the custom lockfile format.
+  2. In `rename_app.py` startup, instantiate `QLockFile(os.path.join(data_dir.root, "gui.lock"))`.
+  3. If `lock.tryLock(0)` fails:
+     - Query `instance_registry.list_instances()` and match entries where `os.path.abspath(inst["data_dir"]) == os.path.abspath(data_dir.root)`.
+     - Read the primary instance's `snapshot_port` and `snapshot_token`, connect to `127.0.0.1:<port>`, send `"<token> activate\n"`, and exit with code 0 upon receiving `{"status": "activated"}`.
+     - If the port is unresponsive after 1000ms (crashed process), unlock stale `QLockFile`, reap the stale registry entry, and acquire the lock as primary.
 
-#### [B2] Semantic Token Breach: Primary Variant Specified for Commit Action (`rename_btn`)
-* **Reviewer Lens:** `egm-codebase-details`, `egm-design`
-* **Affected Scope:** Lines 57, 146, 218
-* **Discrepancy Description**: In Section 5 (line 146) and Detailed Implementation Plan (line 218), `rename_btn` is instantiated as `DSButton("Rename Files", variant="primary", size="sm", icon_name="sparkles")`. In CUJ 2 (line 57), it is described as having `"commit styling"`. In `design_system/tokens.py` (lines 44–45) and `design_system/styles.py` (lines 217–228), `variant="primary"` maps to `ACCENT_PRIMARY` (blue, used for ingress like `Add Files…`), whereas `variant="commit"` maps to `ACCENT_COMMIT` (emerald green, specifically reserved for destructive or irreversible batch operations like renaming).
-* **Rationale & Recommendation**: Using `variant="primary"` violates design system token semantics and contradicts the CUJ specification. Change `variant="primary"` to `variant="commit"` in both Section 5 (line 146) and Section 1 of Detailed Implementation Plan (line 218):
-  ```python
-  self.rename_btn = DSButton("Rename Selected", variant="commit", size="sm", icon_name="sparkles")
-  ```
+#### TASK-B3: Route Working-Set Operations Through `control_plane.py`
+* **Finding References**: Stage 5 (F3), Stage 6 (F4, F5), Stage 7 (F4), Stage 8 (F2), Stage 9 (F2, F5)
+* **Problem**: Hand-rolling socket connections and instance lookup in `clip_mcp/server.py` violates the repository rule that MCP tools are thin wrappers over `control_plane.py`. Furthermore, `list_instances()` takes zero arguments (passing `data_dir` raises `TypeError`), and sorting by non-existent `last_focus_time` contradicts single-instance exclusivity.
+* **Remediation**:
+  1. Add `control_plane.py` to `Enumerated File Changes`.
+  2. Implement `op_working_set_list(cp, paths=None, instance_id=None)` and `op_working_set_update(cp, updates, preserve_focused=True, instance_id=None)` decorated with `@no_data_dir_access`.
+  3. Reuse `control_plane._resolve_snapshot_entry(cp, instance_id)` directly: it already filters matching `data_dir` roots and handles single/multiple instance ambiguity errors.
+  4. Keep `clip_mcp/server.py` strictly as a thin JSON-RPC wrapper delegating to `control_plane`.
 
----
+#### TASK-B4: Fix `ClipFieldsCommand` Signature and Types
+* **Finding References**: Stage 6 (F13), Stage 9 (F3)
+* **Problem**: The plan specifies `ClipFieldsCommand(before_state, after_state)`. `ClipFieldsCommand` requires 4 mandatory arguments (`label`, `before: List[ClipFieldState]`, `after: List[ClipFieldState]`, `applier: Callable`), and will raise a runtime `TypeError`.
+* **Remediation**:
+  1. Update Stage 3 Step 2 to delegate directly to `self._record_field_changes(changes, label=f"Copilot update ({len(updates)} clips)")`, which already encapsulates building `ClipFieldState` lists, pushing onto `self.undo_stack`, and updating table state.
 
-#### [B3] Unresolved Open Question 2 Leaving View Menu Column Synchronization Broken & Unspecified
-* **Reviewer Lens:** `egm-zoom-out`, `egm-structural`, `egm-comprehension`
-* **Affected Scope:** Lines 45–46, 136, 213
-* **Discrepancy Description**: Open Question 2 asks: *"Should the new View -> Columns submenu dynamically mirror the right-click header menu, or should ClipTableController expose a single canonical QMenu shared by both?"* This question is left unanswered. However, lines 136 and 213 prescribe calling `self.table_controller._build_column_menu()`. In Qt, calling `_build_column_menu()` once during window initialization returns a `DSMenu` populated with actions reflecting column states at startup. If the user toggles a column via the table header context menu later, the `View -> Columns` menu checkmarks become permanently stale. Moreover, in Qt, sharing a single `QMenu` instance across both menubar submenus and context menus leads to re-parenting and execution issues.
-* **Rationale & Recommendation**: Resolve Question 2 explicitly. Have `ClipTableController` expose a public `create_column_menu(parent)` factory or have `_create_view_menu` build the menu dynamically on the `aboutToShow` signal:
-  ```python
-  self.columns_menu.aboutToShow.connect(self._sync_columns_menu)
-  ```
-  Alternatively, wire `ClipTableController.column_visibility_changed` to update the check states of the `QAction`s in `self.columns_menu`. Document this architecture and remove Question 2 from Open Questions.
+#### TASK-B5: Prevent Concurrency Hazards: Timeout Ghost Slots & Modal Dialog Bypass
+* **Finding References**: Stage 7 (F2), Stage 8 (F5), Stage 9 (F4, F8)
+* **Problem**: If the main thread times out after 2000ms, returning `gui_busy` to MCP, the queued Qt slot remains in the event queue and executes later ("ghost execution"). Additionally, modal dialogs (`QDialog.exec()`) run nested event loops and do not block signals, allowing mutations behind open dialogs.
+* **Remediation**:
+  1. Include a monotonic deadline (`deadline = time.monotonic() + 2.0`) in the cross-thread request object. If `time.monotonic() > deadline` when the main-thread slot executes, abort immediately without applying changes.
+  2. Check `if QApplication.activeModalWidget() is not None:` at the start of the slot; if true, immediately reject the update with `gui_busy`.
 
----
-
-#### [B4] Overwriting `_refresh_undo_redo_actions()` Code Snippet Breaks Existing Menu Actions
-* **Reviewer Lens:** `egm-codebase-details`, `egm-comprehension`
-* **Affected Scope:** Lines 123–129, 207–208
-* **Discrepancy Description**: Section 3 (lines 124–129) provides a code snippet for `_refresh_undo_redo_actions()` that only updates `self.undo_btn` and `self.redo_btn`. In `rename_app.py` (lines 1215–1225), `_refresh_undo_redo_actions()` currently updates `self.undo_action` and `self.redo_action` (`setText` and `setEnabled`). A developer following the provided snippet literally would delete or omit the action updates, breaking the Edit menu and keyboard shortcut states.
-* **Rationale & Recommendation**: Present the complete, updated method in the spec showing that BOTH the QActions and the toolbar buttons are synchronized:
-  ```python
-  def _refresh_undo_redo_actions(self) -> None:
-      undo_label = self.undo_stack.undo_label
-      undo_text = f"&Undo {undo_label}" if undo_label else "&Undo"
-      if hasattr(self, "undo_action"):
-          self.undo_action.setText(undo_text)
-          self.undo_action.setEnabled(self.undo_stack.can_undo)
-      if hasattr(self, "undo_btn"):
-          self.undo_btn.setEnabled(self.undo_stack.can_undo)
-          self.undo_btn.setToolTip(f"Undo {undo_label} (Ctrl+Z)" if undo_label else "Undo (Ctrl+Z)")
-
-      redo_label = self.undo_stack.redo_label
-      redo_text = f"&Redo {redo_label}" if redo_label else "&Redo"
-      if hasattr(self, "redo_action"):
-          self.redo_action.setText(redo_text)
-          self.redo_action.setEnabled(self.undo_stack.can_redo)
-      if hasattr(self, "redo_btn"):
-          self.redo_btn.setEnabled(self.undo_stack.can_redo)
-          self.redo_btn.setToolTip(f"Redo {redo_label} (Ctrl+Y)" if redo_label else "Redo (Ctrl+Y)")
-  ```
+#### TASK-B6: Add Mandatory "Risks & Mitigations" Section
+* **Finding References**: Stage 7 (F1)
+* **Problem**: The document fails standard compliance by omitting the mandatory `## Risks & Mitigations` section required by `feature-spec-standard.md`.
+* **Remediation**:
+  Insert `## Risks & Mitigations` covering:
+  - Abnormal GUI exit / stale socket port cleanup.
+  - Main-thread blocking and modal dialog rejection.
+  - Multi-user local socket security (token authorization).
+  - JSONC formatting corruption risks during client setup.
 
 ---
 
-### 🟡 Major Issues
+### 🟡 Majors (High architectural and usability impact)
 
-#### [M1] Undocumented Breaking Shortcut Change: Sidebar Toggle `Ctrl+B` Changed to `Ctrl+I`
-* **Reviewer Lens:** `egm-zoom-out`, `egm-style`
-* **Affected Scope:** Lines 136, 213 (compared against `rename_app.py:739, 960`)
-* **Discrepancy Description**: In `rename_app.py`, `toggle_sidebar_action` has shortcut `Ctrl+B` (standard for sidebars across VS Code, modern IDEs, and Clip Renamer). Line 136 lists `Toggle Inspector Panel (Ctrl+I)` without justification or migration plan.
-* **Rationale & Recommendation**: Changing established shortcuts harms muscle memory and breaks existing documentation. Retain `Ctrl+B` (or support both `Ctrl+B` and `Ctrl+I` via `QAction.setShortcuts`). If `Ctrl+I` was chosen for "Inspector", document the rationale and update the toolbar button tooltip (`sidebar_toggle_btn`) to match.
+#### TASK-M1: Fix Request Framing to Prevent 256-Byte Buffer Overflow
+* **Finding References**: Stage 6 (F6), Stage 8 (F4)
+* **Problem**: `snapshot_transport.py` enforces `MAX_TOKEN_LINE_BYTES = 256` per line. Placing batch update JSON payloads on the command line fails immediately for batches exceeding a few clips.
+* **Remediation**:
+  Adopt a two-line framing protocol for commands with payloads:
+  - Line 1: `<auth_token> working_set_update\n` (under 256 bytes; authenticated before reading body).
+  - Line 2: `<json_payload>\n` (read with a bounded payload limit, e.g. 2 MiB, via `_read_line`).
 
----
+#### TASK-M2: Eliminate Redundant `working_set.get` Tool
+* **Finding References**: Stage 5 (F5), Stage 6 (F7), Stage 7 (F8), Stage 8 (F4), Stage 9 (F9)
+* **Problem**: The GUI working set is a small in-memory dataset (10–500 clips). `working_set_list` already returns full clip metadata. Adding `working_set.get` bloats the MCP surface and introduces an underspecified schema.
+* **Remediation**:
+  Eliminate `working_set.get`. Add an optional `paths: Optional[List[str]] = None` filter parameter to `working_set.list`.
 
-#### [M2] Incomplete File Modification Inventory Missing `ClipTableController` and Style Assets
-* **Reviewer Lens:** `egm-implementation-readiness`, `egm-zoom-out`
-* **Affected Scope:** Lines 188–224
-* **Discrepancy Description**: Section 1 of the Detailed Implementation Plan only lists `design_system/icons.py`, `rename_app.py`, and `tests/test_ui_layout.py`. It relies on `self.table_controller._build_column_menu()`, which is a private method in `ui/controllers/clip_table_controller.py`. Furthermore, if separators `Sep1[VLine]` and `Sep2[VLine]` (lines 78, 81) require design tokens or stylesheet rules in `design_system/styles.py`, that file is missing too.
-* **Rationale & Recommendation**: Add `ui/controllers/clip_table_controller.py` to the File Modification Inventory to formalize the column menu helper as a public method (`build_column_menu()` with an alias for backwards compatibility). Specify whether `styles.py` requires updates for toolbar vertical dividers.
+#### TASK-M3: Simplify Client Setup to Declarative Data Table with JSONC Support
+* **Finding References**: Stage 5 (F4), Stage 6 (F11), Stage 7 (F7), Stage 8 (F3)
+* **Problem**: The `ClientAdapter(ABC)` class hierarchy introduces unnecessary OOP boilerplate. Standard `json.load()` crashes on VS Code and Cursor JSONC configs containing comments and trailing commas.
+* **Remediation**:
+  1. Replace the class hierarchy with a declarative dictionary mapping client keys to paths and server dictionary schemas.
+  2. Implement comment and trailing-comma stripping before parsing JSONC.
+  3. Ensure atomic file writes via `os.replace` with `.bak` sidecar preservation (matching `settings_store.py`).
+  4. Support list command format for `opencode.json` (`command: ["uv", "run", ...]`).
 
----
+#### TASK-M4: Entity-Level Focus Protection to Maintain Metadata Coherence
+* **Finding References**: Stage 6 (F10), Stage 7 (F6), Stage 8 (F6), Stage 9 (F8)
+* **Problem**: Selectively excluding focused fields (e.g. keeping user's movie title while updating cast and year from TMDB) creates corrupted, Frankenstein metadata entities.
+* **Remediation**:
+  1. Simplify focus protection to clip-level: if `preserve_focused=True` and a clip is actively bound in `ClipInspectorPanel` with uncommitted edits, skip updating that entire clip and return its path in `preserved_conflicts: List[str]`.
+  2. Implement `ClipInspectorPanel.is_editing_clip(clip: VideoFile) -> bool` and `get_focused_field_name() -> Optional[str]`.
 
-#### [M3] Inconsistent Initial Label for `rename_btn` at Application Startup
-* **Reviewer Lens:** `egm-comprehension`, `egm-style`
-* **Affected Scope:** Lines 146 vs 150 vs 218 vs 221
-* **Discrepancy Description**: Lines 146 and 218 instantiate `rename_btn` with `"Rename Files"`. Lines 150 and 221 specify that when `selected == 0`, `rename_btn.setText("Rename Selected")` and `setEnabled(False)`. On startup with an empty session (0 files loaded, 0 selected), `update_selection_counter()` sets `"Rename Selected"`, causing an immediate text flip if initialized to `"Rename Files"`.
-* **Rationale & Recommendation**: Standardize the default initialization string to `"Rename Selected"` with `setEnabled(False)` upon widget creation:
-  ```python
-  self.rename_btn = DSButton("Rename Selected", variant="commit", size="sm", icon_name="sparkles")
-  self.rename_btn.setEnabled(False)
-  ```
+#### TASK-M5: Key Working Set Matching by `clip_id` First, with Path Fallback
+* **Finding References**: Stage 7 (F5), Stage 9 (F10)
+* **Problem**: Matching items strictly by path fails when files have undergone stem edits, and does not specify handling of unrecognized paths.
+* **Remediation**:
+  1. Update update schema to accept `clip_id: Optional[str]` alongside `path: str`.
+  2. Match in `window.video_files` by `clip_id` first, then normalized path.
+  3. Report unrecognized paths in an `unmatched_items: List[str]` list in the result payload.
 
----
+#### TASK-M6: Specify Client-Side Socket Transport Helpers
+* **Finding References**: Stage 9 (F6)
+* **Problem**: The plan details server-side socket loop parsing but omits client-side transport helpers in `snapshot_transport.py`.
+* **Remediation**:
+  Define client functions:
+  - `fetch_working_set_list(host, port, token, paths=None, timeout_ms=...) -> Dict[str, Any]`
+  - `send_working_set_update(host, port, token, updates, preserve_focused=True, timeout_ms=2000) -> Dict[str, Any]`
 
-#### [M4] Phantom Help Action: "Keyboard Shortcuts" Undefined in Architecture and Implementation
-* **Reviewer Lens:** `egm-structural`, `egm-implementation-readiness`
-* **Affected Scope:** Lines 139, 216
-* **Discrepancy Description**: Lines 139 and 216 add `Keyboard Shortcuts` to `_create_help_menu()`. However, `rename_app.py` has no `KeyboardShortcutsDialog`, no action handler, and no implementation plan or test for this feature.
-* **Rationale & Recommendation**: Either define a minimal modal dialog listing standard shortcuts (`Ctrl+Z`, `Ctrl+Y`, `Ctrl+A`, `Ctrl+O`, `Ctrl+S`, `Ctrl+F`, `Ctrl+B`, `Del`, `F5`) in `ui/dialogs/`, or explicitly defer `Keyboard Shortcuts` as a future milestone and omit it from the `_create_help_menu()` deliverable for this scope.
-
----
-
-#### [M5] Ambiguity Between `Refresh All Previews (F5)` in View and `Preview All (Ctrl+P)` in Tools
-* **Reviewer Lens:** `egm-zoom-out`, `egm-comprehension`
-* **Affected Scope:** Lines 136–137, 213–214
-* **Discrepancy Description**: The spec introduces `Refresh All Previews (F5)` under `View` and `Preview All (Ctrl+P)` under `Tools`. In `rename_app.py`, `table_controller.refresh_all_previews()` repaints existing formatted strings, while `self.preview_all()` runs the full `RenameEngine` pipeline to regenerate new filenames. The spec does not define which slot `Refresh All Previews` connects to, leading to confusion between visual repaint vs full preview recalculation.
-* **Rationale & Recommendation**: Explicitly define the slot for each:
-  - `View -> Refresh All Previews (F5)` should trigger `self.preview_all()`, ensuring the user sees an updated state.
-  - Clarify the naming: rename `View -> Refresh All Previews` to `Refresh Previews (F5)` and make `Tools -> Preview All New Names (Ctrl+P)` point to the same canonical preview generator, or consolidate them.
-
----
-
-#### [M6] Window-Level Shortcut Hazard for `Remove Selected Clips (Del)` in Edit Menu
-* **Reviewer Lens:** `egm-codebase-details`, `egm-comprehension`
-* **Affected Scope:** Lines 135, 212
-* **Discrepancy Description**: Adding `Remove Selected Clips (Del)` to the native `Edit` menu with shortcut `Del` (or `QKeySequence.StandardKey.Delete`) creates a dangerous focus collision. In Qt, if a window-level action intercepts `Del`, pressing `Delete` while editing a cell in `DSTableWidget` or typing inside a `QLineEdit` in `ClipInspectorPanel` can trigger the clip removal action instead of deleting text characters.
-* **Rationale & Recommendation**: Specify `Qt.ShortcutContext.WidgetWithChildrenShortcut` or configure the table as the shortcut parent. Alternatively, preserve the existing table key press handler for `Key_Delete` and keep the Edit menu shortcut contextual, ensuring active line edits consume the `Key_Delete` event first.
-
----
-
-#### [M7] Library Catalogue Settings Submenu Contract Underspecified
-* **Reviewer Lens:** `egm-codebase-details`, `egm-zoom-out`
-* **Affected Scope:** Lines 138, 215
-* **Discrepancy Description**: Line 138 consolidates settings into: `Library Catalogue ▸`. In the current codebase, `self.library_catalogue_action` is a direct QAction in `settings_menu` whose text is dynamically mutated by `_update_library_indicator()` (`Library Catalogue: Connected (...)` or `Library Catalogue: Not configured`), accompanied by `clear_library_catalogue_action`. The spec does not explain whether `Library Catalogue ▸` is a submenu containing `Choose Catalogue...` and `Clear Catalogue`, or how `_update_library_indicator()` will update the submenu title.
-* **Rationale & Recommendation**: Specify the submenu structure clearly:
-  - Submenu `self.library_menu = DSMenu("Library Catalogue", settings_menu)`
-  - `self.library_catalogue_action = self.library_menu.addAction(...)`
-  - `self.clear_library_catalogue_action = self.library_menu.addAction("Clear Library Catalogue", ...)`
-  Update `_update_library_indicator()` specification to match.
+#### TASK-M7: Reconcile Attribute Names in Update Payloads
+* **Finding References**: Stage 6 (F8)
+* **Problem**: Schema uses `"scene"`, whereas `VideoFile` uses `scene_tag` and inspector uses `"scene_tag"`.
+* **Remediation**:
+  Explicitly specify in the design that update dictionaries map `"scene"` to `scene_tag`, and support optional `tmdb_movie_id`, `media_type`, and `content_type`.
 
 ---
 
-### 🟢 Nits & Minor Polish
+### 🟢 Nits (Refinements and Polish)
 
-#### [N1] Misleading Ellipsis on Checkable Boolean Actions in Settings
-* **Reviewer Lens:** `egm-style`
-* **Affected Scope:** Lines 138, 215
-* **Discrepancy Description**: `Preferred Resolution…` and `Preferred Media Format…` are listed with trailing ellipses `…`. According to desktop HIG, an ellipsis denotes that an action requires additional input/dialog before execution. In `rename_app.py`, these are toggleable checkmarks (`self.res_action`, `self.media_format_action`).
-* **Rationale & Recommendation**: Remove ellipses from toggle actions: `"Use Standard Resolutions"` and `"Include Media Format (HDR/DoVi)"`.
+#### TASK-N1: Neutralize Promotional Phrasing & Fluff
+* **Finding References**: Stage 7 (F9)
+* **Remediation**: Replace "seamless", "100% deterministic", "strictly superior", and "Magic Headless Mutation" with precise technical terms.
 
----
+#### TASK-N2: Standardize PySide Window Activation APIs
+* **Finding References**: Stage 7 (F10), Stage 9 (F12)
+* **Remediation**: Fix "Brittle-ness" to "Brittleness". Replace bitwise window state manipulation with `self.showNormal()`, `self.raise_()`, and `self.activateWindow()`.
 
-#### [N2] Unused Code Warning for `get_app_logo_pixmap` Following BrandBadge Ejection
-* **Reviewer Lens:** `egm-codebase-details`
-* **Affected Scope:** Lines 120, 203
-* **Discrepancy Description**: Removing `brand_logo_label` makes `get_app_logo_pixmap` in `rename_app.py` unused within the file.
-* **Rationale & Recommendation**: Note in the implementation steps whether `get_app_logo_pixmap` should be removed or preserved for backwards compatibility with a `# pragma: no cover` or public docstring to avoid dead code accumulation.
+#### TASK-N3: Clarify Dynamic Path Canonicalization in Client Setup
+* **Finding References**: Stage 7 (F11)
+* **Remediation**: Document dynamic path lookup via `shutil.which("uv")`, and document Linux config paths.
 
----
-
-#### [N3] Drift-Prone Hardcoded Test Count in Verification Plan
-* **Reviewer Lens:** `egm-implementation-readiness`
-* **Affected Scope:** Line 245 (`uv run pytest (928 tests)`)
-* **Discrepancy Description**: Specifying exact test counts (`928 tests`) creates immediate documentation drift when any test is added or removed.
-* **Rationale & Recommendation**: Replace `(928 tests)` with `(entire test suite)` to keep the document durable.
+#### TASK-N4: Clarify Activity Feed Logging for Copilot Mutations
+* **Finding References**: Stage 6 (F14)
+* **Remediation**: Document whether `working_set.update` records an event in `ActivityRepository` (e.g. `actor="copilot"`).
 
 ---
 
-#### [N4] Omission of Backward-Compatibility Aliases for `select_all_btn` and `select_none_btn`
-* **Reviewer Lens:** `egm-codebase-details`
-* **Affected Scope:** Lines 121, 184
-* **Discrepancy Description**: `rename_app.py` line 678 explicitly sets `self.select_all_btn = self.select_all_action` and `self.select_none_btn = self.select_none_action` for backwards compatibility with legacy tests. Section 3 doesn't explicitly retain these aliases.
-* **Rationale & Recommendation**: Explicitly list `self.select_all_btn` and `self.select_none_btn` among the preserved aliases in Section 3 and Detailed Implementation Plan.
+## 3. Traceability Matrix
+
+| Source Stage & Finding | Consolidated Task ID | Priority | Topic |
+| :--- | :---: | :---: | :--- |
+| **Stage 5 Finding 1** | **TASK-B1** | 🔴 Blocker | Headless isolation in `snapshot_transport.py` |
+| **Stage 5 Finding 2** | **TASK-B2** | 🔴 Blocker | Subsystem sprawl: `instance_manager` vs `instance_registry` |
+| **Stage 5 Finding 3** | **TASK-B3** | 🔴 Blocker | Control plane bypass & speculative heuristics |
+| **Stage 5 Finding 4** | **TASK-M3** | 🟡 Major | OOP hierarchy vs declarative setup table |
+| **Stage 5 Finding 5** | **TASK-M2** | 🟡 Major | Tool surface redundancy (`working_set.get`) |
+| **Stage 5 Finding 6** | **TASK-N2** | 🟢 Nit | Altitude drops into implementation weeds |
+| **Stage 6 Finding 1** | **TASK-B2** | 🔴 Blocker | Instance registration path contradictions |
+| **Stage 6 Finding 2** | **TASK-B2** | 🔴 Blocker | Undefined `gui.lock` schema and FILETIME ticks |
+| **Stage 6 Finding 3** | **TASK-B1** | 🔴 Blocker | Qt import in headless transport module |
+| **Stage 6 Finding 4** | **TASK-B3** | 🔴 Blocker | Invalid `list_instances()` signature & `last_focus_time` |
+| **Stage 6 Finding 5** | **TASK-B3** | 🔴 Blocker | Control plane bypass for working set ops |
+| **Stage 6 Finding 6** | **TASK-M1** | 🟡 Major | 256-byte request line overflow |
+| **Stage 6 Finding 7** | **TASK-M2** | 🟡 Major | Missing schemas for `working_set.get` |
+| **Stage 6 Finding 8** | **TASK-M7** | 🟡 Major | Field naming discrepancies (`scene` vs `scene_tag`) |
+| **Stage 6 Finding 9** | **TASK-B5** | 🔴 Blocker | Modal dialog event loop bypass |
+| **Stage 6 Finding 10** | **TASK-M4** | 🟡 Major | Vague focus preservation scope & conflicts payload |
+| **Stage 6 Finding 11** | **TASK-M3** | 🟡 Major | Incompatible client JSON schemas & JSONC support |
+| **Stage 6 Finding 12** | **TASK-B4** | 🔴 Blocker | Non-existent `refresh_rows()` method |
+| **Stage 6 Finding 13** | **TASK-B4** | 🔴 Blocker | Incomplete `ClipFieldsCommand` constructor |
+| **Stage 6 Finding 14** | **TASK-N4** | 🟢 Nit | Unstated `ActivityRepository` logging |
+| **Stage 7 Finding 1** | **TASK-B6** | 🔴 Blocker | Missing mandatory "Risks & Mitigations" section |
+| **Stage 7 Finding 2** | **TASK-B5** | 🔴 Blocker | Uncoordinated main-thread timeout & ghost slot execution |
+| **Stage 7 Finding 3** | **TASK-B2** | 🔴 Blocker | TOCTOU race condition in lock acquisition |
+| **Stage 7 Finding 4** | **TASK-B3** | 🔴 Blocker | Multi-instance auto-targeting contradiction |
+| **Stage 7 Finding 5** | **TASK-M5** | 🟡 Major | Path-only item matching ignoring `clip_id` |
+| **Stage 7 Finding 6** | **TASK-M4** | 🟡 Major | Semantic coupling hazard in field-level focus preservation |
+| **Stage 7 Finding 7** | **TASK-M3** | 🟡 Major | Config parser vulnerability on JSONC |
+| **Stage 7 Finding 8** | **TASK-M2** | 🟡 Major | Command count inconsistency & missing `get` schema |
+| **Stage 7 Finding 9** | **TASK-N1** | 🟢 Nit | Promotional language and hyperbole |
+| **Stage 7 Finding 10** | **TASK-N2** | 🟢 Nit | Typo: "Brittle-ness" |
+| **Stage 7 Finding 11** | **TASK-N3** | 🟢 Nit | Platform asymmetry in client setup paths |
+| **Stage 8 Finding 1** | **TASK-B2** | 🔴 Blocker | Subsystem sprawl: `instance_manager` vs `QLockFile` |
+| **Stage 8 Finding 2** | **TASK-B1, B3**| 🔴 Blocker | Layer boundaries & control plane choke |
+| **Stage 8 Finding 3** | **TASK-M3** | 🟡 Major | ClientAdapter OOP hierarchy vs declarative dict |
+| **Stage 8 Finding 4** | **TASK-M1, M2**| 🟡 Major | Framing limits & tool surface redundancy |
+| **Stage 8 Finding 5** | **TASK-B5** | 🔴 Blocker | Deadlock & stale slot execution |
+| **Stage 8 Finding 6** | **TASK-M4** | 🟡 Major | Focus protection entity coherence |
+| **Stage 8 Finding 7** | **TASK-B4, N2**| 🟢 Nit | Implementation weeds & high-level helper reuse |
+| **Stage 9 Finding 1** | **TASK-B1** | 🔴 Blocker | Qt invariant violation in `snapshot_transport.py` |
+| **Stage 9 Finding 2** | **TASK-B3** | 🔴 Blocker | `list_instances()` parameter error & schema drift |
+| **Stage 9 Finding 3** | **TASK-B4** | 🔴 Blocker | `ClipFieldsCommand` parameter crash |
+| **Stage 9 Finding 4** | **TASK-B1** | 🔴 Blocker | Direct `window` coupling in `snapshot_transport.py` |
+| **Stage 9 Finding 5** | **TASK-B3** | 🔴 Blocker | Omission of `control_plane.py` operation seam |
+| **Stage 9 Finding 6** | **TASK-M6** | 🟡 Major | Missing client-side transport helpers |
+| **Stage 9 Finding 7** | **TASK-B2** | 🔴 Blocker | Stale lock and socket connection recovery |
+| **Stage 9 Finding 8** | **TASK-M4** | 🟡 Major | Vague in-flight focus widget checking |
+| **Stage 9 Finding 9** | **TASK-M2** | 🟡 Major | Missing `working_set_get` schema |
+| **Stage 9 Finding 10** | **TASK-M5** | 🟡 Major | Unmatched clip path handling |
+| **Stage 9 Finding 11** | **TASK-B2** | 🔴 Blocker | Inconsistent lock path specification |
+| **Stage 9 Finding 12** | **TASK-N2** | 🟢 Nit | Bitwise window state manipulation |
 
 ---
 
-#### [N5] VLine Separators Implementation Details in Command Bar
-* **Reviewer Lens:** `egm-design`, `egm-comprehension`
-* **Affected Scope:** Lines 78, 81
-* **Discrepancy Description**: Diagram shows `Sep1[VLine]` and `Sep2[VLine]`, but implementation notes in Section 3 and Section 1 do not show how vertical dividers are constructed.
-* **Rationale & Recommendation**: Document the divider construction helper:
-  ```python
-  def _create_vsep() -> QFrame:
-      sep = QFrame()
-      sep.setFrameShape(QFrame.Shape.VLine)
-      sep.setFrameShadow(QFrame.Shadow.Plain)
-      sep.setStyleSheet("color: palette(midlight); max-height: 18px;")
-      return sep
-  ```
+## 4. Concrete Remediation Plan for `docs/designs/live-gui-copilot-and-mcp-setup.md`
 
----
+1. **Architecture & Scope Refinements (Lines 1–125)**:
+   - Eliminate `instance_manager.py`. Mandate `QLockFile(data_dir.root / "gui.lock")` in `rename_app.py`.
+   - Update architecture diagram to route MCP working-set tools through `control_plane.py` operations (`op_working_set_list`, `op_working_set_update`).
+   - Remove promotional phrasing and fix typos ("Brittleness").
 
-## Action Plan for Doc Revision
+2. **Single-Instance Enforcement & Transport Protocol (Lines 126–206)**:
+   - Document two-line request framing: Line 1 `<token> working_set_update\n`, Line 2 `<json_payload>\n`.
+   - Drop `working_set.get`; add optional `paths` filter to `working_set_list`.
+   - Update `working_set_update` schema: include `clip_id`, `unmatched_items: List[str]`, and map `"scene"` to `scene_tag`.
 
-1. **Resolve B1 & B4**: Update Section 3 and Detailed Implementation Plan to include explicit `clicked.connect` wiring for `undo_btn` and `redo_btn` and provide the full, dual-updating `_refresh_undo_redo_actions()` implementation.
-2. **Resolve B2**: Correct `rename_btn` from `variant="primary"` to `variant="commit"` across Sections 1, 5, and the Detailed Implementation Plan.
-3. **Resolve B3**: Answer Open Question 2 by defining `ClipTableController.create_column_menu()` and connecting the View menu's `aboutToShow` signal.
-4. **Resolve M1–M7**:
-   - Restore `Ctrl+B` for sidebar toggle.
-   - Add `ui/controllers/clip_table_controller.py` to the modification inventory.
-   - Harmonize startup text to `"Rename Selected"` (disabled).
-   - Resolve phantom `Keyboard Shortcuts` feature and `Del` focus collision.
-   - Clarify `Refresh Previews` vs `Preview All` and the `Library Catalogue ▸` submenu structure.
-5. **Apply N1–N5 Polish**: Strip invalid ellipses from toggle actions, clean up dead code, and make verification commands evergreen.
+3. **Qt Thread Marshalling & Focus Protection (Lines 207–231)**:
+   - Keep `snapshot_transport.py` stdlib-only. Move `_WorkingSetBridge(QObject)` to `rename_app.py`.
+   - Add deadline check (`time.monotonic() > deadline`) in slot to prevent stale ghost execution on timeout.
+   - Check `QApplication.activeModalWidget()` to immediately reject updates with `gui_busy`.
+   - Simplify focus protection to clip-level skip returning `preserved_conflicts: List[str]`.
+
+4. **Universal Client Installer (Lines 232–274)**:
+   - Replace `ClientAdapter` class hierarchy with a declarative schema table.
+   - Document JSONC comment/trailing-comma stripping and `.bak` sidecar creation before atomic write (`os.replace`).
+   - Document dynamic `uv` path canonicalization via `shutil.which("uv")`.
+
+5. **Mandatory Sections (Lines 306–332)**:
+   - Insert `## Risks & Mitigations` covering process crashes, deadlocks, socket security, and JSONC parsing.
+
+6. **Detailed Implementation Plan (Lines 333–411)**:
+   - Update `Enumerated File Changes`: Remove `instance_manager.py`, add `control_plane.py`, update `rename_app.py`, `snapshot_transport.py`, `cli/mcp_setup.py`, and test files.
+   - Stage 1: Implement `QLockFile` gate in `rename_app.py` with `instance_registry` activation dispatch.
+   - Stage 2: Implement declarative `cli/mcp_setup.py`.
+   - Stage 3: Implement transport two-line protocol and client helpers in `snapshot_transport.py`; implement `_WorkingSetBridge` and `_record_field_changes` delegation in `rename_app.py`.
+   - Stage 4: Implement `op_working_set_list` / `op_working_set_update` in `control_plane.py` with `_resolve_snapshot_entry` reuse, and thin tool wrappers in `clip_mcp/server.py`.

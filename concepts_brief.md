@@ -1,61 +1,68 @@
-# Test Suite Performance & Runtime Optimization
+# Single-Instance Live GUI Copilot & Universal MCP Setup
 
 * **Author:** Antigravity & User
-* **Date:** 2026-10-28
+* **Date:** 2026-10-30
 
 ## Overview
 
-The Clip Renamer test suite currently runs serially and exhibits long execution times (roughly 2.5 minutes for a subset of 72 tests, and several minutes for the full suite), accompanied by occasional file-locking hangs on Windows during test teardown.
-
-This brief establishes an architectural plan to reduce full test suite execution times to **under 25 seconds** by attacking three specific bottlenecks:
-1. Releasing open file handles (SQLite connections and rotating log handlers) on window close to eliminate Windows `WinError 32` teardown delays.
-2. Caching backend tool availability (`ffmpeg` and `ffprobe` process checks) so external binaries are inspected at most once per test process.
-3. Adding multi-core parallel test execution via `pytest-xdist` with full process and offscreen Qt isolation.
+A unified configuration and bidirectional copilot architecture connecting Clip Renamer Pro's desktop GUI and its Model Context Protocol (MCP) server. It enables AI coding assistants (Antigravity, Claude Desktop, Cursor, OpenCode, VS Code) to configure themselves automatically and act as real-time desktop co-pilots: users drag video files into the GUI table, ask the agent via MCP to enrich movies or resolve actresses, visually verify the live-updated table and syntax preview in the GUI, and either rename manually or direct the agent to execute the rename.
 
 ## Analysis
 
-Synthesized findings across architectural and operational review lenses identify the following mechanics:
+The multi-lens Goldfish stress-test verified the core copilot workflow and identified several critical technical constraints:
 
-### 1. Windows File Locking in Window Teardown (`egm-codebase-details`)
-* **SQLite Connections Left Open**: `ClipRenamerApp.closeEvent()` does not close its `AppDatabase` connection (`self.db`). SQLite retains open operating system file handles for `clip_renamer.db`, `clip_renamer.db-wal`, and `clip_renamer.db-shm`.
-* **Logging Handlers Retaining File Locks**: `configure_logging()` attaches a `RotatingFileHandler` to the global `clip_renamer` logger. Because logger handlers are process-global and never detached or closed when a test window shuts down, the active log file in `tmp_path` remains locked.
-* **Impact**: When pytest attempts to clean up `tmp_path` at the end of each test, Windows raises `PermissionError: [WinError 32]`. Python's cleanup logic retries and sleeps, causing teardown delays of up to 5.86 seconds per test.
-* **Resolution**: Introduce an explicit, idempotent `shutdown()` method on `ClipRenamerApp` (invoked in `closeEvent` and test fixtures) that stops `self._activity_timer`, clears `self.thread_pool`, closes `self.db`, and detaches and closes all file handlers from the logger.
+### 1. Scope Single-Instance Enforcement Per Data Directory
+* Enforcing a single global OS-level instance breaks multi-library setups (e.g. separate data directories for personal vs. archive libraries).
+* **Rule**: Scope single-instance execution per `data_dir` root using the existing `_pid_alive` and `instance_registry` checks. When an instance is launched for a directory already open in another window, the secondary launch activates the existing window (`activateWindow()` / `raise_()`) and exits with code 0. Different data directories can run concurrently.
 
-### 2. Redundant Tool Availability Subprocesses (`egm-design`, `egm-codebase-details`)
-* **Subprocess Spawning Overhead**: `MediaInspector.check_tools()` executes `subprocess.run(['ffmpeg', '-version'])` and `subprocess.run(['ffprobe', '-version'])` on every instantiation.
-* **Cumulative Latency**: Across dozens of test fixtures, spawning CLI binaries on Windows consumes 70ms to 200ms per invocation, burning tens of seconds across the suite.
-* **Immutability Invariant**: External system binaries on the system PATH do not change during the execution of a test suite.
-* **Resolution**: Implement class-level caching in `MediaInspector` with a thread-safe double-checked lock and an explicit `reset_tool_cache()` hook for tests that specifically verify missing-tool behavior.
+### 2. Qt Main-Thread Marshalling (Blocker Guard)
+* In PySide6, UI components (`DSTableWidget`), model items, and `UndoStack` commands are strictly not thread-safe.
+* The loopback TCP listener runs on background daemon threads. Mutating GUI table rows or command stacks directly from the socket thread causes segmentation faults or UI corruption.
+* **Rule**: All `working_set.update` mutations received by the socket listener must be marshalled to the Qt main thread via queued event dispatch (`QMetaObject.invokeMethod` or Qt custom events) before touching table controllers or the undo stack.
+* **Modal Dialog Guard**: If the GUI is displaying a modal dialog (`QMessageBox`, `QFileDialog`), socket threads waiting for main-thread completion must time out after 2000ms and return a clean structured error (`{"error": {"code": "gui_busy", "message": "GUI is currently displaying a modal dialog"}}`) instead of deadlocking.
 
-### 3. Single-Core Serial Bottleneck (`egm-zoom-out`)
-* **Underutilized Hardware**: All 60+ test suites currently run sequentially in a single Python process.
-* **Headless Qt Compatibility**: Because `tests/conftest.py` configures `QT_QPA_PLATFORM=offscreen`, PySide6 performs pure software rasterization without GUI display server contention.
-* **Isolated State**: `pytest-xdist` spawns independent worker processes. Each process runs its own `conftest.py`, allocating an isolated temporary data directory (`_TEST_DATA_DIR = tempfile.mkdtemp(...)`) and binding loopback snapshot servers to ephemeral OS ports (port 0).
-* **Resolution**: Add `pytest-xdist>=3.5.0` to `[project.optional-dependencies] dev` in `pyproject.toml`, and configure default execution options (`addopts = "-n auto"` or capped logical cores).
+### 3. Dedicated `working_set.*` Tools vs. Silent Headless Mutation
+* Magically redirecting existing headless database tools (`clip.edit`, `clip.enrich`) to in-memory GUI tables when a window is open creates non-deterministic side effects for automated background scripts.
+* **Rule**: Keep existing headless tools deterministic. Expose explicit copilot tools:
+  * `working_set.list`: Returns rows loaded in the active GUI table (path, clip_id, movie, year, cast, source, dirty status).
+  * `working_set.get`: Returns detailed metadata for one or more clips in the active working set.
+  * `working_set.update`: Pushes field updates (`title`, `year`, `cast`, `source`, `scene`) to specified clips in the GUI table.
+* **Auto-targeting**: When exactly 1 GUI instance is active, `working_set.*` automatically binds to it without requiring `instance_id`. When 0 instances are active, it returns an actionable error directing the user to open the GUI or use headless `clip.*` tools.
+
+### 4. Human-in-the-Loop Conflict Protection & Atomic Undo
+* **Focused Field Protection**: If a user is actively typing into an inspector field, the field being edited (`widget.hasFocus()`) is preserved; non-conflicting fields (e.g. cast chips, technical tags) apply automatically.
+* **Atomic Session Undo**: Agent batch updates push a single unified `ClipFieldsCommand` onto the GUI's `UndoStack`. Pressing `Ctrl+Z` once reverts the entire agent batch cleanly.
+* **Project Dirty & Sidecar Recovery**: Agent updates trigger `project_session.mark_dirty()` and re-arm the 2-second crash-recovery sidecar timer so in-memory agent work is never lost on sudden exit.
+
+### 5. Universal MCP Setup Installer (`cli mcp-setup`)
+* Implements a modular `ClientAdapter` registry to auto-detect and configure installed AI clients:
+  * Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`)
+  * Cursor (`~/.cursor/mcp.json`)
+  * OpenCode (`opencode.json`)
+  * Google Antigravity (`.agents/mcp_config.json`)
+  * VS Code (`.vscode/mcp.json`)
+* **Non-destructive merger**: Reads existing JSON configs, inserts or updates the `"clip-renamer"` entry, and preserves all other third-party servers.
+* **Absolute path canonicalization**: Injects absolute paths to `uv` and the repository root to prevent relative path / cwd failures in IDE spawners.
+* **Self-Test Probe**: Optional `--verify` flag runs a headless stdio handshake (`initialize` and `tools/list`) to prove connection health.
 
 ## Goals vs. Non-Goals
 
-* **In-Scope Goals:**
-  * Implement explicit resource disposal (`shutdown()` and logging handler closure) in `ClipRenamerApp`.
-  * Eliminate `WinError 32` file locking errors and retry delays during pytest temporary directory teardown.
-  * Memoize `MediaInspector.check_tools()` so tool availability is evaluated once per worker process.
-  * Configure `pytest-xdist` parallel execution for local development and CI runs.
-  * Reduce full test suite execution time from several minutes to under 25 seconds.
+### In-Scope Goals
+* **Single-Instance Per Data Directory**: Single-process lock per data directory with window focus activation on duplicate launch.
+* **Dedicated Working-Set MCP Tools**: `working_set.list`, `working_set.get`, and `working_set.update` with implicit auto-targeting of the live GUI instance.
+* **Queued Main-Thread Marshalling**: Thread-safe socket $\leftrightarrow$ GUI bridge with bounded modal timeout.
+* **Field-Level Focus Protection**: Guard active user typing during agent pushes.
+* **Atomic Session Undo**: Single `Ctrl+Z` reversal of agent batch mutations via `ClipFieldsCommand`.
+* **Universal Client Config Installer**: `cli mcp-setup` command with auto-detection, non-destructive JSON merge, absolute path resolution, and handshake self-test.
 
-* **Out-of-Scope Non-Goals:**
-  * Bypassing or disabling existing tests.
-  * Altering production SQLite WAL mode configuration or persistence semantics.
-  * Modifying headless domain module logic in `rename_engine.py`, `actress_resolver.py`, or `control_plane.py`.
+### Out-of-Scope Non-Goals
+* Modifying existing headless tool contracts (`clip.edit`, `clip.enrich`, `execute`).
+* Remote or networked multi-user MCP hosting (strictly local stdio / localhost).
+* Overwriting non-Clip-Renamer entries in user IDE configs.
 
 ## Key Decisions & Staging for Next Steps
 
-### Key Decisions
-1. **Resource Teardown Pattern**: `ClipRenamerApp` owns its database connection and logging handler cleanup via an explicit `shutdown()` method called during `closeEvent()` and fixture teardown.
-2. **Tool Cache Invalidation**: `MediaInspector` uses class-level caching with a public `reset_tool_cache()` method to allow negative tests to override availability without monkeypatching private subprocess internals.
-3. **Parallel Worker Configuration**: Use `pytest-xdist` with `dist = "loadfile"` or `-n auto` to distribute test files across CPU cores while keeping tests within the same file on a single worker for maximum setup reuse.
-
-### Staging
-* **Stage 1 (Resource Teardown)**: Update `rename_app.py` with `shutdown()` and log handler detachment; update `tests/conftest.py` to invoke shutdown on window fixtures. Verify zero `WinError 32` warnings.
-* **Stage 2 (Tool Caching)**: Add memoization to `MediaInspector.check_tools()` in `media_utils.py` and verify missing-tool unit tests pass.
-* **Stage 3 (Parallelization)**: Add `pytest-xdist` to `pyproject.toml`, test local parallel execution, and verify CI workflow compatibility.
+* **Stage 1 (Single-Instance Lock & Activation)**: Implement `data_dir`-scoped instance locking in `project_session.py` / `rename_app.py` with window focus activation.
+* **Stage 2 (Universal Client Config Installer)**: Implement `cli/mcp_setup.py` with modular adapters for Claude Desktop, Cursor, OpenCode, Antigravity, and VS Code, plus stdio verification.
+* **Stage 3 (Bidirectional Working-Set Transport)**: Add `working_set.get` and `working_set.update` endpoints in `snapshot_transport.py` with queued Qt main-thread marshalling, atomic undo, and focus protection.
+* **Stage 4 (MCP Server Working-Set Tools)**: Expose `working_set.list`, `working_set.get`, and `working_set.update` in `clip_mcp/server.py` with implicit single-GUI binding.
