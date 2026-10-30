@@ -284,6 +284,21 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[globals_p],
     )
 
+    ms = sub.add_parser(
+        "mcp-setup",
+        help="Auto-configure AI developer clients (Claude Desktop, Cursor, OpenCode, Antigravity, VS Code).",
+        parents=[globals_p],
+    )
+    ms.add_argument(
+        "--client",
+        choices=["claude", "cursor", "opencode", "antigravity", "vscode"],
+        default=None,
+        help="Target specific AI client (default: all installed).",
+    )
+    ms.add_argument("--dry-run", action="store_true", help="Print computed changes without writing.")
+    ms.add_argument("--verify", action="store_true", help="Run live stdio connection verification probe.")
+    ms.add_argument("--print-only", action="store_true", help="Print server JSON configuration snippet.")
+
     sub.add_parser("templates", help="List naming template presets.", parents=[globals_p])
 
     tc = sub.add_parser(
@@ -495,6 +510,15 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
         return op_gui_snapshot(cp, instance_id=getattr(args, "instance_id", None))
     if args.command == "gui-screenshot":
         return op_gui_screenshot(cp, instance_id=getattr(args, "instance_id", None))
+    if args.command == "mcp-setup":
+        from cli.mcp_setup import run_mcp_setup
+
+        return run_mcp_setup(
+            client=getattr(args, "client", None),
+            dry_run=getattr(args, "dry_run", False),
+            verify=getattr(args, "verify", False),
+            print_only=getattr(args, "print_only", False),
+        )
     if args.command == "templates":
         return op_templates(cp)
     if args.command == "tmdb-cache":
@@ -580,6 +604,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     # Stash resolved globals back for run_command.
     args.yes = yes
     instance_id = getattr(args, "instance_id", None)
+    if args.command == "mcp-setup":
+        from cli.mcp_setup import run_mcp_setup
+
+        try:
+            result = run_mcp_setup(
+                client=getattr(args, "client", None),
+                dry_run=getattr(args, "dry_run", False),
+                verify=getattr(args, "verify", False),
+                print_only=getattr(args, "print_only", False),
+            )
+            emit(result, pretty=pretty)
+            return 0
+        except Exception as exc:
+            return emit_error(ControlPlaneError(f"mcp-setup failed: {exc}"), pretty=pretty)
+
     try:
         cp = build_control_plane(data_dir=data_dir, read_only=read_only, actor=ACTOR_CLI)
         # Resolve once per invocation: every command runs against the target
@@ -589,7 +628,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         # access, so wrapping them in targeted_plane would open (and
         # first-run-seed) the target GUI's live SQLite file — lock contention
         # plus a write on a read-only path.
-        if args.command in ("gui-snapshot", "gui-screenshot"):
+        if args.command in ("gui-snapshot", "gui-screenshot", "mcp-setup"):
             result = run_command(cp, args)
         else:
             with targeted_plane(cp, instance_id) as plane:
