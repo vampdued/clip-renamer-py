@@ -125,9 +125,11 @@ class SnapshotServer:
         get_snapshot: Callable[[], Dict[str, Any]],
         host: str = LOOPBACK_HOST,
         get_screenshot: Optional[Callable[[], Dict[str, Any]]] = None,
+        on_activate: Optional[Callable[[], Any]] = None,
     ) -> None:
         self._get_snapshot = get_snapshot
         self._get_screenshot = get_screenshot
+        self._on_activate = on_activate
         self._token = secrets.token_urlsafe(32)
         self._stop = threading.Event()
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -229,6 +231,24 @@ class SnapshotServer:
                         return
                     provider = self._get_screenshot
                     failure = "Screenshot capture failed."
+                elif kind == "activate":
+                    if self._on_activate is None:
+                        self._send(
+                            conn,
+                            {"error": {"code": "not_found", "message": "This GUI does not handle window activation."}},
+                        )
+                        return
+                    try:
+                        res = self._on_activate()
+                        payload = res if isinstance(res, dict) else {"status": "activated"}
+                    except Exception as exc:
+                        logger.warning("Snapshot activation handler failed: %s", exc)
+                        self._send(
+                            conn, {"error": {"code": "operational", "message": f"Window activation failed: {exc}"}}
+                        )
+                        return
+                    self._send(conn, payload)
+                    return
                 else:
                     self._send(
                         conn,
@@ -348,3 +368,13 @@ def check_snapshot_endpoint(host: str, port: int, token: str, timeout_ms: int = 
     except SnapshotError as exc:
         return exc.message
     return None
+
+
+def send_activation(
+    host: str,
+    port: int,
+    token: str,
+    timeout_ms: int = DEFAULT_TIMEOUT_MS,
+) -> Dict[str, Any]:
+    """Send an authenticated activation signal to a running GUI window."""
+    return _fetch_payload(host, port, f"{token} activate", timeout_ms, "activation")

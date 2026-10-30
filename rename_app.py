@@ -13,6 +13,7 @@ from PySide6.QtCore import (
     Signal,
     Slot,
     QObject,
+    QLockFile,
     QBuffer,
     QIODevice,
     QTimer,
@@ -118,8 +119,8 @@ from settings_store import (
     VALID_MOVIE_SEARCH_MODES,
 )
 from template_engine import FACTORY_PRESETS
-from instance_registry import register_instance, unregister_instance
-from snapshot_transport import LOOPBACK_HOST, SnapshotServer
+from instance_registry import get_instance, list_instances, register_instance, unregister_instance
+from snapshot_transport import LOOPBACK_HOST, SnapshotServer, send_activation
 from control_plane import ControlPlane, op_undo_data_edit
 from clip_metadata_reconciler import ClipMetadataReconciler, RevisionState
 from data_directory import (
@@ -250,6 +251,12 @@ class _ScreenshotBridge(QObject):
     fills the holder and sets the event. A modal dialog's nested event
     loop still delivers the slot, so captures land while dialogs are open.
     """
+
+    requested = Signal(object, object)
+
+
+class _ActivationBridge(QObject):
+    """Cross-thread hop for window activation requests (live GUI copilot)."""
 
     requested = Signal(object, object)
 
@@ -421,6 +428,8 @@ class ClipRenamerApp(QMainWindow):
         # GUI thread's; the slot it queues to is _serve_screenshot_request.
         self._screenshot_bridge = _ScreenshotBridge()
         self._screenshot_bridge.requested.connect(self._serve_screenshot_request)
+        self._activation_bridge = _ActivationBridge()
+        self._activation_bridge.requested.connect(self._serve_activation_request)
         self._history_dialog = None
         self._actress_dialog = None
         # TMDB deep client: encapsulates credentials, proxy, SQLite cache, and photo storage.
@@ -2562,6 +2571,33 @@ class ClipRenamerApp(QMainWindow):
             raise RuntimeError(holder["error"])
         return holder["payload"]
 
+    def _handle_activation_request(self) -> Dict[str, Any]:
+        """Listener-thread provider for window activation requests. Blocks, bounded."""
+        holder: Dict[str, Any] = {}
+        done = threading.Event()
+        self._activation_bridge.requested.emit(holder, done)
+        if not done.wait(timeout=2.0):
+            raise RuntimeError("the GUI thread did not answer the activation request in time")
+        if "error" in holder:
+            raise RuntimeError(holder["error"])
+        return holder.get("payload", {"status": "activated"})
+
+    @Slot(object, object)
+    def _serve_activation_request(self, holder: Dict[str, Any], done: threading.Event) -> None:
+        try:
+            self.handle_activation()
+            holder["payload"] = {"status": "activated"}
+        except Exception as exc:
+            holder["error"] = str(exc)
+        finally:
+            done.set()
+
+    def handle_activation(self) -> None:
+        """Brings the application window to foreground."""
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
     @Slot(object, object)
     def _serve_screenshot_request(self, holder: Dict[str, Any], done: threading.Event) -> None:
         """GUI-thread slot: grab this window and hand the payload back."""
@@ -2630,6 +2666,7 @@ class ClipRenamerApp(QMainWindow):
             server = SnapshotServer(
                 get_snapshot=lambda: self._latest_snapshot,
                 get_screenshot=self._capture_window_payload,
+                on_activate=self._handle_activation_request,
             )
             server.start()
             self._snapshot_server = server
@@ -4576,12 +4613,60 @@ def _register_gui_instance(
     return instance_id
 
 
+def acquire_single_instance_lock(data_dir: DataDirectory) -> Optional[QLockFile]:
+    """Acquire single-instance lock for data_dir; activates existing window on conflict.
+
+    Returns the locked QLockFile instance if this process is the primary instance.
+    Returns None if a primary instance was already running and has been activated,
+    in which case the caller should exit with code 0.
+    """
+    lock_path = os.path.join(data_dir.root, "gui.lock")
+    lock = QLockFile(lock_path)
+    if lock.tryLock(0):
+        return lock
+
+    # Lock held: look for running instance registered for this data_dir
+    target_data_dir = os.path.abspath(data_dir.root)
+    matches = [inst for inst in list_instances() if os.path.abspath(inst.get("data_dir", "")) == target_data_dir]
+    for match in matches:
+        full_entry = get_instance(match["instance_id"])
+        if full_entry and full_entry.get("snapshot_port") and full_entry.get("snapshot_token"):
+            port = int(full_entry["snapshot_port"])
+            token = str(full_entry["snapshot_token"])
+            try:
+                resp = send_activation(LOOPBACK_HOST, port, token, timeout_ms=1000)
+                if resp.get("status") == "activated":
+                    logger.info("Activated existing GUI window on port %d for data_dir %s", port, data_dir.root)
+                    return None
+            except Exception as exc:
+                logger.warning(
+                    "Failed to activate existing GUI instance %s (port %d): %s", match["instance_id"], port, exc
+                )
+
+    # If we reached here, either no instance was registered or connection failed (crashed).
+    logger.info("Cleaning up stale GUI lock and re-claiming primary instance for %s", data_dir.root)
+    for match in matches:
+        try:
+            unregister_instance(match["instance_id"])
+        except Exception:
+            pass
+    lock.removeStaleLockFile()
+    if lock.tryLock(0):
+        return lock
+
+    return lock
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """Entry point: resolve the Data Directory, migrate legacy artefacts once, then start the GUI."""
     args = _application_args(argv)
 
     data_dir = resolve_data_dir(argv=args).ensure()
     set_data_directory(data_dir)
+
+    gui_lock = acquire_single_instance_lock(data_dir)
+    if gui_lock is None:
+        return 0
 
     # The migration MOVES files, so it must never target an ephemeral directory:
     # a Data Directory under %TEMP% would take the user's data with it when the
@@ -4604,6 +4689,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     configure_font_engine()
     program = sys.argv[0] if sys.argv else "clip-renamer"
     app = QApplication(_qt_argv([program] + args))
+    app.aboutToQuit.connect(gui_lock.unlock)
     configure_font_engine()
     app.setWindowIcon(get_app_icon())
 
