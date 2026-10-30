@@ -39,6 +39,8 @@ from control_plane import (
     op_execute,
     op_gui_screenshot,
     op_gui_snapshot,
+    op_working_set_list,
+    op_working_set_update,
     op_history,
     op_instances_list,
     op_plan,
@@ -309,6 +311,33 @@ def tool_gui_screenshot(
     live instance's GUI (default: the live GUI on this process's data dir).
     """
     return _call(cp, op_gui_screenshot, instance_id=instance_id)
+
+
+def tool_working_set_list(
+    cp: ControlPlane,
+    paths: Optional[List[str]] = None,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Read the live table working set from an active GUI window.
+
+    Returns loaded clips, current metadata, proposed filenames, dirty state,
+    and project path. ``instance_id`` targets a specific instance.
+    """
+    return _call(cp, op_working_set_list, paths=paths, instance_id=instance_id)
+
+
+def tool_working_set_update(
+    cp: ControlPlane,
+    updates: List[Dict[str, Any]],
+    preserve_focused: bool = True,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Apply in-memory metadata updates to the active GUI window with session undo.
+
+    Updates table rows in-memory, regenerates live filename previews, marks the
+    project dirty, and pushes an atomic command onto the GUI session undo stack (Ctrl+Z).
+    """
+    return _call(cp, op_working_set_update, updates=updates, preserve_focused=preserve_focused, instance_id=instance_id)
 
 
 def tool_templates(
@@ -752,6 +781,16 @@ _TOOL_SPECS = [
         tool_gui_screenshot,
         "PNG capture of the live GUI's own main window (base64 payload) for visual QA. "
         "Application window only — never the desktop. Observation only." + _TARGETING_TAIL,
+    ),
+    (
+        "working_set.list",
+        tool_working_set_list,
+        "Read the live table working set from an active GUI window." + _TARGETING_TAIL,
+    ),
+    (
+        "working_set.update",
+        tool_working_set_update,
+        "Apply in-memory metadata updates to the active GUI window with session undo (Ctrl+Z)." + _TARGETING_TAIL,
     ),
     ("templates", tool_templates, "List naming template presets." + _TARGETING_TAIL),
     (

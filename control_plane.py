@@ -79,6 +79,8 @@ from snapshot_transport import (
     SnapshotError,
     fetch_screenshot,
     fetch_snapshot,
+    fetch_working_set_list,
+    send_working_set_update,
 )
 from template_engine import FACTORY_PRESETS, TemplatePersistenceError, persist_custom_presets
 from tmdb import TmdbClient
@@ -570,6 +572,65 @@ def op_gui_snapshot(cp: ControlPlane, instance_id: Optional[str] = None) -> Dict
     except SnapshotError as exc:
         raise NotFoundError(
             f"GUI snapshot unreachable for instance {entry.get('instance_id')!r}: {exc.message}"
+        ) from None
+
+
+@no_data_dir_access
+def op_working_set_list(
+    cp: ControlPlane,
+    paths: Optional[List[str]] = None,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Read the live table working set from an active GUI window.
+
+    Returns the list of loaded clips, their current metadata, proposed filenames,
+    and project dirty/path status.
+    """
+    entry = _resolve_snapshot_entry(cp, instance_id)
+    port = entry.get("snapshot_port")
+    token = entry.get("snapshot_token")
+    if not port or not token:
+        raise NotFoundError(
+            f"Instance {entry.get('instance_id')!r} has no snapshot listener: "
+            "its GUI predates the listener or the listener failed to bind."
+        )
+    try:
+        return fetch_working_set_list("127.0.0.1", int(port), str(token), paths=paths, timeout_ms=DEFAULT_TIMEOUT_MS)
+    except SnapshotError as exc:
+        raise ControlPlaneError(
+            f"GUI working set unreachable for instance {entry.get('instance_id')!r}: {exc.message}",
+            code=exc.code,
+        ) from None
+
+
+@no_data_dir_access
+def op_working_set_update(
+    cp: ControlPlane,
+    updates: List[Dict[str, Any]],
+    preserve_focused: bool = True,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Apply in-memory metadata updates to the active GUI window with session undo.
+
+    Updates table rows in-memory, regenerates live filename previews, marks the
+    project dirty, and pushes an atomic command onto the GUI session undo stack (Ctrl+Z).
+    """
+    entry = _resolve_snapshot_entry(cp, instance_id)
+    port = entry.get("snapshot_port")
+    token = entry.get("snapshot_token")
+    if not port or not token:
+        raise NotFoundError(
+            f"Instance {entry.get('instance_id')!r} has no snapshot listener: "
+            "its GUI predates the listener or the listener failed to bind."
+        )
+    try:
+        return send_working_set_update(
+            "127.0.0.1", int(port), str(token), updates=updates, preserve_focused=preserve_focused, timeout_ms=2000
+        )
+    except SnapshotError as exc:
+        raise ControlPlaneError(
+            f"GUI working set update rejected for instance {entry.get('instance_id')!r}: {exc.message}",
+            code=exc.code,
         ) from None
 
 

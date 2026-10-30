@@ -8,10 +8,45 @@ disagree on behavior. No Qt is involved; the control plane imports cleanly witho
 This repository is wired for **OpenCode** and **Google Antigravity** out of the box. The
 same `clip-renamer` server also works with Claude Desktop.
 
+## Automated Universal Setup
+
+Clip Renamer includes an automated configuration installer that configures your installed AI agents and IDEs in a single step:
+
+```bash
+# Auto-detect and configure all installed AI developer clients:
+uv run python -m cli mcp-setup
+
+# Or via clip_mcp install flag:
+uv run python -m clip_mcp --install
+
+# Target a specific client (claude, cursor, opencode, antigravity, vscode):
+uv run python -m cli mcp-setup --client cursor
+
+# Preview changes without modifying files:
+uv run python -m cli mcp-setup --dry-run
+
+# Run connection handshake verification:
+uv run python -m cli mcp-setup --verify
+```
+
+Supported clients and auto-detected locations:
+- **Claude Desktop**: OS AppData / Application Support / config
+- **Cursor**: `~/.cursor/mcp.json`
+- **Google Antigravity**: `.agents/mcp_config.json`
+- **OpenCode**: `opencode.json`
+- **VS Code**: `.vscode/mcp.json`
+
+Safety features:
+- Automatically creates `.bak` backups before modifying files.
+- Strips JSONC comments and trailing commas before parsing.
+- Preserves all other configured tools and servers.
+
 ## What the tools do
 
 | Tool | What it does | Changes state? |
 |---|---|---|
+| `working_set.list` | Live GUI table read: in-memory clips, metadata, proposed names, dirty state | No |
+| `working_set.update` | Live GUI table update: applies metadata changes with session undo (Ctrl+Z) | No disk/file changes; in-memory GUI only |
 | `plan` | Dry-run: builds a Rename Plan for files/dirs as JSON; saves the plan under the Data Directory | No media changes |
 | `execute` | Runs a plan verbatim (from `plan_id` or `plan_file`) | Yes - needs `confirm: true` |
 | `undo` | Rolls back a batch by stable id | Yes - needs `confirm: true` |

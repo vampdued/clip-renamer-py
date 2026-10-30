@@ -181,6 +181,70 @@ user files are touched. Feed the chosen title/year into `plan`'s `movie`/`year` 
 
 Newest first: batch id, timestamp, file count, undone status.
 
+### `working_set.list` / `working_set.update` - Live Desktop GUI Copilot
+
+When running Clip Renamer side-by-side with an agent, the agent can inspect and enrich the user's active table working set in real time without touching files on disk or waiting for manual saves:
+
+- **Single-Instance Exclusivity**: Each data directory allows only one running GUI instance. Secondary launches automatically focus the primary window.
+- **`working_set.list`**: Returns the list of clips loaded in the GUI table, their parsed fields, proposed filenames, and project dirty state.
+- **`working_set.update`**: Pushes in-memory metadata updates (`movie`, `year`, `heroines`, `source`, `scene`, `tmdb_movie_id`) directly to the GUI table, immediately regenerating filename previews.
+- **Human Session Undo**: Every update batch is pushed onto the GUI session undo stack — the human user can press `Ctrl+Z` (or Edit -> Undo) in the window to revert the copilot's changes instantly.
+- **Focus Protection**: If `preserve_focused=true` (the default) and the human user is actively typing in a field in the inspector panel, the copilot skips that clip and reports it in `preserved_conflicts`.
+- **Modal Safety**: If a modal dialog is open (e.g. Actress Hub or Settings), the GUI returns `gui_busy`.
+
+#### Example `working_set.list` invocation:
+```json
+{}
+```
+Response:
+```json
+{
+  "instance_id": "4242-1700000000",
+  "project_path": "C:/videos/my_project.crproj",
+  "is_dirty": false,
+  "total_count": 1,
+  "clips": [
+    {
+      "row_index": 0,
+      "path": "C:/videos/Varisu.2023.1080p.mp4",
+      "clip_id": "cr_1234567890",
+      "movie": "Varisu",
+      "year": "2023",
+      "heroines": ["Rashmika Mandanna"],
+      "source": "WEB-DL",
+      "format": "AVC",
+      "resolution": "1080p",
+      "scene": "",
+      "proposed_name": "Varisu.2023.1080p.WEB-DL.AVC.RM0.cr_1234567890.mp4"
+    }
+  ]
+}
+```
+
+#### Example `working_set.update` invocation:
+```json
+{
+  "updates": [
+    {
+      "clip_id": "cr_1234567890",
+      "scene": "Opening",
+      "source": "BDREMUX"
+    }
+  ],
+  "preserve_focused": true
+}
+```
+Response:
+```json
+{
+  "status": "success",
+  "updated_count": 1,
+  "preserved_conflicts": [],
+  "unmatched_items": [],
+  "undo_available": true
+}
+```
+
 ### `clips.list` / `clip.get` - clip identity (free, safe)
 
 Clip Records carry an immutable **Clip ID** (`cr_` plus ten lowercase Crockford Base32

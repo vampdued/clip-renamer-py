@@ -37,6 +37,8 @@ from clip_mcp.server import (
     tool_templates_detail,
     tool_tmdb_cache,
     tool_undo,
+    tool_working_set_list,
+    tool_working_set_update,
 )
 from control_plane import ACTOR_MCP, build_control_plane
 from database.clip_repo import ClipRecordModel
@@ -234,6 +236,12 @@ def test_new_tool_errors_echo_effective_data_dir(cp):
     assert payload["error"]["code"] == "confirmation_required"
     assert payload["data_dir"] == str(cp.data_dir.root)
     payload = loads_json(tool_gui_snapshot(cp, instance_id="424242-1700000000"))
+    assert "error" in payload
+    assert payload["data_dir"] == str(cp.data_dir.root)
+    payload = loads_json(tool_working_set_list(cp, instance_id="424242-1700000000"))
+    assert "error" in payload
+    assert payload["data_dir"] == str(cp.data_dir.root)
+    payload = loads_json(tool_working_set_update(cp, updates=[], instance_id="424242-1700000000"))
     assert "error" in payload
     assert payload["data_dir"] == str(cp.data_dir.root)
 
@@ -550,6 +558,8 @@ def test_stdio_wire_lists_all_tools(tmp_path):
                 "codebook.edit",
                 "template.edit",
                 "template.add",
+                "working_set.list",
+                "working_set.update",
             ]
         )
         # The injected Context must not leak into the tool schema.

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+from pathlib import Path
 import sys
 from typing import Any, Dict, List, Optional
 
@@ -31,6 +33,8 @@ from control_plane import (
     op_execute,
     op_gui_screenshot,
     op_gui_snapshot,
+    op_working_set_list,
+    op_working_set_update,
     op_history,
     op_instances_list,
     op_plan,
@@ -284,6 +288,21 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[globals_p],
     )
 
+    wsl = sub.add_parser(
+        "working-set-list",
+        help="Read the live table working set from an active GUI window.",
+        parents=[globals_p],
+    )
+    wsl.add_argument("paths", nargs="*", default=None, help="Optional paths to filter.")
+
+    wsu = sub.add_parser(
+        "working-set-update",
+        help="Apply in-memory metadata updates to the active GUI window with session undo.",
+        parents=[globals_p],
+    )
+    wsu.add_argument("--json", required=True, help="JSON list of update dicts or file path.")
+    wsu.add_argument("--no-preserve-focused", action="store_true", help="Force update even if clip is focused in GUI.")
+
     ms = sub.add_parser(
         "mcp-setup",
         help="Auto-configure AI developer clients (Claude Desktop, Cursor, OpenCode, Antigravity, VS Code).",
@@ -510,6 +529,19 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
         return op_gui_snapshot(cp, instance_id=getattr(args, "instance_id", None))
     if args.command == "gui-screenshot":
         return op_gui_screenshot(cp, instance_id=getattr(args, "instance_id", None))
+    if args.command == "working-set-list":
+        return op_working_set_list(cp, paths=args.paths or None, instance_id=getattr(args, "instance_id", None))
+    if args.command == "working-set-update":
+        raw = args.json.strip()
+        if os.path.exists(raw):
+            raw = Path(raw).read_text(encoding="utf-8")
+        updates = json.loads(raw)
+        return op_working_set_update(
+            cp,
+            updates=updates if isinstance(updates, list) else [updates],
+            preserve_focused=not getattr(args, "no_preserve_focused", False),
+            instance_id=getattr(args, "instance_id", None),
+        )
     if args.command == "mcp-setup":
         from cli.mcp_setup import run_mcp_setup
 
