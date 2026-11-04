@@ -228,7 +228,7 @@ class SpatialTokens:
 
     RADIUS_SM: int = 4
     RADIUS_MD: int = 6
-    RADIUS_LG: int = 8
+    RADIUS_LG: int = 10
     RADIUS_XL: int = 12
     RADIUS_PILL: int = 14
 

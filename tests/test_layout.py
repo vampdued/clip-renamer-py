@@ -111,7 +111,7 @@ def test_modern_command_bar_and_invert_selection(renamer_app):
     assert renamer_app.command_bar.objectName() == "CommandBar"
     assert hasattr(renamer_app, "select_files_btn")
     assert isinstance(renamer_app.select_files_btn, DSButton)
-    assert renamer_app.select_files_btn.property("variant") == "primary"
+    assert renamer_app.select_files_btn.property("variant") == "default"
     assert renamer_app.select_files_btn.property("buttonSize") == "sm"
 
     assert hasattr(renamer_app, "select_btn")

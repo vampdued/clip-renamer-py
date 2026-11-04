@@ -166,7 +166,7 @@ def test_radius_role_map():
     ):
         assert "border-radius: 6px" in _qss_block(qss, selector), selector
 
-    # Surfaces and popups share one radius (8px)
+    # Surfaces and popups share one radius (10px per AGENTS-DESIGN.md Section 7)
     for selector in (
         "QToolTip",
         "QMenu",
@@ -181,7 +181,7 @@ def test_radius_role_map():
         "QScrollArea#ResultsScroll",
         "QFrame#DSSegmentContainer",
     ):
-        assert "border-radius: 8px" in _qss_block(qss, selector), selector
+        assert "border-radius: 10px" in _qss_block(qss, selector), selector
 
     # Pills survive only for true tag chips; the old one-offs are gone
     assert "border-radius: 14px" in _qss_block(qss, "QLabel.cast-chip, QPushButton.cast-chip")

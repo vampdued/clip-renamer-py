@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from design_system import DSButton, DSLineEdit, DSMenu, SpatialTokens, active_tokens
+from design_system import DSButton, DSLineEdit, DSMenu, active_tokens
 from design_system.icons import get_icon, register_icon_target
 from source_tags import menu_groups, normalize_source
 from ui.widgets.modern_widgets import ResponsiveThumbnailLabel
@@ -44,37 +44,39 @@ from ui.dialogs.spotlight_palette import SpotlightSearchPalette
 
 
 def highlight_filename_syntax(filename: str) -> str:
-    """Format a proposed filename into color-coded, word-wrapping HTML markup."""
+    """Format a proposed filename into color-coded, word-wrapping HTML markup (AGENTS-DESIGN.md Section 8)."""
     if not filename:
         return '<span style="color: palette(mid); font-style: italic;">No preview available</span>'
 
     tokens = active_tokens()
-    c_year = tokens.TEXT_SECONDARY
-    c_spec = tokens.BADGE_4K_FG
-    c_heroine = tokens.BADGE_HDR_FG
-    c_ext = tokens.TEXT_MUTED
-    c_badge_bg = tokens.BADGE_4K_BG
+    c_text = tokens.TEXT_PRIMARY
+    c_text2 = tokens.TEXT_SECONDARY
+    c_text3 = tokens.TEXT_MUTED
+    c_clip_id = tokens.ACCENT_TEXT
 
     escaped = html.escape(filename)
 
-    # 1. Bracketed technical specs: [2160p HDR WEB-DL]
+    # 1. Clip ID (cr_xxxxxxxxxx) in accent_text (only element in orange per AGENTS-DESIGN.md Section 5 & 8)
+    escaped = re.sub(
+        r'(cr_[a-km-z0-9]{10})',
+        rf'<span style="color: {c_clip_id}; font-weight: 600;">\1</span>',
+        escaped,
+        flags=re.IGNORECASE,
+    )
+
+    # 2. Year tags: (2024) or .2024. in text2
+    escaped = re.sub(r'\((\d{4})\)', rf'(<span style="color: {c_text2}; font-weight: 500;">\1</span>)', escaped)
+    escaped = re.sub(r'\.(\d{4})\.', rf'.<span style="color: {c_text2}; font-weight: 500;">\1</span>.', escaped)
+
+    # 3. Bracketed technical specs: [2160p HDR WEB-DL] in text2
     escaped = re.sub(
         r'\[(.*?)\]',
-        rf'<span style="background-color: {c_badge_bg}; color: {c_spec}; font-weight: 600; padding: 1px 5px; border-radius: {SpatialTokens.RADIUS_MD}px;">[\1]</span>',
+        rf'[<span style="color: {c_text2}; font-weight: 500;">\1</span>]',
         escaped,
     )
 
-    # 2. Year tags: (2024) or .2024.
-    escaped = re.sub(r'\((\d{4})\)', rf'(<span style="color: {c_year}; font-weight: 600;">\1</span>)', escaped)
-    escaped = re.sub(r'\.(\d{4})\.', rf'.<span style="color: {c_year}; font-weight: 600;">\1</span>.', escaped)
-
-    # 3. TMDB and heroine tags: TMDB12345 or code identifiers
-    escaped = re.sub(
-        r'(TMDB\d+)', rf'<span style="color: {c_heroine}; font-weight: 600;">\1</span>', escaped, flags=re.IGNORECASE
-    )
-
-    # 4. Extension: .mp4, .mkv
-    escaped = re.sub(r'(\.[a-zA-Z0-9]{3,4})$', rf'<span style="color: {c_ext};">\1</span>', escaped)
+    # 4. Extension: .mp4, .mkv in text3
+    escaped = re.sub(r'(\.[a-zA-Z0-9]{3,4})$', rf'<span style="color: {c_text3};">\1</span>', escaped)
 
     # 5. Insert zero-width break opportunities (&#8203;) after delimiters outside HTML tags
     parts = re.split(r'(<[^>]+>)', escaped)
@@ -90,8 +92,8 @@ def highlight_filename_syntax(filename: str) -> str:
     escaped = ''.join(parts)
 
     return (
-        f'<div style="font-family: Consolas, monospace; font-size: 8.5pt; '
-        f'line-height: 1.45; word-break: break-all; overflow-wrap: anywhere; '
+        f'<div style="font-family: \'JetBrains Mono\', Consolas, monospace; font-size: 8.5pt; '
+        f'color: {c_text}; line-height: 1.45; word-break: break-all; overflow-wrap: anywhere; '
         f'word-wrap: break-word;">{escaped}</div>'
     )
 
@@ -422,7 +424,7 @@ class ClipInspectorPanel(QWidget):
         preview_header.addWidget(preview_title)
         preview_header.addStretch(1)
 
-        self.copy_preview_btn = DSButton("Copy", variant="ghost", size="sm", icon_name="copy")
+        self.copy_preview_btn = DSButton("Copy", variant="default", size="sm", icon_name="copy")
         self.copy_preview_btn.setObjectName("CopyPreviewBtn")
         self.copy_preview_btn.setToolTip("Copy new filename to clipboard")
         self.copy_preview_btn.clicked.connect(self.copy_preview_to_clipboard)
