@@ -42,7 +42,7 @@ from design_system import (
     DSSearchInput,
     DSTableWidget,
 )
-from design_system.tokens import active_tokens
+from design_system.tokens import SpatialTokens, active_tokens
 
 #: Row kinds carried in the selection model (column 0's UserRole).
 KIND_BATCH = "batch"
@@ -81,27 +81,38 @@ class RenameHistoryDialog(DSDialog):
         master_container = QWidget()
         master_layout = QVBoxLayout(master_container)
         master_layout.setContentsMargins(0, 0, 0, 0)
-        master_layout.setSpacing(8)
+        master_layout.setSpacing(SpatialTokens.SPACE_2)
 
+        master_header = QWidget()
+        m_layout = QHBoxLayout(master_header)
+        m_layout.setContentsMargins(0, 0, 0, 0)
+        m_layout.setSpacing(SpatialTokens.SPACE_2)
         master_title = QLabel("History")
         master_title.setProperty("class", "section-title")
-        master_layout.addWidget(master_title)
+        m_layout.addWidget(master_title, alignment=Qt.AlignmentFlag.AlignVCenter)
+        m_layout.addStretch(1)
+        master_header.setFixedHeight(SpatialTokens.CONTROL_HEIGHT)
+        master_layout.addWidget(master_header)
 
         # Search Bar
         self.search_input = DSSearchInput(placeholder="Filter history… (Ctrl+F)")
         self.search_input.setMaximumWidth(16777215)
+        self.search_input.setFixedHeight(SpatialTokens.CONTROL_HEIGHT)
         self.search_input.searchChanged.connect(self._apply_filter)
         self.search_input.textCleared.connect(self._apply_filter)
         master_layout.addWidget(self.search_input)
 
         # Filter Segment Pills
         filter_layout = QHBoxLayout()
-        filter_layout.setSpacing(6)
+        filter_layout.setSpacing(SpatialTokens.SPACE_2)
         filter_layout.setContentsMargins(0, 0, 0, 0)
 
         self.btn_filter_all = DSButton("All", variant="default", size="sm")
         self.btn_filter_batches = DSButton("Batches", variant="ghost", size="sm")
         self.btn_filter_edits = DSButton("Data Edits", variant="ghost", size="sm")
+
+        for btn in (self.btn_filter_all, self.btn_filter_batches, self.btn_filter_edits):
+            btn.setFixedHeight(SpatialTokens.CONTROL_HEIGHT)
 
         self.btn_filter_all.clicked.connect(lambda: self._set_filter_mode("all"))
         self.btn_filter_batches.clicked.connect(lambda: self._set_filter_mode("batch"))
@@ -124,7 +135,11 @@ class RenameHistoryDialog(DSDialog):
         self.summary_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.summary_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.summary_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.summary_table.horizontalHeader().setDefaultAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
         self.summary_table.verticalHeader().setVisible(False)
+        self.summary_table.verticalHeader().setDefaultSectionSize(SpatialTokens.CONTROL_HEIGHT)
         master_layout.addWidget(self.summary_table, 1)
 
         # --------------------------------------------------------------
@@ -133,16 +148,17 @@ class RenameHistoryDialog(DSDialog):
         details_container = QWidget()
         details_layout = QVBoxLayout(details_container)
         details_layout.setContentsMargins(0, 0, 0, 0)
-        details_layout.setSpacing(8)
+        details_layout.setSpacing(SpatialTokens.SPACE_2)
 
-        details_header = QHBoxLayout()
-        details_header.setContentsMargins(0, 0, 0, 0)
-        details_header.setSpacing(8)
+        details_header = QWidget()
+        d_layout = QHBoxLayout(details_header)
+        d_layout.setContentsMargins(0, 0, 0, 0)
+        d_layout.setSpacing(SpatialTokens.SPACE_2)
 
         details_title = QLabel("Details")
         details_title.setProperty("class", "section-title")
-        details_header.addWidget(details_title)
-        details_header.addStretch(1)
+        d_layout.addWidget(details_title, alignment=Qt.AlignmentFlag.AlignVCenter)
+        d_layout.addStretch(1)
 
         self.copy_details_button = DSButton(
             "Copy Details",
@@ -151,8 +167,10 @@ class RenameHistoryDialog(DSDialog):
             icon_name="copy",
             callback=self._on_copy_details,
         )
-        details_header.addWidget(self.copy_details_button)
-        details_layout.addLayout(details_header)
+        self.copy_details_button.setFixedHeight(SpatialTokens.CONTROL_HEIGHT)
+        d_layout.addWidget(self.copy_details_button, alignment=Qt.AlignmentFlag.AlignVCenter)
+        details_header.setFixedHeight(SpatialTokens.CONTROL_HEIGHT)
+        details_layout.addWidget(details_header)
 
         self.details_text = QTextBrowser()
         self.details_text.setReadOnly(True)
@@ -180,22 +198,27 @@ class RenameHistoryDialog(DSDialog):
         self.reapply_button = DSButton(
             "Re-apply Selected…",
             variant="default",
+            size="sm",
             icon_name="redo",
             callback=self.on_reapply_clicked,
         )
+        self.reapply_button.setFixedHeight(SpatialTokens.CONTROL_HEIGHT)
         self.reapply_button.setEnabled(False)
         self.footer_layout.insertWidget(0, self.reapply_button)
 
         self.undo_button = DSButton(
             "Undo Selected",
             variant="danger",
+            size="sm",
             icon_name="undo",
             callback=self.on_undo_clicked,
         )
+        self.undo_button.setFixedHeight(SpatialTokens.CONTROL_HEIGHT)
         self.undo_button.setEnabled(False)
         self.footer_layout.insertWidget(1, self.undo_button)
 
-        self.add_action_button("Close", callback=self.reject)
+        self.close_button = self.add_action_button("Close", callback=self.reject)
+        self.close_button.setFixedHeight(SpatialTokens.CONTROL_HEIGHT)
 
         self.summary_table.itemSelectionChanged.connect(self.on_history_select)
 
@@ -490,8 +513,23 @@ class RenameHistoryDialog(DSDialog):
         return key[0], key[1]
 
     # ------------------------------------------------------------------
-    # Rich HTML Details View
+    # Rich HTML Details View (Unified Card Styling & 4/8px Design Tokens)
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _card_table_open(tokens: Any, margin_bottom: int = SpatialTokens.SPACE_2) -> str:
+        return (
+            f'<table width="100%" cellpadding="12" cellspacing="0" style="'
+            f'background-color: {tokens.BG_ELEVATED}; '
+            f'border: 1px solid {tokens.BORDER_DEFAULT}; '
+            f'border-radius: 6px; '
+            f'margin-bottom: {margin_bottom}px;">'
+            f'<tr><td>'
+        )
+
+    @staticmethod
+    def _card_table_close() -> str:
+        return "</td></tr></table>"
 
     def _show_empty_details(self, heading: str = "Select an entry to view details") -> None:
         tokens = active_tokens()
@@ -503,12 +541,12 @@ class RenameHistoryDialog(DSDialog):
         self.details_text.setHtml(
             f'<div style="text-align: center; margin-top: 80px; font-family: Inter, Segoe UI, sans-serif;">'
             f'<div style="font-size: 11pt; font-weight: 600; color: {tokens.TEXT_SECONDARY}; margin-bottom: 6px;">'
-            f'{heading}'
-            f'</div>'
+            f"{heading}"
+            f"</div>"
             f'<div style="font-size: 9pt; color: {tokens.TEXT_MUTED};">'
-            f'{subtext}'
-            f'</div>'
-            f'</div>'
+            f"{subtext}"
+            f"</div>"
+            f"</div>"
         )
 
     @staticmethod
@@ -521,54 +559,56 @@ class RenameHistoryDialog(DSDialog):
         status_label = (
             f' <span style="color: {tokens.ACCENT_DANGER}; font-size: 8pt; font-weight: 600;">(undone)</span>'
             if is_undone
-            else ''
+            else ""
         )
 
-        clip_id_html = ""
+        clip_id_row = ""
         if clip_id:
             clip_id_badge = (
                 f'<span style="background-color: {tokens.BADGE_4K_BG}; color: {tokens.BADGE_4K_FG}; '
                 f'border: 1px solid {tokens.BADGE_4K_BORDER}; border-radius: 4px; padding: 2px 7px; '
                 f'font-family: Consolas, monospace; font-size: 8.5pt; font-weight: 700;">'
-                f'{clip_id}'
-                f'</span>'
+                f"{clip_id}"
+                f"</span>"
             )
-            clip_id_html = (
-                f'<div style="margin-top: 8px; padding-top: 6px; border-top: 1px solid {tokens.BORDER_SUBTLE};">'
-                f'<span style="color: {tokens.TEXT_MUTED}; font-size: 8.5pt; margin-right: 6px;">Clip ID:</span>'
-                f'{clip_id_badge}'
-                f'<a href="copy:{clip_id}" style="color: {tokens.TEXT_MUTED}; text-decoration: none; font-size: 8.5pt; margin-left: 8px;">[Copy ID]</a>'
-                f'</div>'
+            clip_id_row = (
+                f"<tr>"
+                f'<td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; font-size: 9pt; vertical-align: middle;">Clip ID:</td>'
+                f'<td style="vertical-align: middle;">'
+                f"{clip_id_badge}&nbsp;&nbsp;&nbsp;"
+                f'<a href="copy:{clip_id}" style="color: {tokens.TEXT_MUTED}; text-decoration: none; font-size: 8.5pt;">[Copy ID]</a>'
+                f"</td>"
+                f"</tr>"
             )
 
+        card_open = RenameHistoryDialog._card_table_open(tokens, margin_bottom=SpatialTokens.SPACE_2)
+        card_close = RenameHistoryDialog._card_table_close()
+
         return (
-            f'<table width="100%" cellpadding="8" cellspacing="0" style="background-color: {tokens.BG_ELEVATED}; '
-            f'border: 1px solid {tokens.BORDER_DEFAULT}; border-radius: 6px; margin-bottom: 8px;">'
-            f'<tr><td>'
+            f"{card_open}"
             f'<div style="font-size: 8.5pt; color: {tokens.TEXT_MUTED}; margin-bottom: 6px;">'
-            f'File {index} of {total}{status_label}'
-            f'</div>'
+            f"File {index} of {total}{status_label}"
+            f"</div>"
             f'<table width="100%" cellpadding="2" cellspacing="0">'
-            f'<tr>'
-            f'<td style="color: {tokens.TEXT_MUTED}; width: 55px; font-size: 9pt; vertical-align: top;">From:</td>'
+            f"<tr>"
+            f'<td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; font-size: 9pt; vertical-align: top;">From:</td>'
             f'<td style="font-family: Consolas, monospace; font-size: 8.5pt; color: {tokens.TEXT_SECONDARY}; word-break: break-all;">'
-            f'{src_base}'
-            f'</td>'
-            f'</tr>'
-            f'<tr>'
-            f'<td align="center" style="color: {tokens.ACCENT_PRIMARY}; font-size: 11pt; line-height: 14px; font-weight: bold;">↓</td>'
-            f'<td></td>'
-            f'</tr>'
-            f'<tr>'
-            f'<td style="color: {tokens.ACCENT_PRIMARY}; width: 55px; font-size: 9pt; font-weight: 600; vertical-align: top;">To:</td>'
+            f"{src_base}"
+            f"</td>"
+            f"</tr>"
+            f"<tr>"
+            f'<td align="center" style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.ACCENT_PRIMARY}; font-size: 11pt; line-height: 14px; font-weight: bold;">↓</td>'
+            f"<td></td>"
+            f"</tr>"
+            f"<tr>"
+            f'<td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.ACCENT_PRIMARY}; font-size: 9pt; font-weight: 600; vertical-align: top;">To:</td>'
             f'<td style="font-family: Consolas, monospace; font-size: 8.5pt; color: {tokens.TEXT_PRIMARY}; font-weight: 600; word-break: break-all;">'
-            f'{dst_base}'
-            f'</td>'
-            f'</tr>'
-            f'</table>'
-            f'{clip_id_html}'
-            f'</td></tr>'
-            f'</table>'
+            f"{dst_base}"
+            f"</td>"
+            f"</tr>"
+            f"{clip_id_row}"
+            f"</table>"
+            f"{card_close}"
         )
 
     def _batch_details_html(self, entry: Dict[str, Any]) -> str:
@@ -587,27 +627,28 @@ class RenameHistoryDialog(DSDialog):
             status_msg = f"All {total} file(s) renamed successfully."
 
         ts_raw = entry.get("timestamp", "N/A")
+        formatted_ts = RenameHistoryDialog._format_ts(ts_raw)
         batch_id = entry.get("id", "N/A")
 
+        card_open = RenameHistoryDialog._card_table_open(tokens, margin_bottom=SpatialTokens.SPACE_3)
+        card_close = RenameHistoryDialog._card_table_close()
+
         header_card = (
-            f'<table width="100%" cellpadding="12" cellspacing="0" style="background-color: {tokens.BG_ELEVATED}; '
-            f'border: 1px solid {tokens.BORDER_DEFAULT}; border-radius: 6px; margin-bottom: 12px;">'
-            f'<tr><td>'
+            f"{card_open}"
             f'<table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom: 8px;">'
-            f'<tr>'
-            f'<td style="font-size: 12pt; font-weight: 700; color: {tokens.TEXT_PRIMARY};">'
-            f'Rename Batch #{batch_id}'
-            f'</td>'
-            f'<td align="right">{status_pill}</td>'
-            f'</tr>'
-            f'</table>'
+            f"<tr>"
+            f'<td style="font-size: 12pt; font-weight: 700; color: {tokens.TEXT_PRIMARY}; vertical-align: middle;">'
+            f"Rename Batch #{batch_id}"
+            f"</td>"
+            f'<td align="right" style="vertical-align: middle;">{status_pill}</td>'
+            f"</tr>"
+            f"</table>"
             f'<table cellpadding="3" cellspacing="0" style="font-size: 9.5pt;">'
-            f'<tr><td style="color: {tokens.TEXT_MUTED}; width: 85px;">Timestamp:</td><td style="color: {tokens.TEXT_PRIMARY}; font-family: Consolas, monospace;">{ts_raw}</td></tr>'
-            f'<tr><td style="color: {tokens.TEXT_MUTED};">Scope:</td><td style="color: {tokens.TEXT_SECONDARY};">{total} file(s)</td></tr>'
-            f'<tr><td style="color: {tokens.TEXT_MUTED};">Status:</td><td style="color: {tokens.TEXT_SECONDARY}; font-style: italic;">{status_msg}</td></tr>'
-            f'</table>'
-            f'</td></tr>'
-            f'</table>'
+            f'<tr><td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; vertical-align: top;">Timestamp:</td><td style="color: {tokens.TEXT_PRIMARY}; font-family: Consolas, monospace;">{formatted_ts}</td></tr>'
+            f'<tr><td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; vertical-align: top;">Scope:</td><td style="color: {tokens.TEXT_SECONDARY};">{total} file(s)</td></tr>'
+            f'<tr><td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; vertical-align: top;">Status:</td><td style="color: {tokens.TEXT_SECONDARY}; font-style: italic;">{status_msg}</td></tr>'
+            f"</table>"
+            f"{card_close}"
         )
 
         renames = entry.get("renames", [])
@@ -617,8 +658,8 @@ class RenameHistoryDialog(DSDialog):
 
         renamed_header = (
             f'<div style="font-size: 9pt; font-weight: 600; color: {tokens.TEXT_MUTED}; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px;">'
-            f'Renamed Files ({len(renames)})'
-            f'</div>'
+            f"Renamed Files ({len(renames)})"
+            f"</div>"
         )
         return header_card + renamed_header + "".join(file_cards)
 
@@ -644,44 +685,44 @@ class RenameHistoryDialog(DSDialog):
             for k, v in forward.items():
                 val_str = json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else str(v)
                 rows.append(
-                    f'<tr>'
-                    f'<td style="color: {tokens.TEXT_MUTED}; font-size: 9pt; width: 120px; font-family: Consolas, monospace;">{k}:</td>'
-                    f'<td style="color: {tokens.TEXT_PRIMARY}; font-size: 9pt; font-family: Consolas, monospace; font-weight: 600;">{val_str}</td>'
-                    f'</tr>'
+                    f"<tr>"
+                    f'<td style="color: {tokens.TEXT_MUTED}; font-size: 9pt; width: {SpatialTokens.LABEL_COL_WIDTH}px; font-family: Consolas, monospace; vertical-align: top;">{k}:</td>'
+                    f'<td style="color: {tokens.TEXT_PRIMARY}; font-size: 9pt; font-family: Consolas, monospace; font-weight: 600; word-break: break-all;">{val_str}</td>'
+                    f"</tr>"
                 )
             forward_html = (
                 f'<div style="margin-top: 10px; padding-top: 8px; border-top: 1px solid {tokens.BORDER_SUBTLE};">'
                 f'<div style="color: {tokens.TEXT_MUTED}; font-size: 8.5pt; margin-bottom: 4px; font-weight: 600;">Applied Changes:</div>'
                 f'<table width="100%" cellpadding="2" cellspacing="0">{"".join(rows)}</table>'
-                f'</div>'
+                f"</div>"
             )
 
         undone_msg = ""
         if is_undone:
             undone_msg = f'<div style="margin-top: 10px; color: {tokens.ACCENT_DANGER}; font-style: italic; font-size: 9pt;">This data edit has already been undone.</div>'
 
+        card_open = RenameHistoryDialog._card_table_open(tokens, margin_bottom=SpatialTokens.SPACE_3)
+        card_close = RenameHistoryDialog._card_table_close()
+
         return (
-            f'<table width="100%" cellpadding="12" cellspacing="0" style="background-color: {tokens.BG_ELEVATED}; '
-            f'border: 1px solid {tokens.BORDER_DEFAULT}; border-radius: 6px; margin-bottom: 12px;">'
-            f'<tr><td>'
+            f"{card_open}"
             f'<table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom: 8px;">'
-            f'<tr>'
-            f'<td style="font-size: 12pt; font-weight: 700; color: {tokens.TEXT_PRIMARY};">'
-            f'Data edit #{edit_id}'
-            f'</td>'
-            f'<td align="right">{status_badge}</td>'
-            f'</tr>'
-            f'</table>'
+            f"<tr>"
+            f'<td style="font-size: 12pt; font-weight: 700; color: {tokens.TEXT_PRIMARY}; vertical-align: middle;">'
+            f"Data edit #{edit_id}"
+            f"</td>"
+            f'<td align="right" style="vertical-align: middle;">{status_badge}</td>'
+            f"</tr>"
+            f"</table>"
             f'<table cellpadding="3" cellspacing="0" style="font-size: 9.5pt;">'
-            f'<tr><td style="color: {tokens.TEXT_MUTED}; width: 85px;">Operation:</td><td style="color: {tokens.TEXT_PRIMARY}; font-weight: 600;">{op}</td></tr>'
-            f'<tr><td style="color: {tokens.TEXT_MUTED};">Target:</td><td style="font-family: Consolas, monospace; color: {tokens.TEXT_PRIMARY}; font-weight: 600;">{target}</td></tr>'
-            f'<tr><td style="color: {tokens.TEXT_MUTED};">Actor:</td><td style="color: {tokens.TEXT_SECONDARY};">{actor}</td></tr>'
-            f'<tr><td style="color: {tokens.TEXT_MUTED};">Summary:</td><td style="color: {tokens.TEXT_SECONDARY};">{summary}</td></tr>'
-            f'</table>'
-            f'{forward_html}'
-            f'{undone_msg}'
-            f'</td></tr>'
-            f'</table>'
+            f'<tr><td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; vertical-align: top;">Operation:</td><td style="color: {tokens.TEXT_PRIMARY}; font-weight: 600;">{op}</td></tr>'
+            f'<tr><td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; vertical-align: top;">Target:</td><td style="font-family: Consolas, monospace; color: {tokens.TEXT_PRIMARY}; font-weight: 600; word-break: break-all;">{target}</td></tr>'
+            f'<tr><td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; vertical-align: top;">Actor:</td><td style="color: {tokens.TEXT_SECONDARY};">{actor}</td></tr>'
+            f'<tr><td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; vertical-align: top;">Summary:</td><td style="color: {tokens.TEXT_SECONDARY};">{summary}</td></tr>'
+            f"</table>"
+            f"{forward_html}"
+            f"{undone_msg}"
+            f"{card_close}"
         )
 
     def _data_edit_group_details_html(self, entry: Dict[str, Any]) -> str:
@@ -706,43 +747,44 @@ class RenameHistoryDialog(DSDialog):
             suffix = (
                 f' <span style="color: {tokens.ACCENT_DANGER}; font-size: 8pt; font-weight: 600;">(undone)</span>'
                 if is_u
-                else ''
+                else ""
             )
             e_id = edit.get("id")
             e_op = edit.get("operation", "?")
             e_target = edit.get("target", "?")
+            c_open = RenameHistoryDialog._card_table_open(tokens, margin_bottom=SpatialTokens.SPACE_2)
+            c_close = RenameHistoryDialog._card_table_close()
             member_cards.append(
-                f'<div style="background-color: {tokens.BG_ELEVATED}; border: 1px solid {tokens.BORDER_DEFAULT}; '
-                f'border-radius: 4px; padding: 8px 10px; margin-bottom: 6px;">'
+                f"{c_open}"
                 f'<span style="color: {tokens.TEXT_MUTED}; font-family: Consolas, monospace; font-size: 8.5pt;">#{e_id}</span> '
                 f'<span style="color: {tokens.TEXT_PRIMARY}; font-weight: 600; font-size: 9pt;">{e_op}</span> '
                 f'<span style="color: {tokens.TEXT_MUTED}; font-size: 8.5pt;">→</span> '
                 f'<span style="color: {tokens.TEXT_SECONDARY}; font-family: Consolas, monospace; font-size: 8.5pt;">{e_target}</span>'
-                f'{suffix}'
-                f'</div>'
+                f"{suffix}"
+                f"{c_close}"
             )
 
+        card_open = RenameHistoryDialog._card_table_open(tokens, margin_bottom=SpatialTokens.SPACE_3)
+        card_close = RenameHistoryDialog._card_table_close()
+
         return (
-            f'<table width="100%" cellpadding="12" cellspacing="0" style="background-color: {tokens.BG_ELEVATED}; '
-            f'border: 1px solid {tokens.BORDER_DEFAULT}; border-radius: 6px; margin-bottom: 12px;">'
-            f'<tr><td>'
+            f"{card_open}"
             f'<table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom: 8px;">'
-            f'<tr>'
-            f'<td style="font-size: 12pt; font-weight: 700; color: {tokens.TEXT_PRIMARY};">'
-            f'Data-edit group ({len(members)} edits)'
-            f'</td>'
-            f'<td align="right">{group_status}</td>'
-            f'</tr>'
-            f'</table>'
-            f'<table cellpadding="3" cellspacing="0" style="font-size: 9.5pt; margin-bottom: 8px;">'
-            f'<tr><td style="color: {tokens.TEXT_MUTED}; width: 85px;">Actor:</td><td style="color: {tokens.TEXT_SECONDARY};">{actor}</td></tr>'
-            f'<tr><td style="color: {tokens.TEXT_MUTED};">Status:</td><td style="color: {tokens.TEXT_SECONDARY}; font-style: italic;">{status_msg}</td></tr>'
-            f'</table>'
-            f'</td></tr>'
-            f'</table>'
+            f"<tr>"
+            f'<td style="font-size: 12pt; font-weight: 700; color: {tokens.TEXT_PRIMARY}; vertical-align: middle;">'
+            f"Data-edit group ({len(members)} edits)"
+            f"</td>"
+            f'<td align="right" style="vertical-align: middle;">{group_status}</td>'
+            f"</tr>"
+            f"</table>"
+            f'<table cellpadding="3" cellspacing="0" style="font-size: 9.5pt;">'
+            f'<tr><td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; vertical-align: top;">Actor:</td><td style="color: {tokens.TEXT_SECONDARY};">{actor}</td></tr>'
+            f'<tr><td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; vertical-align: top;">Status:</td><td style="color: {tokens.TEXT_SECONDARY}; font-style: italic;">{status_msg}</td></tr>'
+            f"</table>"
+            f"{card_close}"
             f'<div style="font-size: 9pt; font-weight: 600; color: {tokens.TEXT_MUTED}; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px;">'
-            f'Edits in this Group'
-            f'</div>'
+            f"Edits in this Group"
+            f"</div>"
             f'{"".join(member_cards)}'
         )
 

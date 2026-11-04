@@ -490,7 +490,7 @@ def build_stylesheet(
             selection-color: {c.SELECTION_FG};
         }}
         QTableWidget::item {{
-            padding: 1px 8px;
+            padding: 0px {s.SPACE_2}px;
             height: {s.ROW_HEIGHT}px;
             border-bottom: 1px solid {c.BORDER_SUBTLE};
         }}
@@ -512,7 +512,7 @@ def build_stylesheet(
             color: {c.TEXT_MUTED};
             font-weight: {t.WEIGHT_SEMIBOLD};
             font-size: {t.SIZE_CAPTION}pt;
-            padding: 0px 8px;
+            padding: 0px {s.SPACE_2}px;
             border: none;
             border-bottom: 1px solid {c.BORDER_DEFAULT};
             border-right: 1px solid {c.BORDER_SUBTLE};
@@ -904,10 +904,6 @@ def build_stylesheet(
         #SidebarWidget {{
             background-color: {c.BG_SURFACE};
             border: none;
-        }}
-        /* Split-pane text views: the divider line is owned by the left pane */
-        QTextEdit#HistoryDetailsView {{
-            border-left: none;
         }}
         QFrame#InspectorHeader {{
             background-color: {c.BG_CANVAS};

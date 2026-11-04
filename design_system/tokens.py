@@ -235,6 +235,8 @@ class SpatialTokens:
     HEIGHT_LG: int = 34
 
     ROW_HEIGHT: int = 28  # dense studio table rhythm
+    CONTROL_HEIGHT: int = 28  # standardized interactive control height on 4/8px grid
+    LABEL_COL_WIDTH: int = 96  # fixed-width metadata label column (12 * 8px)
 
 
 def get_tokens(theme: Literal["dark", "light"] = "light") -> ColorTokens:

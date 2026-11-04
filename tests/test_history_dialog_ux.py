@@ -6,6 +6,7 @@ from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import QApplication
 
 from design_system import DSMasterDetailView
+from design_system.tokens import SpatialTokens
 from ui.dialogs.history_dialog import (
     RenameHistoryDialog,
 )
@@ -15,7 +16,7 @@ def _sample_history_data():
     return [
         {
             "id": 101,
-            "timestamp": "2026-10-27T19:22:06",
+            "timestamp": "2026-10-27T19:22:06.627458",
             "renames": [
                 {
                     "src": "C:/Movies/Source.Movie.2024.mkv",
@@ -34,7 +35,7 @@ def _sample_data_edits():
     return [
         {
             "id": 201,
-            "created_at": "2026-10-27T20:15:00",
+            "created_at": "2026-10-27T20:15:00.123456",
             "actor": "GUI",
             "operation": "clip.edit",
             "target": "cr_yg0112f9mn",
@@ -70,6 +71,17 @@ def test_history_dialog_structure_and_components():
         assert dialog.reapply_button._icon_name == "redo"
         assert dialog.undo_button._icon_name == "undo"
         assert dialog.undo_button._variant == "danger"
+
+        # Check unified heights (SpatialTokens.CONTROL_HEIGHT = 28)
+        assert dialog.search_input.maximumHeight() == SpatialTokens.CONTROL_HEIGHT
+        assert dialog.btn_filter_all.maximumHeight() == SpatialTokens.CONTROL_HEIGHT
+        assert dialog.btn_filter_batches.maximumHeight() == SpatialTokens.CONTROL_HEIGHT
+        assert dialog.btn_filter_edits.maximumHeight() == SpatialTokens.CONTROL_HEIGHT
+        assert dialog.copy_details_button.maximumHeight() == SpatialTokens.CONTROL_HEIGHT
+        assert dialog.reapply_button.maximumHeight() == SpatialTokens.CONTROL_HEIGHT
+        assert dialog.undo_button.maximumHeight() == SpatialTokens.CONTROL_HEIGHT
+        assert dialog.close_button.maximumHeight() == SpatialTokens.CONTROL_HEIGHT
+        assert dialog.summary_table.verticalHeader().defaultSectionSize() == SpatialTokens.CONTROL_HEIGHT
     finally:
         dialog.close()
 
@@ -133,7 +145,7 @@ def test_history_dialog_search_filtering():
         dialog.close()
 
 
-def test_history_dialog_copy_interactions():
+def test_history_dialog_copy_and_formatting():
     _ = QApplication.instance() or QApplication([])
     dialog = RenameHistoryDialog(
         _sample_history_data(),
@@ -146,6 +158,18 @@ def test_history_dialog_copy_interactions():
         clipboard_text = QApplication.clipboard().text()
         assert "Rename Batch #101" in clipboard_text
         assert "Target.Movie.2024.cr_yg0112f9mn.mkv" in clipboard_text
+
+        # Verify consistent timestamp formatting (2026-10-27 19:22:06 in both list and details)
+        list_ts = dialog.summary_table.item(0, 0).text()
+        assert list_ts == "2026-10-27 19:22:06"
+        assert "2026-10-27 19:22:06" in dialog.details_text.toPlainText()
+        assert "T19:22:06.627458" not in dialog.details_text.toPlainText()
+
+        # Check fixed-width label column and proper spacing in generated HTML
+        raw_html = dialog._batch_details_html(dialog.history_data[0])
+        assert f"width: {SpatialTokens.LABEL_COL_WIDTH}px" in raw_html
+        assert "Clip ID:" in raw_html
+        assert "[Copy ID]" in raw_html
 
         # Test clicking copy anchor
         dialog._on_anchor_clicked(QUrl("copy:cr_yg0112f9mn"))

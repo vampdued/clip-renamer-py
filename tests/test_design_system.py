@@ -195,7 +195,6 @@ def test_junction_hairline_rules():
     assert "background-color: transparent" in _qss_block(qss, "QSplitter::handle")
     assert "border-left" not in _qss_block(qss, "#SidebarWidget")
     assert "border-left" not in _qss_block(qss, "QFrame#DetailDrawer")
-    assert "border-left: none" in _qss_block(qss, "QTextEdit#HistoryDetailsView")
     assert "border-top: none" in _qss_block(qss, "QTableWidget#ClipTable")
 
 
