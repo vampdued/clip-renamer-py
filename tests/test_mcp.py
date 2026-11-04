@@ -561,6 +561,7 @@ def test_stdio_wire_lists_all_tools(tmp_path):
                 "template.add",
                 "working_set.list",
                 "working_set.update",
+                "redo",
             ]
         )
         # The injected Context must not leak into the tool schema.
@@ -586,6 +587,7 @@ def test_stdio_wire_lists_all_tools(tmp_path):
             "template.edit",
             "template.delete",
             "template.add",
+            "redo",
         ):
             assert schemas[tool_name]["confirm"], tool_name
             assert "instance_id" in schemas[tool_name], tool_name

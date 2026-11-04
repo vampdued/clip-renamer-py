@@ -8,7 +8,7 @@
 
 **Video Clip Renamer Pro** is a high-performance media asset manager and renaming studio built in Python (PySide6). It organizes, tags, enriches, and renames video clips with canonical metadata from **The Movie Database (TMDB)**, parses technical stream properties (HDR10+, Dolby Vision, codec, resolution) via `ffprobe`, and integrates directly with external media libraries like **V.FaP** and **Jellyfin**.
 
-In addition to its desktop GUI, Clip Renamer features a fully decoupled, headless **Control Plane** exposed via a comprehensive Command-Line Interface (`cli`) and an official Model Context Protocol (`clip_mcp`) server with 29 tools for AI agent pair-programming and automation.
+In addition to its desktop GUI, Clip Renamer features a fully decoupled, headless **Control Plane** exposed via a comprehensive Command-Line Interface (`cli`) and an official Model Context Protocol (`clip_mcp`) server with 30 tools for AI agent pair-programming and automation.
 
 ---
 

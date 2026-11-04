@@ -46,6 +46,7 @@ from control_plane import (
     op_plan,
     op_plans_saved,
     op_probe,
+    op_redo_data_edit,
     op_resolve_actress,
     op_settings_read,
     op_template_add,
@@ -224,6 +225,25 @@ def tool_undo(
     process's startup data dir).
     """
     return _call(cp, op_undo, batch_id, confirmed=confirm, instance_id=instance_id, kind=kind)
+
+
+def tool_redo(
+    cp: ControlPlane,
+    edit_id: int,
+    confirm: bool = False,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Re-apply one undone captured clip edit by stable data-edit id. Requires confirm=true.
+
+    The redo companion to ``undo`` for data edits: only ``clip.edit`` rows
+    have a redo path, and only while undone. If the record changed after
+    the undo, redo refuses as ``revision_mismatch`` rather than clobbering
+    the newer change; a row that was never undone refuses as ``not_undone``.
+
+    ``instance_id`` targets another live instance's data dir (default: this
+    process's startup data dir).
+    """
+    return _call(cp, op_redo_data_edit, edit_id, confirmed=confirm, instance_id=instance_id)
 
 
 def tool_probe(
@@ -917,12 +937,18 @@ _TOOL_SPECS = [
         "Roll back a rename batch or a captured data edit by stable id. Requires confirm=true. "
         "Optional kind='batch'|'data_edit' disambiguates the two id spaces." + _TARGETING_TAIL,
     ),
+    (
+        "redo",
+        tool_redo,
+        "Re-apply one undone captured clip edit by stable data-edit id. Requires confirm=true. "
+        "Only clip.edit rows have a redo path; out-of-order redo refuses as revision_mismatch." + _TARGETING_TAIL,
+    ),
 ]
 
 
 _SERVER_INSTRUCTIONS = (
     "Clip Renamer MCP server. Plan first, show the plan to the human, and call execute only "
-    "after explicit approval of that exact plan. Mutations - execute, undo, codebook_add, "
+    "after explicit approval of that exact plan. Mutations - execute, undo, redo, codebook_add, "
     "clip.enrich apply, clip.publish, clip.backfill apply, and the revision-checked "
     "clip/codebook/template edits - require confirm=true. This server works on folders on "
     "disk, not the GUI's open project. "

@@ -40,6 +40,7 @@ from control_plane import (
     op_plan,
     op_plans_saved,
     op_probe,
+    op_redo_data_edit,
     op_resolve_actress,
     op_settings_read,
     op_template_add,
@@ -186,7 +187,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--yes",
         action="store_true",
         default=_SUPPRESS,
-        help="Confirm state-changing operations (execute, undo, codebook add/edit, clip edit/enrich/publish, backfill --apply, template add/edit/delete).",
+        help="Confirm state-changing operations (execute, undo, redo, codebook add/edit, clip edit/enrich/publish, backfill --apply, template add/edit/delete).",
     )
     globals_p.add_argument(
         "--instance-id",
@@ -198,10 +199,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="clip-renamer-cli",
         parents=[globals_p],
-        description="Headless control plane for Clip Renamer: plan, execute, undo, "
+        description="Headless control plane for Clip Renamer: plan, execute, undo, redo, "
         "probe, resolve, enrich, and inspect — all as JSON. Shares the GUI's "
         "Data Directory by default.",
-        epilog="Safety: 'plan' never changes media files. 'execute', 'undo', "
+        epilog="Safety: 'plan' never changes media files. 'execute', 'undo', 'redo', "
         "'codebook add/edit', 'clip edit/enrich/publish', 'backfill --apply' and 'template add/edit/delete' "
         "require --yes (and are disabled entirely by --read-only). 'backfill' without --apply and "
         "'clip enrich' without --apply are dry runs.",
@@ -254,6 +255,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Disambiguate the id: 'batch' for rename batches, 'data_edit' for data-edit ids "
         "(from the edit tools' data_edit_id). Omit to auto-route; an id present in both "
         "tables refuses as ambiguous until you pass --kind.",
+    )
+
+    rd = sub.add_parser(
+        "redo", help="Re-apply one undone clip edit by data-edit id. Requires --yes.", parents=[globals_p]
+    )
+    rd.add_argument(
+        "--edit-id",
+        type=int,
+        required=True,
+        help="Stable data-edit id (from the edit tools' data_edit_id) of an undone clip.edit. "
+        "Only clip.edit rows have a redo path; out-of-order redo refuses rather than "
+        "clobbering a newer change.",
     )
 
     pr = sub.add_parser("probe", help="Inspect media files (resolution, duration, HDR class).", parents=[globals_p])
@@ -523,6 +536,8 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
         )
     if args.command == "undo":
         return op_undo(cp, batch_id=args.batch_id, confirmed=args.yes, kind=args.kind)
+    if args.command == "redo":
+        return op_redo_data_edit(cp, edit_id=args.edit_id, confirmed=args.yes)
     if args.command == "probe":
         return op_probe(cp, files=args.files, recursive=args.recursive)
     if args.command == "resolve-actress":
