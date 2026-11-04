@@ -109,6 +109,7 @@ from rename_engine import (
     RenameOptions,
     RenamePlan,
     MAX_PATH_LEN,
+    UndoResult,
 )
 from media_utils import (
     MediaInspector,
@@ -124,6 +125,7 @@ from instance_registry import get_instance, list_instances, register_instance, u
 from snapshot_transport import LOOPBACK_HOST, SnapshotError, SnapshotServer, send_activation
 from control_plane import (
     ControlPlaneError,
+    NotFoundError,
     RevisionMismatchError,
     build_control_plane_from_handles,
     op_clip_edit,
@@ -134,6 +136,7 @@ from control_plane import (
     op_template_delete,
     op_template_edit,
     op_templates_detail,
+    op_undo,
     op_undo_data_edit,
     plan_to_dict,
 )
@@ -1563,6 +1566,30 @@ class ClipRenamerApp(QMainWindow):
     def undo_session_command(self) -> None:
         self._run_session_command("undo")
 
+    def _undo_batch_via_plane(self, batch_id: int) -> UndoResult:
+        """Undo one rename batch through the control plane (Step 1).
+
+        The single undo_fn for session RenameBatchCommands (own executes and
+        poll-mirrored ones) and the History dialog's batch branch: the plane
+        performs the same engine undo and records the canonical ``"undo"``
+        row (details.batch_id, moves payload) that the poll's History rebuild
+        and mirrored-command drop key on. The legacy ``gui.undo`` row carried
+        details={} so other windows did neither.
+
+        No ``instance_id`` argument: :meth:`_build_plane` already stamps this
+        window's gui_instance_id, and op_undo's instance_id is a *targeting*
+        knob for another instance's data dir (a stale registry id would raise
+        NotFoundError) — not a stamp. A missing batch raises NotFoundError
+        from the op where the engine returned (0, [issue]); that surface is
+        preserved here so a pruned batch degrades to an issue line, not a
+        failed session undo.
+        """
+        try:
+            result = op_undo(self._build_plane(), batch_id, confirmed=True, kind="batch")
+        except NotFoundError as exc:
+            return UndoResult(0, [str(exc)])
+        return UndoResult(result["success_count"], list(result["issues"]))
+
     @Slot()
     def redo_session_command(self) -> None:
         self._run_session_command("redo")
@@ -1605,24 +1632,9 @@ class ClipRenamerApp(QMainWindow):
         self.rename_history = self.load_history()
         if self._history_dialog is not None:
             self._history_dialog.refresh(self.rename_history, self._load_data_edit_dicts())
-        # Live-GUI feed: a session undo of a rename batch is the menu/Ctrl+Z
-        # undo — the lineage's gui.undo writer, whose old undo_last_batch
-        # host is gone under ADR-0008. The guarded payload build is
-        # observability only (the control-plane op_undo standard): a payload
-        # problem can never break the undo that already happened.
-        if direction == "undo" and isinstance(command, RenameBatchCommand):
-            restored = getattr(result, "success_count", 0) or 0
-            if restored > 0:
-                affected: Dict[str, Any] = {"moves": []}
-                try:
-                    affected["moves"] = self._undo_affected_moves(command.batch_id)
-                except Exception as exc:
-                    self.logger.warning("Could not build undo affected moves: %s", exc)
-                self._record_user_activity(
-                    "gui.undo",
-                    f"Undid batch #{command.batch_id} ({restored} file(s) restored)",
-                    affected=affected,
-                )
+        # Live-GUI feed: the undo already happened through the plane (the
+        # command's undo_fn is _undo_batch_via_plane), which recorded the
+        # canonical "undo" row — no gui.undo row anymore (Step 1).
         self.update_selection_counter()
         self._update_empty_state()
         if self.table_controller.has_selection():
@@ -2037,28 +2049,6 @@ class ClipRenamerApp(QMainWindow):
         except Exception as exc:
             self.logger.warning("Could not record user activity event: %s", exc)
 
-    def _undo_affected_moves(self, batch_id: int) -> List[Dict[str, str]]:
-        """Reversed {"old","new"} moves for an undone batch, from the cached history.
-
-        The undo puts each dst back to src, so Phase 4's rescan can swap the
-        row's path reference before re-probing. Items with an "error" key in
-        the legacy dict were not renamed successfully and carry no move.
-
-        Never raises: the moves payload is observability, not the undo —
-        any error yields [] and a warning.
-        """
-        try:
-            for entry in self.rename_history:
-                if entry.get("id") == batch_id:
-                    return [
-                        {"old": item.get("dst", ""), "new": item.get("src", "")}
-                        for item in entry.get("renames", [])
-                        if "error" not in item
-                    ]
-        except Exception as exc:
-            self.logger.warning("Could not build undo affected moves: %s", exc)
-        return []
-
     def _poll_activity_events(self) -> None:
         """Surface control-plane (CLI/MCP) mutations live in the GUI.
 
@@ -2126,13 +2116,21 @@ class ClipRenamerApp(QMainWindow):
         batch_id = details.get("batch_id")
         if not isinstance(batch_id, int):
             return
+        # Own-instance user undos are already applied locally — the undone
+        # command sits in the redo branch, and drop() removes from BOTH
+        # branches, so processing our own row would kill Ctrl+Y (Step 1).
+        # The actor check is load-bearing (mirrors _poll_apply_rescan): a
+        # CLI/MCP undo targeted at this window carries our id yet is
+        # external work whose mirror must drop.
+        if ev.instance_id == self.gui_instance_id and ev.actor == "user":
+            return
         if ev.operation == "execute":
             if not self.undo_stack.has(lambda cmd: isinstance(cmd, RenameBatchCommand) and cmd.batch_id == batch_id):
                 self._push_command(
                     RenameBatchCommand(
                         label=f"[{ev.actor}] rename batch #{batch_id}",
                         batch_id=batch_id,
-                        undo_fn=self.rename_engine.undo_batch,
+                        undo_fn=self._undo_batch_via_plane,
                         redo_fn=self.rename_engine.reapply_batch,
                         sync_fn=self._sync_table_after_batch_state_change,
                     )
@@ -3897,7 +3895,7 @@ class ClipRenamerApp(QMainWindow):
                 RenameBatchCommand(
                     label=f"Rename {renamed} file(s)",
                     batch_id=batch_id,
-                    undo_fn=self.rename_engine.undo_batch,
+                    undo_fn=self._undo_batch_via_plane,
                     redo_fn=self.rename_engine.reapply_batch,
                     sync_fn=self._sync_table_after_batch_state_change,
                 )
@@ -4268,27 +4266,17 @@ class ClipRenamerApp(QMainWindow):
         if batch_id not in known_ids:
             return
 
-        undo_result = self.rename_engine.undo_batch(batch_id)
+        undo_result = self._undo_batch_via_plane(batch_id)
         self.rename_history = self.load_history()
         # The batch was reverted outside the session stack: a command for it
         # must not replay on Ctrl+Z. Re-apply from the dialog stays available.
         self._drop_batch_commands(batch_id)
         self._sync_table_after_batch_state_change(batch_id)
         # Same dirty contract as Ctrl+Z: the working set diverged from the file.
+        # The plane recorded the canonical "undo" row (details.batch_id, moves
+        # payload) — no gui.undo row anymore (Step 1).
         if undo_result.success_count > 0:
             self.project_session.mark_dirty()
-            # Live-GUI feed (gui.undo): the guarded payload build is
-            # observability, not the undo itself.
-            affected: Dict[str, Any] = {"moves": []}
-            try:
-                affected["moves"] = self._undo_affected_moves(batch_id)
-            except Exception as exc:
-                self.logger.warning("Could not build undo affected moves: %s", exc)
-            self._record_user_activity(
-                "gui.undo",
-                f"Undid batch #{batch_id} ({undo_result.success_count} file(s) restored)",
-                affected=affected,
-            )
 
         if undo_result.issues:
             QMessageBox.warning(
