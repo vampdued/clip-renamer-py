@@ -1,5 +1,7 @@
 # Single-Instance Live GUI Copilot & Universal MCP Setup
 
+> **Historical design artifact (2026-10-30) — do not follow as spec.** The live-GUI copilot has since been built and changed: the as-built surface is documented in `docs/mcp-live-gui.md`, `docs/mcp-setup.md`, and `docs/mcp-usage-guide.md`. In particular, `working_set.get` was dropped (see `consolidated_review_report.md` TASK-M2) and the registry/dispatcher (`registry.py`, `dispatcher.py`) now govern the CLI/MCP surface.
+
 * **Author:** Antigravity & User
 * **Date:** 2026-10-30
 

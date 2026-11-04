@@ -145,6 +145,8 @@ cannot escape the source tree or invent a status.
 
 Renames the files back and marks the batch undone in history.
 
+With `kind: "data_edit"` (CLI `--kind data_edit`) it undoes one captured data edit by id, stack-ordered per record (undo the newer edit first); `kind` omitted with an id present in both tables raises `ambiguous`. Bulk data edits undo as one History step via their `undo_group_id` group (GUI History dialog only; there is no headless group verb). `redo` is the companion for data edits.
+
 ### `probe` - media inspection (free, safe)
 
 ```json
@@ -189,6 +191,7 @@ When running Clip Renamer side-by-side with an agent, the agent can inspect and 
 - **`working_set.list`**: Returns the list of clips loaded in the GUI table, their parsed fields, proposed filenames, and project dirty state.
 - **`working_set.update`**: Pushes in-memory metadata updates (`movie`, `year`, `heroines`, `source`, `scene`, `tmdb_movie_id`) directly to the GUI table, immediately regenerating filename previews.
 - **Human Session Undo**: Every update batch is pushed onto the GUI session undo stack — the human user can press `Ctrl+Z` (or Edit -> Undo) in the window to revert the copilot's changes instantly.
+- **Confirmation:** `working_set.update` is confirm-gated (`confirm: true` / `--yes`) and refused in `--read-only` mode, like other mutations — it no longer bypasses GUI-side confirms.
 - **Focus Protection**: If `preserve_focused=true` (the default) and the human user is actively typing in a field in the inspector panel, the copilot skips that clip and reports it in `preserved_conflicts`.
 - **Modal Safety**: If a modal dialog is open (e.g. Actress Hub or Settings), the GUI returns `gui_busy`.
 
@@ -399,7 +402,7 @@ Returns the preset profiles and their patterns. Apply one with `plan`'s `templat
 | | No confirmation | With confirmation | `--read-only` mode |
 |---|---|---|---|
 | plan, probe, resolve, enrich, history, templates, lookup, clips.list, clip.get, clip.enrich (proposal) | runs | runs | runs |
-| execute, undo, codebook_add, clip.edit, clip.publish, clip.backfill (apply), clip.enrich (apply) | refuses, touches nothing | runs | refuses, touches nothing |
+| execute, undo, redo, codebook_add, codebook.edit, template.edit, template.add, template.delete, clip.edit, clip.publish, clip.backfill (apply), clip.enrich (apply), working_set.update | refuses, touches nothing | runs | refuses, touches nothing |
 
 - `execute` runs the **exact** plan from `plan` (by `plan_id` or `plan_file`); it never
   re-derives destinations. Preview and run cannot disagree.

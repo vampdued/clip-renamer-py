@@ -1,23 +1,20 @@
-# Phase 2/3 contracts — DRAFT (unapproved, for review only)
+# Phase 2/3 contracts — APPROVED 2026-11-04
 
-*   **Status:** DRAFT. Nothing in this file approves anything. Phase 1 is the
-    approved scope; Phases 2–3 remain unapproved proposals under
-    `docs/designs/unified-gui-cli-mcp-control-plane.md` (Recorded decisions,
-    2026-11-04). This draft supplies the contracts that document requires
-    *before* any Phase 2/3 approval. It does not grant that approval, and the
-    gate-evidence assessment in §C states plainly that the gate is not met.
-*   **Date:** 2026-11-04
-*   **Verified against:** tree at `5082522` (Phase 1 + follow-ups pushed) plus
-    local `f2ac7fb` (redo shells). Counts below are live counts from code,
-    **not** the plan document's stale figures: the document says 29 ops /
-    28 tools (27 specs + `execute`); the tree has **32 `op_*` functions**
-    (`grep -c "def op_" control_plane.py`) and **30 MCP tools**
-    (`grep -c "def tool_" clip_mcp/server.py`, 29 `_TOOL_SPECS` entries plus
-    the separately registered async `execute`). The document's "34
-    `add_parser` calls" is likewise stale: the tree has **36**.
+*   **Status:** APPROVED 2026-11-04 (commit `b041f81`, recorded in the plan
+    document's Recorded decisions). Phases 2–3 were built on this approval
+    and pushed: registry `e3e1658`, dispatcher `f0f3a75`; grouped History
+    undo `4a36bf6` followed. The gate-evidence assessment in §C ("not met")
+    is historical: approval rested on the user's explicit word, not on gate
+    evidence, as the plan document records. §C is retained as that record,
+    not as a live verdict.
+*   **Date:** 2026-11-04 (approved same day; §0 counts updated to the 34-op tree)
+*   **Verified against:** tree at `fb27657`. Live counts from code:
+    **34 `op_*` functions** (`grep -c "def op_" control_plane.py`),
+    **30 MCP tools** (29 generated specs plus the separately registered
+    async `execute`), **36 CLI parsers** (24 root + 12 nested verbs).
 *   **Scope note (Q1):** Python is interim until the RS rewrite succeeds it.
-    Even with these contracts, Phases 2–3 proceed only if the user revisits
-    the plan and the gate evidence in §C is met.
+    That interim status does not retract this approval; it is the reason
+    the plan document's stop-after-Phase-1 gate was revisited explicitly.
 
 ## 0. Transcription inventory (the diff gate's ground truth)
 
@@ -58,6 +55,8 @@ for that op today; §A.5 states how each absence survives generation.
 | `undo` | `undo` | `undo` | `--kind batch\|data_edit` / `kind` param |
 | `undo_data_edit` | `undo --kind data_edit` (shared verb) | — (reachable via `undo` + `kind="data_edit"`) | no dedicated shell on either surface |
 | `redo_data_edit` | `redo` | `redo` | clip.edit rows only |
+| `undo_data_edit_group` | — | — | masked GUI-only (History dialog group undo); no dedicated shell on either surface |
+| `redo_data_edit_group` | — | — | masked GUI-only companion; no GUI caller yet (dialog group redo is future work); no dedicated shell on either surface |
 | `probe` | `probe` | `probe` | read |
 | `resolve_actress` | `resolve-actress` | `resolve_actress` | read |
 | `enrich_movie` | `enrich-movie` | `enrich_movie` | read |
@@ -81,8 +80,9 @@ for that op today; §A.5 states how each absence survives generation.
 | `template_delete` | `template delete` | `template.delete` | confirm-gated, SHA-256 revision |
 
 Correction to the plan document's glossary claim ("one operation has no
-MCP tool"): **two** `op_*` functions have no dedicated MCP tool —
-`op_codebook_delete` and `op_undo_data_edit`. They differ in kind, and the
+MCP tool"): **four** `op_*` functions have no dedicated MCP tool —
+`op_codebook_delete`, `op_undo_data_edit`, and `op_undo_data_edit_group` /
+`op_redo_data_edit_group`. They differ in kind, and the
 registry must not conflate them:
 
 *   `op_undo_data_edit` — capability reachable on both headless surfaces
@@ -97,13 +97,19 @@ registry must not conflate them:
     Mask semantics: **absent on CLI and MCP**. Generation must not invent
     a headless delete verb/tool; adding one is a new surface needing its
     own approval (open question §D.5).
+*   `op_undo_data_edit_group` / `op_redo_data_edit_group` — masked on
+    **both** headless surfaces, like `op_codebook_delete`, but for a
+    different reason: they are History-dialog-only operations (grouped
+    History undo, schema v10 `undo_group_id`). No headless group verb
+    exists; adding one would unmask the registry entries and needs its
+    own approval.
 
 ## A. Registry contract (Phase 2)
 
 ### A.1 Entry shape (authored, per Alternative G — never introspected alone)
 
-One entry per op, authored in `registry.py` (proposed module, does not
-exist). Introspection may *assist* the self-test (§A.9) by checking
+One entry per op, authored in `registry.py` (built in `e3e1658`).
+Introspection may *assist* the self-test (§A.9) by checking
 authored schemas against live `op_*` signatures, but it never replaces
 authored entries: help text, masks, stability, and tombstones do not exist
 in function signatures.
@@ -128,10 +134,15 @@ entry {
 }
 ```
 
-At registry adoption, all 32 current ops are marked `stable` (they are
+At registry adoption, all 34 current ops are marked `stable` (they are
 shipped, tested surfaces). New ops default to `experimental` until they
 have survived one release green. `execute` has **no generated entry**: it
 stays hand-registered (§A.8).
+
+Note (live tree): `registry.py`'s `Entry` implements this shape except
+`deprecated_in` / `removed_in` / `use_instead`, which do not exist in
+code. Those three fields are a future contract for tombstoning, not a
+current mechanism; no op is tombstoned today.
 
 ### A.2 Canonical id scheme and mapping rule
 
@@ -299,6 +310,11 @@ async progress wrapper).
     mcp: true (via undo kind)}`, `alias_of: undo`. No separate verb/tool
     is generated; the `undo` entry carries the `kind` parameter on both
     surfaces.
+*   `undo_data_edit_group` / `redo_data_edit_group`:
+    `visibility = {cli: false, mcp: false}`. History-dialog-only ops
+    (grouped History undo, schema v10); they exist in the registry so
+    the dispatcher can authorize the GUI path, but generate nothing
+    headless.
 *   **Masked-name calls:** a client calling a masked or removed name gets
     an explicit error, never silent absence. For names the registry still
     knows (tombstones, §A.7), the error code is `not_available` with a
@@ -339,7 +355,7 @@ survive for the same reason.
     fails the gate. "Byte-identical" for MCP means canonical JSON bytes
     with sorted keys; for CLI it means the rendered `--help` output for
     every verb, not just the parser construction code.
-*   **Stability markers:** `stable` (default at adoption for all 32 ops),
+*   **Stability markers:** `stable` (default at adoption for all 34 ops),
     `experimental` (new ops until one release green; generated help text
     carries an "(experimental)" suffix), `deprecated` (still generated,
     help text carries "(deprecated, removed in <version>)").
@@ -436,7 +452,11 @@ def dispatch(
 
     ``fn`` must be a registered op_* function: the dispatcher resolves
     its canonical id via the registry (fn.__name__ minus "op_") and
-    fails closed (authorization_denied) on an unregistered function.
+    fails closed (authorization_denied) on an unregistered function,
+    except that `dispatcher._resolve_op_id` accepts an `_op_id` hint for
+    a function whose name does not resolve (threaded by registry-generated
+    tools and GUI call sites for patched doubles); a hint never overrides
+    a resolvable real op name.
     ``ctx=None`` means "nested call": inherit the ambient context (§B.6).
     ``ctx=None`` with no ambient context means "direct-call fallback":
     build a context from the plane (actor=cp.actor,
@@ -447,8 +467,8 @@ def dispatch(
     """
 ```
 
-The dispatcher lives in `dispatcher.py` (proposed module, does not
-exist). It wraps, never replaces, the ops: the authorize hook, the
+The dispatcher lives in `dispatcher.py` (built in `f0f3a75`).
+It wraps, never replaces, the ops: the authorize hook, the
 read-only block, and the confirm gate all run inside `dispatch`, and the
 op itself keeps its own `_require_writable` enforcement as defense in
 depth (an op called directly still refuses unconfirmed writes on a
@@ -470,7 +490,7 @@ existing gates).
 Context propagation mechanism (**decided**: context variable, not
 parameter threading and not plane mutation). Rationale, stated so the
 user can overrule it (§D.7): parameter threading (Alternative I) touches
-all 32 op signatures plus every caller and test; plane mutation
+all 34 op signatures plus every caller and test; plane mutation
 (`cp.actor` / `cp.read_only` reassignment per call) is not thread-safe
 for the GUI's worker threads and poll loop, and it would smuggle
 request state into a long-lived object. A `contextvars.ContextVar`
@@ -540,6 +560,11 @@ contract must either add `not_undone` to `REFUSAL_CODES` (a versioned
 delivery change, recommended for consistency) or document exit 1 for it
 as intentional. The draft recommends adding it, but the change is
 versioned either way — the diff gate (§A.7) catches it if forgotten.
+Still unresolved at the live tree: `not_undone` remains absent from
+`REFUSAL_CODES`, so CLI redo of a never-undone edit exits 1. This is a
+deferred open decision, not a documented-as-intentional exit code;
+adding it to `REFUSAL_CODES` (exit 2) or documenting exit 1 as
+intentional both remain open.
 
 ### B.5 Per-frontend delivery (never raw codes, never the missing entry)
 
@@ -670,25 +695,32 @@ revival criteria, not to this phase).
     atomically (write-replace, as `settings_store.py` does), carrying a
     version field. It is data-dir state, not code, so per-machine
     policy does not ship with the app.
-*   **Format:** `{version, entries: [{actor, op_id, surfaces[]}]}` —
+*   **Format:** `{version, entries: [{actor, op_id, surfaces[], effect?}]}` —
     an allow-list per actor. An entry permits that actor that op on
     those surfaces; anything unlisted is denied for **mutations**.
     Reads: evaluated only if explicitly listed as denied (§B.12).
+    `effect` is optional, `"allow"` by default, `"deny"` for explicit
+    denial (the mechanism §B.12's explicit-deny reads rely on).
 *   **Management path (decision for the user, §D.2):** no admin UI or
     admin verb exists today. Until one is built, the file is edited
-    manually (documented in `docs/`), and Phase 3 ships a generator
-    that writes the default allowlist (below) on first run. A future
-    admin verb is out of Phase 3 scope unless the user adds it.
+    manually (documented in `docs/`), and Phase 3 ships
+    `write_default_allowlist`, but it is never called automatically;
+    adoption is manual (a future admin verb may call it). No first-run
+    seeding exists. A future admin verb is out of Phase 3 scope unless
+    the user adds it.
 *   **Fail-closed rule (from the plan document's risk mitigation, kept
     verbatim in spirit):** a missing or corrupt allowlist denies, never
-    allows. Concretely: if the file is absent *after adoption* or
-    fails to parse/validate, the dispatcher denies **all** calls
-    (mutations and reads) with `authorization_denied` until the file
-    is repaired. To avoid bricking upgrades, adoption seeds a default
-    allowlist on first Phase-3 run that permits today's behavior
-    exactly (all 32 ops for `cli` and `user`; all currently exposed
-    tools/verbs for `mcp`); "missing" then means "deleted or corrupted
-    after adoption", and denying is correct.
+    allows. Concretely: if the file is present but fails to
+    parse/validate, the dispatcher denies **all** calls (mutations and
+    reads) with `authorization_denied` until the file is repaired; if
+    the file is absent, the dispatcher passes everything, because no
+    adoption marker distinguishes "never adopted" from "deleted after
+    adoption" — the draft's "missing after adoption denies all" is
+    therefore unimplemented for the absent case and remains an open
+    decision (§D, new item). To avoid bricking upgrades, adoption
+    would seed a default allowlist that permits today's behavior
+    exactly (all 34 ops for `cli` and `user`; all currently exposed
+    tools/verbs for `mcp`); adoption is manual, not first-run.
 *   **Disclosure rule:** denial messages name the denied operation,
     never the missing allowlist entry (§B.5).
 
@@ -712,8 +744,8 @@ just on principle:
 
 | dimension | Dispatcher (this contract) | Alternative I (context param through `op_*`) |
 |---|---|---|
-| New module | One (`dispatcher.py`) + `RequestContext` + contextvar | None, but 32 signatures change |
-| Call sites touched | 84 rerouted mechanically to `dispatch()` (§B.7) | 32 op signatures + 84 call sites + every nested call + every test that calls an op |
+| New module | One (`dispatcher.py`) + `RequestContext` + contextvar | None, but 34 signatures change |
+| Call sites touched | 84 rerouted mechanically to `dispatch()` (§B.7) | 34 op signatures + 84 call sites + every nested call + every test that calls an op |
 | Funnel guarantee | Structural: unregistered fn fails closed; completeness check is mechanical (§B.7) | Conventional: every caller must pass context correctly; a missed caller is a silent hole unless the default is fail-closed |
 | Fail-closed default | Built in: unknown fn, unknown actor, missing/corrupt allowlist → deny | Must be designed in: direct calls omitting context need a fail-closed default, which changes existing callers and tests (the plan document's own objection) |
 | Nested calls | Ambient contextvar inheritance; actor-boundary exception is one rule (§B.6) | Threaded parameter through nested calls; each nested signature changes too |
@@ -803,7 +835,8 @@ allowed") is not a named blocked task.
 1.  **`not_undone` exit code (§B.4):** CLI `redo` of a never-undone edit
     exits 1 today because `not_undone` is absent from `REFUSAL_CODES`,
     while every sibling refusal exits 2. Add it (recommended,
-    versioned) or document exit 1 as intentional?
+    versioned) or document exit 1 as intentional? Still unresolved at
+    the live tree — see the §B.4 flag.
 2.  **Allowlist management (§B.11):** manual JSON edit until an admin
     verb exists — acceptable, or should Phase 3 include the admin verb?
     Is the permissive default allowlist (today's behavior, seeded on
@@ -832,3 +865,8 @@ allowed") is not a named blocked task.
     the reroute (§B.9). If the user wants only one phase, Alternative H
     (registry only) and Alternative I (hook only) remain the candidate
     shapes — which, if either, is wanted first?
+10. **Allowlist adoption marker (§B.11):** absent allowlist currently
+    means "not adopted" and passes everything, so "missing after
+    adoption denies all" cannot be implemented without a marker
+    distinguishing the two states. Adopt a marker (e.g. a versioned
+    adoption flag), or keep absent = not-adopted?

@@ -19,7 +19,9 @@ In Clip Renamer's [Movie Enrichment](file:///c:/Users/VampDued/Documents/clip-re
 
 This design introduces a two-tier command palette architecture and a responsive wrapping layout component:
 
-- **Two-Tier Spotlight Search Palette (`Ctrl+K`)**: A centered modal dialog (`880px × 560px`) inheriting `DSDialog` and viewport clamping. The left tier renders candidate cards featuring 44×66 poster thumbnails, year badges, and media tags (`MOVIE`/`TV`). The right tier provides an instant preview inspector displaying a 140×210 poster, canonical title, release year, media format tag, and plot overview synopsis. Selection via keyboard (`Enter`) or double-click closes the palette, populates inspector fields through the standard undo pipeline, and triggers background credit hydration.
+- **Two-Tier Spotlight Search Palette (`Ctrl+K`)**: A centered modal dialog (`880px × 560px`) inheriting `DSDialog` and viewport clamping. The left tier renders candidate cards featuring 44×66 poster thumbnails, year badges, and media tags (`MOVIE`/`TV`). The right tier provides an instant preview inspector displaying a 140×210 poster label inside a 144×214 poster card, canonical title, release year, media format tag, and plot overview synopsis. Selection via keyboard (`Enter`) or double-click closes the palette, populates inspector fields through the standard undo pipeline, and triggers background credit hydration.
+
+Scope note (live at fb27657): the palette has since grown beyond this design's movie-only scope — it now offers Hybrid / Cache-only / Live-only search modes and an actress-search tier (Ctrl+Shift+K). Those surfaces are not specified in this document.
 - **Responsive Wrapping `DSFlowLayout`**: A reusable, native PySide6 `QLayout` subclass implementing the height-for-width contract (`hasHeightForWidth() -> bool`, `heightForWidth(w: int) -> int`, `expandingDirections() -> Qt.Orientations`). `CastChipsBar` is refactored from a rigid 28px container into a responsive chip flow where all 6–10 performers wrap cleanly into 2–3 rows matching the inspector's dynamic width.
 
 ---
@@ -30,7 +32,7 @@ This design introduces a two-tier command palette architecture and a responsive 
 - **Instant Visual Disambiguation**: Allow users to definitively identify the intended film in under 2 seconds using high-resolution posters, plot overviews, and release dates.
 - **Full Cast Accessibility**: Guarantee that 100% of top-billed cast chips returned by TMDB are visible, accessible, and 1-click togglable without manual horizontal scrolling.
 - **Keyboard-First Ergonomics**: Provide full keyboard navigation (`Ctrl+K` to open, `↑ / ↓` to cycle candidates while search input retains focus, `Enter` to select, `Esc` to cancel, `Ctrl+O` to open on TMDB).
-- **Preserve Single-Hit Auto-Apply**: Retain the instant 0ms auto-apply optimization for queries yielding exactly one exact match without modal disruption.
+- **Preserve Single-Hit Auto-Apply**: Retain the instant 0ms auto-apply optimization for queries yielding exactly one exact match without modal disruption. **Deviation (live at `fb27657`): NOT IMPLEMENTED — `search_movie` always emits `candidatesReady` and `show_movie_candidates` always opens the palette, even for exactly 1 match; `apply_movie` has no production callers.**
 - **Strict GUI Thread Safety & Zero Stutters**: Ensure all network queries and poster artwork downloads occur off the UI thread via `QThreadPool` and [`ui.seq_worker`](file:///c:/Users/VampDued/Documents/clip-renamer-py/ui/seq_worker.py), with `QPixmap` construction strictly isolated to the GUI thread.
 - **Undo Pipeline Integrity**: Route palette selections through `MovieEnrichment.announce_movie()` / `ClipInspectorPanel.editsApplied` so `UndoStack` captures `ClipFieldsCommand` and form dirty state is tracked.
 
@@ -134,15 +136,15 @@ A pure PySide6 layout manager implementing standard height-for-width calculation
          - Active selection style: `SELECTION_BG` with 3px `ACCENT_PRIMARY` left bar.
      - **Vertical Divider**: 1px hairline rule in `BORDER_SUBTLE`.
      - **Right Tier (Details Inspector - 520px)**:
-       - Header row: Large poster well (`DSCard`, 140×210px) paired with Title (`SIZE_DISPLAY` `WEIGHT_BOLD`), Original Title, Release Date, and Media Type badge.
+       - Header row: Large poster well (`DSCard`, 144×214px outer card containing a 140×210px poster label) paired with Title (`SIZE_DISPLAY` `WEIGHT_BOLD`), Original Title, Release Date, and Media Type badge.
        - Plot Overview: `QLabel(wordWrap=True)` in `TEXT_SECONDARY` font with smooth scrolling if text exceeds height.
   4. **Bottom Footer Bar**:
      - Left: Legend pills (`↑↓ Navigate`, `↵ Select`, `Esc Close`).
      - Right: Action buttons (`DSButton("Open on TMDB", variant="ghost")` wired to `Ctrl+O` via `QDesktopServices.openUrl`, and `DSButton("Select Movie", variant="primary")`).
 - **Asynchronous Image Loading Pipeline & GUI Thread Safety**:
-  - Background `QRunnable` threads download image files using `tmdb_client.download_photo(poster_path, target_dir)` inside `DataDirectory.file("tmdb_posters")` using filename `poster_{tmdb_id}.jpg`.
+  - Background `QRunnable` threads download image files using `tmdb_client.download_photo(poster_path, target_dir)` inside `DataDirectory.file("tmdb_posters")` using filename `tmdb_{tmdb_id}.jpg` (the name `download_photo` itself writes).
   - Background threads never touch `QPixmap` or GUI widgets; they emit a signal with the local file path to the GUI thread.
-  - The GUI thread constructs `QPixmap` safely, caches the pixmap in an in-memory `QCache`, and updates the candidate card and preview well.
+  - The GUI thread constructs `QPixmap` safely, caches the pixmap in an in-memory plain dict (`self._pixmap_cache: Dict[int, QPixmap]`, unbounded — not a `QCache`), and updates the candidate card and preview well.
   - Fallback: Uses `_create_placeholder_pixmap` with film reel vector icon (`get_icon("film")`).
 - **Sequence Guarding**:
   - Uses an incrementing sequence counter (`self._seq`) to ignore stale out-of-order network responses from debounced typing.
@@ -150,7 +152,7 @@ A pure PySide6 layout manager implementing standard height-for-width calculation
 ### 4.5 Controller Integration & Shortcut Registration
 
 - **`MovieEnrichment` (`ui/controllers/movie_enrichment.py`)**:
-  - Remains a headless controller. Emits `candidatesReady` when multiple matches occur.
+  - Remains a headless controller. Emits `candidatesReady` for any non-empty result set (cached or network), not only for multiple matches.
 - **`ClipInspectorPanel` (`ui/inspector_panel.py`)**:
   - Clicking `tmdb_movie_search_btn` or pressing Enter in `movie_edit` opens `SpotlightSearchPalette`.
   - When candidate selection occurs in the palette, routes to `movie_enrichment.announce_movie(movie_data)`, populating form inputs, updating dirty state, and triggering `editsApplied` (which pushes `ClipFieldsCommand` to `UndoStack`).
@@ -194,7 +196,7 @@ The implementation is executed in four sequential, verified phases:
 | `ui/widgets/tmdb_widgets.py` | **Modify** | Refactors `CastChipsBar`: replaces rigid 28px scroll container with `DSFlowLayout` attached to `_chips_container` added to `main_layout`, fixes button insertion (`addWidget`), widget deletion in clear loop, and sets `Preferred` vertical size policy. |
 | `ui/dialogs/spotlight_palette.py` | **Create** | Implements the two-tier `SpotlightSearchPalette(DSDialog)`: suppresses default header (`title=""`), expands `DSSearchInput` to full width, debounces candidate-only search without clip mutations, renders cards via `QStyledItemDelegate`, and loads posters safely on the GUI thread. |
 | `ui/dialogs/__init__.py` | **Modify** | Re-exports `SpotlightSearchPalette`. |
-| `ui/inspector_panel.py` | **Modify** | Replaces legacy `TmdbMoviePopup` with `movieChosen = Signal(dict)`; implements candidate palette presentation upon `show_movie_candidates(candidates)` while preserving 0ms single-hit auto-apply on Enter/🔍. |
+| `ui/inspector_panel.py` | **Modify** | Replaces legacy `TmdbMoviePopup` with `movieChosen = Signal(dict)`; implements candidate palette presentation upon `show_movie_candidates(candidates)` (single-hit auto-apply itself is NOT IMPLEMENTED — see Goals deviation). |
 | `rename_app.py` | **Modify** | Updates line 918 connection from `movie_popup.movie_chosen` to `inspector_panel.movieChosen`; binds application-wide keyboard shortcut `Ctrl+K` to `_open_spotlight_search` pre-populated with focused clip context. |
 | `tests/test_flow_layout.py` | **Create** | Comprehensive unit tests for `DSFlowLayout`: height-for-width calculations, wrapping thresholds, item mutations, hidden widget handling, and reflow geometry. |
 | `tests/test_tmdb_widgets.py` | **Create** | Unit tests for `CastChipsBar`: multi-row height expansion under varied widths, button toggle signals (`actress_toggled`), and active state synchronization. |
@@ -257,13 +259,13 @@ The implementation is executed in four sequential, verified phases:
 3. Construct split body:
    - **Left Tier (Candidate List - 360px)**: `QListWidget` styled with custom `QStyledItemDelegate` importing `active_tokens()`. Card size: `360×74px`. Renders 44×66 poster thumbnail (with placeholder fallback), title (`tokens.TEXT_PRIMARY`), release year badge (`tokens.BADGE_MUTED_BG`), media tag (`MOVIE`/`TV`), and selection highlight (`tokens.SELECTION_BG`).
    - **Vertical Hairline**: 1px rule in `tokens.BORDER_SUBTLE`.
-   - **Right Tier (Inspector Preview - 520px)**: Poster well (`DSCard`, 140×210px), title (`tokens.SIZE_DISPLAY`), release date, media tag badge, and overview synopsis `QLabel(wordWrap=True)`.
+   - **Right Tier (Inspector Preview - 520px)**: Poster well (`DSCard`, 144×214px outer card containing a 140×210px poster label), title (`tokens.SIZE_DISPLAY`), release date, media tag badge, and overview synopsis `QLabel(wordWrap=True)`.
 4. Construct bottom action footer:
    - Keyboard legend pills (`↑↓ Navigate`, `↵ Select`, `Esc Close`).
    - Action buttons: `DSButton("Open on TMDB", variant="ghost")` wired to `Ctrl+O` via `QDesktopServices.openUrl`, and `DSButton("Select Movie", variant="primary")` emitting `movieChosen(data)`.
 5. Implement thread-safe poster image loader:
    - Resolve target directory: `poster_dir = get_data_directory().file("tmdb_posters")`; ensure creation with `poster_dir.mkdir(parents=True, exist_ok=True)`.
-   - Worker thread downloads file to `poster_dir / f"poster_{tmdb_id}.jpg"` and emits local filepath signal to the GUI thread.
+   - Worker thread downloads file to `poster_dir / f"tmdb_{tmdb_id}.jpg"` and emits local filepath signal to the GUI thread.
    - GUI thread constructs `QPixmap(str(filepath))` safely, caches in memory, and updates active card and preview well.
 6. Create `tests/test_spotlight_palette.py` testing debounced query submission, pre-filling search input, candidate list selection, inspector synchronization, keyboard navigation forwarding, and placeholder fallback.
 
@@ -272,8 +274,8 @@ The implementation is executed in four sequential, verified phases:
    - **Path A (Inspector Search - Auto-Apply First)**:
      - User presses Enter or clicks 🔍 in `ClipInspectorPanel`'s `movie_edit`.
      - Emits `movieSearchRequested(query)`, invoking `MovieEnrichment.search_movie(query)`.
-     - If query yields exactly 1 match: auto-applies immediately to selected clips with 0ms delay and zero modal dialog.
-     - If query yields multiple matches (>1): emits `candidatesReady`, which triggers `ClipInspectorPanel.show_movie_candidates(candidates)` to open `SpotlightSearchPalette` pre-loaded.
+     - If query yields exactly 1 match: **NOT IMPLEMENTED (see Goals deviation above)** — the intended behavior is auto-apply immediately to selected clips with 0ms delay and zero modal dialog; current behavior emits `candidatesReady` and opens the palette like any other result count.
+     - If query yields multiple matches (>1): emits `candidatesReady`, which triggers `ClipInspectorPanel.show_movie_candidates(candidates)` to open `SpotlightSearchPalette` pre-loaded. (In practice `candidatesReady` is emitted for any result count, including 1.)
    - **Path B (Palette Interactive Search - Browsing First)**:
      - User presses `Ctrl+K`: opens `SpotlightSearchPalette` centered on screen, pre-filling search input with the focused clip's `movie_name` (selected for instant overwrite).
      - Live typing in the palette queries TMDB in read-only candidate mode (`TmdbClient.search_media` or dedicated candidate query) and **never** calls `apply_movie()` or mutates clips in the background.

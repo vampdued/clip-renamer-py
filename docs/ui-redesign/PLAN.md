@@ -1,5 +1,7 @@
 # UI Redesign — Studio 2.0 (stage-gated plan)
 
+> **Historical — redesign complete (all stages signed off).** The per-stage screenshot checkpoints referenced below (`baseline/`, `stage-0/`–`stage-4/`) are not in this repository; only `stage-5/final/` is kept. Do not follow this plan as current work instructions.
+
 Started 2026-10-16. Context: a full UI review with live screenshots identified real issues (captures preserved in `docs/ui-redesign/baseline/`). Redesign decisions were settled in a grilling round; ADR 0005 records the design-system consolidation.
 
 ## Locked decisions

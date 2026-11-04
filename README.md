@@ -33,7 +33,7 @@ In addition to its desktop GUI, Clip Renamer features a fully decoupled, headles
 
 ### 🤖 Headless Control Plane & Agent Integration
 - **CLI Frontend (`python -m cli`)**: JSON-based headless command line for dry-run planning, execution, rollback, inspection, and library publishing.
-- **Model Context Protocol (`clip_mcp`)**: 26 registered MCP tools over stdio supporting planning, execution, live GUI snapshots/screenshots, and transactional undo across AI IDEs (Claude Desktop, OpenCode, Antigravity).
+- **Model Context Protocol (`clip_mcp`)**: 30 MCP tools over stdio (29 generated specs plus `execute`) supporting planning, execution, live GUI snapshots/screenshots, and transactional undo across AI IDEs (Claude Desktop, OpenCode, Antigravity).
 
 ---
 
@@ -101,6 +101,8 @@ clip-renamer-py/
 ├── template_engine.py     # Pattern tokenization, tag modifiers, and terminal clip_id enforcement
 ├── clip_identity.py       # Pure Crockford Base32 Clip ID generation and validation
 ├── control_plane.py       # Headless control plane powering CLI and MCP interfaces
+├── registry.py            # Phase 2 op registry: generates CLI parsers + MCP tool specs from 34 op entries
+├── dispatcher.py          # Phase 3 authorize funnel: dispatch() with allowlist, read-only, confirm gates
 ├── media_utils.py         # Subprocess ffprobe analysis, HDR detection, and memoized tool checks
 ├── tmdb.py                # TMDB API gateway client, SQLite cache, and actress enrichment
 ├── library_publisher.py   # Direct SQLite publisher projecting clip records into V.FaP library
@@ -154,7 +156,7 @@ To bundle the application into a standalone Windows executable with PyInstaller:
 ```bash
 uv run --extra dev python scripts/build_exe.py
 ```
-*Note: Generated binaries land in `dist/ClipRenamer/ClipRenamer.exe`.*
+*Note: `scripts/build_exe.py` still defaults to onefile (`dist/ClipRenamer.exe`); pass `--onedir` for the folder build (`dist/ClipRenamer/ClipRenamer.exe`). Decided (not yet the script default): folder (onedir) build + portable data (an empty `clip-renamer.portable` file beside the exe makes the exe's folder the Data Directory; `--data-dir`/env override it; the TMDB token stays in the OS keyring; ffmpeg/ffprobe stay PATH-only). See `docs/build-and-smoke.md`.*
 
 ---
 

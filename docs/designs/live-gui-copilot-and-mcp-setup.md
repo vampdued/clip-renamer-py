@@ -37,7 +37,7 @@ Connecting AI developer environments (Claude Desktop, Cursor, OpenCode, VS Code,
 
 * **G-1: Deterministic Single-Instance Routing**: Scope single-instance execution per `data_dir` root using atomic `QLockFile`. A second launch for an already-open data directory activates and focuses the existing window (`showNormal()`, `raise_()`, `activateWindow()`) via local loopback IPC and exits cleanly with code 0.
 * **G-2: Dedicated Working-Set MCP Seam**: Expose `working_set.list` and `working_set.update` on the MCP server. When exactly one GUI session is active, these tools automatically bind to its live working set without requiring an explicit `instance_id`.
-* **G-3: Thread-Safe Qt Main-Thread Marshalling**: All socket-received working-set mutations must marshal to the Qt main thread via queued events before modifying table controllers or models. Bounded 2000ms timeout with monotonic deadline verification prevents socket deadlocks during modal dialogs or background stalls.
+* **G-3: Thread-Safe Qt Main-Thread Marshalling**: All socket-received working-set mutations must marshal to the Qt main thread via queued events before modifying table controllers or models. Bounded deadline with monotonic deadline verification prevents socket deadlocks during modal dialogs or background stalls: the server-side deadline is 5.0s (`snapshot_transport.py` `_handle`), while the `send_working_set_update` client times out at 2000ms — so a GUI application between 2s and 5s can land after the client has timed out; the slot drops work only past the 5.0s server deadline.
 * **G-4: Atomic Session Undo Safety**: Agent batch updates to the GUI working set create an atomic `ClipFieldsCommand` on the GUI's `UndoStack`, allowing the user to press `Ctrl+Z` to revert the entire agent operation in a single step.
 * **G-5: In-Flight User Focus Protection**: If a user is actively editing a clip in `ClipInspectorPanel`, that clip is preserved from overwrites, and non-conflicting table rows apply cleanly.
 * **G-6: Universal Client Config Command**: Implement `uv run python -m cli mcp-setup` supporting Claude Desktop, Cursor, OpenCode, Antigravity, and VS Code, with non-destructive JSON/JSONC merging, `.bak` backup creation, absolute path canonicalization, and an automated `--verify` handshake test.
@@ -248,14 +248,16 @@ To prevent exceeding `MAX_TOKEN_LINE_BYTES = 256` during batch updates containin
    ```python
    # rename_app.py
    class _WorkingSetBridge(QObject):
-       update_requested = Signal(dict, float, object)  # payload, deadline, threading.Event
+       update_requested = Signal(
+           list, bool, float, object, object
+       )  # updates, preserve_focused, deadline, holder, done event
    ```
 
 2. **Main-Thread Concurrency & Deadlock Protection**:
-   - The socket transport thread computes `deadline = time.monotonic() + 2.0` and waits on `threading.Event` with a 2000ms timeout.
+   - The server thread in `snapshot_transport.py` `_handle` computes `deadline = time.monotonic() + 5.0` and passes it to the GUI bridge; the listener thread waits the remaining time to that deadline. The client (`send_working_set_update`) independently times out at 2000ms.
    - When the Qt main-thread slot executes:
      1. **Modal Dialog Rejection**: Checks `if QApplication.activeModalWidget() is not None:`. If a modal dialog is open, immediately sets error `code: "gui_busy"` and aborts.
-     2. **Expiry Deadline Check**: Checks `if time.monotonic() > deadline:`. If the deadline expired while waiting in the event queue, aborts immediately without applying changes. This eliminates "ghost slot execution" after the client has timed out.
+     2. **Expiry Deadline Check**: Checks `if time.monotonic() > deadline:`. If the deadline expired while waiting in the event queue, aborts immediately without applying changes. This eliminates "ghost slot execution" after the server deadline has passed (note: the client times out earlier, at 2000ms, so application between 2s and 5s is not prevented by this check).
 
 3. **Clip Matching & Atomic Undo Application**:
    - For each update dictionary, matches in `window.video_files` by `clip_id` first, falling back to normalized `path`. Unmatched items are recorded in `unmatched_items: List[str]`.
@@ -326,13 +328,13 @@ Per `AGENTS.md`, `clip_mcp` tools are thin wrappers over `control_plane.py`:
    - Both reuse `_resolve_snapshot_entry(cp, instance_id)`:
      - Automatically matches live instances registered for `cp.data_dir.root`.
      - If exactly 1 instance exists, auto-targets it.
-     - If 0 instances exist, raises `ControlPlaneError(code="no_gui_instance", message="No active GUI instance found for this data directory.")`.
-     - If multiple instances exist without an explicit `instance_id`, raises `ControlPlaneError(code="ambiguous_instance", message="Multiple GUI instances running; specify instance_id.")`.
+     - If 0 instances exist, or the given `instance_id` is unknown/stale, raises `NotFoundError` (code `"not_found"`).
+     - If multiple instances exist without an explicit `instance_id`, raises `ControlPlaneError` (code `"ambiguous"`).
 
 2. **MCP Tool Registration (`clip_mcp/server.py`)**:
    - `working_set.list(paths: Optional[List[str]] = None, instance_id: Optional[str] = None)`
    - `working_set.update(updates: List[Dict[str, Any]], preserve_focused: bool = True, instance_id: Optional[str] = None)`
-   - Registered tools delegate directly to `cp.op_working_set_list` and `cp.op_working_set_update`.
+   - Registered tools are generated from `registry.py` entries and route through `dispatcher.dispatch` to `op_working_set_list` / `op_working_set_update` (Phase 2/3 reroute; the ops themselves are unchanged).
 
 ---
 
@@ -345,8 +347,8 @@ Per `AGENTS.md`, `clip_mcp` tools are thin wrappers over `control_plane.py`:
    * *Risk*: An agent sends `working_set.update` while the user is inside a modal dialog (e.g. `ActressManagerDialog`), causing nested event loops to dispatch mutations behind the modal.
    * *Mitigation*: The main-thread slot explicitly inspects `QApplication.activeModalWidget()`. If non-null, the slot immediately rejects the update with error `code: "gui_busy"`.
 3. **Ghost Slot Execution on Socket Timeout**:
-   * *Risk*: The socket transport thread times out after 2000ms and returns an error, but the queued Qt slot later executes on an unblocked main thread.
-   * *Mitigation*: The request payload carries a monotonic deadline (`time.monotonic() + 2.0`). If the deadline has passed when the slot executes, it drops the operation without modifying state.
+   * *Risk*: The client times out after 2000ms and returns an error, but the queued Qt slot later executes on an unblocked main thread.
+   * *Mitigation*: The request carries a monotonic server deadline (`time.monotonic() + 5.0`, set in `snapshot_transport.py` `_handle`). If that deadline has passed when the slot executes, it drops the operation without modifying state. Note this does not prevent application between the client's 2000ms timeout and the 5.0s server deadline.
 4. **Local Socket Security on Multi-User Hosts**:
    * *Risk*: Other local users on a shared OS could send unauthorized working-set mutations to the GUI port.
    * *Mitigation*: Every connection requires transmitting the 32-byte cryptographically secure hexadecimal token (`secrets.token_hex(32)`) generated per session, verified using constant-time comparison (`hmac.compare_digest`).
@@ -440,7 +442,7 @@ The implementation proceeds in four sequential stages. Every file touched, creat
 2. In `ui/inspector_panel.py`:
    - Add `is_editing_clip(clip: VideoFile) -> bool` and `get_focused_field_name() -> Optional[str]`.
 3. In `rename_app.py`:
-   - Implement `_WorkingSetBridge(QObject)` with `update_requested = Signal(dict, float, object)`.
+   - Implement `_WorkingSetBridge(QObject)` with `update_requested = Signal(list, bool, float, object, object)` (updates, preserve_focused, deadline, holder, done event).
    - Wire `update_requested` slot on Qt main thread:
      - Check `if QApplication.activeModalWidget() is not None:` -> set error `gui_busy`.
      - Check `if time.monotonic() > deadline:` -> abort stale slot.

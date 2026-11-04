@@ -40,6 +40,8 @@ CLI: `clips-list [--path-filter …] [--limit N] [--offset N]`,
 `template add --name … --pattern … --yes`,
 `template edit --name … --pattern … --expected-revision … --yes`.
 
+This table covers the live-GUI phases only; for the full 30-tool surface see `docs/mcp-usage-guide.md` and the registry (`registry.py`).
+
 ## Instance model (Phase 1)
 
 Each running GUI registers one JSON file under the well-known location
@@ -114,8 +116,9 @@ resolved once per invocation so `plan`/`execute` share the target's plan
 store and feed.
 
 **Target echo (`data_dir` + `instance_id`):** every MCP tool result —
-success AND error, all 30 tools (count derives from `def tool_` in
-`clip_mcp/server.py`) — carries two top-level stamps naming the
+success AND error, all 30 tools (29 generated `_TOOL_SPECS` entries
+plus the separately registered `execute` in `clip_mcp/server.py`) —
+carries two top-level stamps naming the
 *effective* target the call ran against: `data_dir` (the targeted
 instance's directory when `instance_id` is given, otherwise the server
 process's own) and `instance_id` (the targeted instance's id, or `null`
@@ -523,6 +526,12 @@ Every data edit also writes one `kind="data_edit"` row to the history store
 is load-bearing, not observability: if the capture write fails, the edit is
 rolled back rather than left un-undoable.
 
+Schema v10 adds one column, `undo_group_id` (non-unique): rows from one
+bulk edit share a group id, so the History dialog collapses them to a
+single step undone via the masked GUI-only `op_undo_data_edit_group`
+(redo companion `op_redo_data_edit_group` exists, no GUI caller yet).
+The v6 columns above are unchanged.
+
 | Column | Meaning |
 |---|---|
 | `id` | the stable undo id Phase 7's `undo` addresses |
@@ -653,9 +662,11 @@ point; `template.add` inverse is `{"name": name}`.
 
 ### GUI History dialog
 
-Data edits appear as their own rows — actor-tagged, with
-operation/target/summary — below the rename batches (each section newest
-first). The selection model stays id-based: every row carries `(kind,
+Data edits appear below the rename batches (each section newest first):
+single edits as their own actor-tagged rows (operation/target/summary),
+and bulk-edit groups collapsed to one row (`"{actor}: {N} edits
+(grouped)"`, undone as one step via `op_undo_data_edit_group`);
+one-member groups render as plain singles. The selection model stays id-based: every row carries `(kind,
 undo_id)` in `UserRole`, never a list index. Selecting a non-undone data-edit
 row enables the Undo button; the details pane shows operation, target, actor,
 summary, and the applied forward values. The undo callback now receives

@@ -63,8 +63,9 @@ write_default_allowlist(data_dir)  # data dir path or DataDirectory
 
 This writes today's behavior exactly: `cli` and `user` may run all
 ops; `mcp` may run every op reachable on the MCP surface (all except
-GUI-only `codebook_delete`; `undo_data_edit` is covered by the `undo`
-verb). After adopting, edit the file to narrow it — and keep a backup:
+GUI-only `codebook_delete` and the masked GUI-only group ops
+`undo_data_edit_group` / `redo_data_edit_group`; `undo_data_edit` is
+covered by the `undo` verb). After adopting, edit the file to narrow it — and keep a backup:
 deleting the file returns the hook to pass-everything.
 
 ## Denial delivery

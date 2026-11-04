@@ -44,7 +44,7 @@ The **Clip Database Manager** introduces an interactive, master-detail managemen
 ## Open Questions
 
 *   **Q1: Pagination Threshold**: 100 rows per page with page stepper navigation (`Page X of Y`), supplemented by total count badge.
-*   **Q2: Presence Cache Invalidation**: Memory cache mapping `clip_id -> bool` is retained during the dialog session and invalidated on explicit "Refresh" button click.
+*   **Q2: Presence Cache Invalidation**: Memory cache mapping `clip_id -> bool` is retained during the dialog session and invalidated on explicit "Refresh" button click. **Deviation (live at `fb27657`): `reload_data` does not clear `presence_cache` and the probe skips cached ids, so Refresh currently never re-probes cached rows — Q2 is not implemented.**
 
 ## Critical User Journeys (CUJs)
 
@@ -79,7 +79,7 @@ flowchart TD
         ManagerDlg["ui/dialogs/clip_database_dialog.py\n(ClipDatabaseDialog - Master/Detail)"]
         PreflightDlg["ui/dialogs/publish_preflight_dialog.py\n(PublishPreflightDialog)"]
         PresenceWorker["ui/controllers/presence_worker.py\n(FilePresenceWorker - QThreadPool)"]
-        EditCoordinator["ui/controllers/clip_edit_coordinator.py\n(ClipEditCoordinator)"]
+        PlaneSave["control_plane.op_clip_edit\n(via dispatcher.dispatch, gui_context)"]
     end
 
     subgraph Core["Headless Business Logic"]
@@ -107,10 +107,9 @@ flowchart TD
     Publisher -->|"Preflight Report"| PreflightDlg
     PreflightDlg -->|"Confirmed Write"| Publisher
     Publisher -->|"Best-effort write"| VFapDB
-    ManagerDlg -->|"Save Changes"| EditCoordinator
-    EditCoordinator -->|"update_checked (Revisioned)"| ClipRepo
-    EditCoordinator -->|"Undo inverse payload"| HistoryRepo
-    EditCoordinator -->|"Activity broadcast"| ActivityRepo
+    ManagerDlg -->|"Save Changes (dispatch)"| PlaneSave
+    PlaneSave -->|"update_checked (Revisioned)"| ClipRepo
+    PlaneSave -->|"Undo inverse payload + activity"| HistoryRepo
 ```
 
 ### Component Details
@@ -146,7 +145,7 @@ class ClipRepository:
 
 #### 2. Presentation Layer (`ui/dialogs/clip_database_dialog.py`)
 A master-detail dialog adhering strictly to the `design_system/` tokens:
-- **Base Class**: `DSDialog`, default size `1280x800` (min `1050x650`).
+- **Base Class**: `DSDialog`, preferred size `1240x760` (min `920x520`, per `responsive-dialog-geometry.md`).
 - **Master Section (Left Pane, ~70% width)**:
   - **Toolbar**: `DSSearchInput` with debounced text changed signal (300ms), refresh button, pagination stepper (`Page X of Y`).
   - **Filter Pill Bar**: Segmented toggle buttons (`All Clips`, `Online Only`, `Missing / Offline`, `Unpublished to V.FaP`, `Conflicts`). Client-side filters apply over cached presence and publication statuses.
@@ -163,7 +162,7 @@ A master-detail dialog adhering strictly to the `design_system/` tokens:
     - Displays full paths, file size, timestamps, duration, and TMDB URL link.
     - Editable inputs: Movie Title (`DSLineEdit`), Year, Performer Chips (`CompleterEdit` with actress codebook completion), Scene Tag, Source dropdown (`source_tags.normalize_source()`).
     - Dirty-state tracking: Warns before switching rows if unsaved changes exist.
-    - `Save Changes` button commits via `ClipEditCoordinator`.
+    - `Save Changes` button commits via `op_clip_edit` through the dispatcher (see §5).
   - **Multi-Selection Mode**:
     - Switches drawer to read-only batch summary: count of selected items, aggregate file size, total duration.
     - Primary action buttons: `Stage Selected into Rename Table` and `Publish Selected to V.FaP...`.
@@ -211,22 +210,24 @@ Before executing writes to V.FaP's `catalogue.sqlite`:
     - 🟣 Duplicate File Signatures (`duplicate_pending`)
   - User confirms with an explicit "Proceed with Publication" button, which then calls `publish_record_best_effort()` in a background worker thread.
 
-#### 5. Optimistic Concurrency & Edit Coordinator (`ui/controllers/clip_edit_coordinator.py`)
-- Coordinates the edit, undo capture, and activity logging pipeline:
+#### 5. Optimistic Concurrency & Plane Save (`op_clip_edit`)
+- Saves route through the control plane, not a GUI coordinator (Phase 1c; `ui/controllers/clip_edit_coordinator.py` was deleted):
   ```python
-  class ClipEditCoordinator:
-      def apply_edit(
-          self,
-          path: str,
-          expected_revision: int,
-          updates: Dict[str, Any],
-          actor: str = "gui",
-      ) -> ClipRecordModel: ...
+  dispatch(
+      plane,
+      op_clip_edit,
+      ctx=gui_context(instance_id),  # actor "user", surface "gui", confirmed=True
+      _op_id="clip_edit",
+      src=record.path,
+      expected_revision=record.revision,
+      fields=fields,  # agent field names: title/year/cast/source/scene/...
+      confirmed=True,
+  )
   ```
-- **Serialization**: Transforms `CastMember` lists into JSON strings under `cast_json` before calling `clip_repo.update_checked()`.
-- **Source Normalization**: Passes `source` through `source_tags.normalize_source()`.
-- **Undo Integration**: Explicitly records the inverse payload to `history_repo.record_data_edit()` (`kind="data_edit"`), ensuring Ctrl+Z compatibility.
-- **Activity & Working Set Broadcast**: Emits to `activity_repo` and triggers `rename_app.py._rescan_clip_paths([path])`.
+- **Serialization**: `fields["cast"]` is a list of performer names/codes; the plane serializes it to `cast_json` and calls `update_checked()` revision-checked.
+- **Source Normalization**: The dialog passes `source` through `source_tags.normalize_source()` before dispatch.
+- **Undo Integration**: `op_clip_edit` records the inverse payload to `data_edit_history` (`kind="data_edit"`), ensuring Ctrl+Z compatibility.
+- **Activity & Working Set Broadcast**: The plane records an activity event; the GUI's live dispatch refreshes the main table (stale badge + reload toast when the row has staged edits).
 
 #### 6. Staging Bridge Contract (`rename_app.py`)
 - When the user clicks `Stage into Rename Table`:
@@ -327,16 +328,9 @@ Before executing writes to V.FaP's `catalogue.sqlite`:
 
 ---
 
-#### 4. `ui/controllers/clip_edit_coordinator.py` (Create)
-*   **Type / Scope**: Presentation Layer Coordinator
-*   **Rationale**: Coordinate atomic record updates, cast serialization, undo history capture, and activity feed broadcasting.
-*   **Proposed Changes**:
-    *   Serialize `cast` list to `cast_json` string.
-    *   Normalize `source` via `source_tags.normalize_source()`.
-    *   Call `clip_repo.update_checked(path, expected_revision, updates)`.
-    *   Record inverse payload in `history_repo.record_data_edit()`.
-    *   Record activity in `activity_repo`.
-    *   Notify main window via `_rescan_clip_paths([path])`.
+#### 4. Plane save path — `op_clip_edit` via `dispatcher.dispatch` (no coordinator file)
+*   **Type / Scope**: Control-plane operation, called from the dialog with `gui_context` (actor `"user"`).
+*   **Rationale**: Phase 1c deleted `ui/controllers/clip_edit_coordinator.py`; the dialog dispatches `op_clip_edit` (`src`, `expected_revision`, `fields`, `confirmed=True`), and the plane owns revision checking, `cast_json` serialization, `data_edit_history` undo capture, and the activity event.
 
 ---
 
@@ -353,10 +347,10 @@ Before executing writes to V.FaP's `catalogue.sqlite`:
 *   **Type / Scope**: UI Presentation Layer (Master-Detail Dialog)
 *   **Rationale**: User-facing database browser, inspector drawer, search/filter controls, and publishing triggers.
 *   **Proposed Changes**:
-    *   Subclass `DSDialog` (`ClipDatabaseDialog`), sized at `1280x800`.
+    *   Subclass `DSDialog` (`ClipDatabaseDialog`), preferred size `1240x760`, minimum `920x520`.
     *   Left Master Pane: `DSSearchInput` (300ms debounce), filter pills, `DSTableWidget`, pagination stepper.
     *   Right Detail Drawer: single-selection editable form with dirty-state checking; multi-selection bulk summary.
-    *   Integrates `FilePresenceWorker` (prioritizing visible viewport rows) and `ClipEditCoordinator`.
+    *   Integrates `FilePresenceWorker` (prioritizing visible viewport rows) and the `op_clip_edit` plane save path.
     *   `Stage into Rename Table` closes dialog and hands off clips to main window.
 
 ---

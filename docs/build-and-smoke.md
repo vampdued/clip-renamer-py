@@ -2,6 +2,8 @@
 
 Personal-use packaging: a lean, single-file PyInstaller build (`onefile`) by default, or an optional `onedir` folder — no signing, no installer. `ffmpeg` / `ffprobe` are **never bundled**; they must be on `PATH` for probing to work. Unused Qt subsystems and translations are pruned for minimum file footprint (~52 MB standalone executable).
 
+> **Decided, not yet the script default (E1 + E3):** the release build is the onedir folder plus portable data — build with `uv run --extra dev python scripts/build_exe.py --onedir`, then place an empty `clip-renamer.portable` file beside `ClipRenamer.exe` so the exe's folder becomes the Data Directory (`--data-dir` / `CLIP_RENAMER_DATA_DIR` override it; the TMDB token stays in the OS keyring; ffmpeg/ffprobe stay PATH-only). Do not change the onefile-default lines above until `scripts/build_exe.py` itself changes its default; they describe the script as it stands.
+
 ## Build
 
 ```powershell
@@ -20,7 +22,9 @@ Expect the script to end with `Build complete: ...\dist\ClipRenamer.exe (52.2 MB
 
 ```powershell
 uv run ruff check .
+uv run ruff format --check .
 uv run pytest
+cd cloudflare-worker && node --test worker.test.js
 ```
 
 ## Frozen-exe smoke (after every build)
@@ -45,7 +49,7 @@ The first frozen launch takes ~15–30 s (unpack + SQLite init); later launches 
    # [(1,), (2,), (3,), (4,), (5,), (6,), (7,), (8,), (9,), (10,)]
    ```
 
-4. Windows shows the packaged version: `(Get-Item dist\ClipRenamer.exe).VersionInfo.FileVersion` matches `pyproject.toml`.
+4. Windows shows the packaged version: `(Get-Item dist\ClipRenamer.exe).VersionInfo.FileVersion` matches `pyproject.toml`. For an `--onedir` build, substitute `dist\ClipRenamer\ClipRenamer.exe` for `dist\ClipRenamer.exe` in this step and in the launch command above.
 5. Manual pass in the real window (no `QT_QPA_PLATFORM` override):
    - Launch is blank (`Untitled`); nothing auto-reopens.
    - Add clips → probe completes; rename a batch → **Ctrl+Z** restores the originals → **Ctrl+Y** re-applies them.

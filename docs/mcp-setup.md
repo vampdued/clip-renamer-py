@@ -46,7 +46,7 @@ Safety features:
 | Tool | What it does | Changes state? |
 |---|---|---|
 | `working_set.list` | Live GUI table read: in-memory clips, metadata, proposed names, dirty state | No |
-| `working_set.update` | Live GUI table update: applies metadata changes with session undo (Ctrl+Z) | No disk/file changes; in-memory GUI only |
+| `working_set.update` | Live GUI table update: applies metadata changes with session undo (Ctrl+Z) | No disk/file changes; in-memory GUI only; confirm-gated like other mutations |
 | `plan` | Dry-run: builds a Rename Plan for files/dirs as JSON; saves the plan under the Data Directory | No media changes |
 | `execute` | Runs a plan verbatim (from `plan_id` or `plan_file`) | Yes - needs `confirm: true` |
 | `undo` | Rolls back a batch by stable id | Yes - needs `confirm: true` |
@@ -60,13 +60,14 @@ Safety features:
 
 `plan` also accepts `generate_nfo: true` to plan Kodi `.nfo` generation.
 
+The table above is the introductory subset (original + working-set tools). The full surface is 30 tools: add `instances.list`, `gui.snapshot`, `gui.screenshot`, `tmdb.cache`, `templates.detail`, `settings.read`, `plans.saved`, `clips.list`, `clip.get`, `clip.edit`, `codebook.edit`, `template.edit`, `template.add`, `template.delete`, `clip.enrich`, `clip.publish`, `clip.backfill`, and `redo` (plus `undo` with `kind=batch|data_edit`); see `docs/mcp-live-gui.md` for the live-GUI tools and `docs/mcp-usage-guide.md` for the workflow.
+
 ## Safety model
 
 - **Plan freely, confirm destructively.** `plan` and all read tools always run. `execute`,
   `undo`, and `codebook_add` refuse without explicit confirmation (CLI: `--yes`; MCP:
   `confirm: true`).
-- **Read-only mode.** `--read-only` (both frontends) blocks `execute`, `undo`, and
-  `codebook_add` entirely - even with confirmation. It is not a true no-write mode: startup
+- **Read-only mode.** `--read-only` (both frontends) blocks all mutations entirely - even with confirmation: `execute`, `undo`, `redo`, `codebook_add`, `codebook.edit`, `template.edit`/`template.add`/`template.delete`, `clip.edit`, `clip.publish`, `clip.backfill` (apply), `clip.enrich` (apply), and `working_set.update`. It is not a true no-write mode: startup
   still initializes the Data Directory and database, `plan` still saves plan JSON, and
   `enrich_movie` may write the TMDB cache. It never changes media files. To register a
   read-only client, append `--read-only` to the command (OpenCode) or `args`

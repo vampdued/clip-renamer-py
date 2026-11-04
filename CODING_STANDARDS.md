@@ -85,3 +85,4 @@ To update widget styles based on state (e.g. focus, hover, error, active):
 - Business logic (`rename_engine.py`, `template_engine.py`, `database/`, `tmdb.py`, `control_plane.py`, etc.) must remain completely headless and free of any `PySide6` imports.
 - Controllers (`ui/controllers/`) coordinate between presentation and headless services.
 - Background asynchronous tasks (TMDB lookups, media probing) must use sequence-guarded workers (`ui/seq_worker.py`) so out-of-order or stale results are discarded automatically.
+- `registry.py` and `dispatcher.py` are headless (no PySide6 imports). Frontend code (CLI, MCP, GUI) must route op calls through `dispatcher.dispatch`, never call `op_*` directly, except trusted local use; the completeness check is `tests/test_dispatcher.py`.

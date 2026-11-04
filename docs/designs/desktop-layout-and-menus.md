@@ -55,12 +55,12 @@ Desktop media management requires rapid scanning, batch selection, and iterative
 ### CUJ 2: Selection-Aware Batch Renaming
 *   **Given**: 15 clips are loaded in the table. None are currently selected.
 *   **When**: The operator inspects the bottom action bar.
-*   **Then**: `Rename Selected` is visually disabled (`isEnabled() == False`) with text `Rename Selected`, while `Preview All` reads `Preview All (15)`. When the operator selects 4 rows, `rename_btn` dynamically updates to `Rename Selected (4)` and becomes enabled with emerald commit styling (`variant="commit"`).
+*   **Then**: `Rename Selected` is visually disabled (`isEnabled() == False`) with text `Rename Selected`. When the operator selects 4 rows, `rename_btn` dynamically updates to `Rename Selected (4)` and becomes enabled with emerald commit styling (`variant="commit"`). (Deviation: there is no footer `Preview All` button, so no `Preview All (15)` label exists; preview runs from the Tools/View menus.)
 
 ### CUJ 3: Table Layout Customization via Main Menu
 *   **Given**: An operator working on an ultra-wide monitor wants to inspect audio codec and channels columns.
 *   **When**: The operator navigates to `View -> Columns ▸` in the menu bar and checks `Audio Codec` and `Audio Channels`.
-*   **Then**: The table displays both columns immediately, and subsequent right-clicks on the table header reflect the same checked state. Clicking `View -> Columns -> Reset Column Layout` restores default column visibility.
+*   **Then**: The table displays both columns immediately, and subsequent right-clicks on the table header reflect the same checked state. Clicking `View -> Columns -> Reset Column Visibility` restores default column visibility.
 
 ## Technical Plan (Architecture)
 
@@ -236,7 +236,7 @@ Split `create_menus()` into 6 modular builders:
    - `Columns ▸`: Submenu that connects `aboutToShow` to rebuild actions via `table_controller.create_column_menu()`.
    - Separator, `Refresh Previews (F5)` connected to `self.preview_all()`.
 4. `_create_tools_menu()`:
-   - `Preview All New Names (Ctrl+P)` (runs `self.preview_all()`), `Dry-Run Plan (Ctrl+D)`.
+   - `Preview All New Names` (runs `self.preview_all()`), `Dry-Run Plan`. (Neither action has a keyboard shortcut in code.)
    - Separator, `Clip Database Manager… (Ctrl+Shift+D)`, `Rename History & Undo Log…`.
    - Separator, `Open Log File`.
 5. `_create_settings_menu()`:
@@ -255,6 +255,10 @@ Split `create_menus()` into 6 modular builders:
 
 - **Instantiation**:
   ```python
+  # NOTE (live at fb27657): no footer Preview button exists. Preview runs via
+  # Tools -> "Preview All New Names" and View -> "Refresh Previews" (F5),
+  # both wired to preview_all(). The footer holds only History + Rename Selected.
+  # The preview_all_btn lines below are the unimplemented part of this spec.
   self.preview_all_btn = DSButton("Preview All", variant="default", size="sm", icon_name="preview")
   self.preview_all_btn.setEnabled(False)
   self.preview_all_btn.clicked.connect(self.preview_all)
@@ -281,8 +285,8 @@ Split `create_menus()` into 6 modular builders:
           self.selection_count_label.setText(f"{total} files")
           self.rename_btn.setText("Rename Selected")
           self.rename_btn.setEnabled(False)
-      self.preview_all_btn.setText(f"Preview All ({total})" if total > 0 else "Preview All")
-      self.preview_all_btn.setEnabled(total > 0)
+      # Deviation: the two preview_all_btn lines above have no counterpart in
+      # rename_app.py — update_selection_counter updates only rename_btn.
   ```
 
 --------------------------------------------------------------------------------
@@ -354,7 +358,7 @@ Split `create_menus()` into 6 modular builders:
             1. `_create_file_menu()`: File operations, Project persistence, Exit.
             2. `_create_edit_menu()`: Undo, Redo, Select All/None/Invert, `remove_clips_action` with `WidgetWithChildrenShortcut`.
             3. `_create_view_menu()`: Toggle Inspector Panel (`Ctrl+B`), Columns ▸ submenu (dynamically rebuilt via `table_controller.create_column_menu()`), `Refresh Previews (F5)` connected to `self.preview_all()`.
-            4. `_create_tools_menu()`: `Preview All New Names (Ctrl+P)`, Dry-Run Plan, Clip Database Manager…, Rename History & Undo Log…, Open Log File.
+            4. `_create_tools_menu()`: `Preview All New Names`, Dry-Run Plan, Clip Database Manager…, Rename History & Undo Log…, Open Log File.
             5. `_create_settings_menu()`: Theme ▸, Collision Strategy ▸, Media Preferences without ellipses (`Use Standard Resolutions`, `Include Media Format (HDR/DoVi)`), Kodi NFO, Manage Actresses…, Naming Templates & Presets…, TMDB API Token…, `Library Catalogue ▸` submenu.
             6. `_create_help_menu()`: About Clip Renamer, Documentation & GitHub…
     *   **Footer Status Bar Modernization**:
@@ -363,8 +367,7 @@ Split `create_menus()` into 6 modular builders:
         *   Update `update_selection_counter()`:
             *   When `selected > 0`: `rename_btn.setText(f"Rename Selected ({selected})")`, enabled.
             *   When `selected == 0`: `rename_btn.setText("Rename Selected")`, disabled.
-            *   When `total > 0`: `preview_all_btn.setText(f"Preview All ({total})")`, enabled.
-            *   When `total == 0`: `preview_all_btn.setText("Preview All")`, disabled.
+            *   Deviation: the `preview_all_btn` text/enabled lines above are unimplemented — the footer has no Preview button (see §5 note).
 
 #### `tests/test_ui_layout.py` (Create)
 *   **Type / Scope**: UI & Layout Unit Test Suite

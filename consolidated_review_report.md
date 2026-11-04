@@ -1,5 +1,7 @@
 # Consolidated Review Report: Single-Instance Live GUI Copilot & Universal MCP Setup
 
+> **Historical design artifact (2026-10-30) — do not follow as spec.** The live-GUI copilot has since been built and changed: the as-built surface is documented in `docs/mcp-live-gui.md`, `docs/mcp-setup.md`, and `docs/mcp-usage-guide.md`. In particular, `working_set.get` was dropped (see TASK-M2 below) and the registry/dispatcher (`registry.py`, `dispatcher.py`) now govern the CLI/MCP surface.
+
 **Target Document:** `docs/designs/live-gui-copilot-and-mcp-setup.md` (Lines 1–411)  
 **Evaluation Standard:** Full EGM Goldfish Review Protocol (Preset 1: Consolidated Full Flow)  
 **Auditing Stages Synthesized:**

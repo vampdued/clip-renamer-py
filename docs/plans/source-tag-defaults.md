@@ -1,5 +1,7 @@
 # Plan — Source Tag Defaults (pick-list + canonical vocabulary)
 
+> Implemented — historical plan record. The live vocabulary is `source_tags.py`; do not edit this plan as spec.
+
 Status: **implemented** — see "As built" at the end for the deltas from this plan.
 
 ## Goal
