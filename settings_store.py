@@ -32,7 +32,7 @@ VALID_MOVIE_SEARCH_MODES = {"hybrid", "cache_only", "live_only"}
 class AppConfig:
     """Strongly-typed application configuration and UI layout state."""
 
-    theme: str = "light"
+    theme: str = "dark"
     last_dir: str = field(default_factory=lambda: os.path.expanduser("~"))
     collision_strategy: str = DEFAULT_COLLISION_STRATEGY
     generate_nfo: bool = True

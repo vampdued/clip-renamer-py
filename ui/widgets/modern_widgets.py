@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
     QStyleOptionViewItem,
     QApplication,
 )
-from design_system import DSButton
+from design_system import DSButton, get_brand_mark_pixmap
 from design_system.icons import get_icon
 from design_system.tokens import active_tokens, SpatialTokens
 
@@ -413,7 +413,12 @@ class EmptyDropZoneOverlay(QWidget):
         root_layout.addWidget(self.card)
 
     def _update_icon(self):
-        """Set hero icon: prefers custom app logo, falls back to vector film icon."""
+        """Set hero icon: theme-adaptive vector clapperboard mark, falling back to app logo or film icon."""
+        mark_pixmap = get_brand_mark_pixmap(size=72)
+        if mark_pixmap and not mark_pixmap.isNull():
+            self.icon_label.setPixmap(mark_pixmap)
+            return
+
         candidates = [
             "app_icon.png",
             os.path.join(getattr(sys, "_MEIPASS", ""), "app_icon.png") if getattr(sys, "_MEIPASS", None) else None,

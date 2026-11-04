@@ -11,7 +11,7 @@ from settings_store import AppConfig, SettingsStore
 
 def test_default_config():
     cfg = AppConfig()
-    assert cfg.theme == "light"
+    assert cfg.theme == "dark"
     assert cfg.collision_strategy == "ask"
     assert cfg.generate_nfo is True
     assert cfg.sidebar_visible is True
@@ -92,7 +92,7 @@ def test_corrupt_recovery_creates_backup(tmp_path):
     loaded = store.load()
 
     # Must return clean defaults without raising
-    assert loaded.theme == "light"
+    assert loaded.theme == "dark"
     assert loaded.collision_strategy == "ask"
 
     # Must have created .bak backup file
@@ -106,7 +106,7 @@ def test_get_set_update(tmp_path):
     settings_file = str(tmp_path / "live.json")
     store = SettingsStore(settings_file)
 
-    assert store.get("theme") == "light"
+    assert store.get("theme") == "dark"
     assert store.get("nonexistent", "fallback") == "fallback"
 
     store.set("theme", "nord")

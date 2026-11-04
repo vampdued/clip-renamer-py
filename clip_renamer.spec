@@ -22,6 +22,8 @@ app_name = 'ClipRenamer'
 raw_datas = [
     ('app.ico', '.'),
     ('app_icon.png', '.'),
+    ('design_system/fonts', 'design_system/fonts'),
+    ('design_system/brand', 'design_system/brand'),
 ]
 datas = [(src, dest) for (src, dest) in raw_datas if os.path.exists(src)]
 # keyring loads its OS backends via entry points, which the analysis cannot

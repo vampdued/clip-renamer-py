@@ -21,7 +21,6 @@ from PySide6.QtCore import (
     QTimer,
     QByteArray,
     QThreadPool,
-    qVersion,
     QEvent,
     QUrl,
 )
@@ -1303,23 +1302,21 @@ class ClipRenamerApp(QMainWindow):
         self._refresh_recent_projects_menu()
 
     def show_about_dialog(self):
-        ffmpeg_status = 'Available' if self.ffmpeg_available else 'Missing'
-        ffprobe_status = 'Available' if self.ffprobe_available else 'Missing'
-        log_path = os.path.abspath(self.log_path)
-        try:
-            qt_version = qVersion()
-        except Exception:
-            qt_version = 'Unknown'
-        text = (
-            f"<b>Clip Renamer</b><br>Version: {__version__}<br><br>"
-            f"Qt Version: {qt_version}<br>"
-            f"Threads (max): {self.thread_pool.maxThreadCount()}<br>"
-            f"ffmpeg: {ffmpeg_status}<br>ffprobe: {ffprobe_status}<br>"
-            f"Log File: {log_path}<br><br>"
-            f"Settings File: {os.path.abspath(self.settings_path)}<br>"
-            f"History: SQLite ({self.history_repo.count()} batch(es))<br>"
+        from ui.dialogs.about_dialog import AboutDialog
+
+        batch_count = self.history_repo.count() if hasattr(self, "history_repo") and self.history_repo else 0
+        thread_count = self.thread_pool.maxThreadCount() if hasattr(self, "thread_pool") and self.thread_pool else 1
+
+        dlg = AboutDialog(
+            self,
+            ffmpeg_available=self.ffmpeg_available,
+            ffprobe_available=self.ffprobe_available,
+            log_path=self.log_path,
+            settings_path=self.settings_path,
+            batch_count=batch_count,
+            thread_count=thread_count,
         )
-        QMessageBox.information(self, "About Clip Renamer", text)
+        dlg.exec()
 
     def create_status_bar(self):
         status_bar = self.statusBar()

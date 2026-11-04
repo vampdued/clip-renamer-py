@@ -1,12 +1,13 @@
-"""design_system.tokens — Central Design Tokens for Clip Renamer Pro.
+"""design_system.tokens — Central Design Tokens for Clip Renamer.
 
-The "Studio" visual language: calm LCD-calibrated surfaces, soft tinted
-selections, and color-coded media badges. Studio Light is the default theme.
+The "Studio" visual language: calm LCD-calibrated surfaces, soft warm brand
+selections, and color-coded media badges. Studio Dark is the default theme,
+anchored on Deep Charcoal (#202124) and vibrant Brand Orange (#FF6500).
 
 Accessibility contract: solid accent fills always pair with a dedicated
-"on-fill" text token (``TEXT_ON_ACCENT`` / ``TEXT_ON_COMMIT``). Studio Dark
-therefore flips solid fills to *dark* on-fill text so bright accents stay
-WCAG AA-compliant; light themes use white on-fill text over deeper fills.
+"on-fill" text token (``TEXT_ON_ACCENT`` / ``TEXT_ON_COMMIT``). For Brand Orange
+(#FF6500), dark Deep Charcoal (#202124) text is enforced to guarantee WCAG AA
+5.45:1 compliance (whereas white text on orange achieves only 2.95:1).
 """
 
 from __future__ import annotations
@@ -82,35 +83,35 @@ class ColorTokens:
     ICON_COLOR: str
 
 
-# === Studio Light — crisp cool-gray canvas, white cards, vivid cobalt accent ===
+# === Studio Light — crisp clean-gray canvas, pure white cards, vibrant brand orange ===
 LIGHT_TOKENS = ColorTokens(
-    BG_CANVAS="#f4f6f8",
+    BG_CANVAS="#f6f7f9",
     BG_SURFACE="#ffffff",
     BG_ELEVATED="#ffffff",
-    BG_SUBTLE="#f8fafc",
-    BG_HOVER="#eef2f6",
-    BG_INSET="#eef1f5",
-    BORDER_SUBTLE="#e8edf2",
-    BORDER_DEFAULT="#d0d7de",
-    BORDER_STRONG="#b8c2cc",
-    BORDER_FOCUS="#1d6fdb",
-    # Contrast vs surfaces: Primary ~15:1 (AAA), Secondary ~7:1 (AAA), Muted ~5:1 (AA)
-    TEXT_PRIMARY="#1f2328",
-    TEXT_SECONDARY="#57606a",
-    TEXT_MUTED="#6e7781",
-    TEXT_DISABLED="#a9b1ba",
-    TEXT_ON_ACCENT="#ffffff",  # white on #1d6fdb ≈ 4.9:1 (AA)
+    BG_SUBTLE="#fafafa",
+    BG_HOVER="#f0f2f5",
+    BG_INSET="#f0f2f5",
+    BORDER_SUBTLE="#eeeeee",
+    BORDER_DEFAULT="#e3e3e3",
+    BORDER_STRONG="#c8ccd0",
+    BORDER_FOCUS="#ff6500",
+    # Contrast vs surfaces: Primary 16.1:1 (AAA), Secondary ~7:1 (AAA), Muted ~4.8:1 (AA)
+    TEXT_PRIMARY="#202124",
+    TEXT_SECONDARY="#5f6368",
+    TEXT_MUTED="#75797f",
+    TEXT_DISABLED="#a0a5aa",
+    TEXT_ON_ACCENT="#202124",  # charcoal on #ff6500 ≈ 5.45:1 (WCAG AA)
     TEXT_ON_COMMIT="#ffffff",  # white on #047857 ≈ 5.4:1
-    ACCENT_PRIMARY="#1d6fdb",
-    ACCENT_PRIMARY_HOVER="#1b61bf",
+    ACCENT_PRIMARY="#ff6500",
+    ACCENT_PRIMARY_HOVER="#e55b00",
     ACCENT_COMMIT="#047857",
     ACCENT_COMMIT_HOVER="#065f46",
     ACCENT_DANGER="#dc2626",
     ACCENT_DANGER_HOVER="#b91c1c",
     ACCENT_WARNING="#b45309",
-    ACCENT_INFO="#1d6fdb",
-    SELECTION_BG="#e3edfc",
-    SELECTION_FG="#1b61bf",
+    ACCENT_INFO="#ff6500",
+    SELECTION_BG="#fff2e8",
+    SELECTION_FG="#202124",
     BADGE_4K_BG="#fef3c7",
     BADGE_4K_FG="#92400e",
     BADGE_4K_BORDER="#fcd34d",
@@ -126,46 +127,46 @@ LIGHT_TOKENS = ColorTokens(
     BADGE_DOVI_BG="#ffe4e6",
     BADGE_DOVI_FG="#be123c",
     BADGE_DOVI_BORDER="#fda4af",
-    BADGE_SDR_BG="#f8fafc",
+    BADGE_SDR_BG="#f4f4f4",
     BADGE_SDR_FG="#475569",
-    BADGE_SDR_BORDER="#cbd5e1",
-    BADGE_MUTED_BG="#f1f5f9",
+    BADGE_SDR_BORDER="#e3e3e3",
+    BADGE_MUTED_BG="#f4f4f4",
     BADGE_MUTED_FG="#475569",
-    BADGE_MUTED_BORDER="#cbd5e1",
+    BADGE_MUTED_BORDER="#e3e3e3",
     BADGE_DANGER_BG="#fee2e2",
     BADGE_DANGER_FG="#991b1b",
     BADGE_DANGER_BORDER="#fca5a5",
-    ICON_COLOR="#57606a",
+    ICON_COLOR="#5f6368",
 )
 
-# === Studio Dark — near-black canvas, slate surfaces, vivid cobalt accent ===
+# === Studio Dark — Deep Charcoal (#202124) surfaces, vibrant brand orange accent ===
 DARK_TOKENS = ColorTokens(
-    BG_CANVAS="#141618",
-    BG_SURFACE="#1c1e22",
-    BG_ELEVATED="#22252a",
-    BG_SUBTLE="#181a1d",
-    BG_HOVER="#24282e",
-    BG_INSET="#22252a",
-    BORDER_SUBTLE="#26292e",
-    BORDER_DEFAULT="#30363d",
-    BORDER_STRONG="#444c56",
-    BORDER_FOCUS="#4c9ff5",
-    TEXT_PRIMARY="#e6edf3",
-    TEXT_SECONDARY="#a8b3bd",
-    TEXT_MUTED="#8b949e",
-    TEXT_DISABLED="#5c6670",
-    TEXT_ON_ACCENT="#0b1220",  # dark ink on #4c9ff5 ≈ 7.1:1 (AAA)
+    BG_CANVAS="#141517",
+    BG_SURFACE="#202124",
+    BG_ELEVATED="#292a2d",
+    BG_SUBTLE="#1a1b1d",
+    BG_HOVER="#2f3136",
+    BG_INSET="#1a1b1d",
+    BORDER_SUBTLE="#2b2d31",
+    BORDER_DEFAULT="#383a40",
+    BORDER_STRONG="#4f525a",
+    BORDER_FOCUS="#ff6500",
+    TEXT_PRIMARY="#ffffff",
+    TEXT_SECONDARY="#c9c9c9",
+    TEXT_MUTED="#8f9297",
+    TEXT_DISABLED="#5f6368",
+    TEXT_ON_ACCENT="#202124",  # charcoal on #ff6500 ≈ 5.45:1 (WCAG AA)
     TEXT_ON_COMMIT="#04291b",  # dark ink on #34d399 ≈ 8.9:1 (AAA)
-    ACCENT_PRIMARY="#4c9ff5",
-    ACCENT_PRIMARY_HOVER="#7db8f8",
+    ACCENT_PRIMARY="#ff6500",
+    ACCENT_PRIMARY_HOVER="#ff7a1f",
     ACCENT_COMMIT="#34d399",
     ACCENT_COMMIT_HOVER="#6ee7b7",
     ACCENT_DANGER="#ef4444",
     ACCENT_DANGER_HOVER="#dc2626",
     ACCENT_WARNING="#f59e0b",
-    ACCENT_INFO="#4c9ff5",
-    SELECTION_BG="#16283f",
-    SELECTION_FG="#8ec4f9",
+    ACCENT_INFO="#ff7a1f",
+    SELECTION_BG="#382114",
+    SELECTION_FG="#ffffff",
     BADGE_4K_BG="#3b2606",
     BADGE_4K_FG="#fcd34d",
     BADGE_4K_BORDER="#784b0f",
@@ -181,23 +182,23 @@ DARK_TOKENS = ColorTokens(
     BADGE_DOVI_BG="#3b121b",
     BADGE_DOVI_FG="#fb7185",
     BADGE_DOVI_BORDER="#881337",
-    BADGE_SDR_BG="#21262d",
+    BADGE_SDR_BG="#292a2d",
     BADGE_SDR_FG="#94a3b8",
-    BADGE_SDR_BORDER="#334155",
-    BADGE_MUTED_BG="#21262d",
+    BADGE_SDR_BORDER="#383a40",
+    BADGE_MUTED_BG="#292a2d",
     BADGE_MUTED_FG="#94a3b8",
-    BADGE_MUTED_BORDER="#334155",
+    BADGE_MUTED_BORDER="#383a40",
     BADGE_DANGER_BG="#3b1b1f",
     BADGE_DANGER_FG="#fca5a5",
     BADGE_DANGER_BORDER="#7f1d1d",
-    ICON_COLOR="#c9d1d9",
+    ICON_COLOR="#c9c9c9",
 )
 
 
 @dataclass(frozen=True)
 class TypographyTokens:
     FONT_FAMILY_SANS: str = (
-        '"Segoe UI Variable", "Segoe UI", "Nirmala UI", "Inter", -apple-system, "SF Pro Text", Roboto, sans-serif'
+        '"Inter", "Segoe UI Variable", "Segoe UI", "Nirmala UI", -apple-system, "SF Pro Text", Roboto, sans-serif'
     )
     FONT_FAMILY_MONO: str = '"Consolas", "Cascadia Code", "JetBrains Mono", "Courier New", monospace'
 

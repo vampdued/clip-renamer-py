@@ -53,3 +53,37 @@ def test_window_icon_and_brand_elements(renamer_app):
     assert drop_pixmap is not None
     assert not drop_pixmap.isNull()
     assert drop_pixmap.width() > 0
+
+
+def test_brand_assets_and_about_dialog():
+    from design_system.brand import get_brand_mark_pixmap, get_brand_lockup_pixmap
+    from ui.dialogs.about_dialog import AboutDialog
+
+    # Mark pixmaps for both themes
+    light_mark = get_brand_mark_pixmap(theme="light", size=72)
+    assert light_mark is not None and not light_mark.isNull()
+    assert light_mark.width() > 0
+
+    dark_mark = get_brand_mark_pixmap(theme="dark", size=72)
+    assert dark_mark is not None and not dark_mark.isNull()
+    assert dark_mark.width() > 0
+
+    # Lockup pixmaps
+    light_lockup = get_brand_lockup_pixmap(theme="light", width=240, height=75)
+    assert light_lockup is not None and not light_lockup.isNull()
+
+    dark_lockup = get_brand_lockup_pixmap(theme="dark", width=240, height=75)
+    assert dark_lockup is not None and not dark_lockup.isNull()
+
+    # About dialog instantiation
+    dlg = AboutDialog(
+        ffmpeg_available=True,
+        ffprobe_available=True,
+        log_path="test.log",
+        settings_path="settings.json",
+        batch_count=5,
+        thread_count=4,
+    )
+    assert dlg.windowTitle() == "About Clip Renamer"
+    assert dlg.lockup_lbl.pixmap() is not None
+    dlg.close()

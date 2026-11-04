@@ -15,6 +15,7 @@ from design_system.tokens import (
 )
 from design_system.styles import build_stylesheet
 from design_system.icons import get_icon, set_global_icon_color, get_qss_icon_path, refresh_registered_icons
+from design_system.brand import get_brand_mark_pixmap, get_brand_lockup_pixmap, resolve_brand_asset_path
 from design_system.components import (
     DSButton,
     DSLineEdit,
@@ -85,6 +86,9 @@ __all__ = [
     "set_global_icon_color",
     "get_qss_icon_path",
     "refresh_registered_icons",
+    "get_brand_mark_pixmap",
+    "get_brand_lockup_pixmap",
+    "resolve_brand_asset_path",
     "DSButton",
     "DSLineEdit",
     "DSSearchInput",

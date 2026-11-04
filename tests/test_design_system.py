@@ -47,15 +47,15 @@ def test_design_system_tokens():
     dark = get_tokens("dark")
     light = get_tokens("light")
 
-    assert dark.BG_CANVAS == "#141618"
-    assert dark.ACCENT_PRIMARY == "#4c9ff5"
+    assert dark.BG_CANVAS == "#141517"
+    assert dark.ACCENT_PRIMARY == "#ff6500"
     assert dark.ACCENT_COMMIT == "#34d399"
-    assert dark.TEXT_PRIMARY == "#e6edf3"
+    assert dark.TEXT_PRIMARY == "#ffffff"
 
-    assert light.BG_CANVAS == "#f4f6f8"
-    assert light.ACCENT_PRIMARY == "#1d6fdb"
+    assert light.BG_CANVAS == "#f6f7f9"
+    assert light.ACCENT_PRIMARY == "#ff6500"
     assert light.ACCENT_COMMIT == "#047857"
-    assert light.TEXT_PRIMARY == "#1f2328"
+    assert light.TEXT_PRIMARY == "#202124"
 
 
 def test_token_attribute_completeness_and_hex_validity():
@@ -332,6 +332,7 @@ def test_font_engine_configuration_and_tokens():
 
     # 1. Verify TypographyTokens contains Nirmala UI for complex Indic scripts
     tokens = TypographyTokens()
+    assert '"Inter"' in tokens.FONT_FAMILY_SANS
     assert '"Segoe UI Variable"' in tokens.FONT_FAMILY_SANS
     assert '"Nirmala UI"' in tokens.FONT_FAMILY_SANS
 
