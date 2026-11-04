@@ -557,6 +557,7 @@ def test_stdio_wire_lists_all_tools(tmp_path):
                 "clip.backfill",
                 "codebook.edit",
                 "template.edit",
+                "template.delete",
                 "template.add",
                 "working_set.list",
                 "working_set.update",
@@ -583,6 +584,7 @@ def test_stdio_wire_lists_all_tools(tmp_path):
             "clip.backfill",
             "codebook.edit",
             "template.edit",
+            "template.delete",
             "template.add",
         ):
             assert schemas[tool_name]["confirm"], tool_name

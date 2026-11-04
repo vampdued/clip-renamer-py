@@ -114,7 +114,7 @@ resolved once per invocation so `plan`/`execute` share the target's plan
 store and feed.
 
 **Target echo (`data_dir` + `instance_id`):** every MCP tool result —
-success AND error, all 26 tools (count derives from `def tool_` in
+success AND error, all 29 tools (count derives from `def tool_` in
 `clip_mcp/server.py`) — carries two top-level stamps naming the
 *effective* target the call ran against: `data_dir` (the targeted
 instance's directory when `instance_id` is given, otherwise the server

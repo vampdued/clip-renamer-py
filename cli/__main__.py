@@ -43,6 +43,7 @@ from control_plane import (
     op_resolve_actress,
     op_settings_read,
     op_template_add,
+    op_template_delete,
     op_template_edit,
     op_templates,
     op_templates_detail,
@@ -185,7 +186,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--yes",
         action="store_true",
         default=_SUPPRESS,
-        help="Confirm state-changing operations (execute, undo, codebook add/edit, clip edit/enrich/publish, backfill --apply, template add/edit).",
+        help="Confirm state-changing operations (execute, undo, codebook add/edit, clip edit/enrich/publish, backfill --apply, template add/edit/delete).",
     )
     globals_p.add_argument(
         "--instance-id",
@@ -201,7 +202,7 @@ def build_parser() -> argparse.ArgumentParser:
         "probe, resolve, enrich, and inspect — all as JSON. Shares the GUI's "
         "Data Directory by default.",
         epilog="Safety: 'plan' never changes media files. 'execute', 'undo', "
-        "'codebook add/edit', 'clip edit/enrich/publish', 'backfill --apply' and 'template add/edit' "
+        "'codebook add/edit', 'clip edit/enrich/publish', 'backfill --apply' and 'template add/edit/delete' "
         "require --yes (and are disabled entirely by --read-only). 'backfill' without --apply and "
         "'clip enrich' without --apply are dry runs.",
     )
@@ -469,8 +470,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_clip_enrich_args(ce_top)
 
-    tp = sub.add_parser("template", help="Custom template preset add/edit (revision-checked).", parents=[globals_p])
-    tpsub = tp.add_subparsers(dest="template_command", required=True, metavar="<add|edit>")
+    tp = sub.add_parser(
+        "template", help="Custom template preset add/edit/delete (revision-checked).", parents=[globals_p]
+    )
+    tpsub = tp.add_subparsers(dest="template_command", required=True, metavar="<add|edit|delete>")
     tpa = tpsub.add_parser("add", help="Add a custom template preset. Requires --yes.", parents=[globals_p])
     tpa.add_argument("--name", required=True, help="Preset name (must not already exist).")
     tpa.add_argument("--pattern", required=True, help="Naming pattern.")
@@ -480,6 +483,11 @@ def build_parser() -> argparse.ArgumentParser:
     tpe.add_argument("--name", required=True, help="Preset name.")
     tpe.add_argument("--pattern", required=True, help="New naming pattern.")
     tpe.add_argument("--expected-revision", required=True, help="64-char SHA-256 revision from 'templates-detail'.")
+    tpd = tpsub.add_parser(
+        "delete", help="Delete a custom template preset, revision-checked. Requires --yes.", parents=[globals_p]
+    )
+    tpd.add_argument("--name", required=True, help="Preset name.")
+    tpd.add_argument("--expected-revision", required=True, help="64-char SHA-256 revision from 'templates-detail'.")
 
     return p
 
@@ -620,6 +628,8 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
     if args.command == "template":
         if args.template_command == "add":
             return op_template_add(cp, name=args.name, pattern=args.pattern, confirmed=args.yes)
+        if args.template_command == "delete":
+            return op_template_delete(cp, name=args.name, expected_revision=args.expected_revision, confirmed=args.yes)
         return op_template_edit(
             cp, name=args.name, pattern=args.pattern, expected_revision=args.expected_revision, confirmed=args.yes
         )

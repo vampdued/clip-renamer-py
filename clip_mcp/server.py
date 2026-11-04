@@ -49,6 +49,7 @@ from control_plane import (
     op_resolve_actress,
     op_settings_read,
     op_template_add,
+    op_template_delete,
     op_template_edit,
     op_templates,
     op_templates_detail,
@@ -740,6 +741,30 @@ def tool_template_add(
     )
 
 
+def tool_template_delete(
+    cp: ControlPlane,
+    name: str,
+    expected_revision: Optional[str] = None,
+    confirm: bool = False,
+    instance_id: Optional[str] = None,
+) -> str:
+    """Delete a custom template preset, SHA-256 revision-checked.
+
+    ``expected_revision`` is the per-preset SHA-256 from templates.detail — a
+    mismatch refuses with the current definition echoed. Factory presets are
+    immutable. Requires confirm=true. ``instance_id`` targets another live instance's data dir
+    (default: this process's startup data dir).
+    """
+    return _call(
+        cp,
+        op_template_delete,
+        name=name,
+        expected_revision=expected_revision,
+        confirmed=confirm,
+        instance_id=instance_id,
+    )
+
+
 def tool_codebook_add(
     cp: ControlPlane,
     name: str,
@@ -879,6 +904,12 @@ _TOOL_SPECS = [
         "template.add",
         tool_template_add,
         "Add a custom template preset (refuses duplicates). Requires confirm=true." + _TARGETING_TAIL,
+    ),
+    (
+        "template.delete",
+        tool_template_delete,
+        "Delete a custom template preset, SHA-256 revision-checked. Factory presets are immutable. Requires confirm=true."
+        + _TARGETING_TAIL,
     ),
     (
         "undo",
