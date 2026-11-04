@@ -330,14 +330,25 @@ def tool_working_set_update(
     cp: ControlPlane,
     updates: List[Dict[str, Any]],
     preserve_focused: bool = True,
+    confirm: bool = False,
     instance_id: Optional[str] = None,
 ) -> str:
     """Apply in-memory metadata updates to the active GUI window with session undo.
 
     Updates table rows in-memory, regenerates live filename previews, marks the
     project dirty, and pushes an atomic command onto the GUI session undo stack (Ctrl+Z).
+
+    Requires confirm=true: agent-driven working-set updates used to bypass
+    GUI-side confirms, so they are confirm-gated like any other destructive op.
     """
-    return _call(cp, op_working_set_update, updates=updates, preserve_focused=preserve_focused, instance_id=instance_id)
+    return _call(
+        cp,
+        op_working_set_update,
+        updates=updates,
+        preserve_focused=preserve_focused,
+        confirmed=confirm,
+        instance_id=instance_id,
+    )
 
 
 def tool_templates(
@@ -790,7 +801,8 @@ _TOOL_SPECS = [
     (
         "working_set.update",
         tool_working_set_update,
-        "Apply in-memory metadata updates to the active GUI window with session undo (Ctrl+Z)." + _TARGETING_TAIL,
+        "Apply in-memory metadata updates to the active GUI window with session undo (Ctrl+Z). Requires confirm=true."
+        + _TARGETING_TAIL,
     ),
     ("templates", tool_templates, "List naming template presets." + _TARGETING_TAIL),
     (

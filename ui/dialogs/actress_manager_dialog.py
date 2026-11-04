@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
 )
 
 import tmdb
+from control_plane import ControlPlaneError, NotFoundError, op_codebook_add, op_codebook_delete, op_codebook_edit
 from ui.dialogs.tmdb_import_dialog import TmdbImportDialog
 from ui.tmdb_worker import TmdbEnrichmentWorker
 from design_system import DSButton, clamp_dialog_to_screen
@@ -351,6 +352,8 @@ class ManageActressesDialog(QDialog):
         tmdb_cache: Any = None,
         actress_repo: Any = None,
         embedded: bool = False,
+        plane: Any = None,
+        instance_id: Optional[str] = None,
     ):
         super().__init__(parent)
         self.embedded = embedded
@@ -364,6 +367,12 @@ class ManageActressesDialog(QDialog):
         self.tmdb_cache = tmdb_cache
         self.actress_repo = actress_repo or (getattr(parent, "actress_repo", None) if parent else None)
         self.tmdb_client = getattr(parent, "tmdb_client", None) or tmdb.get_default_client()
+        # Phase 1b: when a control plane is supplied (the live
+        # DatabaseManager path), Save routes through plane ops; without one
+        # (standalone/legacy construction, tests) Save keeps the previous
+        # repository path. The live surface is the plane path.
+        self.plane = plane
+        self.instance_id = instance_id
 
         # Staging: Deep copy working data so Cancel discards everything safely
         self._original_data = copy.deepcopy(heroine_data or {})
@@ -1305,9 +1314,21 @@ class ManageActressesDialog(QDialog):
         if answer != QMessageBox.StandardButton.Yes:
             return
 
-        # The actress database is the single source of truth; there is no
-        # flat-file codebook anymore.
-        if self.actress_repo is not None:
+        if self.plane is not None:
+            errors = self._save_via_plane()
+            if errors:
+                QMessageBox.warning(
+                    self,
+                    "Save Changes",
+                    "Some actress changes could not be saved:\n"
+                    + "\n".join(errors)
+                    + "\n\nFix the entries or cancel to discard.",
+                )
+                return
+        elif self.actress_repo is not None:
+            # Legacy standalone path (no plane supplied): the previous
+            # repository save, unchanged. The live DatabaseManager path
+            # always supplies a plane and never takes this branch.
             try:
                 # The delete set is computed against the open-time snapshot,
                 # NOT the live repo: a remote codebook_add that landed after
@@ -1323,3 +1344,105 @@ class ManageActressesDialog(QDialog):
                 logger.warning("Could not sync actresses to database repository: %s", e)
 
         super().accept()
+
+    def _save_via_plane(self) -> List[str]:
+        """Commit staged changes through control-plane ops (Phase 1b).
+
+        Merge rules, decided by the recorded Q2 plane-concept staging
+        decision: the delete set is judged against the open-time snapshot
+        (remote adds that landed after opening are never touched; a delete
+        whose target already vanished is already achieved, not an error),
+        and updates write only the fields that changed against the
+        snapshot — so a concurrent edit to a field this dialog never
+        touched survives, while a contested field keeps the dialog's value
+        (explicit Save wins). Updates resolve the CURRENT repo entry and
+        spend its revision; an entry deleted remotely since opening is
+        re-added with the dialog's carried fields. Fields the dialog never
+        carries (biography, birthday, local photo, popularity) are never
+        written here, so a stale snapshot value can no longer clobber a
+        remote enrichment — a deliberate improvement over the old
+        upsert-all save. Returns a list of per-entry error strings; empty
+        means everything saved.
+        """
+        plane = self.plane
+        repo = plane.actress_repo
+        errors: List[str] = []
+
+        for old_name in set(self._original_data.keys()) - set(self.heroine_data.keys()):
+            try:
+                op_codebook_delete(plane, name=old_name, confirmed=True, instance_id=self.instance_id)
+            except NotFoundError:
+                pass  # Already gone: the delete's goal state already holds.
+            except ControlPlaneError as exc:
+                errors.append(f"Delete '{old_name}': {exc}")
+
+        for name, data in self.heroine_data.items():
+            if name not in self._original_data:
+                try:
+                    op_codebook_add(
+                        plane,
+                        name=name,
+                        code=data.get("code") or "",
+                        aliases=list(data.get("aliases") or []),
+                        tmdb_id=data.get("tmdb_id"),
+                        profile_path=data.get("profile_path"),
+                        tags=list(data.get("tags") or []),
+                        is_favorite=bool(data.get("is_favorite", False)),
+                        confirmed=True,
+                        instance_id=self.instance_id,
+                    )
+                except ControlPlaneError as exc:
+                    errors.append(f"Add '{name}': {exc}")
+                continue
+            snap = self._original_data[name]
+            fields: Dict[str, Any] = {}
+            if (data.get("code") or "") != (snap.get("code") or ""):
+                fields["code"] = data.get("code")
+            if list(data.get("aliases") or []) != list(snap.get("aliases") or []):
+                fields["aliases"] = list(data.get("aliases") or [])
+            # tmdb_id/profile_path are never cleared by this dialog's UI;
+            # a None here would mean a corrupted staged dict, and the op
+            # would refuse it — skip rather than fail the whole save on a
+            # field the dialog cannot clear.
+            if data.get("tmdb_id") is not None and data.get("tmdb_id") != snap.get("tmdb_id"):
+                fields["tmdb_id"] = data.get("tmdb_id")
+            if data.get("profile_path") is not None and data.get("profile_path") != snap.get("profile_path"):
+                fields["profile_path"] = data.get("profile_path")
+            if list(data.get("tags") or []) != list(snap.get("tags") or []):
+                fields["tags"] = list(data.get("tags") or [])
+            if bool(data.get("is_favorite", False)) != bool(snap.get("is_favorite", False)):
+                fields["is_favorite"] = bool(data.get("is_favorite", False))
+            if not fields:
+                continue
+            current = repo.get_by_name(name)
+            if current is None and data.get("tmdb_id"):
+                current = repo.get_by_tmdb_id(int(data.get("tmdb_id")))
+            if current is None:
+                try:
+                    op_codebook_add(
+                        plane,
+                        name=name,
+                        code=data.get("code") or "",
+                        aliases=list(data.get("aliases") or []),
+                        tmdb_id=data.get("tmdb_id"),
+                        profile_path=data.get("profile_path"),
+                        tags=list(data.get("tags") or []),
+                        is_favorite=bool(data.get("is_favorite", False)),
+                        confirmed=True,
+                        instance_id=self.instance_id,
+                    )
+                except ControlPlaneError as exc:
+                    errors.append(f"Re-add '{name}': {exc}")
+                continue
+            try:
+                op_codebook_edit(
+                    plane,
+                    entry_id=current.id,
+                    expected_revision=current.revision,
+                    fields=fields,
+                    confirmed=True,
+                    instance_id=self.instance_id,
+                )
+            except ControlPlaneError as exc:
+                errors.append(f"Update '{name}': {exc}")
+        return errors

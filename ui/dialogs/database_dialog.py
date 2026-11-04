@@ -253,6 +253,7 @@ class DatabaseManagerDialog(DSDialog):
         instance_id: Optional[str] = None,
         initial_tab: int = 0,
         parent: Optional[QWidget] = None,
+        plane: Any = None,
     ) -> None:
         super().__init__(
             title="Database Manager",
@@ -297,6 +298,7 @@ class DatabaseManagerDialog(DSDialog):
             instance_id=self.instance_id,
             parent=self,
             embedded=True,
+            plane=plane,
         )
         self.stack.addWidget(self.clips_view)
 
@@ -307,6 +309,8 @@ class DatabaseManagerDialog(DSDialog):
             tmdb_cache=tmdb_cache,
             actress_repo=actress_repo,
             embedded=True,
+            plane=plane,
+            instance_id=instance_id,
         )
         self.stack.addWidget(self.actresses_view)
 

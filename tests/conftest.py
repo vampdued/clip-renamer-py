@@ -29,6 +29,13 @@ configure_font_engine()
 @pytest.fixture(autouse=True)
 def clean_qt_widgets():
     """Autouse fixture to clean up top-level Qt widgets and flush event loops after every test."""
+    app = QApplication.instance()
+    # Theme state is app-global: windows and design-system tests apply a
+    # stylesheet/palette that would otherwise leak into later tests (e.g. a
+    # themed min-height overriding the inspector's own 28px). Snapshot here so
+    # this test's own teardown undoes its own pollution.
+    old_sheet = app.styleSheet() if app is not None else ""
+    old_palette = app.palette() if app is not None else None
     yield
     app = QApplication.instance()
     if app is not None:
@@ -46,6 +53,9 @@ def clean_qt_widgets():
                 pass
         app.processEvents()
         gc.collect()
+        app.setStyleSheet(old_sheet)
+        if old_palette is not None:
+            app.setPalette(old_palette)
 
 
 @pytest.fixture(scope="session", autouse=True)

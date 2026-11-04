@@ -5,6 +5,7 @@ import subprocess
 import re
 import threading
 import time
+import uuid
 import logging
 from logging.handlers import RotatingFileHandler
 from typing import List, Dict, Any, Optional, Set, Tuple
@@ -122,7 +123,21 @@ from settings_store import (
 from template_engine import FACTORY_PRESETS
 from instance_registry import get_instance, list_instances, register_instance, unregister_instance
 from snapshot_transport import LOOPBACK_HOST, SnapshotError, SnapshotServer, send_activation
-from control_plane import ControlPlane, op_undo_data_edit
+from control_plane import (
+    ControlPlaneError,
+    RevisionMismatchError,
+    build_control_plane_from_handles,
+    op_clip_edit,
+    op_codebook_add,
+    op_codebook_edit,
+    op_execute,
+    op_template_add,
+    op_template_delete,
+    op_template_edit,
+    op_templates_detail,
+    op_undo_data_edit,
+    plan_to_dict,
+)
 from clip_metadata_reconciler import ClipMetadataReconciler, RevisionState
 from data_directory import (
     ARG_FLAG,
@@ -705,6 +720,18 @@ class ClipRenamerApp(QMainWindow):
         except Exception as e:
             print(f"Warning: could not persist UI layout: {e}")
 
+        # Phase 1d: preset bodies are plane-owned now. This whole-settings
+        # save must never write the window's possibly-stale in-memory
+        # presets over a fresher disk state (e.g. a plane add/edit/delete
+        # from this window's own template dialog, or another writer), so
+        # presets are re-read from disk here; every other key still comes
+        # from the window, as before.
+        try:
+            fresh_presets = dict(SettingsStore(self.settings_path).load().custom_naming_presets or {})
+        except Exception as exc:
+            self.logger.warning("Could not re-read presets before settings save: %s", exc)
+            fresh_presets = dict(getattr(self, "custom_naming_presets", {}) or {})
+
         store.update(
             theme=self.current_theme,
             last_dir=self.last_selected_dir,
@@ -712,7 +739,7 @@ class ClipRenamerApp(QMainWindow):
             generate_nfo=getattr(self, 'generate_nfo', True),
             library_catalogue_path=getattr(self, 'library_catalogue_path', None),
             active_template_preset=getattr(self, 'active_template_preset', 'Canonical (Default)'),
-            custom_naming_presets=getattr(self, 'custom_naming_presets', {}),
+            custom_naming_presets=fresh_presets,
             win_geometry=win_geom,
             win_state=win_st,
             horizontal_splitter_state=splitter_st,
@@ -2952,6 +2979,7 @@ class ClipRenamerApp(QMainWindow):
             instance_id=getattr(self, "gui_instance_id", None),
             initial_tab=initial_tab,
             parent=self,
+            plane=self._build_plane(),
         )
         dlg.libraryPathChanged.connect(self._on_database_manager_library_path_changed)
 
@@ -2971,7 +2999,9 @@ class ClipRenamerApp(QMainWindow):
             self.heroine_names = sorted(list(self.heroine_data.keys()))
             self.table_controller.refresh_heroine_completer_widgets(self.heroine_names, self.heroine_data)
             self.inspector_panel.set_heroine_data(self.heroine_data, self.heroine_names)
-            self._record_user_activity("gui.codebook_edit", "Updated codebook in Database Manager")
+            # No summary activity row: the plane ops in the dialog's save
+            # already emitted per-entry codebook_add/edit/delete rows, which
+            # is what other GUIs rescan on. A summary row would double-log.
             for name, data in self.heroine_data.items():
                 tid = data.get("tmdb_id")
                 if tid:
@@ -2998,6 +3028,7 @@ class ClipRenamerApp(QMainWindow):
                 rescan_callback=self._rescan_clip_paths,
                 instance_id=getattr(self, "gui_instance_id", None),
                 parent=self,
+                plane=self._build_plane(),
             )
             if dlg.exec():
                 staged = dlg.get_staged_records()
@@ -3307,7 +3338,19 @@ class ClipRenamerApp(QMainWindow):
 
     @Slot(dict)
     def _on_person_chosen(self, person: Dict[str, Any]):
-        """Record a picked TMDB/cached actress in the actress database."""
+        """Record a picked TMDB/cached actress in the actress database.
+
+        Phase 1b: the pick routes through the control plane instead of the
+        repository — new entries via ``op_codebook_add``, existing entries
+        via merge-safe ``op_codebook_edit`` (field-scoped, revision-checked).
+        The plane emits the activity row (actor "user", this window's
+        instance id), so other GUIs rescan the pick and this window's own
+        poll skips it; the old ``gui.codebook_*`` log call is gone. The
+        plane write lands BEFORE the in-memory working set mutates, so a
+        refused write (stale revision, TMDB clash) leaves the window's
+        snapshot untouched and surfaces as a warning dialog, never a silent
+        drop or a diverged snapshot.
+        """
         name = (person.get("name") or "").strip()
         tid = person.get("tmdb_id")
         if not name or not tid:
@@ -3317,41 +3360,43 @@ class ClipRenamerApp(QMainWindow):
         key = self._resolve_codebook_key(name)
         entry = self.heroine_data.get(key) if key else None
         new_aliases = [a for a in (person.get("aliases") or []) if a and a.casefold() != name.casefold()]
-        was_new_codebook_entry = entry is None
-        if entry is None:
-            entry = self.heroine_data[name] = {
-                "aliases": new_aliases,
-                "code": code,
-                "tmdb_id": tid,
-                "profile_path": person.get("profile_path"),
-            }
-            key = name
-        else:
-            # Lazy upgrade: a legacy HN actress identified via TMDB flips to TMDB<id>.
-            entry["code"] = code
-            entry["tmdb_id"] = tid
-            if person.get("profile_path"):
-                entry["profile_path"] = person.get("profile_path")
+        # Merge the pick's aliases the way the working set always has, but
+        # without mutating it yet: the plane write must succeed first.
+        merged_aliases = list(entry.get("aliases") or []) if entry is not None else list(new_aliases)
+        if entry is not None:
             if key.casefold() != name.casefold():
                 # Picked under another spelling: both spellings stay on one entry.
                 new_aliases.append(name)
             for a in new_aliases:
                 if a.casefold() == key.casefold():
                     continue  # a canonical name is not an alias of itself
-                if all(str(x).casefold() != a.casefold() for x in entry.setdefault("aliases", [])):
-                    entry["aliases"].append(a)
+                if all(str(x).casefold() != a.casefold() for x in merged_aliases):
+                    merged_aliases.append(a)
+        profile_path = person.get("profile_path") or None
         if hasattr(self, "actress_repo") and self.actress_repo:
-            # Merge-safe: keeps biography/photo/favourites the entry does not carry.
-            model = self.actress_repo.apply_codebook_entry(
-                name,
-                {
-                    "code": code,
-                    "tmdb_id": tid,
-                    "profile_path": person.get("profile_path"),
-                    "aliases": list(entry.get("aliases") or []),
-                },
-            )
-            self._log_codebook_pick(name, code, was_new_codebook_entry, getattr(model, "id", None))
+            try:
+                self._write_codebook_pick(name, code, tid, merged_aliases, profile_path)
+            except Exception as exc:
+                self.logger.warning("Codebook pick for %r failed: %s", name, exc)
+                QMessageBox.warning(self, "Codebook Pick", f"Could not save '{name}' ({code}):\n{exc}")
+                return
+        # Plane write succeeded (or this window has no repo): now mirror it
+        # in the working set, exactly as before.
+        if entry is None:
+            entry = self.heroine_data[name] = {
+                "aliases": merged_aliases,
+                "code": code,
+                "tmdb_id": tid,
+                "profile_path": profile_path,
+            }
+            key = name
+        else:
+            # Lazy upgrade: a legacy HN actress identified via TMDB flips to TMDB<id>.
+            entry["code"] = code
+            entry["tmdb_id"] = tid
+            if profile_path:
+                entry["profile_path"] = profile_path
+            entry["aliases"] = merged_aliases
 
         # The repository changed: drop the resolvers' built indexes so both
         # the filename path and the Clip Record projection see it.
@@ -3364,12 +3409,58 @@ class ClipRenamerApp(QMainWindow):
         if person.get("source") != "cache":
             self._enrich_tmdb_cache(name, tid, person.get("known_for") or "")
 
-    def _log_codebook_pick(self, name: str, code: str, was_new: bool, model_id: Optional[int]) -> None:
-        """Log a TMDB-pick codebook write as the user's own feed event."""
-        operation = "gui.codebook_add" if was_new else "gui.codebook_edit"
-        summary = f"Added codebook entry '{name}' ({code})" if was_new else f"Updated codebook entry '{name}' ({code})"
-        affected = {"codebook_ids": [model_id]} if model_id is not None else {}
-        self._record_user_activity(operation, summary, affected=affected)
+    def _write_codebook_pick(self, name: str, code: str, tid: int, aliases: list, profile_path: Optional[str]) -> None:
+        """Route one codebook pick through the plane (Phase 1b).
+
+        Resolution mirrors ``apply_codebook_entry``: by name (canonical or
+        alias), then by TMDB id, re-homing to the TMDB holder when the id
+        already belongs to another entry — never two rows for one TMDB
+        person. New entries go through ``op_codebook_add``; existing ones
+        through ``op_codebook_edit`` with only the fields that actually
+        changed, so a re-pick of an unchanged entry writes nothing (no
+        revision bump, no undo row). ``confirmed=True``: a pick click is
+        the explicit user gesture the recorded confirm contract names.
+        """
+        plane = self._build_plane()
+        repo = plane.actress_repo
+        existing = repo.get_by_name(name)
+        if existing is None:
+            existing = repo.get_by_tmdb_id(tid)
+        if existing is None:
+            op_codebook_add(
+                plane,
+                name=name,
+                code=code,
+                aliases=aliases,
+                tmdb_id=tid,
+                profile_path=profile_path,
+                confirmed=True,
+                instance_id=getattr(self, "gui_instance_id", None),
+            )
+            return
+        if existing.tmdb_id != tid:
+            holder = repo.get_by_tmdb_id(tid)
+            if holder is not None and holder.id != existing.id:
+                existing = holder
+        fields: Dict[str, Any] = {}
+        if existing.code != code:
+            fields["code"] = code
+        if existing.tmdb_id != tid:
+            fields["tmdb_id"] = tid
+        if profile_path and existing.profile_path != profile_path:
+            fields["profile_path"] = profile_path
+        if {str(a).casefold() for a in (existing.aliases or [])} != {str(a).casefold() for a in aliases}:
+            fields["aliases"] = aliases
+        if not fields:
+            return
+        op_codebook_edit(
+            plane,
+            entry_id=existing.id,
+            expected_revision=existing.revision,
+            fields=fields,
+            confirmed=True,
+            instance_id=getattr(self, "gui_instance_id", None),
+        )
 
     def _enrich_tmdb_cache(self, name: str, tid: int, known_for: str):
         client = getattr(self, "tmdb_client", None)
@@ -3420,28 +3511,98 @@ class ClipRenamerApp(QMainWindow):
 
     @Slot()
     def show_template_dialog(self):
+        # Phase 1d: the dialog's whole-dict result is diffed against the
+        # pre-dialog snapshot and each change goes through its plane op
+        # (add / revision-checked edit / revision-checked delete) — the
+        # plane's persist_custom_presets is the single preset writer now,
+        # and a concurrent change to a preset refuses instead of being
+        # silently overwritten. The window then reloads presets from the
+        # plane, so failed presets revert and concurrent changes land.
+        plane = self._build_plane()
+        before_presets = dict(self.custom_naming_presets)
+        try:
+            detail = op_templates_detail(plane)
+            revisions = {e["name"]: e["revision"] for e in detail["presets"] if e["source"] == "custom"}
+        except Exception as exc:
+            self.logger.warning("Template dialog: could not read preset revisions: %s", exc)
+            revisions = {}
         dlg = TemplateBuilderDialog(
             current_preset=self.active_template_preset,
             current_pattern=self.active_template_pattern,
             custom_presets=self.custom_naming_presets,
             parent=self,
         )
-        if dlg.exec():
-            self.custom_naming_presets = dlg.get_custom_presets()
-            self.all_naming_presets = {**FACTORY_PRESETS, **self.custom_naming_presets}
-            self.active_template_preset = dlg.get_preset_name()
+        if not dlg.exec():
+            return
+        new_presets = dlg.get_custom_presets()
+        instance_id = getattr(self, "gui_instance_id", None)
+        errors: List[str] = []
+        failed_names: Set[str] = set()
+        for name in sorted(set(before_presets) - set(new_presets)):
+            try:
+                op_template_delete(
+                    plane, name=name, expected_revision=revisions.get(name), confirmed=True, instance_id=instance_id
+                )
+            except ControlPlaneError as exc:
+                errors.append(f"Delete '{name}': {exc}")
+                failed_names.add(name)
+        for name in sorted(set(new_presets) - set(before_presets)):
+            try:
+                op_template_add(plane, name=name, pattern=new_presets[name], confirmed=True, instance_id=instance_id)
+            except ControlPlaneError as exc:
+                errors.append(f"Add '{name}': {exc}")
+                failed_names.add(name)
+        for name in sorted(set(new_presets) & set(before_presets)):
+            if new_presets[name] != before_presets[name]:
+                try:
+                    op_template_edit(
+                        plane,
+                        name=name,
+                        expected_revision=revisions.get(name),
+                        pattern=new_presets[name],
+                        confirmed=True,
+                        instance_id=instance_id,
+                    )
+                except ControlPlaneError as exc:
+                    errors.append(f"Edit '{name}': {exc}")
+                    failed_names.add(name)
+        try:
+            fresh = op_templates_detail(plane)
+            self.custom_naming_presets = {e["name"]: e["pattern"] for e in fresh["presets"] if e["source"] == "custom"}
+        except Exception as exc:
+            self.logger.warning("Template dialog: could not reload presets after save: %s", exc)
+            self.custom_naming_presets = new_presets
+        self.all_naming_presets = {**FACTORY_PRESETS, **self.custom_naming_presets}
+        chosen = dlg.get_preset_name()
+        if chosen in self.all_naming_presets and chosen not in failed_names:
+            # Session ad-hoc pattern, as before: the dialog's pattern text
+            # is the active pattern even when it was never saved as a
+            # preset — only a failed save reverts to the stored pattern.
+            self.active_template_preset = chosen
             self.active_template_pattern = dlg.get_pattern()
-            self._on_project_mutation()
-            self._refresh_preset_combo()
-            self.save_settings()
-            self._record_user_activity(
-                "gui.template_save",
-                f"Saved template preset '{self.active_template_preset}'",
-                affected={"templates": [self.active_template_preset]},
+        elif self.active_template_preset in self.all_naming_presets:
+            self.active_template_pattern = self.all_naming_presets[self.active_template_preset]
+        else:
+            self.active_template_preset = "Canonical (Default)"
+            self.active_template_pattern = self.all_naming_presets["Canonical (Default)"]
+        self._on_project_mutation()
+        self._refresh_preset_combo()
+        # Persist the active-preset choice only: preset bodies are
+        # plane-owned now, and save_settings re-reads them from disk.
+        self.save_settings()
+        if errors:
+            QMessageBox.warning(
+                self,
+                "Template Presets Partially Saved",
+                "Some preset changes could not be saved:\n"
+                + "\n".join(errors)
+                + "\n\nThose presets were left as they are on disk.",
             )
-            self._sync_controller_format_options()
-            self.preview_all()
-            self.statusBar().showMessage(f"Applied template pattern: {self.active_template_preset}", 4000)
+        # No summary activity row: each plane op already emitted its
+        # template.add/edit/delete row for other GUIs to rescan.
+        self._sync_controller_format_options()
+        self.preview_all()
+        self.statusBar().showMessage(f"Applied template pattern: {self.active_template_preset}", 4000)
 
     @Slot()
     def select_files(self):
@@ -3519,6 +3680,87 @@ class ClipRenamerApp(QMainWindow):
         else:
             self.apply_bulk_edit()
 
+    # Inspector -> plane field map (Phase 1c, item 7): snapshot names to
+    # op_clip_edit agent names. The inspector form only ever changes the
+    # first five; the rest are carried so a future form field maps cleanly.
+    _INSPECTOR_AGENT_FIELDS = {
+        "movie": "title",
+        "year": "year",
+        "source": "source",
+        "heroines": "cast",
+        "scene_tag": "scene",
+        "tmdb_movie_id": "tmdb_movie_id",
+        "media_type": "media_type",
+        "content_type": "content_type",
+    }
+
+    def _write_inspector_edit(self, video, before, after) -> Tuple[bool, str]:
+        """Write one inspector edit through op_clip_edit (Phase 1c).
+
+        Returns (ok, error_message). Adapter rules, per the recorded design:
+        - The record revision is the source of truth: the current record is
+          read fresh and its revision spent, never the working set's.
+        - Older non-empty values are preserved: a blank inspector field
+          must not wipe a stored value (the recorder's old rule, kept).
+        - No record yet (fresh import) is the recorder's creation job:
+          _record_clip runs and the edit is done, since op_clip_edit is an
+          edit op, not a create op.
+        - The op raises where the recorder never did, so failures restore
+          the clip's pre-edit values and return a plain-language message
+          for the caller to show — never a silent drop, never a phantom
+          table value. A revision mismatch gets the recorded wording.
+        On success the clip is hydrated from the re-read record, so the
+        table and the undo command capture post-write canonical values
+        (resolved cast names, normalized source), as _record_clip did.
+        """
+        changed = self._changed_fields(before, after)
+        if not changed:
+            return True, ""
+        record = self.clip_repo.get_by_path(video.filepath)
+        if record is None:
+            self._record_clip(video, current_path=video.filepath)
+            return True, ""
+        current_values = {
+            "movie": record.movie_title,
+            "year": record.year,
+            "source": record.source,
+            "heroines": [m.name or m.code for m in record.cast],
+            "scene_tag": record.scene_tag,
+            "tmdb_movie_id": record.tmdb_movie_id,
+            "media_type": record.media_type,
+            "content_type": record.content_type,
+        }
+        fields: Dict[str, Any] = {}
+        for name, new_value in changed.items():
+            current = current_values.get(name)
+            if (new_value == "" or new_value == [] or new_value is None) and current not in ("", [], None):
+                continue  # preserve the older non-empty value
+            fields[self._INSPECTOR_AGENT_FIELDS[name]] = new_value
+        if not fields:
+            # Everything changed was a blank-over-stored-value: nothing to
+            # write, and the working set must not keep the blanked values.
+            self._apply_clip_fields(video, before)
+            return True, ""
+        try:
+            op_clip_edit(
+                self._build_plane(),
+                src=video.filepath,
+                expected_revision=record.revision,
+                fields=fields,
+                confirmed=True,
+                instance_id=getattr(self, "gui_instance_id", None),
+            )
+        except RevisionMismatchError:
+            self._apply_clip_fields(video, before)
+            return False, "This record changed since you opened it. Refresh the row and try your edit again."
+        except ControlPlaneError as exc:
+            self._apply_clip_fields(video, before)
+            return False, str(exc)
+        updated = self.clip_repo.get_by_path(video.filepath)
+        if updated is not None:
+            self.metadata_reconciler.hydrate(video, updated)
+        return True, ""
+
     @Slot()
     def update_selected_from_form(self):
         selected_row_indices = self.table_controller.get_selected_row_indices()
@@ -3534,11 +3776,13 @@ class ClipRenamerApp(QMainWindow):
         before = self._snapshot_fields(video)
         self.inspector_panel.collect().apply_to(video)
 
-        # Commit before mirroring the row: the Clip Recorder canonicalises
-        # resolved fields (for example a fuzzy cast name), and the table and
-        # the undo command must capture the post-record working state rather
-        # than a value that no longer matches the durable record.
-        self._record_clip(video, current_path=video.filepath)
+        # Inspector edits now go through the plane (Phase 1c): the op
+        # canonicalises resolved fields and the hydrate below captures the
+        # post-write working state, as the recorder did before it.
+        ok, error = self._write_inspector_edit(video, before, self._snapshot_fields(video))
+        if not ok:
+            QMessageBox.warning(self, "Details Not Saved", error)
+            return
 
         after = self._snapshot_fields(video)
         changed = self._changed_fields(before, after)
@@ -3548,12 +3792,12 @@ class ClipRenamerApp(QMainWindow):
             before_subset = {name: before[name] for name in changed}
             self._record_field_changes([(video, before_subset, changed)], "Inspector edit")
 
-        self._record_user_activity(
-            "gui.clip_edit",
-            f"Updated details for '{video.filename}'",
-            affected={"paths": [video.filepath]},
-        )
-        self.statusBar().showMessage(f"Details updated for '{video.filename}'. Preview generated.")
+        # No summary activity row: the plane op already emitted clip.edit
+        # (actor "user", this window's instance id) for other GUIs to rescan.
+        if changed:
+            self.statusBar().showMessage(f"Details updated for '{video.filename}'. Preview generated.")
+        else:
+            self.statusBar().showMessage("No details changed.")
 
     def _rename_options(self) -> RenameOptions:
         """The one place app settings become rename policy.
@@ -3660,47 +3904,78 @@ class ClipRenamerApp(QMainWindow):
                 QMessageBox.StandardButton.No,
             )
             if overwrite_reply == QMessageBox.StandardButton.Yes:
-                # The user explicitly confirmed replacing this destination;
-                # that consent also covers a destination with another Clip ID.
-                options.force_overwrite_different_clip = True
                 return 'overwrite'
             elif overwrite_reply == QMessageBox.StandardButton.Cancel:
                 return 'cancel'
             return 'skip'
 
-        batch_result = self.rename_engine.execute_plan(
-            plan=plan,
+        # Phase 1e: renames go through op_execute, not the engine directly.
+        # The plan is serialized verbatim (plan_to_dict carries everything
+        # execute needs); the confirmation above — or the dry run's own
+        # dialog when confirm=False — is the gesture behind confirmed=True.
+        # The six post-steps stay GUI-side by design: table mirroring,
+        # session RenameBatchCommand, per-error dialogs, per-file record
+        # writes, and best-effort auto-publish. The plane never
+        # auto-publishes (F-016), and it already emitted the "execute"
+        # activity row other GUIs rescan and mirror onto their stacks.
+        plan_dict = plan_to_dict(
+            plan,
+            plan_id=uuid.uuid4().hex[:12],
+            template_name=self.active_template_preset,
+            template_pattern=self.active_template_pattern,
             options=options,
-            on_collision=on_collision_prompt if options.collision_strategy == 'ask' else None,
         )
+        result = op_execute(
+            self._build_plane(),
+            plan_dict,
+            confirmed=True,
+            on_collision=on_collision_prompt if options.collision_strategy == 'ask' else None,
+            instance_id=getattr(self, "gui_instance_id", None),
+        )
+        operations = result["operations"]
+        renamed = result["renamed"]
+        batch_id = result["batch_id"]
 
-        self.table_controller.apply_renamed_operations(batch_result.operations)
+        # Phase 1e retarget: op_execute runs on a deserialized plan, so
+        # the engine's VideoFile.retarget reached copies, not the table's
+        # videos. Retarget each renamed table video by source path here,
+        # using the same retarget the engine uses, so that
+        # apply_renamed_operations (which resolves rows by destination
+        # path) and the per-file _record_clip lookup below both find them.
+        for op in operations:
+            if op.get("status") != "renamed":
+                continue
+            video = self.table_controller.get_video_by_filepath(op.get("src", ""))
+            if video is not None and op.get("dst"):
+                video.retarget(op.get("dst"))
+
+        self.table_controller.apply_renamed_operations(operations)
 
         # A recorded rename batch joins the session stack: Ctrl+Z restores the
         # originals, Ctrl+Y re-applies them (row paths retarget on both).
         if (
-            batch_result.renamed > 0
-            and batch_result.batch_id is not None
+            renamed > 0
+            and batch_id is not None
             and not (self._applying_command or self._loading_project or self._suppress_recording)
         ):
             self._push_command(
                 RenameBatchCommand(
-                    label=f"Rename {batch_result.renamed} file(s)",
-                    batch_id=batch_result.batch_id,
+                    label=f"Rename {renamed} file(s)",
+                    batch_id=batch_id,
                     undo_fn=self.rename_engine.undo_batch,
                     redo_fn=self.rename_engine.reapply_batch,
                     sync_fn=self._sync_table_after_batch_state_change,
                 )
             )
 
-        for op in batch_result.operations:
+        for op in operations:
             if op.get('status') == 'error':
                 QMessageBox.critical(
                     self, "Rename Error", f"Failed to rename {op.get('original_name')}:\n{op.get('error')}"
                 )
 
         # A rename is also the moment a clip's resolved identity becomes durable.
-        for op in batch_result.operations:
+        for op in operations:
             if op.get('status') != 'renamed':
                 continue
             video = self.table_controller.get_video_by_filepath(op.get('dst', ''))
@@ -3719,32 +3994,12 @@ class ClipRenamerApp(QMainWindow):
 
         self.rename_history = self.load_history()
 
-        if batch_result.renamed > 0 or batch_result.errors_count > 0:
-            # The moves payload is observability, not the rename: build it
-            # inside a guarded region (control-plane op_undo standard) so a
-            # payload problem can never swallow the "Renamed N/M" status below.
-            affected: Dict[str, Any] = {"moves": []}
-            try:
-                affected["moves"] = [
-                    {"old": op.get("src", ""), "new": op.get("dst", "")}
-                    for op in batch_result.operations
-                    if op.get("status") in ("renamed", "success")
-                ]
-            except Exception as exc:
-                self.logger.warning("Could not build execute affected moves: %s", exc)
-            self._record_user_activity(
-                "gui.execute",
-                f"Renamed {batch_result.renamed} file(s)"
-                + (f", skipped {batch_result.skipped}" if batch_result.skipped else ""),
-                affected=affected,
-            )
-
-        if batch_result.renamed > 0:
-            msg = f"Renamed {batch_result.renamed}/{batch_result.total_considered}"
-            if batch_result.safety_adjustments:
-                msg += f" (adjusted {batch_result.safety_adjustments})"
-            if batch_result.path_too_long_skips:
-                msg += f" (skipped {batch_result.path_too_long_skips} too-long)"
+        if renamed > 0:
+            msg = f"Renamed {renamed}/{len(plan.pending_items)}"
+            if result["safety_adjustments"]:
+                msg += f" (adjusted {result['safety_adjustments']})"
+            if result["path_too_long_skips"]:
+                msg += f" (skipped {result['path_too_long_skips']} too-long)"
             self.statusBar().showMessage(msg)
             if self.table_controller.has_selection():
                 self.on_file_select_table()
@@ -3752,15 +4007,15 @@ class ClipRenamerApp(QMainWindow):
             self.statusBar().showMessage("No files were renamed.")
 
         summary_payload = {
-            'total_considered': batch_result.total_considered,
-            'renamed': batch_result.renamed,
-            'skipped': batch_result.skipped,
-            'collisions': batch_result.collisions,
-            'safety_adjustments': batch_result.safety_adjustments,
-            'path_too_long_skips': batch_result.path_too_long_skips,
-            'errors_count': batch_result.errors_count,
-            'errors': batch_result.errors,
-            'operations': batch_result.operations,
+            'total_considered': len(plan.pending_items),
+            'renamed': renamed,
+            'skipped': result["skipped"],
+            'collisions': result["collisions"],
+            'safety_adjustments': result["safety_adjustments"],
+            'path_too_long_skips': result["path_too_long_skips"],
+            'errors_count': result["errors_count"],
+            'errors': result["errors"],
+            'operations': operations,
         }
         dlg = RenameSummaryDialog(summary_payload, self)
         dlg.exec()
@@ -3851,6 +4106,7 @@ class ClipRenamerApp(QMainWindow):
         changed_count = 0
         changes = []
         changed_paths: List[str] = []
+        failures: List[str] = []
         for row in target_rows:
             video = self.table_controller.video_for_row(row)
             if not video:
@@ -3859,7 +4115,10 @@ class ClipRenamerApp(QMainWindow):
             before = self._snapshot_fields(video)
             changed = edit.apply_to(video, only_non_empty=True, use_original_scene=use_original_scene)
             if changed:
-                self._record_clip(video, current_path=video.filepath)
+                ok, error = self._write_inspector_edit(video, before, self._snapshot_fields(video))
+                if not ok:
+                    failures.append(f"{video.filename}: {error}")
+                    continue
                 after = self._snapshot_fields(video)
                 diff_after = self._changed_fields(before, after)
                 if diff_after:
@@ -3872,11 +4131,14 @@ class ClipRenamerApp(QMainWindow):
         if changes:
             self._record_field_changes(changes, f"Bulk edit ({len(changes)} clips)")
 
-        if changed_count:
-            self._record_user_activity(
-                "gui.clip_edit",
-                f"Bulk-edited {changed_count} clip(s)",
-                affected={"paths": changed_paths},
+        # No summary activity row: each plane op already emitted clip.edit
+        # for other GUIs to rescan.
+        if failures:
+            QMessageBox.warning(
+                self,
+                "Bulk Edit Partially Saved",
+                f"Bulk edit saved {changed_count} clip(s); {len(failures)} could not be saved:\n"
+                + "\n".join(failures[:5]),
             )
         self.statusBar().showMessage(f"Bulk edit applied to {changed_count} files.")
         if changed_count > 0 and self.table_controller.has_selection():
@@ -4521,6 +4783,35 @@ class ClipRenamerApp(QMainWindow):
                     report["stale_paths"].append(video.filepath)
         return report
 
+    def _build_plane(self):
+        """Build this window's control plane from its own handles (Phase 1a).
+
+        The single GUI construction path (F-057, pinned by the unified-plane
+        design): the window owns its database connection, repositories, TMDB
+        client, and engine; the plane is built from those handles exclusively
+        via ``build_control_plane_from_handles`` — never by opening a second
+        set of handles against the same files. This method is called on
+        demand (after ``main()`` registers the window's instance id), so the
+        plane always stamps the current ``gui_instance_id``; in tests and
+        headless use the id stays ``None``, as before. All later migrated
+        surfaces (codebook, clip-edit, templates, rename) must build their
+        plane through this method, not by hand-building one.
+        """
+        return build_control_plane_from_handles(
+            data_dir=self.data_dir,
+            db=self.db,
+            actress_repo=self.actress_repo,
+            clip_repo=self.clip_repo,
+            history_repo=self.history_repo,
+            activity_repo=self.activity_repo,
+            tmdb_client=self.tmdb_client,
+            engine=self.rename_engine,
+            settings_path=str(self.data_dir.file(SETTINGS_NAME)),
+            read_only=False,
+            actor="user",
+            instance_id=getattr(self, "gui_instance_id", None),
+        )
+
     def _undo_data_edit_entry(self, edit_id: int) -> None:
         """Undo one captured data edit from the History dialog (Phase 7).
 
@@ -4536,20 +4827,7 @@ class ClipRenamerApp(QMainWindow):
         if edit is None:
             QMessageBox.warning(self, "Undo Data Edit", f"Unknown data edit #{edit_id}.")
             return
-        plane = ControlPlane(
-            data_dir=self.data_dir,
-            db=self.db,
-            actress_repo=self.actress_repo,
-            clip_repo=self.clip_repo,
-            history_repo=self.history_repo,
-            activity_repo=self.activity_repo,
-            tmdb_client=self.tmdb_client,
-            engine=self.rename_engine,
-            settings_path=str(self.data_dir.file(SETTINGS_NAME)),
-            read_only=False,
-            actor="user",
-            instance_id=getattr(self, "gui_instance_id", None),
-        )
+        plane = self._build_plane()
         try:
             result = op_undo_data_edit(plane, edit_id, confirmed=True)
         except Exception as exc:

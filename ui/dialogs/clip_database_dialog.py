@@ -26,10 +26,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from control_plane import ControlPlaneError, RevisionMismatchError, op_clip_edit
 from database.activity_repo import ActivityRepository
-from database.clip_repo import CastMember, ClipQueryFilter, ClipRecordModel, ClipRepository
+from database.clip_repo import ClipQueryFilter, ClipRecordModel, ClipRepository
 from database.history_repo import HistoryRepository
-from database.revisions import StaleRevisionError
 from design_system import (
     DSButton,
     DSCard,
@@ -42,7 +42,6 @@ from design_system import (
 from design_system.tokens import active_tokens
 from library_publisher import inspect_publish_conflicts, publish_record_best_effort
 import source_tags
-from ui.controllers.clip_edit_coordinator import ClipEditCoordinator
 from ui.controllers.presence_worker import FilePresenceWorker, PresenceSignals
 from ui.dialogs.publish_preflight_dialog import PublishPreflightDialog
 
@@ -74,6 +73,7 @@ class ClipDatabaseDialog(DSDialog):
         instance_id: Optional[str] = None,
         parent: Optional[QWidget] = None,
         embedded: bool = False,
+        plane: Any = None,
     ) -> None:
         title = "" if embedded else "Clip Database Manager"
         subtitle = None if embedded else "Operational Archive & V.FaP Library Projection"
@@ -98,14 +98,12 @@ class ClipDatabaseDialog(DSDialog):
         self.library_path = library_path
         self.thread_pool = thread_pool or QThreadPool.globalInstance()
         self.rescan_callback = rescan_callback
-
-        self.edit_coordinator = ClipEditCoordinator(
-            clip_repo=self.clip_repo,
-            history_repo=self.history_repo,
-            activity_repo=self.activity_repo,
-            rescan_callback=self.rescan_callback,
-            instance_id=instance_id,
-        )
+        # Phase 1c: saves route through the control plane (agent field
+        # names, actor "user" via the plane, undo rows + activity from the
+        # op). The live paths always supply a plane; without one, Save
+        # refuses rather than writing through a second edit path.
+        self.plane = plane
+        self.instance_id = instance_id
 
         # State
         self.current_filter = ClipQueryFilter(limit=100, offset=0, sort_by="updated_at", sort_order="desc")
@@ -939,65 +937,92 @@ class ClipDatabaseDialog(DSDialog):
         if not self.selected_record:
             return
 
-        updates: Dict[str, Any] = {}
+        # Field-name map applied at the dialog call site (Phase 1c, item 7):
+        # the dialog's form fields are agent names for the plane op, not
+        # the repository columns the old coordinator accepted. ``cast``
+        # goes in as performer name/code strings and the op resolves them
+        # through the shared rulebook (known names gain their code; unknown
+        # names are kept name-only, never dropped).
+        fields: Dict[str, Any] = {}
         new_title = self.title_input.text().strip()
         if new_title != self.selected_record.movie_title:
-            updates["movie_title"] = new_title
+            fields["title"] = new_title
 
         new_year = self.year_input.text().strip()
         if new_year != self.selected_record.year:
-            updates["year"] = new_year
+            fields["year"] = new_year
 
         new_scene = self.scene_input.text().strip()
         if new_scene != self.selected_record.scene_tag:
-            updates["scene_tag"] = new_scene
+            fields["scene"] = new_scene
 
         new_source = self.source_input.text().strip()
         if new_source != self.selected_record.source:
-            updates["source"] = source_tags.normalize_source(new_source)
+            fields["source"] = source_tags.normalize_source(new_source)
 
         new_cast_str = self.cast_input.text().strip()
         current_cast_str = ", ".join(m.name or m.code for m in self.selected_record.cast)
         if new_cast_str != current_cast_str:
-            tokens = [t.strip() for t in new_cast_str.split(",") if t.strip()]
-            updates["cast"] = [CastMember(name=t) for t in tokens]
+            fields["cast"] = [t.strip() for t in new_cast_str.split(",") if t.strip()]
 
-        if not updates:
+        if not fields:
             self.set_dirty(False)
             return
 
+        if self.plane is None:
+            QMessageBox.critical(self, "Edit Failed", "Cannot save: this dialog was opened without a control plane.")
+            return
+
         try:
-            updated = self.edit_coordinator.apply_edit(
-                path=self.selected_record.path,
+            op_clip_edit(
+                self.plane,
+                src=self.selected_record.path,
                 expected_revision=self.selected_record.revision,
-                updates=updates,
+                fields=fields,
+                confirmed=True,
+                instance_id=self.instance_id,
             )
-            self.selected_record = updated
-            self.set_dirty(False)
-
-            # Update records in memory
-            for i, r in enumerate(self.records):
-                if r.path == updated.path:
-                    self.records[i] = updated
-                    break
-            for i, r in enumerate(self.displayed_records):
-                if r.path == updated.path:
-                    self.displayed_records[i] = updated
-                    break
-
-            self._populate_table()
-            self._populate_drawer_single(updated)
-
-            QMessageBox.information(self, "Saved", "Clip record updated successfully.")
-        except StaleRevisionError:
+        except RevisionMismatchError:
             QMessageBox.warning(
                 self,
                 "Conflict Detected",
                 "This record was modified by another operation. Reloading record from database.",
             )
             self.reload_data()
-        except Exception as exc:
+            return
+        except ControlPlaneError as exc:
             QMessageBox.critical(self, "Edit Failed", f"Could not save changes: {exc}")
+            return
+
+        updated = self.clip_repo.get_by_path(self.selected_record.path)
+        if updated is None:
+            self.reload_data()
+            return
+        self.selected_record = updated
+        self.set_dirty(False)
+
+        # Update records in memory
+        for i, r in enumerate(self.records):
+            if r.path == updated.path:
+                self.records[i] = updated
+                break
+        for i, r in enumerate(self.displayed_records):
+            if r.path == updated.path:
+                self.displayed_records[i] = updated
+                break
+
+        self._populate_table()
+        self._populate_drawer_single(updated)
+
+        # The op emitted the activity row; the window's working set still
+        # needs its rescan, which the old coordinator used to trigger.
+        if self.rescan_callback:
+            try:
+                self.rescan_callback([updated.path])
+            except Exception as exc:
+                logger.debug("Rescan callback failed for %s: %s", updated.path, exc)
+
+        QMessageBox.information(self, "Saved", "Clip record updated successfully.")
 
     # ----------------------------------------------------------------------
     # Actions & Bridges

@@ -1,15 +1,13 @@
 """tests/test_execute_parity.py — Phase 1 pin (F-123): GUI execute vs op_execute parity.
 
-rename_app._execute_plan calls engine.execute_plan directly; control_plane
-op_execute wraps the same call with confirm-gating, read-only refusal,
-"ask"->"skip" coercion and activity-feed emission. The two doors were tested
-as two independent seams — nothing asserted they produce equivalent
-batch/activity shapes. This drives the same file through both doors (in two
-isolated environments) and pins the equivalence.
+Phase 1e unified the doors: rename_app._execute_plan now runs through
+op_execute, so both doors emit the same "execute" activity row (actor
+"user" via the window plane on the GUI side, ACTOR_MCP on the plane side)
+and the same batch shape. This drives the same file through both doors (in
+two isolated environments) and pins the equivalence.
 
-Deliberately NOT pinned: the operation names ("execute" vs "gui.execute" —
-actor namespacing is by design) and the destination filename (each door uses
-its own template policy).
+Deliberately NOT pinned: the destination filename (each door uses its own
+template policy).
 """
 
 import os
@@ -75,7 +73,7 @@ def _gui_side(tmp_path):
         # The GUI door joins the session stack (Ctrl+Z) like the poll expects.
         assert window.undo_stack.can_undo
 
-        rows = [e for e in window.activity_repo.since(0) if e.operation == "gui.execute"]
+        rows = [e for e in window.activity_repo.since(0) if e.operation == "execute"]
         assert len(rows) == 1, "GUI execute must emit exactly one activity row"
         return rows[0].affected["moves"], 1, len(batches[0].items)
     finally:

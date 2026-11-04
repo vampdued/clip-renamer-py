@@ -197,7 +197,15 @@ class RevisionMismatchError(ControlPlaneError):
 
 @dataclass
 class ControlPlane:
-    """Wired headless modules plus safety mode. Built by build_control_plane()."""
+    """Wired headless modules plus safety mode.
+
+    Built by ``build_control_plane`` (headless processes that open their own
+    handles) or by ``build_control_plane_from_handles`` (in-process use, e.g.
+    the GUI). For in-process use the from-handles constructor is the single
+    supported path (F-057, pinned by the unified-plane design): the host
+    process owns its handles and the plane is built from them exclusively —
+    never a second set of handles against the same files.
+    """
 
     data_dir: DataDirectory
     db: Optional[AppDatabase] = None
@@ -250,6 +258,11 @@ def build_control_plane(
     creates the plans dir, and runs first-run seeding
     (:func:`_ensure_data_dir_writes`). Observation paths that must not write
     use :func:`build_control_plane_from_handles` instead (F-011).
+
+    In-process callers (the GUI) must NOT use this constructor: opening a
+    second database connection against the GUI's live files risks lock
+    contention with the GUI's feed poll and double first-run seeding. They
+    use :func:`build_control_plane_from_handles` exclusively (F-057).
     """
     if isinstance(data_dir, DataDirectory):
         dd = data_dir
@@ -329,6 +342,15 @@ def build_control_plane_from_handles(
     :func:`build_control_plane`, this is safe on read-only observation paths
     (F-011). Callers that need the ensured/seeding behavior use
     ``build_control_plane``.
+
+    Pinned handle-ownership rule (F-057, unified-plane design Phase 1a):
+    the host process (the GUI window) owns its database connection,
+    repositories, TMDB client, and engine for its own lifetime, and the
+    plane is built from those handles exclusively. Construction happens
+    after instance registration, so the window's instance id is set before
+    the plane is built from handles. The host owns close lifecycle and WAL
+    checkpointing; all plane calls touching host state hop to the host
+    thread, with worker results delivered by signal.
     """
     if db is None:
         raise ControlPlaneError("build_control_plane_from_handles requires an open db handle.", code="usage")
@@ -608,13 +630,22 @@ def op_working_set_update(
     cp: ControlPlane,
     updates: List[Dict[str, Any]],
     preserve_focused: bool = True,
+    confirmed: bool = False,
     instance_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Apply in-memory metadata updates to the active GUI window with session undo.
 
     Updates table rows in-memory, regenerates live filename previews, marks the
     project dirty, and pushes an atomic command onto the GUI session undo stack (Ctrl+Z).
+
+    Confirm-gated (Phase 1c, unified-plane Authority table): this is the
+    channel through which agents used to bypass GUI-side confirms, so an
+    unconfirmed call is refused and a read-only plane blocks it, exactly
+    like any other destructive op — even though the write itself lands in
+    GUI memory rather than the store, it becomes durable the moment the
+    user applies or renames from it.
     """
+    _require_writable(cp, confirmed, "working_set.update")
     entry = _resolve_snapshot_entry(cp, instance_id)
     port = entry.get("snapshot_port")
     token = entry.get("snapshot_token")
@@ -932,7 +963,32 @@ def save_plan(cp: ControlPlane, plan_dict: Dict[str, Any]) -> str:
     path = cp.plans_dir / f"{plan_id}.json"
     with open(path, "w", encoding="utf-8") as f:
         json.dump(plan_dict, f, indent=2, ensure_ascii=False)
+    _prune_plans(cp.plans_dir, keep=PLAN_RETENTION_COUNT, keep_id=plan_id)
     return plan_id
+
+
+# Phase 1e, item 13 — plan retention, documented default (no value was
+# recorded for it, so this is the default he can redirect): CLI plan JSONs
+# are scratch, not history — the store keeps the 50 most recently written
+# and prunes the rest on every save. Rename batches themselves live in
+# history and are never pruned here.
+PLAN_RETENTION_COUNT = 50
+
+
+def _prune_plans(plans_dir: Any, *, keep: int, keep_id: str) -> None:
+    """Delete plan JSONs older than the ``keep`` newest, never the just-saved one."""
+    try:
+        files = [p for p in plans_dir.glob("*.json") if _PLAN_ID_RE.match(p.stem)]
+    except OSError:
+        return
+    files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    for stale in files[keep:]:
+        if stale.stem == keep_id:
+            continue
+        try:
+            stale.unlink()
+        except OSError as exc:
+            logger.warning("Plan retention: could not delete %s: %s", stale, exc)
 
 
 def load_plan(
@@ -1018,6 +1074,7 @@ def op_execute(
     on_progress: Optional[Callable[[int, int, str], None]] = None,
     instance_id: Optional[str] = None,
     force: bool = False,
+    on_collision: Optional[Callable[[str, str], str]] = None,
 ) -> Dict[str, Any]:
     """Execute a Rename Plan verbatim. Destructive: requires confirmed=True.
 
@@ -1028,9 +1085,21 @@ def op_execute(
     targets another live instance's data dir; the activity event is recorded
     against the *target* instance's feed.
 
+    ``on_collision`` mirrors the engine's callback (Phase 1e, item 11):
+    ``(src_path, dst_path) -> 'overwrite'|'skip'|'suffix'|'cancel'``, called
+    only when the plan's strategy is ``ask``. A throwing callback is logged
+    and treated as ``skip`` for that item — never an abort, never an
+    overwrite. An ``overwrite`` answer also flips the different-clip force
+    flag for the rest of the batch, matching the GUI prompt's old behavior
+    (one confirmed overwrite authorizes later different-clip destinations).
     ``force`` permits overwriting a destination that carries a *different*
     Clip ID. Without it the item is skipped and the refusal is reported, so two
     distinct clips are never silently merged.
+
+    ``ask`` with no callback still coerces to ``skip`` — a non-interactive
+    caller cannot answer a prompt — and the effective strategy is reported
+    as ``collision_strategy`` in the result, so the coercion is visible
+    instead of a silent comment (the old behavior, corrected).
 
     Publishing to the V.FaP library catalogue is deliberately NOT part of
     execute (F-016: publish-explicit contract). The control plane never
@@ -1043,8 +1112,7 @@ def op_execute(
     with targeted_plane(cp, instance_id) as plane:
         _require_writable(plane, confirmed, "execute")
         rename_plan, options = plan_from_dict(plan)
-        # "ask" can never be honored non-interactively; fail loudly instead of hanging.
-        if options.collision_strategy == "ask":
+        if options.collision_strategy == "ask" and on_collision is None:
             options.collision_strategy = "skip"
         options.force_overwrite_different_clip = bool(force)
 
@@ -1054,10 +1122,25 @@ def op_execute(
             except Exception as exc:
                 logger.warning("on_progress callback failed (batch continues): %s", exc)
 
+        def _guarded_collision(src_path: str, dst_path: str) -> str:
+            try:
+                chosen = on_collision(src_path, dst_path)
+            except Exception as exc:
+                logger.warning("on_collision callback failed (item skipped): %s", exc)
+                return "skip"
+            if chosen == "overwrite":
+                options.force_overwrite_different_clip = True
+            return chosen
+
         # The batch id comes straight from execute_plan (the recorded model's id),
         # so it addresses exactly this batch even if another writer interleaves.
         # None when nothing was renamed or the history write failed.
-        result = plane.engine.execute_plan(rename_plan, options, on_progress=_guarded_progress if on_progress else None)
+        result = plane.engine.execute_plan(
+            rename_plan,
+            options,
+            on_collision=_guarded_collision if on_collision is not None else None,
+            on_progress=_guarded_progress if on_progress else None,
+        )
         batch_id: Optional[int] = result.batch_id
         summary = f"Renamed {result.renamed} file(s)"
         if result.skipped:
@@ -1083,6 +1166,7 @@ def op_execute(
             "renamed": result.renamed,
             "skipped": result.skipped,
             "collisions": result.collisions,
+            "collision_strategy": options.collision_strategy,
             "safety_adjustments": result.safety_adjustments,
             "path_too_long_skips": result.path_too_long_skips,
             "errors_count": result.errors_count,
@@ -1219,6 +1303,9 @@ def op_undo_data_edit(
 # newer edit is undone, the older edit's expected token matches again.
 # - clip.edit / codebook.edit: the undo write goes through the new
 #   ``undo_checked`` repo path (explicit restore token, not revision+1).
+# - codebook.delete: the undo re-inserts the captured entry snapshot under
+#   a new entry id (AUTOINCREMENT ids are never reused), refusing when the
+#   name or TMDB id is now occupied.
 # - template.edit: the SHA-256 token is content-derived, so restoring the old
 #   pattern restores the old token naturally through _checked_template_write.
 # - template.add: the current preset SHA is compared against revision_after
@@ -1234,8 +1321,10 @@ def _undo_data_edit(plane: ControlPlane, edit: DataEditModel) -> Dict[str, Any]:
     handler = {
         "clip.edit": _undo_clip_edit,
         "codebook.edit": _undo_codebook_edit,
+        "codebook.delete": _undo_codebook_delete,
         "template.edit": _undo_template_edit,
         "template.add": _undo_template_add,
+        "template.delete": _undo_template_delete,
     }.get(edit.operation)
     if handler is None:
         raise ControlPlaneError(
@@ -1313,13 +1402,15 @@ def _undo_inverse_fields(edit: DataEditModel, field_map: Dict[str, str], what: s
                 f"undo: data edit #{edit.id} inverse references unknown {what} field {fname!r}.",
                 code="operational",
             )
-        if fname in ("cast", "aliases"):
+        if fname in ("cast", "aliases", "tags"):
             if not isinstance(previous, list):
                 raise ControlPlaneError(
                     f"undo: data edit #{edit.id} inverse field {fname!r} is not a list.",
                     code="operational",
                 )
             column_updates[column] = json.dumps(previous, ensure_ascii=False)
+        elif fname == "is_favorite":
+            column_updates[column] = 1 if previous else 0
         else:
             column_updates[column] = previous
     return column_updates
@@ -1404,6 +1495,70 @@ def _undo_codebook_edit(plane: ControlPlane, edit: DataEditModel) -> Dict[str, A
         "target": edit.target,
         "undone": True,
         "revision": updated.revision,
+    }
+
+
+def _undo_codebook_delete(plane: ControlPlane, edit: DataEditModel) -> Dict[str, Any]:
+    """Restore a deleted codebook entry from its capture snapshot.
+
+    Unlike edit undo, there is no revision token to spend: the row is gone.
+    The stack rule here is identity occupancy — if another entry now holds
+    the deleted entry's canonical name or TMDB id, restoring would collide
+    on a UNIQUE column, so the undo refuses and names the occupant. On
+    success the entry returns under a NEW entry id (AUTOINCREMENT ids are
+    never reused); the result reports both ids so the caller can re-target.
+    """
+    snapshot = (edit.inverse or {}).get("entry")
+    if not isinstance(snapshot, dict) or not snapshot.get("canonical_name"):
+        raise ControlPlaneError(
+            f"undo: data edit #{edit.id} (codebook.delete) has no usable inverse entry snapshot.",
+            code="operational",
+        )
+    repo = plane.actress_repo
+    occupant = repo.get_by_name(str(snapshot["canonical_name"]))
+    if occupant is not None:
+        raise ControlPlaneError(
+            f"undo: data edit #{edit.id} (codebook.delete) cannot restore "
+            f"{snapshot['canonical_name']!r}: an entry with that name already exists "
+            f"(entry_id {occupant.id}).",
+            code="operational",
+        )
+    tmdb_id = snapshot.get("tmdb_id")
+    if tmdb_id is not None:
+        occupant = repo.get_by_tmdb_id(int(tmdb_id))
+        if occupant is not None:
+            raise ControlPlaneError(
+                f"undo: data edit #{edit.id} (codebook.delete) cannot restore "
+                f"{snapshot['canonical_name']!r}: TMDB id {tmdb_id} now belongs to "
+                f"{occupant.canonical_name!r} (entry_id {occupant.id}).",
+                code="operational",
+            )
+    restored = repo.upsert(_codebook_model_from_snapshot(snapshot))
+    try:
+        plane.engine.resolver.invalidate()
+    except Exception as exc:
+        logger.warning("Could not invalidate resolver index: %s", exc)
+    plane.history_repo.mark_data_edit_undone(edit.id)
+    _record_activity(
+        plane,
+        "undo",
+        f"Undid data edit #{edit.id} ({edit.summary})",
+        {
+            "data_edit_id": edit.id,
+            "operation": "codebook.delete",
+            "target": edit.target,
+            "restored_entry_id": restored.id,
+        },
+        affected=AffectedEvent({"codebook_ids": [restored.id] if restored.id is not None else []}),
+    )
+    return {
+        "data_edit_id": edit.id,
+        "kind": "data_edit",
+        "operation": "codebook.delete",
+        "target": edit.target,
+        "undone": True,
+        "revision": restored.revision,
+        "restored_entry_id": restored.id,
     }
 
 
@@ -1525,6 +1680,54 @@ def _undo_template_add(plane: ControlPlane, edit: DataEditModel) -> Dict[str, An
         "operation": "template.add",
         "target": edit.target,
         "undone": True,
+    }
+
+
+def _undo_template_delete(plane: ControlPlane, edit: DataEditModel) -> Dict[str, Any]:
+    """Restore a deleted preset from its captured inverse (Phase 1d).
+
+    Refuses when the name is now taken — factory or custom — naming the
+    occupant's source, exactly like the codebook-delete undo: undo must
+    never silently overwrite a newer preset.
+    """
+    name = _undo_template_name(edit)
+    inverse = edit.inverse or {}
+    pattern = inverse.get("pattern")
+    if not isinstance(pattern, str) or not pattern.strip():
+        raise ControlPlaneError(
+            f"undo: data edit #{edit.id} (template.delete) has no usable inverse pattern.",
+            code="operational",
+        )
+    presets = _all_presets(plane)
+    if name in presets:
+        source = "factory" if name in FACTORY_PRESETS else "custom"
+        raise ControlPlaneError(
+            f"undo: data edit #{edit.id} (template.delete) cannot restore preset {name!r}: "
+            f"a {source} preset with that name already exists.",
+            code="usage",
+        )
+    preset, _, _ = _checked_template_write(
+        plane,
+        name=name,
+        expected_revision=None,
+        new_pattern=pattern,
+        must_not_exist=True,
+    )
+    plane.history_repo.mark_data_edit_undone(edit.id)
+    _record_activity(
+        plane,
+        "undo",
+        f"Undid data edit #{edit.id} ({edit.summary})",
+        {"data_edit_id": edit.id, "operation": "template.delete", "target": edit.target},
+        affected=AffectedEvent({"templates": [name]}),
+    )
+    return {
+        "data_edit_id": edit.id,
+        "kind": "data_edit",
+        "operation": "template.delete",
+        "target": edit.target,
+        "undone": True,
+        "revision": preset["revision"],
     }
 
 
@@ -1710,10 +1913,18 @@ def op_codebook_add(
     code: str,
     aliases: Sequence[str] = (),
     tmdb_id: Optional[int] = None,
+    profile_path: Optional[str] = None,
+    tags: Sequence[str] = (),
+    is_favorite: bool = False,
     confirmed: bool = False,
     instance_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Add an Actress Codebook entry. Writes state: requires confirmed=True.
+
+    ``tags``/``is_favorite`` join the payload in Phase 1b so the Actress
+    Manager dialog's new entries keep the tags and favourite flag staged
+    in the dialog; the original add shape (name/code/aliases/tmdb_id) is
+    unchanged for existing callers.
 
     ``instance_id`` targets another live instance's data dir; the activity
     event is recorded against the *target* instance's feed.
@@ -1735,6 +1946,9 @@ def op_codebook_add(
                 code=code,
                 aliases=[a.strip() for a in aliases if a.strip()],
                 tmdb_id=tmdb_id,
+                profile_path=profile_path,
+                tags=[a.strip() for a in tags if a.strip()],
+                is_favorite=bool(is_favorite),
             )
         )
         # The resolver derives its index from the repo; invalidate so this
@@ -2842,10 +3056,19 @@ def op_clip_backfill(
 
 
 #: Agent-facing ``codebook.edit`` field names -> ``actresses`` columns.
+#: The GUI-carried fields (tmdb_id, profile_path, tags, is_favorite) join
+#: the original name/code/aliases in Phase 1b, so direct picks and the
+#: Actress Manager dialog can migrate to this op without losing fields
+#: they already persist; biography, birthday, local photo, and popularity
+#: stay outside the checked path (bulk TMDB enrichment owns those).
 _CODEBOOK_EDIT_FIELDS = {
     "name": "canonical_name",
     "code": "code",
     "aliases": "aliases_json",
+    "tmdb_id": "tmdb_id",
+    "profile_path": "profile_path",
+    "tags": "tags_json",
+    "is_favorite": "is_favorite",
 }
 
 
@@ -2859,7 +3082,8 @@ def op_codebook_edit(
     confirmed: bool = False,
     instance_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Edit an existing codebook entry (name/aliases/code), revision-checked.
+    """Edit an existing codebook entry (name/code/aliases/tmdb_id/profile_path/tags/is_favorite),
+    revision-checked.
 
     Address the entry by ``entry_id`` XOR ``name`` (canonical name or alias,
     as in ``codebook_lookup``). ``expected_revision`` is the integer token from
@@ -2868,8 +3092,8 @@ def op_codebook_edit(
 
     No-delete enforcement (structural): emptying the required ``name``/``code``
     fields is rejected — a codebook entry without a name or code is not an
-    edit, it is a removal, and there is deliberately no ``codebook.delete``
-    tool. The checked write goes through
+    edit, it is a removal; removals go through ``op_codebook_delete`` instead.
+    The checked write goes through
     :meth:`ActressRepository.update_checked`; the resolver index is
     invalidated afterwards, like ``op_codebook_add``. Emits
     ``affected={"codebook_ids": [...]}`` for the Phase 4 dispatch, and a
@@ -2932,6 +3156,56 @@ def op_codebook_edit(
                 inverse_columns[column] = json.dumps(current.aliases, ensure_ascii=False)
                 inverse_fields[fname] = list(current.aliases)
                 forward_fields[fname] = cleaned
+            elif fname == "tmdb_id":
+                # TMDB identity is UNIQUE: re-homing to another entry's id is
+                # a merge, not an edit — refuse, like the rename clash check.
+                if isinstance(value, bool) or not isinstance(value, int):
+                    raise ControlPlaneError(
+                        "codebook.edit: 'tmdb_id' must be an integer TMDB person id.",
+                        code="usage",
+                    )
+                holder = repo.get_by_tmdb_id(value)
+                if holder is not None and holder.id != current.id:
+                    raise ControlPlaneError(
+                        f"codebook.edit: TMDB id {value} already belongs to entry "
+                        f"{holder.canonical_name!r} (entry_id {holder.id}); refusing to merge.",
+                        code="usage",
+                    )
+                column_updates[column] = value
+                inverse_columns[column] = current.tmdb_id
+                inverse_fields[fname] = current.tmdb_id
+                forward_fields[fname] = value
+            elif fname == "profile_path":
+                if not isinstance(value, str):
+                    raise ControlPlaneError(
+                        "codebook.edit: 'profile_path' must be a string TMDB portrait path.",
+                        code="usage",
+                    )
+                column_updates[column] = value
+                inverse_columns[column] = current.profile_path
+                inverse_fields[fname] = current.profile_path
+                forward_fields[fname] = value
+            elif fname == "tags":
+                if not isinstance(value, (list, tuple)) or any(not isinstance(a, str) or not a.strip() for a in value):
+                    raise ControlPlaneError(
+                        "codebook.edit: 'tags' must be a list of non-empty strings.",
+                        code="usage",
+                    )
+                cleaned = [a.strip() for a in value]
+                column_updates[column] = json.dumps(cleaned, ensure_ascii=False)
+                inverse_columns[column] = json.dumps(current.tags, ensure_ascii=False)
+                inverse_fields[fname] = list(current.tags)
+                forward_fields[fname] = cleaned
+            elif fname == "is_favorite":
+                if not isinstance(value, bool):
+                    raise ControlPlaneError(
+                        "codebook.edit: 'is_favorite' must be a boolean.",
+                        code="usage",
+                    )
+                column_updates[column] = 1 if value else 0
+                inverse_columns[column] = 1 if current.is_favorite else 0
+                inverse_fields[fname] = bool(current.is_favorite)
+                forward_fields[fname] = value
             elif fname == "name":
                 # No-delete: an entry with an empty name is a removal.
                 if not isinstance(value, str) or not value.strip():
@@ -3017,6 +3291,107 @@ def op_codebook_edit(
             "changed": sorted(fields),
             "revision": updated.revision,
             "revision_before": current.revision,
+            "data_edit_id": edit_row.id,
+        }
+
+
+# ---------------------------------------------------------------------------
+# codebook.delete (Phase 1b, unified-plane design)
+# ---------------------------------------------------------------------------
+
+
+def _codebook_model_from_snapshot(snapshot: Dict[str, Any]) -> ActressModel:
+    """Rebuild an ActressModel from a delete-capture snapshot (new id).
+
+    The snapshot is ``_actress_entry_dict`` output: model fields plus the
+    old ``id``. The id and revision are dropped — AUTOINCREMENT ids are
+    never reused, and a restored entry starts at revision 1 — so undo of a
+    delete restores the entry's identity (name, code, TMDB id) under a new
+    entry id, which the undo result reports explicitly.
+    """
+    fields = {
+        k: v for k, v in snapshot.items() if k not in ("id", "revision") and k in ActressModel.__dataclass_fields__
+    }
+    return ActressModel(**fields)
+
+
+def op_codebook_delete(
+    cp: ControlPlane,
+    *,
+    entry_id: Optional[int] = None,
+    name: Optional[str] = None,
+    confirmed: bool = False,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Delete a codebook entry. Destructive: requires ``confirmed=True``.
+
+    Address the entry by ``entry_id`` XOR ``name`` (canonical name or alias,
+    as in ``codebook_lookup``). This is the plane delete the unified-plane
+    design's codebook step requires: the Actress Manager dialog's save path
+    routes its snapshot deletes here instead of calling the repository
+    directly, so deletes emit activity rows (other GUIs rescan them) and a
+    data-edit row whose inverse is the full entry snapshot (History undo
+    restores the entry). The resolver index is invalidated afterwards, like
+    ``op_codebook_add``/``op_codebook_edit``.
+    """
+    with targeted_plane(cp, instance_id) as plane:
+        _require_writable(plane, confirmed, "codebook.delete")
+        if (entry_id is None) == (name is None):
+            raise ControlPlaneError(
+                "codebook.delete: address the entry with exactly one of 'entry_id' or 'name'.",
+                code="usage",
+            )
+        repo = plane.actress_repo
+        if entry_id is not None:
+            if isinstance(entry_id, bool) or not isinstance(entry_id, int):
+                raise ControlPlaneError(
+                    f"codebook.delete: 'entry_id' must be an integer (from codebook_lookup), got {entry_id!r}.",
+                    code="usage",
+                )
+            current = repo.get_by_id(entry_id)
+            identity = f"entry_id {entry_id}"
+        else:
+            if not str(name).strip():
+                raise ControlPlaneError("codebook.delete: 'name' must be a non-empty string.", code="usage")
+            current = repo.get_by_name(str(name).strip())
+            identity = f"name {str(name).strip()!r}"
+        if current is None:
+            raise NotFoundError(f"codebook.delete: no codebook entry for {identity}.")
+        snapshot = _actress_entry_dict(current)
+        deleted = repo.delete(current.id)
+        if not deleted:
+            raise NotFoundError(f"codebook.delete: entry for {identity} vanished before the delete landed.")
+        try:
+            plane.engine.resolver.invalidate()
+        except Exception as exc:
+            logger.warning("Could not invalidate resolver index: %s", exc)
+        summary = f"Deleted codebook entry '{current.canonical_name}' ({current.code})"
+        edit_row = _capture_data_edit(
+            plane,
+            operation="codebook.delete",
+            target=f"codebook:{current.id}",
+            revision_type="int",
+            revision_before=str(current.revision),
+            revision_after="deleted",
+            inverse={"entry": snapshot},
+            forward={},
+            summary=summary,
+            undo_restore=lambda: repo.upsert(_codebook_model_from_snapshot(snapshot)),
+        )
+        _record_activity(
+            plane,
+            "codebook.delete",
+            summary,
+            {
+                "entry_id": current.id,
+                "revision_before": current.revision,
+                "data_edit_id": edit_row.id,
+            },
+            affected=AffectedEvent({"codebook_ids": [current.id]}),
+        )
+        return {
+            "deleted": snapshot,
+            "entry_id": current.id,
             "data_edit_id": edit_row.id,
         }
 
@@ -3250,3 +3625,84 @@ def op_template_add(
             affected=AffectedEvent({"templates": [preset["name"]]}),
         )
         return {"added": preset, "revision": preset["revision"], "data_edit_id": edit_row.id}
+
+
+def op_template_delete(
+    cp: ControlPlane,
+    *,
+    name: str,
+    expected_revision: Optional[str] = None,
+    confirmed: bool = False,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Delete a custom template preset, SHA-256 revision-checked (Phase 1d).
+
+    The delete the GUI's template dialog needs to route its whole-dict
+    save through the plane: without it, a dialog delete would still go
+    through the settings writer directly. Factory presets are immutable;
+    unknown names are a clean not_found; a revision mismatch refuses with
+    the current definition echoed. Destructive: requires ``confirmed=True``.
+    Emits ``affected={\"templates\": [name]}`` and a ``data_edit_history``
+    row whose inverse carries the full preset, so History undo restores it
+    — refusing when the name is now taken, like the codebook-delete undo.
+    ``instance_id`` targets another live instance's data dir; the activity
+    event is recorded against the *target* instance's feed.
+    """
+    with targeted_plane(cp, instance_id) as plane:
+        _require_writable(plane, confirmed, "template.delete")
+        sha = _require_sha_revision(expected_revision, "template.delete")
+        clean_name = (name or "").strip()
+        if not clean_name:
+            raise ControlPlaneError("template: preset name must be a non-empty string.", code="usage")
+        if clean_name in FACTORY_PRESETS:
+            raise ControlPlaneError(
+                f"template.delete: {clean_name!r} is a factory preset and is immutable.",
+                code="usage",
+            )
+        cfg = SettingsStore(plane.settings_path).load()
+        presets = dict(getattr(cfg, "custom_naming_presets", {}) or {})
+        if clean_name not in presets:
+            raise NotFoundError(f"template.delete: unknown custom preset {clean_name!r}. Nothing to delete.")
+        old_pattern = presets[clean_name]
+        revision_before = _template_revision(clean_name, old_pattern)
+        if not hmac.compare_digest(revision_before, sha):
+            raise RevisionMismatchError(
+                f"template.delete: expected_revision {sha!r} did not match the "
+                f"current revision {revision_before!r} — the preset changed since you read it. "
+                "Re-read templates.detail and retry; never blindly overwrite.",
+                current_revision=revision_before,
+                current_values={
+                    "name": clean_name,
+                    "pattern": old_pattern,
+                    "revision": revision_before,
+                    "source": "custom",
+                },
+            )
+        _remove_custom_template(plane, clean_name)
+        summary = f"Deleted template preset {clean_name!r}"
+        edit_row = _capture_data_edit(
+            plane,
+            operation="template.delete",
+            target=f"template:{clean_name}",
+            revision_type="sha256",
+            revision_before=revision_before,
+            revision_after="deleted",
+            inverse={"name": clean_name, "pattern": old_pattern},
+            forward={},
+            summary=summary,
+            undo_restore=lambda: _checked_template_write(
+                plane,
+                name=clean_name,
+                expected_revision=None,
+                new_pattern=old_pattern,
+                must_not_exist=True,
+            ),
+        )
+        _record_activity(
+            plane,
+            "template.delete",
+            summary,
+            {"name": clean_name, "revision_before": revision_before, "data_edit_id": edit_row.id},
+            affected=AffectedEvent({"templates": [clean_name]}),
+        )
+        return {"deleted": clean_name, "revision_before": revision_before, "data_edit_id": edit_row.id}

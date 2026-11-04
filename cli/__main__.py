@@ -540,6 +540,7 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
             cp,
             updates=updates if isinstance(updates, list) else [updates],
             preserve_focused=not getattr(args, "no_preserve_focused", False),
+            confirmed=args.yes,
             instance_id=getattr(args, "instance_id", None),
         )
     if args.command == "mcp-setup":

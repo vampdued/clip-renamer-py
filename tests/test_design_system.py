@@ -32,6 +32,17 @@ from design_system.tokens import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _restore_app_theme():
+    """Design-system tests apply an app-wide stylesheet/palette; restore both
+    afterwards so later tests (e.g. inspector geometry) see a clean app."""
+    old_sheet = app.styleSheet()
+    old_palette = app.palette()
+    yield
+    app.setStyleSheet(old_sheet)
+    app.setPalette(old_palette)
+
+
 def test_design_system_tokens():
     dark = get_tokens("dark")
     light = get_tokens("light")

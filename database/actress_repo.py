@@ -376,11 +376,14 @@ class ActressRepository:
         return self.upsert(model)
 
     #: Fields Phase 6's ``codebook.edit`` may write. The control-plane op
-    #: maps the agent-facing names (name/code/aliases) onto these columns;
+    #: maps the agent-facing names (name/code/aliases plus the GUI-carried
+    #: tmdb_id/profile_path/tags/is_favorite) onto these columns;
     #: the allowlist here is defense in depth — no other column (biography,
-    #: birthday, favourite flag, tags, …) can be smuggled through the
+    #: birthday, local photo, popularity, …) can be smuggled through the
     #: checked path.
-    _EDITABLE_COLUMNS = frozenset({"canonical_name", "code", "aliases_json"})
+    _EDITABLE_COLUMNS = frozenset(
+        {"canonical_name", "code", "aliases_json", "tmdb_id", "profile_path", "tags_json", "is_favorite"}
+    )
 
     def update_checked(
         self,

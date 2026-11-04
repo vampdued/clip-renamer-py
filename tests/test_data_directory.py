@@ -338,7 +338,10 @@ def test_is_ephemeral_covers_every_temp_root(tmp_path, monkeypatch):
     # The user temp is ephemeral even though TMP/TEMP point at the scratch disk.
     assert data_directory.is_ephemeral(user_temp / "pytest-of-runner" / "test_x") is True
     assert data_directory.is_ephemeral(scratch / "nested") is True
-    assert data_directory.is_ephemeral(tmp_path / "elsewhere") is False
+    # On POSIX, /tmp itself is an ephemeral root, so pytest's tmp_path can
+    # never host a non-ephemeral case — use a path outside every root instead.
+    elsewhere = tmp_path / "elsewhere" if os.name == "nt" else Path("/opt/clip-renamer-elsewhere")
+    assert data_directory.is_ephemeral(elsewhere) is False
 
 
 def test_pytest_tmp_path_would_be_treated_as_ephemeral(tmp_path):

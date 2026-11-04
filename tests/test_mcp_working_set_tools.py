@@ -117,7 +117,7 @@ def test_working_set_update_success(cp, isolated_registry):
             snapshot_token=server.token,
         )
         test_updates = [{"clip_id": "cr_test000001", "movie": "Updated Movie"}]
-        resp = loads_json(tool_working_set_update(cp, updates=test_updates, preserve_focused=True))
+        resp = loads_json(tool_working_set_update(cp, updates=test_updates, preserve_focused=True, confirm=True))
         assert "error" not in resp
         assert resp["status"] == "success"
         assert resp["updated_count"] == 1
@@ -145,7 +145,7 @@ def test_working_set_update_gui_busy(cp, isolated_registry):
             snapshot_port=server.port,
             snapshot_token=server.token,
         )
-        resp = loads_json(tool_working_set_update(cp, updates=[{"clip_id": "cr_test"}]))
+        resp = loads_json(tool_working_set_update(cp, updates=[{"clip_id": "cr_test"}], confirm=True))
         assert "error" in resp
         assert resp["error"]["code"] == "gui_busy"
         assert resp["data_dir"] == str(cp.data_dir.root)

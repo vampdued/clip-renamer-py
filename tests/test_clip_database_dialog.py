@@ -12,10 +12,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 app = QApplication.instance() or QApplication([])
 
+from control_plane import build_control_plane_from_handles
 from database.activity_repo import ActivityRepository
 from database.clip_repo import CastMember, ClipRecordModel, ClipRepository
 from database.connection import AppDatabase
 from database.history_repo import HistoryRepository
+from data_directory import DataDirectory
 from library_publisher import PreflightCandidate, PublishPreflightReport
 from ui.dialogs.clip_database_dialog import ClipDatabaseDialog
 from ui.dialogs.publish_preflight_dialog import PublishPreflightDialog
@@ -76,6 +78,15 @@ def dialog_env(tmp_path):
     thread_pool = QThreadPool()
     thread_pool.setMaxThreadCount(2)
 
+    plane = build_control_plane_from_handles(
+        data_dir=DataDirectory(tmp_path / "data"),
+        db=db,
+        clip_repo=clip_repo,
+        history_repo=history_repo,
+        activity_repo=activity_repo,
+        actor="user",
+    )
+
     yield {
         "db": db,
         "clip_repo": clip_repo,
@@ -83,6 +94,7 @@ def dialog_env(tmp_path):
         "activity_repo": activity_repo,
         "clips": [c1, c2, c3],
         "thread_pool": thread_pool,
+        "plane": plane,
     }
 
     thread_pool.waitForDone(2000)
@@ -97,6 +109,7 @@ def test_clip_database_dialog_init_and_table_population(dialog_env):
         history_repo=dialog_env["history_repo"],
         activity_repo=dialog_env["activity_repo"],
         thread_pool=pool,
+        plane=dialog_env["plane"],
     )
     try:
         assert dlg.table.rowCount() == 3
@@ -121,6 +134,7 @@ def test_clip_database_dialog_search_filter(dialog_env):
         history_repo=dialog_env["history_repo"],
         activity_repo=dialog_env["activity_repo"],
         thread_pool=pool,
+        plane=dialog_env["plane"],
     )
     try:
         dlg.search_input.setText("Samajavaragamana")
@@ -149,6 +163,7 @@ def test_clip_database_dialog_detail_drawer_and_save(dialog_env):
         history_repo=dialog_env["history_repo"],
         activity_repo=dialog_env["activity_repo"],
         thread_pool=pool,
+        plane=dialog_env["plane"],
     )
     try:
         # Row 0 is auto-selected on initial load
@@ -183,7 +198,7 @@ def test_clip_database_dialog_detail_drawer_and_save(dialog_env):
         edits = dialog_env["history_repo"].list_data_edits()
         assert len(edits) >= 1
         assert edits[0].operation == "clip.edit"
-        assert edits[0].inverse["fields"]["scene_tag"] == rec.scene_tag
+        assert edits[0].inverse["fields"]["scene"] == rec.scene_tag  # plane inverse keys are agent names
     finally:
         dlg.cancel_token.set()
         dlg.close()
@@ -200,6 +215,7 @@ def test_clip_database_dialog_multi_selection_mode(dialog_env):
         history_repo=dialog_env["history_repo"],
         activity_repo=dialog_env["activity_repo"],
         thread_pool=pool,
+        plane=dialog_env["plane"],
     )
     try:
         # Select rows 0 and 1 using range selection
@@ -223,6 +239,7 @@ def test_clip_database_dialog_staging_bridge(dialog_env):
         history_repo=dialog_env["history_repo"],
         activity_repo=dialog_env["activity_repo"],
         thread_pool=pool,
+        plane=dialog_env["plane"],
     )
     try:
         dlg.table.selectRow(0)
