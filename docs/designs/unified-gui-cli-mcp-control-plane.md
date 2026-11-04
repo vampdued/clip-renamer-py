@@ -1,7 +1,7 @@
 # Unified GUI/CLI/MCP control plane for Python Clip Renamer (Photocraft pattern)
 
 *   **Author:** VampDued
-*   **Status:** Draft — Phase 1 approved; Phases 2–3 unapproved proposals (see Recorded decisions)
+*   **Status:** Approved 2026-11-04 — Phases 1–3 built and pushed (Phase 1: `944414d`; Phase 2: `e3e1658`; Phase 3: `f0f3a75`); contracts draft approved as the Phase 2/3 record (see Recorded decisions)
 *   **Date:** 2026-11-04
 
 ## Overview
@@ -54,6 +54,8 @@ Two safety gaps follow from the split. GUI writes bypass the plane's confirm gat
 *   **Q8 — Two-connection handle ownership in the GUI process.** Either the plane owns all handles and the GUI borrows them, or the GUI owns them and the plane is built from handles exclusively — plus a test that opens both paths and writes concurrently.
 
 ## Recorded decisions (2026-11-04, Step 0)
+
+*   **Approval (2026-11-04, after the Phase 1 gate):** the user approved the Phase 2/3 contracts draft (`docs/designs/phase2-3-contracts-DRAFT.md`, code blocks formatted) as the Phase 2/3 record, revisited the stop-after-Phase-1 gate, and authorized implementation. Phase 2 (registry, `e3e1658`) and Phase 3 (dispatcher + authorize hook, `f0f3a75`) were built on that approval and pushed. The gate-evidence verdict at approval time was still "not met" — approval rested on the user's explicit word, not on gate evidence. The allowlist stays unadopted (hook passes everything) until a separate adoption decision.
 
 These decisions were recorded by the user on 2026-11-04 and supersede the either/or forks elsewhere in this document. Where this section and an earlier section disagree, this section wins.
 
