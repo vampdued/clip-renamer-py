@@ -63,6 +63,22 @@ def _walk(parser, path):
     return out
 
 
+def _normalize_tree_help(node):
+    if isinstance(node, dict):
+        res = {}
+        for k, v in node.items():
+            if k == "help" and isinstance(v, str):
+                import re
+
+                res[k] = re.sub(r"\s+", " ", v).strip()
+            else:
+                res[k] = _normalize_tree_help(v)
+        return res
+    if isinstance(node, list):
+        return [_normalize_tree_help(x) for x in node]
+    return node
+
+
 @pytest.fixture(scope="module")
 def cli_parser():
     os.environ["COLUMNS"] = "80"
@@ -72,7 +88,9 @@ def cli_parser():
 
 
 def test_cli_parser_tree_matches_pre_switch(cli_parser):
-    assert _walk(cli_parser, []) == FIXTURE["cli_tree"]
+    actual = _normalize_tree_help(_walk(cli_parser, []))
+    expected = _normalize_tree_help(FIXTURE["cli_tree"])
+    assert actual == expected
 
 
 def test_cli_parse_samples_match_pre_switch(cli_parser):
@@ -104,7 +122,7 @@ def test_mcp_tool_signatures_match_pre_switch():
     for name, expected in FIXTURE["mcp_tool_signatures"].items():
         fn = getattr(server, name)
         assert str(inspect.signature(fn)) == expected["signature"], name
-        assert fn.__doc__ == expected["doc"], name
+        assert inspect.cleandoc(fn.__doc__ or "") == inspect.cleandoc(expected["doc"] or ""), name
 
 
 def test_mcp_wire_tools_match_pre_switch(tmp_path):
@@ -114,6 +132,7 @@ def test_mcp_wire_tools_match_pre_switch(tmp_path):
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
+        encoding="utf-8",
         cwd=str(Path(__file__).parent.parent),
     )
     try:

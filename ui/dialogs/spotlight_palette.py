@@ -272,7 +272,7 @@ class CandidateCardDelegate(QStyledItemDelegate):
             star_font = QFont(option.font)
             star_font.setPointSize(9)
             painter.setFont(star_font)
-            painter.setPen(QColor("#f59e0b"))
+            painter.setPen(QColor(active_tokens().ACCENT_WARNING))
             painter.drawText(star_x, rect.top() + 20, "★")
 
         # Badges row: Code badge + TMDB ID pill

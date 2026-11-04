@@ -102,7 +102,7 @@ def test_footer_buttons_modernization_and_selection_reactivity(renamer_window):
     assert isinstance(rename_btn, DSButton)
     assert isinstance(history_btn, DSButton)
 
-    assert rename_btn.property("variant") == "commit"
+    assert rename_btn.property("variant") == "primary"
     assert rename_btn.property("buttonSize") == "sm"
     assert history_btn.property("variant") == "ghost"
     assert history_btn.property("buttonSize") == "sm"

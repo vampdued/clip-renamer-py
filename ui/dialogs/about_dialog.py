@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 
 from design_system import (
     DSDialog,
+    active_tokens,
     get_brand_lockup_pixmap,
 )
 from version import __version__
@@ -54,7 +55,7 @@ class AboutDialog(DSDialog):
 
         ver_lbl = QLabel(f"Version {__version__}")
         ver_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        ver_lbl.setStyleSheet("font-weight: 700; font-size: 11pt; color: #ff6500;")
+        ver_lbl.setStyleSheet(f"font-weight: 700; font-size: 11pt; color: {active_tokens().ACCENT_TEXT};")
         sub_box.addWidget(ver_lbl)
 
         desc_lbl = QLabel("Modern, high-performance media organization and batch clapper toolkit.")
