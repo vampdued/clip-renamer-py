@@ -152,7 +152,7 @@ def test_registry_invariants():
     import registry
 
     assert registry.validate_registry() == []
-    assert len(registry.ENTRIES) == 32
+    assert len(registry.ENTRIES) == 34
     op_stems = {name[3:] for name in dir(control_plane) if name.startswith("op_")}
     assert {entry.id for entry in registry.ENTRIES} == op_stems
     by_id = {entry.id: entry for entry in registry.ENTRIES}

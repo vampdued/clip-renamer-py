@@ -141,6 +141,7 @@ from control_plane import (
     op_templates_detail,
     op_undo,
     op_undo_data_edit,
+    op_undo_data_edit_group,
     plan_to_dict,
 )
 from dispatcher import dispatch, gui_context
@@ -3782,7 +3783,7 @@ class ClipRenamerApp(QMainWindow):
         "content_type": "content_type",
     }
 
-    def _write_inspector_edit(self, video, before, after) -> Tuple[bool, str, Optional[int]]:
+    def _write_inspector_edit(self, video, before, after, undo_group_id=None) -> Tuple[bool, str, Optional[int]]:
         """Write one inspector edit through op_clip_edit (Phase 1c).
 
         Returns (ok, error_message, data_edit_id or None). Adapter rules, per the recorded design:
@@ -3843,6 +3844,7 @@ class ClipRenamerApp(QMainWindow):
                 fields=fields,
                 confirmed=True,
                 instance_id=getattr(self, "gui_instance_id", None),
+                undo_group_id=undo_group_id,
             )
         except RevisionMismatchError:
             self._apply_clip_fields(video, before)
@@ -4205,6 +4207,11 @@ class ClipRenamerApp(QMainWindow):
         change_edit_ids: List[Optional[int]] = []
         changed_paths: List[str] = []
         failures: List[str] = []
+        # One group id for the whole bulk (schema v10): the N per-record
+        # rows share it, so History undoes the bulk as one step — matching
+        # the session's one Bulk command. A 1-row group still renders as a
+        # plain single entry (the dialog collapses only groups of 2+).
+        group_id = str(uuid.uuid4())
         for row in target_rows:
             video = self.table_controller.video_for_row(row)
             if not video:
@@ -4213,7 +4220,9 @@ class ClipRenamerApp(QMainWindow):
             before = self._snapshot_fields(video)
             changed = edit.apply_to(video, only_non_empty=True, use_original_scene=use_original_scene)
             if changed:
-                ok, error, edit_id = self._write_inspector_edit(video, before, self._snapshot_fields(video))
+                ok, error, edit_id = self._write_inspector_edit(
+                    video, before, self._snapshot_fields(video), undo_group_id=group_id
+                )
                 if not ok:
                     failures.append(f"{video.filename}: {error}")
                     continue
@@ -4422,10 +4431,13 @@ class ClipRenamerApp(QMainWindow):
             self.logger.warning("Could not load data edits for history dialog: %s", exc)
             return []
 
-    @Slot(int, str)
-    def undo_history_entry(self, undo_id: int, kind: str):
+    @Slot(object, str)
+    def undo_history_entry(self, undo_id, kind: str):
         if kind == "data_edit":
             self._undo_data_edit_entry(undo_id)
+            return
+        if kind == "data_edit_group":
+            self._undo_data_edit_group(undo_id)
             return
         batch_id = undo_id
         known_ids = {entry.get("id") for entry in self.rename_history}
@@ -4954,6 +4966,72 @@ class ClipRenamerApp(QMainWindow):
             self.logger.warning("Data-edit undo refresh failed: %s", exc)
         self.rename_history = self.load_history()
         self.statusBar().showMessage(f"Undid data edit #{edit_id} ({result.get('operation')}).", 5000)
+
+    def _undo_data_edit_group(self, group_id: str) -> None:
+        """Undo a whole History group as one step (schema v10).
+
+        Routes through the plane's group undo — the same revision-checked
+        inverse paths single undo uses, per row — reusing this window's
+        repo handles. The dialog already asked for confirmation, so
+        confirmed=True; the activity events are stamped with this GUI's
+        instance_id so the 1s poll treats them as own-instance (no
+        self-rescan) while other GUIs pick them up via dispatch.
+        Partial failure gets exactly ONE warning naming the refused rows;
+        the rest still undo, never force-undone.
+        """
+        rows = self.history_repo.list_data_edits_by_group(group_id)
+        if not rows:
+            QMessageBox.warning(self, "Undo Data-Edit Group", f"Unknown data-edit group {group_id}.")
+            return
+        plane = self._build_plane()
+        try:
+            result = dispatch(
+                plane,
+                op_undo_data_edit_group,
+                ctx=self._dispatch_ctx(),
+                _op_id="undo_data_edit_group",
+                group_id=group_id,
+                confirmed=True,
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Undo Data-Edit Group", f"Could not undo data-edit group:\n{exc}")
+            return
+        # Immediate refresh of the affected surfaces — batched version of
+        # the single path's per-operation treatment.
+        try:
+            undone_ids = set(result.get("undone", []))
+            clip_paths = []
+            needs_codebook = False
+            needs_templates = False
+            for edit in rows:
+                if edit.id not in undone_ids:
+                    continue
+                if edit.operation == "clip.edit":
+                    clip_paths.append(edit.target)
+                elif edit.operation == "codebook.edit":
+                    needs_codebook = True
+                elif edit.operation in ("template.edit", "template.add"):
+                    needs_templates = True
+            if clip_paths:
+                self._rescan_clip_paths(clip_paths)
+            if needs_codebook:
+                self._reload_codebook_cache()
+                self._push_codebook_to_dialog()
+            if needs_templates:
+                self._reload_template_presets()
+        except Exception as exc:
+            self.logger.warning("Data-edit group undo refresh failed: %s", exc)
+        self.rename_history = self.load_history()
+        failed = result.get("failed", [])
+        if failed:
+            targets = {edit.id: edit.target for edit in rows}
+            lines = "\n- ".join(f"#{f['id']} ({targets.get(f['id'], '?')}): {f['error']}" for f in failed[:5])
+            QMessageBox.warning(
+                self,
+                "Undo Partially Applied",
+                f"Undid {result.get('undone_count', 0)} edit(s) in the group.\nThese could not be undone:\n- {lines}",
+            )
+        self.statusBar().showMessage(f"Undid data-edit group ({result.get('undone_count', 0)} edit(s)).", 5000)
 
     def _apply_project_recipe(self, recipe: Dict[str, Any]) -> None:
         preset = str(recipe.get("template_preset") or "")

@@ -42,7 +42,7 @@ The first frozen launch takes ~15–30 s (unpack + SQLite init); later launches 
 
    ```powershell
    uv run python -c "import sqlite3; print(sqlite3.connect(r'$env:TEMP\clip-renamer-exe-smoke\clip_renamer.db').execute('SELECT version FROM schema_migrations ORDER BY version').fetchall())"
-   # [(1,), (2,), (3,), (4,), (5,), (6,), (7,), (8,), (9,)]
+   # [(1,), (2,), (3,), (4,), (5,), (6,), (7,), (8,), (9,), (10,)]
    ```
 
 4. Windows shows the packaged version: `(Get-Item dist\ClipRenamer.exe).VersionInfo.FileVersion` matches `pyproject.toml`.

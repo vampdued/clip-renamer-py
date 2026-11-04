@@ -48,7 +48,7 @@ def test_database_initialization_and_pragmas(temp_db):
     # Check migration ledger
     mig_rows = temp_db.fetchall("SELECT version, name FROM schema_migrations ORDER BY version")
     # Versions are spread across feature branches; the ledger applies by name.
-    assert [row["version"] for row in mig_rows] == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    assert [row["version"] for row in mig_rows] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     assert mig_rows[0]["name"] == "initial_schema"
     assert mig_rows[1]["name"] == "clip_records"
     assert mig_rows[3]["name"] == "activity_events_phase2_columns"
@@ -57,6 +57,7 @@ def test_database_initialization_and_pragmas(temp_db):
     assert mig_rows[6]["name"] == "rename_item_undo_state"
     assert mig_rows[7]["name"] == "clip_identity"
     assert mig_rows[8]["name"] == "content_type"
+    assert mig_rows[9]["name"] == "data_edit_undo_groups"
 
 
 def test_database_transaction_rollback(temp_db):
@@ -370,6 +371,7 @@ def test_clip_identity_migration_is_additive_and_idempotent(tmp_path):
             7,
             8,
             9,
+            10,
         ]
     finally:
         db.close()

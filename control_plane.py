@@ -1415,6 +1415,103 @@ def _redo_clip_edit(plane: ControlPlane, edit: DataEditModel) -> Dict[str, Any]:
     }
 
 
+def op_undo_data_edit_group(
+    cp: ControlPlane,
+    group_id: str,
+    confirmed: bool = False,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Undo every still-applied row sharing one undo group, as one step.
+
+    Grouped History undo (schema v10): bulk edits share one
+    ``undo_group_id`` and undo together, newest-first, so one History
+    step matches the session's one bulk command. Per-record stack order
+    still applies inside the group — a row whose record moved on refuses
+    instead of clobbering, and the group reports it rather than stopping:
+    partial failure is shaped like bulk edit (failed rows collected, the
+    rest still undone, never force-undo). Already-undone rows are skipped
+    silently. No extra summary activity row: each per-row handler records
+    its own "undo" row, exactly as single undo does. Destructive:
+    confirmed=True. Unknown group: NotFoundError.
+    """
+    with targeted_plane(cp, instance_id) as plane:
+        _require_writable(plane, confirmed, "undo")
+        rows = plane.history_repo.list_data_edits_by_group(group_id)
+        if not rows:
+            raise NotFoundError(f"undo: no data edits in group {group_id!r}.")
+        undone: List[int] = []
+        failed: List[Dict[str, Any]] = []
+        for edit in rows:  # newest first (repo order): stack discipline
+            if edit.is_undone:
+                continue
+            try:
+                _undo_data_edit(plane, edit)
+            except AlreadyUndoneError:
+                continue  # undone concurrently; already the desired state
+            except Exception as exc:
+                failed.append({"id": edit.id, "error": str(exc)})
+                continue
+            undone.append(edit.id)
+        return {
+            "group_id": group_id,
+            "kind": "data_edit_group",
+            "undone": undone,
+            "undone_count": len(undone),
+            "failed": failed,
+        }
+
+
+def op_redo_data_edit_group(
+    cp: ControlPlane,
+    group_id: str,
+    confirmed: bool = False,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Re-apply every undone row sharing one undo group, as one step.
+
+    The symmetric companion to :func:`op_undo_data_edit_group`: without
+    it, a group could be undone as one step but only redone row by row,
+    leaving the group abstraction half-built. Rows walk oldest-first
+    (forward order, the mirror of group undo). Non-``clip.edit`` rows
+    have no redo path and land in ``failed`` as usage errors, never
+    stopping the rest. Nothing undone at all: NotUndoneError, mirroring
+    single redo. Destructive: confirmed=True. Unknown group: NotFoundError.
+    """
+    with targeted_plane(cp, instance_id) as plane:
+        _require_writable(plane, confirmed, "redo")
+        rows = plane.history_repo.list_data_edits_by_group(group_id)
+        if not rows:
+            raise NotFoundError(f"redo: no data edits in group {group_id!r}.")
+        pending = [e for e in rows if e.is_undone]
+        if not pending:
+            raise NotUndoneError(f"redo: no undone data edits in group {group_id!r} — nothing to re-apply.")
+        redone: List[int] = []
+        failed: List[Dict[str, Any]] = []
+        for edit in reversed(pending):  # oldest first: forward order
+            if edit.operation != "clip.edit":
+                failed.append(
+                    {
+                        "id": edit.id,
+                        "error": f"redo: data edit #{edit.id} has operation {edit.operation!r} — "
+                        "only 'clip.edit' rows have a redo path.",
+                    }
+                )
+                continue
+            try:
+                _redo_clip_edit(plane, edit)
+            except Exception as exc:
+                failed.append({"id": edit.id, "error": str(exc)})
+                continue
+            redone.append(edit.id)
+        return {
+            "group_id": group_id,
+            "kind": "data_edit_group",
+            "redone": redone,
+            "redone_count": len(redone),
+            "failed": failed,
+        }
+
+
 # ---------------------------------------------------------------------------
 # Phase 7: data-edit inverse application
 # ---------------------------------------------------------------------------
@@ -2303,6 +2400,7 @@ def _capture_data_edit(
     forward: Dict[str, Any],
     summary: str,
     undo_restore: Optional[Callable[[], None]] = None,
+    undo_group_id: Optional[str] = None,
 ) -> DataEditModel:
     """Record the inverse payload for one data edit (Phase 7's undo consumes it).
 
@@ -2322,6 +2420,7 @@ def _capture_data_edit(
         forward=forward,
         summary=summary,
         actor=plane.actor,
+        undo_group_id=undo_group_id,
     )
     try:
         return plane.history_repo.record_data_edit(model)
@@ -2524,6 +2623,7 @@ def op_clip_edit(
     fields: Optional[Dict[str, Any]] = None,
     confirmed: bool = False,
     instance_id: Optional[str] = None,
+    undo_group_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Edit a clip record's fields (title/year/cast/manual name plus metadata), revision-checked.
 
@@ -2662,6 +2762,7 @@ def op_clip_edit(
             forward={"fields": forward_fields},
             summary=summary,
             undo_restore=lambda: repo.update_checked(current.path, updated.revision, inverse_columns),
+            undo_group_id=undo_group_id,
         )
         _record_activity(
             plane,

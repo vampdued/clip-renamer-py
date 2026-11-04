@@ -84,6 +84,7 @@ from control_plane import (
     op_plans_saved,
     op_probe,
     op_redo_data_edit,
+    op_redo_data_edit_group,
     op_resolve_actress,
     op_settings_read,
     op_template_add,
@@ -94,6 +95,7 @@ from control_plane import (
     op_tmdb_cache,
     op_undo,
     op_undo_data_edit,
+    op_undo_data_edit_group,
     op_working_set_list,
     op_working_set_update,
 )
@@ -634,6 +636,34 @@ ENTRIES: Tuple[Entry, ...] = (
             "    ``instance_id`` targets another live instance's data dir (default: this\n"
             "    process's startup data dir).\n    "
         ),
+        confirm_required=True,
+        read_only=False,
+    ),
+    Entry(
+        id="undo_data_edit_group",
+        op_name="op_undo_data_edit_group",
+        op=op_undo_data_edit_group,
+        # No dedicated shell on either surface: GUI-only (History dialog
+        # group undo). Masked like codebook_delete so the dispatcher still
+        # resolves the op and the entry inventory stays complete.
+        cli_visible=False,
+        cli_generated=False,
+        mcp_visible=False,
+        mcp_generated=False,
+        confirm_required=True,
+        read_only=False,
+    ),
+    Entry(
+        id="redo_data_edit_group",
+        op_name="op_redo_data_edit_group",
+        op=op_redo_data_edit_group,
+        # No dedicated shell on either surface: the symmetric group
+        # companion, with no GUI caller yet (dialog group redo is future
+        # work). Registered, not generated, for the same reasons as above.
+        cli_visible=False,
+        cli_generated=False,
+        mcp_visible=False,
+        mcp_generated=False,
         confirm_required=True,
         read_only=False,
     ),

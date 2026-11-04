@@ -7,6 +7,10 @@ undoable from here too. The selection model stays id-based: each row carries
 ``(kind, undo_id)`` in ``UserRole``, never a list index, so undo can never
 address the wrong row. Batch undo/re-apply callbacks stay batch-only: undo
 receives ``(undo_id, kind)``; re-apply receives the batch id.
+Grouped History undo (schema v10): rows sharing one ``undo_group_id``
+collapse to ONE row keyed by (``data_edit_group``, group id); a 1-row
+group still renders as a plain single entry. Undo on a group row undoes
+the whole group via the plane group op.
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ from design_system.tokens import active_tokens
 #: Row kinds carried in the selection model (column 0's UserRole).
 KIND_BATCH = "batch"
 KIND_DATA_EDIT = "data_edit"
+KIND_DATA_EDIT_GROUP = "data_edit_group"
 
 
 class RenameHistoryDialog(DSDialog):
@@ -158,6 +163,39 @@ class RenameHistoryDialog(DSDialog):
         self.summary_table.setItem(row_pos, 1, QTableWidgetItem(kind_label))
         self.summary_table.setItem(row_pos, 2, QTableWidgetItem(summary))
 
+    @staticmethod
+    def _group_data_edits(edits: List[Dict[str, Any]]) -> List[Any]:
+        """Collapse shared-group rows into one display item per group.
+
+        Returns items in first-occurrence order: ("single", edit) for
+        NULL-group rows and 1-row groups, ("group", group_id, members)
+        for groups of 2+. Grouping preserves the caller's iteration
+        order exactly — it only collapses, never re-sorts — so the
+        existing display order is unchanged.
+        """
+        groups: Dict[str, List[Dict[str, Any]]] = {}
+        order: List[Any] = []
+        for edit in edits:
+            gid = edit.get("undo_group_id")
+            if not gid:
+                order.append(("single", edit))
+                continue
+            if gid not in groups:
+                groups[gid] = []
+                order.append(("group", gid))
+            groups[gid].append(edit)
+        items: List[Any] = []
+        for item in order:
+            if item[0] == "single":
+                items.append(item)
+            else:
+                members = groups[item[1]]
+                if len(members) == 1:
+                    items.append(("single", members[0]))
+                else:
+                    items.append(("group", item[1], members))
+        return items
+
     def populate_summary_table(self) -> None:
         self.summary_table.setRowCount(0)
         # Entries arrive chronological (oldest first); display newest first.
@@ -177,18 +215,34 @@ class RenameHistoryDialog(DSDialog):
                 KIND_BATCH,
                 batch_id,
             )
-        for edit in reversed(self.data_edits):
-            edit_id = edit.get("id")
-            summary = f"{edit.get('actor', '?')}: {edit.get('operation', '?')} → {edit.get('target', '?')}"
-            if edit.get("is_undone"):
-                summary += " — undone"
-            self._add_row(
-                self._format_ts(edit.get("created_at")),
-                "Data edit",
-                summary,
-                KIND_DATA_EDIT,
-                edit_id,
-            )
+        for item in self._group_data_edits(list(reversed(self.data_edits))):
+            if item[0] == "single":
+                edit = item[1]
+                summary = f"{edit.get('actor', '?')}: {edit.get('operation', '?')} → {edit.get('target', '?')}"
+                if edit.get("is_undone"):
+                    summary += " — undone"
+                self._add_row(
+                    self._format_ts(edit.get("created_at")),
+                    "Data edit",
+                    summary,
+                    KIND_DATA_EDIT,
+                    edit.get("id"),
+                )
+            else:
+                _, gid, members = item
+                undone = sum(1 for m in members if m.get("is_undone"))
+                summary = f"{members[0].get('actor', '?')}: {len(members)} edits (grouped)"
+                if undone == len(members):
+                    summary += " — undone"
+                elif undone:
+                    summary += f" — Partial ({undone}/{len(members)} undone)"
+                self._add_row(
+                    self._format_ts(members[0].get("created_at")),
+                    "Data edit group",
+                    summary,
+                    KIND_DATA_EDIT_GROUP,
+                    gid,
+                )
 
     def refresh(
         self,
@@ -215,7 +269,11 @@ class RenameHistoryDialog(DSDialog):
                 return
 
     def _entry_for(self, kind: Any, undo_id: Any) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
-        """Return (kind, entry) for a selection-model key; (None, None) when unknown."""
+        """Return (kind, entry) for a selection-model key; (None, None) when unknown.
+
+        Group rows resolve to a synthetic entry carrying the member rows;
+        the undo path acts on the whole group, never one member.
+        """
         if kind == KIND_BATCH and isinstance(undo_id, int):
             for entry in self.history_data:
                 if entry.get("id") == undo_id:
@@ -224,6 +282,10 @@ class RenameHistoryDialog(DSDialog):
             for edit in self.data_edits:
                 if edit.get("id") == undo_id:
                     return kind, edit
+        elif kind == KIND_DATA_EDIT_GROUP and isinstance(undo_id, str):
+            members = [e for e in self.data_edits if e.get("undo_group_id") == undo_id]
+            if len(members) >= 2:
+                return kind, {"group_id": undo_id, "edits": members}
         return None, None
 
     def _selection_key(self) -> Tuple[Optional[str], Any]:
@@ -273,6 +335,28 @@ class RenameHistoryDialog(DSDialog):
             lines.append("<br><i>This data edit has already been undone.</i>")
         return "".join(lines)
 
+    def _data_edit_group_details_html(self, entry: Dict[str, Any]) -> str:
+        members = entry.get("edits", [])
+        undone = sum(1 for m in members if m.get("is_undone"))
+        lines = [
+            f"<b>Data-edit group ({len(members)} edits)</b><br>",
+            f"<b>Actor:</b> {members[0].get('actor', 'N/A') if members else 'N/A'}<br>",
+        ]
+        for edit in members:
+            suffix = " <i>(undone)</i>" if edit.get("is_undone") else ""
+            lines.append(
+                f"#{edit.get('id')} {edit.get('operation', '?')} → <code>{edit.get('target', '?')}</code>{suffix}<br>"
+            )
+        if undone == len(members) and members:
+            lines.append("<br><i>Every edit in this group has been undone.</i>")
+        elif undone:
+            lines.append(
+                f"<br><i>{undone} of {len(members)} edit(s) are undone; undoing the group reverts the rest.</i>"
+            )
+        else:
+            lines.append("<br><i>Undoing this group reverts all of its edits as one step.</i>")
+        return "".join(lines)
+
     def _set_actions_for(self, kind: Optional[str], entry: Optional[Dict[str, Any]]) -> None:
         if entry is None or kind is None:
             self.undo_button.setEnabled(False)
@@ -282,6 +366,12 @@ class RenameHistoryDialog(DSDialog):
             applied, undone = self._counts(entry)
             self.undo_button.setEnabled(applied > 0)
             self.reapply_button.setEnabled(undone > 0 and self.reapply_callback is not None)
+        elif kind == KIND_DATA_EDIT_GROUP:
+            # Group undo acts on the whole group; re-apply stays batch-only,
+            # exactly as for single data edits.
+            members = entry.get("edits", [])
+            self.undo_button.setEnabled(any(not m.get("is_undone") for m in members))
+            self.reapply_button.setEnabled(False)
         else:  # data edits have no re-apply; undo is all-or-nothing per edit
             self.undo_button.setEnabled(not entry.get("is_undone"))
             self.reapply_button.setEnabled(False)
@@ -308,6 +398,8 @@ class RenameHistoryDialog(DSDialog):
 
         if found_kind == KIND_BATCH:
             self.details_text.setHtml(self._batch_details_html(entry))
+        elif found_kind == KIND_DATA_EDIT_GROUP:
+            self.details_text.setHtml(self._data_edit_group_details_html(entry))
         else:
             self.details_text.setHtml(self._data_edit_details_html(entry))
 
@@ -326,6 +418,8 @@ class RenameHistoryDialog(DSDialog):
 
         if found_kind == KIND_DATA_EDIT:
             noun = f"data edit #{undo_id} ({entry.get('operation', '?')})"
+        elif found_kind == KIND_DATA_EDIT_GROUP:
+            noun = f"data-edit group ({len(entry.get('edits', []))} edits)"
         else:
             noun = f"batch #{undo_id}"
         reply = QMessageBox.question(

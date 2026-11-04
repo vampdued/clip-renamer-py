@@ -71,8 +71,10 @@ def test_bulk_rows_are_per_record_and_independently_undoable(plane, tmp_path):
     grouping actually rests on in Phase 1 is the session stack: a bulk
     edit pushes ONE ClipFieldsCommand (proven by test_undo_app's bulk
     test), while the store keeps one row per record, each undoable on its
-    own in History. Grouped History undo needs a schema change and is a
-    carried gap, not something Phase 1 claims.
+    own in History. Grouped History undo (schema v10, see
+    test_grouped_history_undo.py) layers grouping on top WITHOUT touching
+    ``batch_uuid``: bulk rows share one ``undo_group_id`` and undo as one
+    History step, while per-row undo still works exactly as here.
     """
     a = op_clip_edit(
         plane,

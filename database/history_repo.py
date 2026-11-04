@@ -125,6 +125,10 @@ class DataEditModel:
     forward: Dict[str, Any] = field(default_factory=dict)
     is_undone: bool = False
     undone_at: Optional[str] = None
+    #: Grouped-History-undo key (schema v10): rows from one bulk edit share
+    #: one id and undo/redo as one History step. NULL = pre-group row, which
+    #: behaves as a singleton group of one — no backfill needed.
+    undo_group_id: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -143,6 +147,7 @@ class DataEditModel:
             "summary": self.summary,
             "is_undone": self.is_undone,
             "undone_at": self.undone_at,
+            "undo_group_id": self.undo_group_id,
         }
 
 
@@ -660,8 +665,9 @@ class HistoryRepository:
                 INSERT INTO data_edit_history (
                     batch_uuid, kind, created_at, actor, operation, target,
                     revision_type, revision_before, revision_after,
-                    inverse_json, forward_json, summary, is_undone, undone_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    inverse_json, forward_json, summary, is_undone, undone_at,
+                    undo_group_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     edit.batch_uuid,
@@ -678,6 +684,7 @@ class HistoryRepository:
                     edit.summary,
                     1 if edit.is_undone else 0,
                     edit.undone_at,
+                    edit.undo_group_id,
                 ),
             )
             edit.id = cur.lastrowid
@@ -708,7 +715,21 @@ class HistoryRepository:
             summary=row["summary"],
             is_undone=bool(row["is_undone"]),
             undone_at=row["undone_at"],
+            undo_group_id=row["undo_group_id"] if "undo_group_id" in row.keys() else None,
         )
+
+    def list_data_edits_by_group(self, group_id: str) -> List[DataEditModel]:
+        """All rows sharing one undo group, newest first (for group undo/redo).
+
+        Group undo walks newest-first (stack discipline); group redo
+        reverses this list. Empty for unknown groups — callers decide
+        whether that is an error or a no-op.
+        """
+        rows = self.db.fetchall(
+            "SELECT * FROM data_edit_history WHERE undo_group_id = ? ORDER BY id DESC",
+            (group_id,),
+        )
+        return [self._data_edit_row_to_model(r) for r in rows]
 
     def get_data_edit(self, edit_id: int) -> Optional[DataEditModel]:
         """Fetch one captured data edit by its stable undo id."""

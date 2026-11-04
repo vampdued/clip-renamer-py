@@ -163,7 +163,7 @@ def test_migration_v5_to_v6_creates_data_edit_history(tmp_path):
     db = AppDatabase(path)
     try:
         # v6 applies on reopen (alongside the main lineage's v7/v8 and v9).
-        assert _applied_versions(db.connection) == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        assert _applied_versions(db.connection) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
         # Pre-existing clip rows survive the migration.
         row = db.fetchone("SELECT revision FROM clip_records WHERE path_key = '/tmp/old.mp4'")
         assert row["revision"] == 1

@@ -310,6 +310,37 @@ def _migration_v9(conn: sqlite3.Connection) -> None:
         conn.executescript(SCHEMA_V9)
 
 
+# Schema v10 — Grouped History undo: one bulk edit is one History step.
+# ``data_edit_history.undo_group_id`` is a NON-UNIQUE grouping key, kept
+# deliberately separate from ``batch_uuid`` (which stays the per-row
+# unique id — dropping its UNIQUE constraint would need a table rebuild
+# for zero benefit, and row identity is not grouping). Bulk clip edits
+# share one id; every other row stores NULL and behaves as a singleton
+# group of one, so pre-group rows need no backfill at all. A group
+# undoes/redoes as one step via op_undo/redo_data_edit_group; the
+# per-record stack order still applies inside the group.
+SCHEMA_V10 = """
+ALTER TABLE data_edit_history ADD COLUMN undo_group_id TEXT;
+"""
+
+
+def _migration_v10(conn: sqlite3.Connection) -> None:
+    # Diverged ledgers may claim v6 ("data_edit_undo_capture") without ever
+    # creating the table (see test_diverged_branch_ledger...): a bare ALTER
+    # would fail with "no such table", so ensure the table first. The v6
+    # body is CREATE TABLE IF NOT EXISTS, so this is safe on every state:
+    # missing table → created with all v6 columns, then the group column;
+    # existing table without the column → just the ALTER; already-migrated
+    # → no-op. Healing a diverged DB for data-edit paths is a bonus, not
+    # a behavior change: inserts already required the column.
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "data_edit_history" not in tables:
+        conn.executescript(SCHEMA_V6)
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(data_edit_history)")}
+    if "undo_group_id" not in columns:
+        conn.executescript(SCHEMA_V10)
+
+
 MIGRATIONS: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "initial_schema", _migration_v1),
     (2, "clip_records", _migration_v2),
@@ -320,6 +351,7 @@ MIGRATIONS: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (7, "rename_item_undo_state", _migration_v7),
     (8, "clip_identity", _migration_v8),
     (9, "content_type", _migration_v9),
+    (10, "data_edit_undo_groups", _migration_v10),
 ]
 
 

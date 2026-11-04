@@ -147,7 +147,7 @@ def test_migration_v4_to_latest_backfills_revision_1(tmp_path):
     try:
         # v5 applies on reopen (alongside v6, the main lineage's v7/v8, and
         # v9 content_type).
-        assert _applied_versions(db.connection) == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        assert _applied_versions(db.connection) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
         row = db.fetchone("SELECT revision FROM actresses WHERE canonical_name = 'Old Actress'")
         assert row["revision"] == 1
         row = db.fetchone("SELECT revision FROM clip_records WHERE path_key = '/tmp/old.mp4'")
@@ -165,7 +165,7 @@ def test_migration_v6_is_idempotent_on_reopen(tmp_path):
     first.close()
     second = AppDatabase(path)
     try:
-        assert _applied_versions(second.connection) == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        assert _applied_versions(second.connection) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
         assert MigrationEngine.apply_all(second.connection) == 0
     finally:
         second.close()
