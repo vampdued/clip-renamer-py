@@ -27,6 +27,7 @@ from design_system.components import (
     DSDialog,
     clamp_dialog_to_screen,
     DSFlowLayout,
+    DSMasterDetailView,
 )
 from design_system.font_config import configure_font_engine
 
@@ -99,5 +100,6 @@ __all__ = [
     "DSDialog",
     "clamp_dialog_to_screen",
     "DSFlowLayout",
+    "DSMasterDetailView",
     "configure_font_engine",
 ]

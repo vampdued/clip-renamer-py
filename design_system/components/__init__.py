@@ -8,6 +8,7 @@ from design_system.components.table import DSTableWidget
 from design_system.components.menu import DSMenu
 from design_system.components.dialog import DSDialog, clamp_dialog_to_screen
 from design_system.components.flow_layout import DSFlowLayout
+from design_system.components.master_detail import DSMasterDetailView
 
 __all__ = [
     "DSButton",
@@ -20,4 +21,5 @@ __all__ = [
     "DSDialog",
     "clamp_dialog_to_screen",
     "DSFlowLayout",
+    "DSMasterDetailView",
 ]

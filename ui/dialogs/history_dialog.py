@@ -20,20 +20,28 @@ import os
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from PySide6.QtCore import Qt, Slot
+from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
     QMessageBox,
-    QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QTextBrowser,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
-from design_system import DSButton, DSDialog
+from design_system import (
+    DSButton,
+    DSDialog,
+    DSMasterDetailView,
+    DSSearchInput,
+    DSTableWidget,
+)
 from design_system.tokens import active_tokens
 
 #: Row kinds carried in the selection model (column 0's UserRole).
@@ -60,22 +68,54 @@ class RenameHistoryDialog(DSDialog):
             icon_name="history",
             parent=parent,
         )
-        self.set_preferred_size(900, 580)
-        self.setMinimumSize(720, 460)
+        self.set_preferred_size(960, 600)
+        self.setMinimumSize(740, 480)
         self.history_data = history_data
         self.undo_callback = undo_callback
         self.reapply_callback = reapply_callback
+        self.current_filter_mode = "all"
 
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        self.content_layout.addWidget(splitter, 1)
+        # --------------------------------------------------------------
+        # Master Pane (Left): Filter toolbar + History table
+        # --------------------------------------------------------------
+        master_container = QWidget()
+        master_layout = QVBoxLayout(master_container)
+        master_layout.setContentsMargins(0, 0, 0, 0)
+        master_layout.setSpacing(8)
 
-        summary_container = QWidget()
-        summary_layout = QVBoxLayout(summary_container)
-        summary_layout.setContentsMargins(0, 0, 0, 0)
-        summary_title = QLabel("History")
-        summary_title.setProperty("class", "section-title")
-        summary_layout.addWidget(summary_title)
-        self.summary_table = QTableWidget()
+        master_title = QLabel("History")
+        master_title.setProperty("class", "section-title")
+        master_layout.addWidget(master_title)
+
+        # Search Bar
+        self.search_input = DSSearchInput(placeholder="Filter history… (Ctrl+F)")
+        self.search_input.setMaximumWidth(16777215)
+        self.search_input.searchChanged.connect(self._apply_filter)
+        self.search_input.textCleared.connect(self._apply_filter)
+        master_layout.addWidget(self.search_input)
+
+        # Filter Segment Pills
+        filter_layout = QHBoxLayout()
+        filter_layout.setSpacing(6)
+        filter_layout.setContentsMargins(0, 0, 0, 0)
+
+        self.btn_filter_all = DSButton("All", variant="default", size="sm")
+        self.btn_filter_batches = DSButton("Batches", variant="ghost", size="sm")
+        self.btn_filter_edits = DSButton("Data Edits", variant="ghost", size="sm")
+
+        self.btn_filter_all.clicked.connect(lambda: self._set_filter_mode("all"))
+        self.btn_filter_batches.clicked.connect(lambda: self._set_filter_mode("batch"))
+        self.btn_filter_edits.clicked.connect(lambda: self._set_filter_mode("data_edit"))
+
+        filter_layout.addWidget(self.btn_filter_all)
+        filter_layout.addWidget(self.btn_filter_batches)
+        filter_layout.addWidget(self.btn_filter_edits)
+        filter_layout.addStretch(1)
+        master_layout.addLayout(filter_layout)
+
+        # History Table
+        self.summary_table = DSTableWidget()
+        self.summary_table.context_menu_enabled = False
         self.summary_table.setColumnCount(3)
         self.summary_table.setHorizontalHeaderLabels(["Date & Time", "Kind", "Summary"])
         self.summary_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -85,34 +125,76 @@ class RenameHistoryDialog(DSDialog):
         self.summary_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.summary_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.summary_table.verticalHeader().setVisible(False)
-        summary_layout.addWidget(self.summary_table)
-        splitter.addWidget(summary_container)
+        master_layout.addWidget(self.summary_table, 1)
 
+        # --------------------------------------------------------------
+        # Details Pane (Right): Header + Rich styled card inspector
+        # --------------------------------------------------------------
         details_container = QWidget()
         details_layout = QVBoxLayout(details_container)
         details_layout.setContentsMargins(0, 0, 0, 0)
+        details_layout.setSpacing(8)
+
+        details_header = QHBoxLayout()
+        details_header.setContentsMargins(0, 0, 0, 0)
+        details_header.setSpacing(8)
+
         details_title = QLabel("Details")
         details_title.setProperty("class", "section-title")
-        details_layout.addWidget(details_title)
-        self.details_text = QTextEdit()
+        details_header.addWidget(details_title)
+        details_header.addStretch(1)
+
+        self.copy_details_button = DSButton(
+            "Copy Details",
+            variant="ghost",
+            size="sm",
+            icon_name="copy",
+            callback=self._on_copy_details,
+        )
+        details_header.addWidget(self.copy_details_button)
+        details_layout.addLayout(details_header)
+
+        self.details_text = QTextBrowser()
         self.details_text.setReadOnly(True)
+        self.details_text.setOpenLinks(False)
+        self.details_text.anchorClicked.connect(self._on_anchor_clicked)
         self.details_text.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
         self.details_text.setObjectName("HistoryDetailsView")
-        details_layout.addWidget(self.details_text)
-        splitter.addWidget(details_container)
-        splitter.setSizes([250, 500])
+        details_layout.addWidget(self.details_text, 1)
 
+        # --------------------------------------------------------------
+        # Responsive Master-Detail Splitter
+        # --------------------------------------------------------------
+        self.master_detail = DSMasterDetailView(
+            master_container,
+            details_container,
+            initial_ratio=(0.42, 0.58),
+            min_master_width=320,
+            min_detail_width=380,
+        )
+        self.content_layout.addWidget(self.master_detail, 1)
+
+        # --------------------------------------------------------------
+        # Footer Action Buttons
+        # --------------------------------------------------------------
         self.reapply_button = DSButton(
             "Re-apply Selected…",
             variant="default",
-            icon_name="undo",
+            icon_name="redo",
             callback=self.on_reapply_clicked,
         )
         self.reapply_button.setEnabled(False)
         self.footer_layout.insertWidget(0, self.reapply_button)
-        self.undo_button = DSButton("Undo Selected", variant="danger", icon_name="undo", callback=self.on_undo_clicked)
+
+        self.undo_button = DSButton(
+            "Undo Selected",
+            variant="danger",
+            icon_name="undo",
+            callback=self.on_undo_clicked,
+        )
         self.undo_button.setEnabled(False)
         self.footer_layout.insertWidget(1, self.undo_button)
+
         self.add_action_button("Close", callback=self.reject)
 
         self.summary_table.itemSelectionChanged.connect(self.on_history_select)
@@ -120,6 +202,84 @@ class RenameHistoryDialog(DSDialog):
         self.populate_summary_table()
         if self.summary_table.rowCount() > 0:
             self.summary_table.selectRow(0)
+        else:
+            self._show_empty_details()
+
+    # ------------------------------------------------------------------
+    # Filtering & Category Segments
+    # ------------------------------------------------------------------
+
+    def _set_filter_mode(self, mode: str) -> None:
+        self.current_filter_mode = mode
+        self.btn_filter_all.set_variant("default" if mode == "all" else "ghost")
+        self.btn_filter_batches.set_variant("default" if mode == "batch" else "ghost")
+        self.btn_filter_edits.set_variant("default" if mode == "data_edit" else "ghost")
+        self._apply_filter()
+
+    def _update_filter_counts(self) -> None:
+        num_batches = len(self.history_data)
+        group_items = self._group_data_edits(list(reversed(self.data_edits)))
+        num_edits = len(group_items)
+        total = num_batches + num_edits
+
+        self.btn_filter_all.setText(f"All ({total})")
+        self.btn_filter_batches.setText(f"Batches ({num_batches})")
+        self.btn_filter_edits.setText(f"Data Edits ({num_edits})")
+
+    def _apply_filter(self) -> None:
+        query = self.search_input.text().strip().lower()
+        filter_mode = self.current_filter_mode
+
+        first_visible_row = -1
+        visible_count = 0
+
+        for row in range(self.summary_table.rowCount()):
+            item_0 = self.summary_table.item(row, 0)
+            item_1 = self.summary_table.item(row, 1)
+            item_2 = self.summary_table.item(row, 2)
+            if item_0 is None:
+                continue
+            key = item_0.data(Qt.ItemDataRole.UserRole)
+            kind = key[0] if isinstance(key, tuple) else ""
+
+            # Check kind filter
+            kind_match = True
+            if filter_mode == "batch" and kind != KIND_BATCH:
+                kind_match = False
+            elif filter_mode == "data_edit" and kind not in (KIND_DATA_EDIT, KIND_DATA_EDIT_GROUP):
+                kind_match = False
+
+            # Check text query (includes extended search blob in UserRole + 1)
+            text_match = True
+            if query:
+                search_blob = item_0.data(Qt.ItemDataRole.UserRole + 1) or ""
+                row_text = f"{item_0.text()} {item_1.text() if item_1 else ''} {item_2.text() if item_2 else ''} {search_blob}".lower()
+                text_match = query in row_text
+
+            should_hide = not (kind_match and text_match)
+            self.summary_table.setRowHidden(row, should_hide)
+            if not should_hide:
+                visible_count += 1
+                if first_visible_row == -1:
+                    first_visible_row = row
+
+        current = self.summary_table.currentRow()
+        if current >= 0 and self.summary_table.isRowHidden(current):
+            if first_visible_row >= 0:
+                self.summary_table.selectRow(first_visible_row)
+            else:
+                self.summary_table.clearSelection()
+                self._show_empty_details("No matching history records")
+                self._set_actions_for(None, None)
+        elif current < 0 and first_visible_row >= 0:
+            self.summary_table.selectRow(first_visible_row)
+        elif visible_count == 0:
+            self._show_empty_details("No matching history records")
+            self._set_actions_for(None, None)
+
+    # ------------------------------------------------------------------
+    # Batch state helpers (per-item undo state)
+    # ------------------------------------------------------------------
 
     @staticmethod
     def _format_ts(raw: Any) -> str:
@@ -127,10 +287,6 @@ class RenameHistoryDialog(DSDialog):
             return datetime.fromisoformat(raw).strftime("%Y-%m-%d %H:%M:%S")
         except (ValueError, TypeError):
             return str(raw) if raw else "Invalid Date"
-
-    # ------------------------------------------------------------------
-    # Batch state helpers (per-item undo state)
-    # ------------------------------------------------------------------
 
     @staticmethod
     def _counts(entry: Dict[str, Any]) -> Tuple[int, int]:
@@ -154,14 +310,31 @@ class RenameHistoryDialog(DSDialog):
     # Table population / selection model
     # ------------------------------------------------------------------
 
-    def _add_row(self, ts: str, kind_label: str, summary: str, kind: str, undo_id: Any) -> None:
+    def _add_row(
+        self,
+        ts: str,
+        kind_label: str,
+        summary: str,
+        kind: str,
+        undo_id: Any,
+        search_blob: str = "",
+    ) -> None:
         row_pos = self.summary_table.rowCount()
         self.summary_table.insertRow(row_pos)
         ts_item = QTableWidgetItem(ts)
         ts_item.setData(Qt.ItemDataRole.UserRole, (kind, undo_id))
+        if search_blob:
+            ts_item.setData(Qt.ItemDataRole.UserRole + 1, search_blob)
+        ts_item.setToolTip(ts)
         self.summary_table.setItem(row_pos, 0, ts_item)
-        self.summary_table.setItem(row_pos, 1, QTableWidgetItem(kind_label))
-        self.summary_table.setItem(row_pos, 2, QTableWidgetItem(summary))
+
+        kind_item = QTableWidgetItem(kind_label)
+        kind_item.setToolTip(kind_label)
+        self.summary_table.setItem(row_pos, 1, kind_item)
+
+        summary_item = QTableWidgetItem(summary)
+        summary_item.setToolTip(summary)
+        self.summary_table.setItem(row_pos, 2, summary_item)
 
     @staticmethod
     def _group_data_edits(edits: List[Dict[str, Any]]) -> List[Any]:
@@ -203,30 +376,44 @@ class RenameHistoryDialog(DSDialog):
         # never a list index, so undo can never address the wrong row.
         for entry in reversed(self.history_data):
             batch_id = entry.get("id")
-            num_files = len(entry.get("renames", []))
+            renames = entry.get("renames", [])
+            num_files = len(renames)
             summary = f"{num_files} file(s)"
             state = self._state_text(entry)
             if state != "Applied":
                 summary += f" — {state}"
+
+            # Assemble searchable terms (source/target filenames, clip ids)
+            blob_parts = []
+            for r in renames:
+                blob_parts.append(os.path.basename(r.get("src", "")))
+                blob_parts.append(os.path.basename(r.get("dst", "")))
+                if r.get("clip_id"):
+                    blob_parts.append(r["clip_id"])
+
             self._add_row(
                 self._format_ts(entry.get("timestamp")),
                 "Rename batch",
                 summary,
                 KIND_BATCH,
                 batch_id,
+                search_blob=" ".join(blob_parts),
             )
+
         for item in self._group_data_edits(list(reversed(self.data_edits))):
             if item[0] == "single":
                 edit = item[1]
                 summary = f"{edit.get('actor', '?')}: {edit.get('operation', '?')} → {edit.get('target', '?')}"
                 if edit.get("is_undone"):
                     summary += " — undone"
+                blob = f"{edit.get('actor', '')} {edit.get('operation', '')} {edit.get('target', '')} {edit.get('summary', '')}"
                 self._add_row(
                     self._format_ts(edit.get("created_at")),
                     "Data edit",
                     summary,
                     KIND_DATA_EDIT,
                     edit.get("id"),
+                    search_blob=blob,
                 )
             else:
                 _, gid, members = item
@@ -236,13 +423,22 @@ class RenameHistoryDialog(DSDialog):
                     summary += " — undone"
                 elif undone:
                     summary += f" — Partial ({undone}/{len(members)} undone)"
+                blob_parts = [members[0].get("actor", ""), gid]
+                for m in members:
+                    blob_parts.append(m.get("operation", ""))
+                    blob_parts.append(m.get("target", ""))
+                    blob_parts.append(m.get("summary", ""))
                 self._add_row(
                     self._format_ts(members[0].get("created_at")),
                     "Data edit group",
                     summary,
                     KIND_DATA_EDIT_GROUP,
                     gid,
+                    search_blob=" ".join(blob_parts),
                 )
+
+        self._update_filter_counts()
+        self._apply_filter()
 
     def refresh(
         self,
@@ -269,11 +465,7 @@ class RenameHistoryDialog(DSDialog):
                 return
 
     def _entry_for(self, kind: Any, undo_id: Any) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
-        """Return (kind, entry) for a selection-model key; (None, None) when unknown.
-
-        Group rows resolve to a synthetic entry carrying the member rows;
-        the undo path acts on the whole group, never one member.
-        """
+        """Return (kind, entry) for a selection-model key; (None, None) when unknown."""
         if kind == KIND_BATCH and isinstance(undo_id, int):
             for entry in self.history_data:
                 if entry.get("id") == undo_id:
@@ -298,64 +490,261 @@ class RenameHistoryDialog(DSDialog):
         return key[0], key[1]
 
     # ------------------------------------------------------------------
-    # Details panes
+    # Rich HTML Details View
     # ------------------------------------------------------------------
 
-    def _batch_details_html(self, entry: Dict[str, Any]) -> str:
-        details_lines = [f"<b>Timestamp:</b> {entry.get('timestamp', 'N/A')}<br>"]
-        for op in entry.get("renames", []):
-            suffix = " <i>(undone)</i>" if op.get("undo_state") == "undone" else ""
-            identity = f" <i>({op['clip_id']})</i>" if op.get("clip_id") else ""
-            details_lines.append(
-                f"<code>{os.path.basename(op.get('src', '?'))}</code> → "
-                f"<code>{os.path.basename(op.get('dst', '?'))}</code>{identity}{suffix}<br>"
+    def _show_empty_details(self, heading: str = "Select an entry to view details") -> None:
+        tokens = active_tokens()
+        subtext = (
+            "No history records match your filter."
+            if "matching" in heading
+            else "Browse batches and data edits from the list on the left to inspect file diffs and rollback states."
+        )
+        self.details_text.setHtml(
+            f'<div style="text-align: center; margin-top: 80px; font-family: Inter, Segoe UI, sans-serif;">'
+            f'<div style="font-size: 11pt; font-weight: 600; color: {tokens.TEXT_SECONDARY}; margin-bottom: 6px;">'
+            f'{heading}'
+            f'</div>'
+            f'<div style="font-size: 9pt; color: {tokens.TEXT_MUTED};">'
+            f'{subtext}'
+            f'</div>'
+            f'</div>'
+        )
+
+    @staticmethod
+    def _format_rename_card(op: Dict[str, Any], index: int, total: int, tokens: Any) -> str:
+        src_base = os.path.basename(op.get("src", "?"))
+        dst_base = os.path.basename(op.get("dst", "?"))
+        clip_id = op.get("clip_id")
+        is_undone = op.get("undo_state") == "undone"
+
+        status_label = (
+            f' <span style="color: {tokens.ACCENT_DANGER}; font-size: 8pt; font-weight: 600;">(undone)</span>'
+            if is_undone
+            else ''
+        )
+
+        clip_id_html = ""
+        if clip_id:
+            clip_id_badge = (
+                f'<span style="background-color: {tokens.BADGE_4K_BG}; color: {tokens.BADGE_4K_FG}; '
+                f'border: 1px solid {tokens.BADGE_4K_BORDER}; border-radius: 4px; padding: 2px 7px; '
+                f'font-family: Consolas, monospace; font-size: 8.5pt; font-weight: 700;">'
+                f'{clip_id}'
+                f'</span>'
+            )
+            clip_id_html = (
+                f'<div style="margin-top: 8px; padding-top: 6px; border-top: 1px solid {tokens.BORDER_SUBTLE};">'
+                f'<span style="color: {tokens.TEXT_MUTED}; font-size: 8.5pt; margin-right: 6px;">Clip ID:</span>'
+                f'{clip_id_badge}'
+                f'<a href="copy:{clip_id}" style="color: {tokens.TEXT_MUTED}; text-decoration: none; font-size: 8.5pt; margin-left: 8px;">[Copy ID]</a>'
+                f'</div>'
             )
 
+        return (
+            f'<table width="100%" cellpadding="8" cellspacing="0" style="background-color: {tokens.BG_ELEVATED}; '
+            f'border: 1px solid {tokens.BORDER_DEFAULT}; border-radius: 6px; margin-bottom: 8px;">'
+            f'<tr><td>'
+            f'<div style="font-size: 8.5pt; color: {tokens.TEXT_MUTED}; margin-bottom: 6px;">'
+            f'File {index} of {total}{status_label}'
+            f'</div>'
+            f'<table width="100%" cellpadding="2" cellspacing="0">'
+            f'<tr>'
+            f'<td style="color: {tokens.TEXT_MUTED}; width: 55px; font-size: 9pt; vertical-align: top;">From:</td>'
+            f'<td style="font-family: Consolas, monospace; font-size: 8.5pt; color: {tokens.TEXT_SECONDARY}; word-break: break-all;">'
+            f'{src_base}'
+            f'</td>'
+            f'</tr>'
+            f'<tr>'
+            f'<td align="center" style="color: {tokens.ACCENT_PRIMARY}; font-size: 11pt; line-height: 14px; font-weight: bold;">↓</td>'
+            f'<td></td>'
+            f'</tr>'
+            f'<tr>'
+            f'<td style="color: {tokens.ACCENT_PRIMARY}; width: 55px; font-size: 9pt; font-weight: 600; vertical-align: top;">To:</td>'
+            f'<td style="font-family: Consolas, monospace; font-size: 8.5pt; color: {tokens.TEXT_PRIMARY}; font-weight: 600; word-break: break-all;">'
+            f'{dst_base}'
+            f'</td>'
+            f'</tr>'
+            f'</table>'
+            f'{clip_id_html}'
+            f'</td></tr>'
+            f'</table>'
+        )
+
+    def _batch_details_html(self, entry: Dict[str, Any]) -> str:
+        tokens = active_tokens()
         applied, undone = self._counts(entry)
+        total = applied + undone
+
         if applied == 0 and undone:
-            details_lines.append("<br><i>Every file in this batch has been undone.</i>")
+            status_pill = f'<span style="background-color: {tokens.BADGE_DANGER_BG}; color: {tokens.BADGE_DANGER_FG}; border: 1px solid {tokens.BADGE_DANGER_BORDER}; border-radius: 4px; padding: 2px 8px; font-size: 8.5pt; font-weight: 600;">Undone</span>'
+            status_msg = "Every file in this batch has been undone."
         elif undone:
-            details_lines.append(
-                f"<br><i>{undone} of {applied + undone} file(s) are undone; the rest are still renamed.</i>"
-            )
-        return "".join(details_lines)
+            status_pill = f'<span style="background-color: {tokens.BADGE_4K_BG}; color: {tokens.ACCENT_WARNING}; border: 1px solid {tokens.ACCENT_WARNING}; border-radius: 4px; padding: 2px 8px; font-size: 8.5pt; font-weight: 600;">Partial ({undone}/{total})</span>'
+            status_msg = f"{undone} of {total} file(s) are undone; the rest are still renamed."
+        else:
+            status_pill = f'<span style="background-color: {tokens.BADGE_4K_BG}; color: {tokens.BADGE_4K_FG}; border: 1px solid {tokens.BADGE_4K_BORDER}; border-radius: 4px; padding: 2px 8px; font-size: 8.5pt; font-weight: 600;">Applied</span>'
+            status_msg = f"All {total} file(s) renamed successfully."
+
+        ts_raw = entry.get("timestamp", "N/A")
+        batch_id = entry.get("id", "N/A")
+
+        header_card = (
+            f'<table width="100%" cellpadding="12" cellspacing="0" style="background-color: {tokens.BG_ELEVATED}; '
+            f'border: 1px solid {tokens.BORDER_DEFAULT}; border-radius: 6px; margin-bottom: 12px;">'
+            f'<tr><td>'
+            f'<table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom: 8px;">'
+            f'<tr>'
+            f'<td style="font-size: 12pt; font-weight: 700; color: {tokens.TEXT_PRIMARY};">'
+            f'Rename Batch #{batch_id}'
+            f'</td>'
+            f'<td align="right">{status_pill}</td>'
+            f'</tr>'
+            f'</table>'
+            f'<table cellpadding="3" cellspacing="0" style="font-size: 9.5pt;">'
+            f'<tr><td style="color: {tokens.TEXT_MUTED}; width: 85px;">Timestamp:</td><td style="color: {tokens.TEXT_PRIMARY}; font-family: Consolas, monospace;">{ts_raw}</td></tr>'
+            f'<tr><td style="color: {tokens.TEXT_MUTED};">Scope:</td><td style="color: {tokens.TEXT_SECONDARY};">{total} file(s)</td></tr>'
+            f'<tr><td style="color: {tokens.TEXT_MUTED};">Status:</td><td style="color: {tokens.TEXT_SECONDARY}; font-style: italic;">{status_msg}</td></tr>'
+            f'</table>'
+            f'</td></tr>'
+            f'</table>'
+        )
+
+        renames = entry.get("renames", [])
+        file_cards = []
+        for idx, op in enumerate(renames, 1):
+            file_cards.append(RenameHistoryDialog._format_rename_card(op, idx, len(renames), tokens))
+
+        renamed_header = (
+            f'<div style="font-size: 9pt; font-weight: 600; color: {tokens.TEXT_MUTED}; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px;">'
+            f'Renamed Files ({len(renames)})'
+            f'</div>'
+        )
+        return header_card + renamed_header + "".join(file_cards)
 
     def _data_edit_details_html(self, edit: Dict[str, Any]) -> str:
-        lines = [
-            f"<b>Data edit #{edit.get('id')}</b><br>",
-            f"<b>Operation:</b> {edit.get('operation', 'N/A')}<br>",
-            f"<b>Target:</b> <code>{edit.get('target', 'N/A')}</code><br>",
-            f"<b>Actor:</b> {edit.get('actor', 'N/A')}<br>",
-            f"<b>Summary:</b> {edit.get('summary', '')}<br>",
-        ]
+        tokens = active_tokens()
+        edit_id = edit.get("id")
+        op = edit.get("operation", "N/A")
+        target = edit.get("target", "N/A")
+        actor = edit.get("actor", "N/A")
+        summary = edit.get("summary", "")
+        is_undone = edit.get("is_undone", False)
+
+        status_badge = (
+            f'<span style="background-color: {tokens.BADGE_DANGER_BG}; color: {tokens.BADGE_DANGER_FG}; border: 1px solid {tokens.BADGE_DANGER_BORDER}; border-radius: 4px; padding: 2px 8px; font-size: 8.5pt; font-weight: 600;">Undone</span>'
+            if is_undone
+            else f'<span style="background-color: {tokens.BADGE_4K_BG}; color: {tokens.BADGE_4K_FG}; border: 1px solid {tokens.BADGE_4K_BORDER}; border-radius: 4px; padding: 2px 8px; font-size: 8.5pt; font-weight: 600;">Applied</span>'
+        )
+
         forward = edit.get("forward")
+        forward_html = ""
         if isinstance(forward, dict) and forward:
-            lines.append(f"<b>Applied:</b> <code>{json.dumps(forward, ensure_ascii=False)}</code><br>")
-        if edit.get("is_undone"):
-            lines.append("<br><i>This data edit has already been undone.</i>")
-        return "".join(lines)
+            rows = []
+            for k, v in forward.items():
+                val_str = json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else str(v)
+                rows.append(
+                    f'<tr>'
+                    f'<td style="color: {tokens.TEXT_MUTED}; font-size: 9pt; width: 120px; font-family: Consolas, monospace;">{k}:</td>'
+                    f'<td style="color: {tokens.TEXT_PRIMARY}; font-size: 9pt; font-family: Consolas, monospace; font-weight: 600;">{val_str}</td>'
+                    f'</tr>'
+                )
+            forward_html = (
+                f'<div style="margin-top: 10px; padding-top: 8px; border-top: 1px solid {tokens.BORDER_SUBTLE};">'
+                f'<div style="color: {tokens.TEXT_MUTED}; font-size: 8.5pt; margin-bottom: 4px; font-weight: 600;">Applied Changes:</div>'
+                f'<table width="100%" cellpadding="2" cellspacing="0">{"".join(rows)}</table>'
+                f'</div>'
+            )
+
+        undone_msg = ""
+        if is_undone:
+            undone_msg = f'<div style="margin-top: 10px; color: {tokens.ACCENT_DANGER}; font-style: italic; font-size: 9pt;">This data edit has already been undone.</div>'
+
+        return (
+            f'<table width="100%" cellpadding="12" cellspacing="0" style="background-color: {tokens.BG_ELEVATED}; '
+            f'border: 1px solid {tokens.BORDER_DEFAULT}; border-radius: 6px; margin-bottom: 12px;">'
+            f'<tr><td>'
+            f'<table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom: 8px;">'
+            f'<tr>'
+            f'<td style="font-size: 12pt; font-weight: 700; color: {tokens.TEXT_PRIMARY};">'
+            f'Data edit #{edit_id}'
+            f'</td>'
+            f'<td align="right">{status_badge}</td>'
+            f'</tr>'
+            f'</table>'
+            f'<table cellpadding="3" cellspacing="0" style="font-size: 9.5pt;">'
+            f'<tr><td style="color: {tokens.TEXT_MUTED}; width: 85px;">Operation:</td><td style="color: {tokens.TEXT_PRIMARY}; font-weight: 600;">{op}</td></tr>'
+            f'<tr><td style="color: {tokens.TEXT_MUTED};">Target:</td><td style="font-family: Consolas, monospace; color: {tokens.TEXT_PRIMARY}; font-weight: 600;">{target}</td></tr>'
+            f'<tr><td style="color: {tokens.TEXT_MUTED};">Actor:</td><td style="color: {tokens.TEXT_SECONDARY};">{actor}</td></tr>'
+            f'<tr><td style="color: {tokens.TEXT_MUTED};">Summary:</td><td style="color: {tokens.TEXT_SECONDARY};">{summary}</td></tr>'
+            f'</table>'
+            f'{forward_html}'
+            f'{undone_msg}'
+            f'</td></tr>'
+            f'</table>'
+        )
 
     def _data_edit_group_details_html(self, entry: Dict[str, Any]) -> str:
+        tokens = active_tokens()
         members = entry.get("edits", [])
         undone = sum(1 for m in members if m.get("is_undone"))
-        lines = [
-            f"<b>Data-edit group ({len(members)} edits)</b><br>",
-            f"<b>Actor:</b> {members[0].get('actor', 'N/A') if members else 'N/A'}<br>",
-        ]
-        for edit in members:
-            suffix = " <i>(undone)</i>" if edit.get("is_undone") else ""
-            lines.append(
-                f"#{edit.get('id')} {edit.get('operation', '?')} → <code>{edit.get('target', '?')}</code>{suffix}<br>"
-            )
+        actor = members[0].get("actor", "N/A") if members else "N/A"
+
         if undone == len(members) and members:
-            lines.append("<br><i>Every edit in this group has been undone.</i>")
+            group_status = f'<span style="background-color: {tokens.BADGE_DANGER_BG}; color: {tokens.BADGE_DANGER_FG}; border: 1px solid {tokens.BADGE_DANGER_BORDER}; border-radius: 4px; padding: 2px 8px; font-size: 8.5pt; font-weight: 600;">Undone</span>'
+            status_msg = "Every edit in this group has been undone."
         elif undone:
-            lines.append(
-                f"<br><i>{undone} of {len(members)} edit(s) are undone; undoing the group reverts the rest.</i>"
-            )
+            group_status = f'<span style="background-color: {tokens.BADGE_4K_BG}; color: {tokens.ACCENT_WARNING}; border: 1px solid {tokens.ACCENT_WARNING}; border-radius: 4px; padding: 2px 8px; font-size: 8.5pt; font-weight: 600;">Partial ({undone}/{len(members)})</span>'
+            status_msg = f"{undone} of {len(members)} edit(s) are undone; undoing the group reverts the rest."
         else:
-            lines.append("<br><i>Undoing this group reverts all of its edits as one step.</i>")
-        return "".join(lines)
+            group_status = f'<span style="background-color: {tokens.BADGE_4K_BG}; color: {tokens.BADGE_4K_FG}; border: 1px solid {tokens.BADGE_4K_BORDER}; border-radius: 4px; padding: 2px 8px; font-size: 8.5pt; font-weight: 600;">Applied</span>'
+            status_msg = "Undoing this group reverts all of its edits as one step."
+
+        member_cards = []
+        for edit in members:
+            is_u = edit.get("is_undone")
+            suffix = (
+                f' <span style="color: {tokens.ACCENT_DANGER}; font-size: 8pt; font-weight: 600;">(undone)</span>'
+                if is_u
+                else ''
+            )
+            e_id = edit.get("id")
+            e_op = edit.get("operation", "?")
+            e_target = edit.get("target", "?")
+            member_cards.append(
+                f'<div style="background-color: {tokens.BG_ELEVATED}; border: 1px solid {tokens.BORDER_DEFAULT}; '
+                f'border-radius: 4px; padding: 8px 10px; margin-bottom: 6px;">'
+                f'<span style="color: {tokens.TEXT_MUTED}; font-family: Consolas, monospace; font-size: 8.5pt;">#{e_id}</span> '
+                f'<span style="color: {tokens.TEXT_PRIMARY}; font-weight: 600; font-size: 9pt;">{e_op}</span> '
+                f'<span style="color: {tokens.TEXT_MUTED}; font-size: 8.5pt;">→</span> '
+                f'<span style="color: {tokens.TEXT_SECONDARY}; font-family: Consolas, monospace; font-size: 8.5pt;">{e_target}</span>'
+                f'{suffix}'
+                f'</div>'
+            )
+
+        return (
+            f'<table width="100%" cellpadding="12" cellspacing="0" style="background-color: {tokens.BG_ELEVATED}; '
+            f'border: 1px solid {tokens.BORDER_DEFAULT}; border-radius: 6px; margin-bottom: 12px;">'
+            f'<tr><td>'
+            f'<table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom: 8px;">'
+            f'<tr>'
+            f'<td style="font-size: 12pt; font-weight: 700; color: {tokens.TEXT_PRIMARY};">'
+            f'Data-edit group ({len(members)} edits)'
+            f'</td>'
+            f'<td align="right">{group_status}</td>'
+            f'</tr>'
+            f'</table>'
+            f'<table cellpadding="3" cellspacing="0" style="font-size: 9.5pt; margin-bottom: 8px;">'
+            f'<tr><td style="color: {tokens.TEXT_MUTED}; width: 85px;">Actor:</td><td style="color: {tokens.TEXT_SECONDARY};">{actor}</td></tr>'
+            f'<tr><td style="color: {tokens.TEXT_MUTED};">Status:</td><td style="color: {tokens.TEXT_SECONDARY}; font-style: italic;">{status_msg}</td></tr>'
+            f'</table>'
+            f'</td></tr>'
+            f'</table>'
+            f'<div style="font-size: 9pt; font-weight: 600; color: {tokens.TEXT_MUTED}; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px;">'
+            f'Edits in this Group'
+            f'</div>'
+            f'{"".join(member_cards)}'
+        )
 
     def _set_actions_for(self, kind: Optional[str], entry: Optional[Dict[str, Any]]) -> None:
         if entry is None or kind is None:
@@ -367,14 +756,36 @@ class RenameHistoryDialog(DSDialog):
             self.undo_button.setEnabled(applied > 0)
             self.reapply_button.setEnabled(undone > 0 and self.reapply_callback is not None)
         elif kind == KIND_DATA_EDIT_GROUP:
-            # Group undo acts on the whole group; re-apply stays batch-only,
-            # exactly as for single data edits.
+            # Group undo acts on the whole group; re-apply stays batch-only.
             members = entry.get("edits", [])
             self.undo_button.setEnabled(any(not m.get("is_undone") for m in members))
             self.reapply_button.setEnabled(False)
         else:  # data edits have no re-apply; undo is all-or-nothing per edit
             self.undo_button.setEnabled(not entry.get("is_undone"))
             self.reapply_button.setEnabled(False)
+
+    # ------------------------------------------------------------------
+    # User Interactions & Clipboard
+    # ------------------------------------------------------------------
+
+    @Slot(object)
+    def _on_anchor_clicked(self, url: Any) -> None:
+        raw = url.toString() if hasattr(url, "toString") else str(url)
+        if raw.startswith("copy:"):
+            text_to_copy = raw[5:]
+            cb = QApplication.clipboard()
+            if cb:
+                cb.setText(text_to_copy)
+
+    @Slot()
+    def _on_copy_details(self) -> None:
+        text = self.details_text.toPlainText()
+        if text:
+            cb = QApplication.clipboard()
+            if cb:
+                cb.setText(text)
+                self.copy_details_button.setText("Copied!")
+                QTimer.singleShot(1500, lambda: self.copy_details_button.setText("Copy Details"))
 
     # ------------------------------------------------------------------
     # Slots
@@ -384,7 +795,7 @@ class RenameHistoryDialog(DSDialog):
     def on_history_select(self) -> None:
         selected_items = self.summary_table.selectedItems()
         if not selected_items:
-            self.details_text.clear()
+            self._show_empty_details()
             self._set_actions_for(None, None)
             return
 

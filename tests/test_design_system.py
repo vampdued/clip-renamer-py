@@ -344,3 +344,20 @@ def test_font_engine_configuration_and_tokens():
 
     cat = QLoggingCategory("qt.text.font.db")
     assert not cat.isWarningEnabled()
+
+
+def test_ds_master_detail_view():
+    from design_system import DSMasterDetailView
+    from PySide6.QtWidgets import QLabel
+    from PySide6.QtGui import QResizeEvent
+    from PySide6.QtCore import QSize
+
+    m = QLabel("Master")
+    d = QLabel("Detail")
+    view = DSMasterDetailView(m, d, initial_ratio=(0.4, 0.6), min_master_width=300, min_detail_width=380)
+    view.resize(1000, 600)
+    view.resizeEvent(QResizeEvent(QSize(1000, 600), QSize(0, 0)))
+    sizes = view.splitter.sizes()
+    assert len(sizes) == 2
+    assert sizes[0] >= 300
+    assert sizes[1] >= 380
