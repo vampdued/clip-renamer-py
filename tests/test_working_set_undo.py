@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication, QDialog
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from data_directory import DataDirectory
+from database.activity_repo import ActivityEvent
 from rename_app import ClipRenamerApp, VideoFile
 
 app = QApplication.instance() or QApplication([])
@@ -180,3 +181,40 @@ def test_get_working_set_state(window):
     assert filtered["total_count"] == 2  # Total in working set
     assert len(filtered["clips"]) == 1
     assert filtered["clips"][0]["clip_id"] == "cr_state00002"
+
+
+def test_copilot_update_records_exactly_one_row_and_poll_skips_it(window, monkeypatch):
+    """Undo-migration Step 4: the GUI row is the sanctioned single writer.
+
+    One bridge application yields exactly one gui.copilot_update row, and
+    the poll still skips it — for the recorded row itself and for a
+    remote-shaped copy, so the skip rests on the operation name, not on
+    the own-instance rule (which does not apply to actor "copilot").
+    """
+    v1 = _add_clip(window, "C:/videos/clip1.mp4", clip_id="cr_1111111111", movie="Old Movie", year="2021")
+    res = window.apply_working_set_update(
+        [{"clip_id": "cr_1111111111", "movie": "New Copilot Movie"}], preserve_focused=True
+    )
+    assert res["status"] == "success"
+    assert v1.movie_name == "New Copilot Movie"
+
+    rows = [e for e in window.activity_repo.since(0) if e.operation == "gui.copilot_update"]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row.actor == "copilot"
+    assert row.affected.get("clip_ids") == ["cr_1111111111"]
+    assert row.affected.get("paths") == ["C:/videos/clip1.mp4"]
+
+    calls = []
+    monkeypatch.setattr(window, "_handle_remote_activity_event", calls.append)
+    window._poll_apply_rescan(row)
+    window._poll_apply_rescan(
+        ActivityEvent(
+            actor="copilot",
+            operation="gui.copilot_update",
+            summary="test",
+            instance_id="some-other-window",
+            affected=dict(row.affected),
+        )
+    )
+    assert calls == []

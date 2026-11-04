@@ -388,6 +388,17 @@ No files are touched for the bridge in this plan. Revival criteria, recorded her
 *   **Windows check:** the onefile build (`uv run --extra dev python scripts/build_exe.py`) and a GUI smoke run on the user's Windows machine per surface that touches GUI behavior (collision dialogs, staged codebook dialog, bulk undo granularity, rename post-steps), since GUI-thread behavior cannot be proven headless.
 *   **Contract check:** CLI JSON output, exit codes, and MCP tool names verified byte-identical to today unless a change is explicitly versioned.
 
+### Undo migration — outcomes (post-Phase 1 follow-up)
+
+Recorded so a future audit does not re-flag these as control-plane bypasses:
+
+*   **Batch undo migrated:** session Ctrl+Z and History-dialog batch undo go through `op_undo(kind="batch")`; no code path emits `gui.undo` anymore. The poll-mirror path installs the same op-backed undo function, and `_poll_apply_undo_stack` skips the window's own undo events (same instance+actor rule as rescan) so Ctrl+Y survives its own poll tick.
+*   **Field-edit undo migrated:** inspector/bulk field edits thread their `data_edit_id` into the session command; undo goes through `op_undo_data_edit` plus hydration from the record, with a memory-applier fallback plus a visible warning on stack-order refusal (never a force-undo); bulk undo is per-clip and partial-failure shaped. Redo uses the new `op_redo_data_edit` from stored forward payloads. Record-less edits (cell edits, record-less clips) keep the memory applier — there is no durable state to revert.
+*   **Copilot row stays GUI-side, deliberately:** `apply_working_set_update` is the sanctioned single writer of `gui.copilot_update` rows. The write is already plane-gated upstream (`op_working_set_update` enforces confirm + read-only before dispatch), the applied clip ids/paths are known only during GUI application, actor `"copilot"` is not in the plane's actor vocabulary, and the poll exclusion on that exact operation name is load-bearing (copilot updates are working-set memory only). Double-row trap: if `op_working_set_update` ever records its own row, the GUI row must be deleted in the same commit.
+*   **ClipsCommand add/remove stays GUI-side:** working-set membership only, with no durable counterpart and no plane op (another window cannot share this window's working set).
+*   **Batch redo stays engine-direct:** no plane redo op exists for batches, and faking `execute` rows for redo would corrupt the History State column. The asymmetry is disclosed, not hidden.
+*   **`library.publish.*` rows are a different thread:** background publish-bridge observations, not undo/copilot, and not part of this migration.
+
 <!-- Provenance: Indicates initial structural drafting via EGM. -->
 
 *Drafted with EGM*

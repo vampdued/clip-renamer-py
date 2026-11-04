@@ -2936,6 +2936,17 @@ class ClipRenamerApp(QMainWindow):
         if changes:
             self._record_field_changes(changes, f"Copilot update ({len(changes)} clips)")
             self.statusBar().showMessage(f"Copilot updated {applied_count} clips via MCP", 4000)
+            # Sanctioned single writer for gui.copilot_update rows (undo
+            # migration: deliberately NOT plane-routed). The applied clip
+            # ids/paths are known only here, during GUI application — the
+            # snapshot bridge returns counts, not applied targets — and
+            # actor "copilot" is not in the plane's actor vocabulary
+            # (cli/mcp/user). The poll exclusion on this exact operation
+            # name in _poll_apply_rescan is load-bearing: copilot updates
+            # are working-set memory only, so dispatching the row to other
+            # windows would re-probe records that never changed.
+            # DOUBLE-ROW TRAP: if op_working_set_update ever records its
+            # own row, this GUI row must be deleted in the same commit.
             try:
                 self.activity_repo.record(
                     "copilot",
