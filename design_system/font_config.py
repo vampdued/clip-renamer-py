@@ -37,6 +37,46 @@ def _resolve_bundled_font_path(filename: str = "Inter-Variable.ttf") -> str | No
     return None
 
 
+def create_application_font(pixel_size: int = 13) -> QFont:
+    """Creates a hint-aligned, high-DPI smoothed QFont for the application."""
+    font = QFont("Inter")
+    font.setFamilies(["Inter", "Segoe UI Variable", "Segoe UI", "Nirmala UI", "sans-serif"])
+    font.setPixelSize(pixel_size)
+    font.setStyleStrategy(QFont.StyleStrategy.PreferQuality | QFont.StyleStrategy.PreferAntialias)
+    font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
+    return font
+
+
+def apply_application_font(app: QGuiApplication | None = None) -> QFont:
+    """Configures and applies the crisp, hint-aligned application font to QGuiApplication."""
+    if app is None:
+        app = QGuiApplication.instance()
+    font = create_application_font(pixel_size=13)
+    if app is not None and hasattr(app, "setFont"):
+        app.setFont(font)
+    return font
+
+
+def get_ui_font(pixel_size: int = 13, bold: bool = False) -> QFont:
+    """Returns a hint-aligned Inter/Segoe UI font configured with integer pixel size."""
+    font = create_application_font(pixel_size=pixel_size)
+    if bold:
+        font.setWeight(QFont.Weight.Bold)
+    return font
+
+
+def get_monospace_font(pixel_size: int = 13, bold: bool = False) -> QFont:
+    """Returns a hint-aligned monospaced font configured with integer pixel size."""
+    font = QFont("Consolas")
+    font.setFamilies(["JetBrains Mono", "Cascadia Code", "Consolas", "Courier New", "monospace"])
+    font.setPixelSize(pixel_size)
+    font.setStyleStrategy(QFont.StyleStrategy.PreferQuality | QFont.StyleStrategy.PreferAntialias)
+    font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
+    if bold:
+        font.setWeight(QFont.Weight.Bold)
+    return font
+
+
 def configure_font_engine() -> None:
     """Configures font substitutions, loads bundled fonts, and silences benign font db diagnostics.
 
@@ -44,6 +84,7 @@ def configure_font_engine() -> None:
     """
     global _font_engine_configured, _font_registered
     if _font_engine_configured and _font_registered:
+        apply_application_font()
         return
 
     try:
@@ -54,7 +95,7 @@ def configure_font_engine() -> None:
         # 2. Wire explicit font substitutions for "Inter" and "Segoe UI Variable".
         # On Windows 10/11, "Nirmala UI" provides OpenType shaping tables for all 10 major
         # Indian scripts (Tamil, Telugu, Malayalam, Devanagari, Kannada, etc.).
-        QFont.insertSubstitutions("Inter", ["Segoe UI", "Nirmala UI"])
+        QFont.insertSubstitutions("Inter", ["Segoe UI Variable", "Segoe UI", "Nirmala UI"])
         QFont.insertSubstitutions("Segoe UI Variable", ["Segoe UI", "Nirmala UI"])
 
         # 3. Register bundled Inter font into application font database
@@ -71,5 +112,9 @@ def configure_font_engine() -> None:
 
         if _font_registered:
             _font_engine_configured = True
+
+        # 4. Set application default font with clean vertical hinting and quality antialiasing
+        if QGuiApplication.instance() is not None:
+            apply_application_font()
     except Exception as exc:
         logger.debug("Failed to configure font engine: %s", exc)

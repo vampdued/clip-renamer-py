@@ -29,7 +29,13 @@ from design_system.components import (
     DSFlowLayout,
     DSMasterDetailView,
 )
-from design_system.font_config import configure_font_engine
+from design_system.font_config import (
+    configure_font_engine,
+    apply_application_font,
+    create_application_font,
+    get_ui_font,
+    get_monospace_font,
+)
 
 
 class ThemeManager:
@@ -40,6 +46,7 @@ class ThemeManager:
 
     def apply(self, app: QApplication, theme_name: Literal["dark", "light"] = "light"):
         configure_font_engine()
+        apply_application_font(app)
         self.current_theme = theme_name
         tokens = get_tokens(theme_name)
         set_active_theme(theme_name)
@@ -102,4 +109,8 @@ __all__ = [
     "DSFlowLayout",
     "DSMasterDetailView",
     "configure_font_engine",
+    "apply_application_font",
+    "create_application_font",
+    "get_ui_font",
+    "get_monospace_font",
 ]

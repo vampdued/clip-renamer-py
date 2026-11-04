@@ -240,14 +240,18 @@ class CandidateCardDelegate(QStyledItemDelegate):
         if is_custom:
             title_text = f"+ Add '{name}' as custom heroine"
             title_font = QFont(option.font)
-            title_font.setPointSize(9)
+            title_font.setPixelSize(13)
             title_font.setWeight(QFont.Weight.DemiBold)
+            title_font.setStyleStrategy(QFont.StyleStrategy.PreferQuality | QFont.StyleStrategy.PreferAntialias)
+            title_font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
             painter.setFont(title_font)
             painter.setPen(QColor(tokens.ACCENT_PRIMARY))
             painter.drawText(content_x, rect.top() + 28, title_text)
 
             hint_font = QFont(option.font)
-            hint_font.setPointSize(8)
+            hint_font.setPixelSize(12)
+            hint_font.setStyleStrategy(QFont.StyleStrategy.PreferQuality | QFont.StyleStrategy.PreferAntialias)
+            hint_font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
             painter.setFont(hint_font)
             painter.setPen(QColor(tokens.TEXT_MUTED))
             painter.drawText(content_x, rect.top() + 48, "Click or Space to check, Enter to apply")
@@ -256,8 +260,10 @@ class CandidateCardDelegate(QStyledItemDelegate):
 
         # Canonical Name + Favorite Star
         name_font = QFont(option.font)
-        name_font.setPointSize(9)
+        name_font.setPixelSize(13)
         name_font.setWeight(QFont.Weight.DemiBold)
+        name_font.setStyleStrategy(QFont.StyleStrategy.PreferQuality | QFont.StyleStrategy.PreferAntialias)
+        name_font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
         painter.setFont(name_font)
         painter.setPen(QColor(tokens.TEXT_PRIMARY))
 
@@ -270,7 +276,9 @@ class CandidateCardDelegate(QStyledItemDelegate):
         if is_fav:
             star_x = content_x + fm.horizontalAdvance(elided_name) + 4
             star_font = QFont(option.font)
-            star_font.setPointSize(9)
+            star_font.setPixelSize(13)
+            star_font.setStyleStrategy(QFont.StyleStrategy.PreferQuality | QFont.StyleStrategy.PreferAntialias)
+            star_font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
             painter.setFont(star_font)
             painter.setPen(QColor(active_tokens().ACCENT_WARNING))
             painter.drawText(star_x, rect.top() + 20, "★")
@@ -283,7 +291,9 @@ class CandidateCardDelegate(QStyledItemDelegate):
         if code:
             code_text = f" [{code}] "
             badge_font = QFont(option.font)
-            badge_font.setPointSize(8)
+            badge_font.setPixelSize(12)
+            badge_font.setStyleStrategy(QFont.StyleStrategy.PreferQuality | QFont.StyleStrategy.PreferAntialias)
+            badge_font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
             painter.setFont(badge_font)
             bfm = QFontMetrics(badge_font)
             bw = bfm.horizontalAdvance(code_text) + 8
@@ -302,7 +312,9 @@ class CandidateCardDelegate(QStyledItemDelegate):
         if tmdb_id:
             tmdb_text = f" TMDB #{tmdb_id} "
             badge_font = QFont(option.font)
-            badge_font.setPointSize(8)
+            badge_font.setPixelSize(12)
+            badge_font.setStyleStrategy(QFont.StyleStrategy.PreferQuality | QFont.StyleStrategy.PreferAntialias)
+            badge_font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
             painter.setFont(badge_font)
             bfm = QFontMetrics(badge_font)
             bw = bfm.horizontalAdvance(tmdb_text) + 8
@@ -330,7 +342,9 @@ class CandidateCardDelegate(QStyledItemDelegate):
 
         if subtext:
             sub_font = QFont(option.font)
-            sub_font.setPointSize(8)
+            sub_font.setPixelSize(12)
+            sub_font.setStyleStrategy(QFont.StyleStrategy.PreferQuality | QFont.StyleStrategy.PreferAntialias)
+            sub_font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
             painter.setFont(sub_font)
             painter.setPen(QColor(tokens.TEXT_MUTED))
             sfm = QFontMetrics(sub_font)
@@ -414,8 +428,10 @@ class CandidateCardDelegate(QStyledItemDelegate):
         # Title
         title = str(data.get("title", "")).strip() or "Untitled"
         title_font = QFont(option.font)
-        title_font.setPointSize(9)
+        title_font.setPixelSize(13)
         title_font.setWeight(QFont.Weight.DemiBold)
+        title_font.setStyleStrategy(QFont.StyleStrategy.PreferQuality | QFont.StyleStrategy.PreferAntialias)
+        title_font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
         painter.setFont(title_font)
         painter.setPen(QColor(tokens.TEXT_PRIMARY))
 
@@ -431,7 +447,9 @@ class CandidateCardDelegate(QStyledItemDelegate):
         if year:
             year_text = f" {year} "
             badge_font = QFont(option.font)
-            badge_font.setPointSize(8)
+            badge_font.setPixelSize(12)
+            badge_font.setStyleStrategy(QFont.StyleStrategy.PreferQuality | QFont.StyleStrategy.PreferAntialias)
+            badge_font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
             painter.setFont(badge_font)
             bfm = QFontMetrics(badge_font)
             bw = bfm.horizontalAdvance(year_text) + 8
@@ -450,7 +468,9 @@ class CandidateCardDelegate(QStyledItemDelegate):
         if m_type:
             type_text = f" {m_type} "
             badge_font = QFont(option.font)
-            badge_font.setPointSize(8)
+            badge_font.setPixelSize(12)
+            badge_font.setStyleStrategy(QFont.StyleStrategy.PreferQuality | QFont.StyleStrategy.PreferAntialias)
+            badge_font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
             painter.setFont(badge_font)
             bfm = QFontMetrics(badge_font)
             bw = bfm.horizontalAdvance(type_text) + 8
@@ -469,8 +489,10 @@ class CandidateCardDelegate(QStyledItemDelegate):
         if data.get("is_cached"):
             c_text = " CACHED "
             badge_font = QFont(option.font)
-            badge_font.setPointSize(8)
+            badge_font.setPixelSize(12)
             badge_font.setWeight(QFont.Weight.DemiBold)
+            badge_font.setStyleStrategy(QFont.StyleStrategy.PreferQuality | QFont.StyleStrategy.PreferAntialias)
+            badge_font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
             painter.setFont(badge_font)
             bfm = QFontMetrics(badge_font)
             bw = bfm.horizontalAdvance(c_text) + 8
@@ -489,7 +511,9 @@ class CandidateCardDelegate(QStyledItemDelegate):
         overview = str(data.get("overview", "")).strip().replace("\n", " ")
         if overview:
             sub_font = QFont(option.font)
-            sub_font.setPointSize(8)
+            sub_font.setPixelSize(12)
+            sub_font.setStyleStrategy(QFont.StyleStrategy.PreferQuality | QFont.StyleStrategy.PreferAntialias)
+            sub_font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
             painter.setFont(sub_font)
             painter.setPen(QColor(tokens.TEXT_MUTED))
             sfm = QFontMetrics(sub_font)
@@ -662,13 +686,13 @@ class SpotlightSearchPalette(DSDialog):
 
         self._offline_codebook_pill = QLabel("Local Codebook")
         self._offline_codebook_pill.setProperty("class", "metadata-pill")
-        self._offline_codebook_pill.setStyleSheet("font-size: 8pt; color: palette(mid);")
+        self._offline_codebook_pill.setStyleSheet("font-size: 12px; color: palette(mid);")
         self._offline_codebook_pill.setVisible(False)
         header_layout.addWidget(self._offline_codebook_pill)
 
         self.status_label = QLabel("")
         self.status_label.setProperty("class", "field-label")
-        self.status_label.setStyleSheet("color: palette(mid); font-size: 8.5pt;")
+        self.status_label.setStyleSheet("color: palette(mid); font-size: 12px;")
         header_layout.addWidget(self.status_label)
 
         self.root_layout.addWidget(header_widget)
@@ -738,12 +762,12 @@ class SpotlightSearchPalette(DSDialog):
         meta_col.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         self.preview_title_lbl = QLabel("No movie selected")
-        self.preview_title_lbl.setStyleSheet("font-weight: 700; font-size: 13pt;")
+        self.preview_title_lbl.setStyleSheet("font-weight: 700; font-size: 18px;")
         self.preview_title_lbl.setWordWrap(True)
         meta_col.addWidget(self.preview_title_lbl)
 
         self.preview_sub_lbl = QLabel("")
-        self.preview_sub_lbl.setStyleSheet("font-size: 9pt; color: palette(mid);")
+        self.preview_sub_lbl.setStyleSheet("font-size: 13px; color: palette(mid);")
         meta_col.addWidget(self.preview_sub_lbl)
 
         # Badges layout
@@ -765,7 +789,7 @@ class SpotlightSearchPalette(DSDialog):
         # Plot Overview / Performer Details Section
         self.overview_header = QLabel("OVERVIEW")
         self.overview_header.setStyleSheet(
-            "font-weight: 700; font-size: 8pt; color: palette(mid); letter-spacing: 0.5px;"
+            "font-weight: 700; font-size: 12px; color: palette(mid); letter-spacing: 0.5px;"
         )
         preview_layout.addWidget(self.overview_header)
 
@@ -781,7 +805,7 @@ class SpotlightSearchPalette(DSDialog):
 
         self.preview_overview_lbl = QLabel("Type a title to search TMDB movies and series.")
         self.preview_overview_lbl.setWordWrap(True)
-        self.preview_overview_lbl.setStyleSheet("font-size: 9pt; line-height: 1.4;")
+        self.preview_overview_lbl.setStyleSheet("font-size: 13px; line-height: 1.4;")
         overview_content_layout.addWidget(self.preview_overview_lbl)
         overview_content_layout.addStretch(1)
 
@@ -814,7 +838,7 @@ class SpotlightSearchPalette(DSDialog):
         m_layout.setSpacing(12)
         for shortcut, desc in [("↑↓", "Navigate"), ("↵", "Select"), ("Alt+1/2/3", "Mode"), ("Esc", "Close")]:
             pill = QLabel(f"<b>{shortcut}</b> {desc}")
-            pill.setStyleSheet("color: palette(mid); font-size: 8pt;")
+            pill.setStyleSheet("color: palette(mid); font-size: 12px;")
             m_layout.addWidget(pill)
         self.legend_layout.addWidget(self._legend_movies_widget)
 
@@ -824,7 +848,7 @@ class SpotlightSearchPalette(DSDialog):
         a_layout.setSpacing(12)
         for shortcut, desc in [("↑↓", "Navigate"), ("Space", "Toggle"), ("↵", "Apply Cast"), ("Esc", "Close")]:
             pill = QLabel(f"<b>{shortcut}</b> {desc}")
-            pill.setStyleSheet("color: palette(mid); font-size: 8pt;")
+            pill.setStyleSheet("color: palette(mid); font-size: 12px;")
             a_layout.addWidget(pill)
         self.legend_layout.addWidget(self._legend_actresses_widget)
 

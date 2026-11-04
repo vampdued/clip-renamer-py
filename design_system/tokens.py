@@ -204,12 +204,12 @@ class TypographyTokens:
     )
     FONT_FAMILY_MONO: str = '"Consolas", "Cascadia Code", "JetBrains Mono", "Courier New", monospace'
 
-    SIZE_DISPLAY: float = 13
-    SIZE_SECTION: float = 11
-    SIZE_BODY: float = 9.5
-    SIZE_CAPTION: float = 8.5
-    SIZE_MONO: float = 9
-    SIZE_MONO_BADGE: float = 8
+    SIZE_DISPLAY: int = 18
+    SIZE_SECTION: int = 15
+    SIZE_BODY: int = 13
+    SIZE_CAPTION: int = 12
+    SIZE_MONO: int = 13
+    SIZE_MONO_BADGE: int = 12
 
     WEIGHT_REGULAR: int = 400
     WEIGHT_MEDIUM: int = 500

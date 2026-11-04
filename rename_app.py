@@ -84,6 +84,7 @@ from design_system import (
     DSMenu,
     ThemeManager,
     configure_font_engine,
+    apply_application_font,
     set_active_theme,
 )
 from design_system.icons import get_icon
@@ -5429,6 +5430,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     app = QApplication(_qt_argv([program] + args))
     app.aboutToQuit.connect(gui_lock.unlock)
     configure_font_engine()
+    apply_application_font(app)
     app.setWindowIcon(get_app_icon())
 
     available_styles = QStyleFactory.keys()

@@ -92,7 +92,7 @@ def highlight_filename_syntax(filename: str) -> str:
     escaped = ''.join(parts)
 
     return (
-        f'<div style="font-family: \'JetBrains Mono\', Consolas, monospace; font-size: 8.5pt; '
+        f'<div style="font-family: \'JetBrains Mono\', Consolas, monospace; font-size: 13px; '
         f'color: {c_text}; line-height: 1.45; word-break: break-all; overflow-wrap: anywhere; '
         f'word-wrap: break-word;">{escaped}</div>'
     )

@@ -57,14 +57,16 @@ class _HeroineChip(QFrame):
         # Optional favorite star
         if is_favorite:
             star_lbl = QLabel("★")
-            star_lbl.setStyleSheet(f"color: {tokens.ACCENT_WARNING}; font-size: 8.5pt;")
+            star_lbl.setStyleSheet(f"color: {tokens.ACCENT_WARNING}; font-size: 12px;")
             layout.addWidget(star_lbl)
 
         # Name label
         name_lbl = QLabel(name)
         font = QFont()
-        font.setPointSize(8)
+        font.setPixelSize(12)
         font.setWeight(QFont.Weight.DemiBold)
+        font.setStyleStrategy(QFont.StyleStrategy.PreferQuality | QFont.StyleStrategy.PreferAntialias)
+        font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
         name_lbl.setFont(font)
         name_lbl.setStyleSheet(f"color: {tokens.TEXT_PRIMARY};")
         layout.addWidget(name_lbl)
@@ -320,7 +322,7 @@ class HeroineChipsInput(QFrame):
 
         # Mixed state indicator
         self._mixed_lbl = QLabel("(Mixed — click to edit or browse)")
-        self._mixed_lbl.setStyleSheet("color: palette(mid); font-style: italic; font-size: 8.5pt;")
+        self._mixed_lbl.setStyleSheet("color: palette(mid); font-style: italic; font-size: 12px;")
         self._mixed_lbl.hide()
         self._flow_layout.addWidget(self._mixed_lbl)
 

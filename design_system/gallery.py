@@ -314,9 +314,9 @@ class StyleGallery(QMainWindow):
         titles = QVBoxLayout()
         titles.setSpacing(2)
         title = QLabel("Clip Renamer Pro — Studio 2.0")
-        title.setStyleSheet("font-size: 16pt; font-weight: 700;")
+        title.setStyleSheet("font-size: 20px; font-weight: 700;")
         sub = QLabel("Style gallery sign-off — tokens, components, and the application shell in both Studio themes.")
-        sub.setStyleSheet("font-size: 9pt; color: palette(mid);")
+        sub.setStyleSheet("font-size: 13px; color: palette(mid);")
         sub.setWordWrap(True)
         sub.setMaximumWidth(880)
         titles.addWidget(title)
@@ -342,7 +342,7 @@ class StyleGallery(QMainWindow):
         cmd_layout.setSpacing(8)
 
         brand = QLabel("CLIP RENAMER PRO")
-        brand.setStyleSheet("font-size: 10pt; font-weight: 700;")
+        brand.setStyleSheet("font-size: 14px; font-weight: 700;")
         cmd_layout.addWidget(brand)
 
         add_btn = DSButton("Add Files…", variant="primary", size="sm", icon_name="plus")
@@ -721,7 +721,7 @@ class StyleGallery(QMainWindow):
             "(dark ink on bright fills in Studio Dark) • screens migrate stage-by-stage after sign-off."
         )
         footer.setWordWrap(True)
-        footer.setStyleSheet("font-size: 8pt; color: palette(mid);")
+        footer.setStyleSheet("font-size: 12px; color: palette(mid);")
         self.root_layout.addWidget(footer)
 
     # ------------------------------------------------------------------ theme
@@ -775,9 +775,9 @@ class StyleGallery(QMainWindow):
         text_col = QVBoxLayout()
         text_col.setSpacing(0)
         name = QLabel(label)
-        name.setStyleSheet("font-size: 8pt; font-weight: 600;")
+        name.setStyleSheet("font-size: 12px; font-weight: 600;")
         code = QLabel(hexval)
-        code.setStyleSheet("font-family: Consolas; font-size: 7.5pt; color: palette(mid);")
+        code.setStyleSheet("font-family: Consolas; font-size: 12px; color: palette(mid);")
         text_col.addWidget(name)
         text_col.addWidget(code)
         layout.addWidget(chip)

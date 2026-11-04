@@ -13,6 +13,7 @@ import sys
 from typing import Optional, Callable, Tuple
 from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, Signal, QModelIndex, QRectF, QPointF
 from PySide6.QtGui import (
+    QFont,
     QIcon,
     QPixmap,
     QPainter,
@@ -316,8 +317,10 @@ class BadgeItemDelegate(QStyledItemDelegate):
 
         # 3. Typography & Sizing
         font = painter.font()
-        font.setPointSize(8)
-        font.setBold(True)
+        font.setPixelSize(12)
+        font.setWeight(QFont.Weight.DemiBold)
+        font.setStyleStrategy(QFont.StyleStrategy.PreferQuality | QFont.StyleStrategy.PreferAntialias)
+        font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
         fm = QFontMetrics(font)
         text_w = fm.horizontalAdvance(str(text))
         text_h = fm.height()
@@ -335,8 +338,8 @@ class BadgeItemDelegate(QStyledItemDelegate):
         painter.setBrush(QBrush(QColor(badge_bg)))
         painter.drawRoundedRect(pill_rect, float(SpatialTokens.RADIUS_MD), float(SpatialTokens.RADIUS_MD))
 
-        # 5. Crisp ClearType text rendering (disable shape antialiasing to preserve subpixel hinting)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        # 5. Crisp ClearType text rendering with full antialiasing preserved
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         painter.setFont(font)
         painter.setPen(QColor(badge_fg))
@@ -350,6 +353,10 @@ class MonospaceItemDelegate(QStyledItemDelegate):
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex):
         opt = QStyleOptionViewItem(option)
         opt.font.setFamily("Consolas")
+        opt.font.setFamilies(["JetBrains Mono", "Cascadia Code", "Consolas", "Courier New", "monospace"])
+        opt.font.setPixelSize(13)
+        opt.font.setStyleStrategy(QFont.StyleStrategy.PreferQuality | QFont.StyleStrategy.PreferAntialias)
+        opt.font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
         opt.displayAlignment = Qt.AlignmentFlag.AlignCenter
         super().paint(painter, opt, index)
 

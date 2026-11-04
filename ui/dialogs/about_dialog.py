@@ -55,7 +55,7 @@ class AboutDialog(DSDialog):
 
         ver_lbl = QLabel(f"Version {__version__}")
         ver_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        ver_lbl.setStyleSheet(f"font-weight: 700; font-size: 11pt; color: {active_tokens().ACCENT_TEXT};")
+        ver_lbl.setStyleSheet(f"font-weight: 700; font-size: 14px; color: {active_tokens().ACCENT_TEXT};")
         sub_box.addWidget(ver_lbl)
 
         desc_lbl = QLabel("Modern, high-performance media organization and batch clapper toolkit.")

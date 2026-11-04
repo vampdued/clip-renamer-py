@@ -29,7 +29,7 @@ def build_stylesheet(
         /* === Global Window & Font Defaults === */
         QWidget {{
             font-family: {t.FONT_FAMILY_SANS};
-            font-size: {t.SIZE_BODY}pt;
+            font-size: {t.SIZE_BODY}px;
             color: {c.TEXT_PRIMARY};
             background-color: transparent;
             selection-background-color: {c.SELECTION_BG};
@@ -41,12 +41,12 @@ def build_stylesheet(
         }}
         /* === DSDialog Header === */
         QLabel#DSDialogTitle {{
-            font-size: {t.SIZE_SECTION}pt;
+            font-size: {t.SIZE_DISPLAY}px;
             font-weight: {t.WEIGHT_BOLD};
             color: {c.TEXT_PRIMARY};
         }}
         QLabel#DSDialogSubtitle {{
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
             color: {c.TEXT_MUTED};
         }}
         QFrame#DSDialogDivider {{
@@ -69,16 +69,16 @@ def build_stylesheet(
         }}
         QLabel.field-label {{
             color: {c.TEXT_MUTED};
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
             font-weight: {t.WEIGHT_SEMIBOLD};
         }}
         QLabel.hint-label {{
             color: {c.TEXT_MUTED};
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
         }}
         QLabel.section-title {{
             color: {c.TEXT_PRIMARY};
-            font-size: {t.SIZE_SECTION}pt;
+            font-size: {t.SIZE_SECTION}px;
             font-weight: {t.WEIGHT_BOLD};
         }}
         QLabel.accent-label {{
@@ -106,7 +106,7 @@ def build_stylesheet(
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_LG}px;
             padding: 5px 9px;
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
         }}
 
         /* === Top Command Bar === */
@@ -120,7 +120,7 @@ def build_stylesheet(
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_MD}px;
             padding: 4px 8px;
-            font-size: {t.SIZE_BODY}pt;
+            font-size: {t.SIZE_BODY}px;
             min-width: 240px;
             max-width: 420px;
             min-height: 20px;
@@ -139,7 +139,7 @@ def build_stylesheet(
             border-radius: {s.RADIUS_MD}px;
             padding: 2px 10px;
             font-weight: {t.WEIGHT_SEMIBOLD};
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
         }}
         QPushButton#InspectorToggleBtn {{
             border: 1px solid {c.BORDER_DEFAULT};
@@ -168,7 +168,7 @@ def build_stylesheet(
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_MD}px;
             padding: 5px 14px;
-            font-size: {t.SIZE_BODY}pt;
+            font-size: {t.SIZE_BODY}px;
             font-weight: {t.WEIGHT_MEDIUM};
             min-height: 20px;
         }}
@@ -304,17 +304,17 @@ def build_stylesheet(
         /* Button Sizes */
         QPushButton[buttonSize="sm"] {{
             padding: 3px 10px;
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
             min-height: 18px;
         }}
         QPushButton[buttonSize="md"] {{
             padding: 5px 14px;
-            font-size: {t.SIZE_BODY}pt;
+            font-size: {t.SIZE_BODY}px;
             min-height: 20px;
         }}
         QPushButton[buttonSize="lg"] {{
             padding: 8px 18px;
-            font-size: {t.SIZE_SECTION - 0.5}pt;
+            font-size: {t.SIZE_SECTION - 1}px;
             min-height: 26px;
         }}
 
@@ -325,7 +325,7 @@ def build_stylesheet(
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_MD}px;
             padding: 2px 12px;
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
             font-weight: {t.WEIGHT_MEDIUM};
             min-height: 18px;
         }}
@@ -347,7 +347,7 @@ def build_stylesheet(
         /* Template token chips (click-to-insert pattern tokens) */
         QPushButton.token-chip {{
             font-family: {t.FONT_FAMILY_MONO};
-            font-size: {t.SIZE_MONO_BADGE}pt;
+            font-size: {t.SIZE_MONO_BADGE}px;
             font-weight: {t.WEIGHT_SEMIBOLD};
             color: {c.TEXT_SECONDARY};
             background-color: {c.BG_HOVER};
@@ -368,7 +368,7 @@ def build_stylesheet(
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_MD}px;
             padding: 5px 9px;
-            font-size: {t.SIZE_BODY}pt;
+            font-size: {t.SIZE_BODY}px;
         }}
         QLineEdit:hover, QTextEdit:hover, QPlainTextEdit:hover, QComboBox:hover, QSpinBox:hover {{
             border-color: {c.BORDER_STRONG};
@@ -513,7 +513,7 @@ def build_stylesheet(
             background-color: {c.BG_CANVAS};
             color: {c.TEXT_MUTED};
             font-weight: {t.WEIGHT_SEMIBOLD};
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
             padding: 0px {s.SPACE_2}px;
             border: none;
             border-bottom: 1px solid {c.BORDER_DEFAULT};
@@ -536,7 +536,7 @@ def build_stylesheet(
             border-radius: {s.RADIUS_MD}px;
             padding: 1px 7px;
             font-family: {t.FONT_FAMILY_MONO};
-            font-size: {t.SIZE_MONO_BADGE}pt;
+            font-size: {t.SIZE_MONO_BADGE}px;
             font-weight: {t.WEIGHT_BOLD};
         }}
         QLabel.badge-4k {{
@@ -606,7 +606,7 @@ def build_stylesheet(
             color: {c.TEXT_SECONDARY};
             border-bottom: 1px solid {c.BORDER_DEFAULT};
             padding: 2px 6px;
-            font-size: {t.SIZE_BODY}pt;
+            font-size: {t.SIZE_BODY}px;
         }}
         QMenuBar::item {{
             background: transparent;
@@ -634,7 +634,7 @@ def build_stylesheet(
         QMenu::item {{
             padding: 5px 24px 5px 28px;
             border-radius: {s.RADIUS_MD}px;
-            font-size: {t.SIZE_BODY}pt;
+            font-size: {t.SIZE_BODY}px;
         }}
         QMenu::item:selected {{
             background-color: {c.SELECTION_BG};
@@ -716,18 +716,18 @@ def build_stylesheet(
         }}
         QLabel#PreviewCardTitle {{
             font-weight: {t.WEIGHT_BOLD};
-            font-size: {t.SIZE_MONO_BADGE}pt;
+            font-size: {t.SIZE_MONO_BADGE}px;
             letter-spacing: 0.5px;
             color: {c.TEXT_MUTED};
         }}
         QLabel#PreviewScopeHint {{
             color: {c.TEXT_MUTED};
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
             font-style: italic;
         }}
         QLabel#PreviewText {{
             font-family: {t.FONT_FAMILY_MONO};
-            font-size: {t.SIZE_MONO}pt;
+            font-size: {t.SIZE_MONO}px;
             color: {c.ACCENT_PRIMARY};
             font-weight: {t.WEIGHT_SEMIBOLD};
         }}
@@ -768,24 +768,24 @@ def build_stylesheet(
         }}
         QLabel#TemplatePreviewTitle {{
             color: {c.TEXT_MUTED};
-            font-size: {t.SIZE_MONO_BADGE}pt;
+            font-size: {t.SIZE_MONO_BADGE}px;
             font-weight: {t.WEIGHT_BOLD};
             letter-spacing: 0.5px;
         }}
         QLabel#TemplatePreviewSample {{
             color: {c.TEXT_MUTED};
             font-family: {t.FONT_FAMILY_MONO};
-            font-size: {t.SIZE_MONO}pt;
+            font-size: {t.SIZE_MONO}px;
         }}
         QLabel#TemplatePreviewResult {{
             color: {c.ACCENT_PRIMARY};
             font-family: {t.FONT_FAMILY_MONO};
-            font-size: {t.SIZE_MONO}pt;
+            font-size: {t.SIZE_MONO}px;
             font-weight: {t.WEIGHT_SEMIBOLD};
         }}
         QLineEdit#TemplatePatternEdit {{
             font-family: {t.FONT_FAMILY_MONO};
-            font-size: {t.SIZE_MONO}pt;
+            font-size: {t.SIZE_MONO}px;
         }}
         QFrame#DetailDrawer {{
             background-color: {c.BG_SURFACE};
@@ -796,20 +796,20 @@ def build_stylesheet(
             border-radius: {s.RADIUS_LG}px;
         }}
         QLabel#DrawerName {{
-            font-size: {t.SIZE_SECTION + 2}pt;
+            font-size: {t.SIZE_DISPLAY}px;
             font-weight: {t.WEIGHT_BOLD};
             color: {c.TEXT_PRIMARY};
         }}
         QLabel#DrawerTags {{
             color: {c.TEXT_MUTED};
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
         }}
         QLabel#DrawerMeta {{
             color: {c.TEXT_SECONDARY};
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
         }}
         QTextEdit#DrawerBio {{
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
         }}
 
         /* === Segmented Tabs (DSSegmentedTabs) === */
@@ -825,7 +825,7 @@ def build_stylesheet(
             border: 1px solid transparent;
             border-radius: {s.RADIUS_MD}px;
             padding: 4px 12px;
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
             font-weight: {t.WEIGHT_MEDIUM};
             min-height: 18px;
         }}
@@ -851,7 +851,7 @@ def build_stylesheet(
             border: 1px solid transparent;
             border-radius: {s.RADIUS_MD}px;
             padding: 0px {s.SPACE_3}px;
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
             font-weight: {t.WEIGHT_MEDIUM};
             min-height: {s.CONTROL_HEIGHT}px;
             max-height: {s.CONTROL_HEIGHT}px;
@@ -896,7 +896,7 @@ def build_stylesheet(
             background-color: {c.BG_CANVAS};
             color: {c.TEXT_MUTED};
             font-weight: {t.WEIGHT_SEMIBOLD};
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
             padding: 0px {s.SPACE_2}px;
             border: none;
             border-right: 1px solid {c.BORDER_SUBTLE};
@@ -950,7 +950,7 @@ def build_stylesheet(
             padding: 5px 14px;
             margin: 2px;
             font-weight: {t.WEIGHT_SEMIBOLD};
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
         }}
         QTabBar::tab:selected {{
             background-color: {c.ACCENT_PRIMARY};
@@ -976,12 +976,12 @@ def build_stylesheet(
             background-color: {c.SELECTION_BG};
         }}
         QLabel#DropZoneTitle {{
-            font-size: {t.SIZE_DISPLAY}pt;
+            font-size: {t.SIZE_DISPLAY}px;
             font-weight: {t.WEIGHT_BOLD};
             color: {c.TEXT_PRIMARY};
         }}
         QLabel#DropZoneSub {{
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
             color: {c.TEXT_MUTED};
         }}
         QFrame.shortcut-pill, QLabel.shortcut-pill {{
@@ -990,7 +990,7 @@ def build_stylesheet(
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_MD}px;
             padding: 2px 7px;
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
             font-weight: {t.WEIGHT_SEMIBOLD};
         }}
 
@@ -1007,7 +1007,7 @@ def build_stylesheet(
         }}
         QLabel#InspectorTitle {{
             font-weight: {t.WEIGHT_BOLD};
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
             color: {c.TEXT_MUTED};
         }}
         QPushButton#InspectorCloseBtn {{
@@ -1025,7 +1025,7 @@ def build_stylesheet(
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_MD}px;
             color: {c.TEXT_MUTED};
-            font-size: {t.SIZE_MONO_BADGE}pt;
+            font-size: {t.SIZE_MONO_BADGE}px;
             font-weight: {t.WEIGHT_SEMIBOLD};
             padding: 2px 8px;
         }}
@@ -1049,17 +1049,17 @@ def build_stylesheet(
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_MD}px;
             padding: 1px 8px;
-            font-size: {t.SIZE_MONO_BADGE}pt;
+            font-size: {t.SIZE_MONO_BADGE}px;
             font-weight: {t.WEIGHT_SEMIBOLD};
         }}
         QLabel.meta-pill-tag {{
             color: {c.TEXT_MUTED};
-            font-size: {t.SIZE_MONO_BADGE - 0.5}pt;
+            font-size: {t.SIZE_MONO_BADGE}px;
             font-weight: {t.WEIGHT_BOLD};
         }}
         QLabel.meta-pill-value {{
             color: {c.TEXT_PRIMARY};
-            font-size: {t.SIZE_MONO_BADGE + 0.5}pt;
+            font-size: {t.SIZE_BODY}px;
             font-weight: {t.WEIGHT_BOLD};
         }}
         QLabel.cast-chip, QPushButton.cast-chip {{
@@ -1068,7 +1068,7 @@ def build_stylesheet(
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_PILL}px;
             padding: 1px 9px;
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
             font-weight: {t.WEIGHT_SEMIBOLD};
             min-height: 16px;
         }}
@@ -1111,7 +1111,7 @@ def build_stylesheet(
             border: none;
             background: transparent;
             color: {c.TEXT_MUTED};
-            font-size: 8pt;
+            font-size: 12px;
             font-weight: bold;
             padding: 0;
         }}
@@ -1122,7 +1122,7 @@ def build_stylesheet(
             background: transparent;
             border: none;
             color: {c.TEXT_PRIMARY};
-            font-size: {t.SIZE_BODY}pt;
+            font-size: {t.SIZE_BODY}px;
             padding: 0px 4px;
             min-height: 20px;
         }}
@@ -1131,7 +1131,7 @@ def build_stylesheet(
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_LG}px;
             color: {c.TEXT_PRIMARY};
-            font-size: {t.SIZE_BODY}pt;
+            font-size: {t.SIZE_BODY}px;
             outline: none;
             padding: 4px;
         }}
@@ -1153,7 +1153,7 @@ def build_stylesheet(
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_SM}px;
             text-align: center;
-            font-size: {t.SIZE_MONO_BADGE}pt;
+            font-size: {t.SIZE_MONO_BADGE}px;
             font-weight: {t.WEIGHT_BOLD};
             color: {c.TEXT_PRIMARY};
             min-height: 10px;
@@ -1175,7 +1175,7 @@ def build_stylesheet(
             background-color: {c.BG_SURFACE};
             border-top: 1px solid {c.BORDER_DEFAULT};
             color: {c.TEXT_MUTED};
-            font-size: {t.SIZE_CAPTION}pt;
+            font-size: {t.SIZE_CAPTION}px;
         }}
         QStatusBar::item {{
             border: none;

@@ -574,10 +574,10 @@ class RenameHistoryDialog(DSDialog):
             f'<div style="text-align: center; margin-top: 48px; font-family: Inter, Segoe UI, sans-serif;">'
             f"{card_open}"
             f'<div style="padding: 24px 16px;">'
-            f'<div style="font-size: 11pt; font-weight: 700; color: {tokens.TEXT_PRIMARY}; margin-bottom: 8px;">'
+            f'<div style="font-size: 15px; font-weight: 700; color: {tokens.TEXT_PRIMARY}; margin-bottom: 8px;">'
             f"{heading}"
             f"</div>"
-            f'<div style="font-size: 9pt; color: {tokens.TEXT_MUTED}; line-height: 16px; max-width: 340px; margin: 0 auto;">'
+            f'<div style="font-size: 13px; color: {tokens.TEXT_MUTED}; line-height: 18px; max-width: 340px; margin: 0 auto;">'
             f"{subtext}"
             f"</div>"
             f"</div>"
@@ -593,7 +593,7 @@ class RenameHistoryDialog(DSDialog):
         is_undone = op.get("undo_state") == "undone"
 
         status_label = (
-            f' <span style="color: {tokens.ACCENT_DANGER}; font-size: 8pt; font-weight: 600;">(undone)</span>'
+            f' <span style="color: {tokens.ACCENT_DANGER}; font-size: 12px; font-weight: 600;">(undone)</span>'
             if is_undone
             else ""
         )
@@ -603,16 +603,16 @@ class RenameHistoryDialog(DSDialog):
             clip_id_badge = (
                 f'<span style="background-color: {tokens.BADGE_4K_BG}; color: {tokens.BADGE_4K_FG}; '
                 f'border: 1px solid {tokens.BADGE_4K_BORDER}; border-radius: 4px; padding: 2px 7px; '
-                f'font-family: Consolas, monospace; font-size: 8.5pt; font-weight: 700;">'
+                f'font-family: Consolas, monospace; font-size: 12px; font-weight: 700;">'
                 f"{clip_id}"
                 f"</span>"
             )
             clip_id_row = (
                 f"<tr>"
-                f'<td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; font-size: 9pt; vertical-align: middle;">Clip ID:</td>'
+                f'<td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; font-size: 13px; vertical-align: middle;">Clip ID:</td>'
                 f'<td style="vertical-align: middle;">'
                 f"{clip_id_badge}&nbsp;&nbsp;&nbsp;"
-                f'<a href="copy:{clip_id}" style="color: {tokens.TEXT_MUTED}; text-decoration: none; font-size: 8.5pt;">[Copy ID]</a>'
+                f'<a href="copy:{clip_id}" style="color: {tokens.TEXT_MUTED}; text-decoration: none; font-size: 12px;">[Copy ID]</a>'
                 f"</td>"
                 f"</tr>"
             )
@@ -622,23 +622,23 @@ class RenameHistoryDialog(DSDialog):
 
         return (
             f"{card_open}"
-            f'<div style="font-size: 8.5pt; color: {tokens.TEXT_MUTED}; margin-bottom: 6px;">'
+            f'<div style="font-size: 12px; color: {tokens.TEXT_MUTED}; margin-bottom: 6px;">'
             f"File {index} of {total}{status_label}"
             f"</div>"
             f'<table width="100%" cellpadding="2" cellspacing="0">'
             f"<tr>"
-            f'<td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; font-size: 9pt; vertical-align: top;">From:</td>'
-            f'<td style="font-family: Consolas, monospace; font-size: 8.5pt; color: {tokens.TEXT_SECONDARY}; word-break: break-all;">'
+            f'<td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; font-size: 13px; vertical-align: top;">From:</td>'
+            f'<td style="font-family: Consolas, monospace; font-size: 12px; color: {tokens.TEXT_SECONDARY}; word-break: break-all;">'
             f"{src_base}"
             f"</td>"
             f"</tr>"
             f"<tr>"
-            f'<td align="center" style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.ACCENT_PRIMARY}; font-size: 11pt; line-height: 14px; font-weight: bold;">↓</td>'
+            f'<td align="center" style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.ACCENT_PRIMARY}; font-size: 15px; line-height: 14px; font-weight: bold;">↓</td>'
             f"<td></td>"
             f"</tr>"
             f"<tr>"
-            f'<td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.ACCENT_PRIMARY}; font-size: 9pt; font-weight: 600; vertical-align: top;">To:</td>'
-            f'<td style="font-family: Consolas, monospace; font-size: 8.5pt; color: {tokens.TEXT_PRIMARY}; font-weight: 600; word-break: break-all;">'
+            f'<td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.ACCENT_PRIMARY}; font-size: 13px; font-weight: 600; vertical-align: top;">To:</td>'
+            f'<td style="font-family: Consolas, monospace; font-size: 13px; color: {tokens.TEXT_PRIMARY}; font-weight: 600; word-break: break-all;">'
             f"{dst_base}"
             f"</td>"
             f"</tr>"
@@ -653,13 +653,13 @@ class RenameHistoryDialog(DSDialog):
         total = applied + undone
 
         if applied == 0 and undone:
-            status_pill = f'<span style="background-color: {tokens.BADGE_DANGER_BG}; color: {tokens.BADGE_DANGER_FG}; border: 1px solid {tokens.BADGE_DANGER_BORDER}; border-radius: 4px; padding: 2px 8px; font-size: 8.5pt; font-weight: 600;">Undone</span>'
+            status_pill = f'<span style="background-color: {tokens.BADGE_DANGER_BG}; color: {tokens.BADGE_DANGER_FG}; border: 1px solid {tokens.BADGE_DANGER_BORDER}; border-radius: 4px; padding: 2px 8px; font-size: 12px; font-weight: 600;">Undone</span>'
             status_msg = "Every file in this batch has been undone."
         elif undone:
-            status_pill = f'<span style="background-color: {tokens.BADGE_4K_BG}; color: {tokens.ACCENT_WARNING}; border: 1px solid {tokens.ACCENT_WARNING}; border-radius: 4px; padding: 2px 8px; font-size: 8.5pt; font-weight: 600;">Partial ({undone}/{total})</span>'
+            status_pill = f'<span style="background-color: {tokens.BADGE_4K_BG}; color: {tokens.ACCENT_WARNING}; border: 1px solid {tokens.ACCENT_WARNING}; border-radius: 4px; padding: 2px 8px; font-size: 12px; font-weight: 600;">Partial ({undone}/{total})</span>'
             status_msg = f"{undone} of {total} file(s) are undone; the rest are still renamed."
         else:
-            status_pill = f'<span style="background-color: {tokens.BADGE_4K_BG}; color: {tokens.BADGE_4K_FG}; border: 1px solid {tokens.BADGE_4K_BORDER}; border-radius: 4px; padding: 2px 8px; font-size: 8.5pt; font-weight: 600;">Applied</span>'
+            status_pill = f'<span style="background-color: {tokens.BADGE_4K_BG}; color: {tokens.BADGE_4K_FG}; border: 1px solid {tokens.BADGE_4K_BORDER}; border-radius: 4px; padding: 2px 8px; font-size: 12px; font-weight: 600;">Applied</span>'
             status_msg = f"All {total} file(s) renamed successfully."
 
         ts_raw = entry.get("timestamp", "N/A")
@@ -673,13 +673,13 @@ class RenameHistoryDialog(DSDialog):
             f"{card_open}"
             f'<table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom: 8px;">'
             f"<tr>"
-            f'<td style="font-size: 12pt; font-weight: 700; color: {tokens.TEXT_PRIMARY}; vertical-align: middle;">'
+            f'<td style="font-size: 16px; font-weight: 700; color: {tokens.TEXT_PRIMARY}; vertical-align: middle;">'
             f"Rename Batch #{batch_id}"
             f"</td>"
             f'<td align="right" style="vertical-align: middle;">{status_pill}</td>'
             f"</tr>"
             f"</table>"
-            f'<table cellpadding="3" cellspacing="0" style="font-size: 9.5pt;">'
+            f'<table cellpadding="3" cellspacing="0" style="font-size: 13px;">'
             f'<tr><td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; vertical-align: top;">Timestamp:</td><td style="color: {tokens.TEXT_PRIMARY}; font-family: Consolas, monospace;">{formatted_ts}</td></tr>'
             f'<tr><td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; vertical-align: top;">Scope:</td><td style="color: {tokens.TEXT_SECONDARY};">{total} file(s)</td></tr>'
             f'<tr><td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; vertical-align: top;">Status:</td><td style="color: {tokens.TEXT_SECONDARY}; font-style: italic;">{status_msg}</td></tr>'
@@ -693,7 +693,7 @@ class RenameHistoryDialog(DSDialog):
             file_cards.append(RenameHistoryDialog._format_rename_card(op, idx, len(renames), tokens))
 
         renamed_header = (
-            f'<div style="font-size: 9pt; font-weight: 600; color: {tokens.TEXT_MUTED}; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px;">'
+            f'<div style="font-size: 12px; font-weight: 600; color: {tokens.TEXT_MUTED}; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px;">'
             f"Renamed Files ({len(renames)})"
             f"</div>"
         )
@@ -709,9 +709,9 @@ class RenameHistoryDialog(DSDialog):
         is_undone = edit.get("is_undone", False)
 
         status_badge = (
-            f'<span style="background-color: {tokens.BADGE_DANGER_BG}; color: {tokens.BADGE_DANGER_FG}; border: 1px solid {tokens.BADGE_DANGER_BORDER}; border-radius: 4px; padding: 2px 8px; font-size: 8.5pt; font-weight: 600;">Undone</span>'
+            f'<span style="background-color: {tokens.BADGE_DANGER_BG}; color: {tokens.BADGE_DANGER_FG}; border: 1px solid {tokens.BADGE_DANGER_BORDER}; border-radius: 4px; padding: 2px 8px; font-size: 12px; font-weight: 600;">Undone</span>'
             if is_undone
-            else f'<span style="background-color: {tokens.BADGE_4K_BG}; color: {tokens.BADGE_4K_FG}; border: 1px solid {tokens.BADGE_4K_BORDER}; border-radius: 4px; padding: 2px 8px; font-size: 8.5pt; font-weight: 600;">Applied</span>'
+            else f'<span style="background-color: {tokens.BADGE_4K_BG}; color: {tokens.BADGE_4K_FG}; border: 1px solid {tokens.BADGE_4K_BORDER}; border-radius: 4px; padding: 2px 8px; font-size: 12px; font-weight: 600;">Applied</span>'
         )
 
         forward = edit.get("forward")
@@ -722,20 +722,20 @@ class RenameHistoryDialog(DSDialog):
                 val_str = json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else str(v)
                 rows.append(
                     f"<tr>"
-                    f'<td style="color: {tokens.TEXT_MUTED}; font-size: 9pt; width: {SpatialTokens.LABEL_COL_WIDTH}px; font-family: Consolas, monospace; vertical-align: top;">{k}:</td>'
-                    f'<td style="color: {tokens.TEXT_PRIMARY}; font-size: 9pt; font-family: Consolas, monospace; font-weight: 600; word-break: break-all;">{val_str}</td>'
+                    f'<td style="color: {tokens.TEXT_MUTED}; font-size: 13px; width: {SpatialTokens.LABEL_COL_WIDTH}px; font-family: Consolas, monospace; vertical-align: top;">{k}:</td>'
+                    f'<td style="color: {tokens.TEXT_PRIMARY}; font-size: 13px; font-family: Consolas, monospace; font-weight: 600; word-break: break-all;">{val_str}</td>'
                     f"</tr>"
                 )
             forward_html = (
                 f'<div style="margin-top: 10px; padding-top: 8px; border-top: 1px solid {tokens.BORDER_SUBTLE};">'
-                f'<div style="color: {tokens.TEXT_MUTED}; font-size: 8.5pt; margin-bottom: 4px; font-weight: 600;">Applied Changes:</div>'
+                f'<div style="color: {tokens.TEXT_MUTED}; font-size: 12px; margin-bottom: 4px; font-weight: 600;">Applied Changes:</div>'
                 f'<table width="100%" cellpadding="2" cellspacing="0">{"".join(rows)}</table>'
                 f"</div>"
             )
 
         undone_msg = ""
         if is_undone:
-            undone_msg = f'<div style="margin-top: 10px; color: {tokens.ACCENT_DANGER}; font-style: italic; font-size: 9pt;">This data edit has already been undone.</div>'
+            undone_msg = f'<div style="margin-top: 10px; color: {tokens.ACCENT_DANGER}; font-style: italic; font-size: 13px;">This data edit has already been undone.</div>'
 
         card_open = RenameHistoryDialog._card_table_open(tokens, margin_bottom=SpatialTokens.SPACE_3)
         card_close = RenameHistoryDialog._card_table_close()
@@ -744,13 +744,13 @@ class RenameHistoryDialog(DSDialog):
             f"{card_open}"
             f'<table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom: 8px;">'
             f"<tr>"
-            f'<td style="font-size: 12pt; font-weight: 700; color: {tokens.TEXT_PRIMARY}; vertical-align: middle;">'
+            f'<td style="font-size: 16px; font-weight: 700; color: {tokens.TEXT_PRIMARY}; vertical-align: middle;">'
             f"Data edit #{edit_id}"
             f"</td>"
             f'<td align="right" style="vertical-align: middle;">{status_badge}</td>'
             f"</tr>"
             f"</table>"
-            f'<table cellpadding="3" cellspacing="0" style="font-size: 9.5pt;">'
+            f'<table cellpadding="3" cellspacing="0" style="font-size: 13px;">'
             f'<tr><td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; vertical-align: top;">Operation:</td><td style="color: {tokens.TEXT_PRIMARY}; font-weight: 600;">{op}</td></tr>'
             f'<tr><td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; vertical-align: top;">Target:</td><td style="font-family: Consolas, monospace; color: {tokens.TEXT_PRIMARY}; font-weight: 600; word-break: break-all;">{target}</td></tr>'
             f'<tr><td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; vertical-align: top;">Actor:</td><td style="color: {tokens.TEXT_SECONDARY};">{actor}</td></tr>'
@@ -768,20 +768,20 @@ class RenameHistoryDialog(DSDialog):
         actor = members[0].get("actor", "N/A") if members else "N/A"
 
         if undone == len(members) and members:
-            group_status = f'<span style="background-color: {tokens.BADGE_DANGER_BG}; color: {tokens.BADGE_DANGER_FG}; border: 1px solid {tokens.BADGE_DANGER_BORDER}; border-radius: 4px; padding: 2px 8px; font-size: 8.5pt; font-weight: 600;">Undone</span>'
+            group_status = f'<span style="background-color: {tokens.BADGE_DANGER_BG}; color: {tokens.BADGE_DANGER_FG}; border: 1px solid {tokens.BADGE_DANGER_BORDER}; border-radius: 4px; padding: 2px 8px; font-size: 12px; font-weight: 600;">Undone</span>'
             status_msg = "Every edit in this group has been undone."
         elif undone:
-            group_status = f'<span style="background-color: {tokens.BADGE_4K_BG}; color: {tokens.ACCENT_WARNING}; border: 1px solid {tokens.ACCENT_WARNING}; border-radius: 4px; padding: 2px 8px; font-size: 8.5pt; font-weight: 600;">Partial ({undone}/{len(members)})</span>'
+            group_status = f'<span style="background-color: {tokens.BADGE_4K_BG}; color: {tokens.ACCENT_WARNING}; border: 1px solid {tokens.ACCENT_WARNING}; border-radius: 4px; padding: 2px 8px; font-size: 12px; font-weight: 600;">Partial ({undone}/{len(members)})</span>'
             status_msg = f"{undone} of {len(members)} edit(s) are undone; undoing the group reverts the rest."
         else:
-            group_status = f'<span style="background-color: {tokens.BADGE_4K_BG}; color: {tokens.BADGE_4K_FG}; border: 1px solid {tokens.BADGE_4K_BORDER}; border-radius: 4px; padding: 2px 8px; font-size: 8.5pt; font-weight: 600;">Applied</span>'
+            group_status = f'<span style="background-color: {tokens.BADGE_4K_BG}; color: {tokens.BADGE_4K_FG}; border: 1px solid {tokens.BADGE_4K_BORDER}; border-radius: 4px; padding: 2px 8px; font-size: 12px; font-weight: 600;">Applied</span>'
             status_msg = "Undoing this group reverts all of its edits as one step."
 
         member_cards = []
         for edit in members:
             is_u = edit.get("is_undone")
             suffix = (
-                f' <span style="color: {tokens.ACCENT_DANGER}; font-size: 8pt; font-weight: 600;">(undone)</span>'
+                f' <span style="color: {tokens.ACCENT_DANGER}; font-size: 12px; font-weight: 600;">(undone)</span>'
                 if is_u
                 else ""
             )
@@ -792,10 +792,10 @@ class RenameHistoryDialog(DSDialog):
             c_close = RenameHistoryDialog._card_table_close()
             member_cards.append(
                 f"{c_open}"
-                f'<span style="color: {tokens.TEXT_MUTED}; font-family: Consolas, monospace; font-size: 8.5pt;">#{e_id}</span> '
-                f'<span style="color: {tokens.TEXT_PRIMARY}; font-weight: 600; font-size: 9pt;">{e_op}</span> '
-                f'<span style="color: {tokens.TEXT_MUTED}; font-size: 8.5pt;">→</span> '
-                f'<span style="color: {tokens.TEXT_SECONDARY}; font-family: Consolas, monospace; font-size: 8.5pt;">{e_target}</span>'
+                f'<span style="color: {tokens.TEXT_MUTED}; font-family: Consolas, monospace; font-size: 12px;">#{e_id}</span> '
+                f'<span style="color: {tokens.TEXT_PRIMARY}; font-weight: 600; font-size: 13px;">{e_op}</span> '
+                f'<span style="color: {tokens.TEXT_MUTED}; font-size: 12px;">→</span> '
+                f'<span style="color: {tokens.TEXT_SECONDARY}; font-family: Consolas, monospace; font-size: 12px;">{e_target}</span>'
                 f"{suffix}"
                 f"{c_close}"
             )
@@ -807,18 +807,18 @@ class RenameHistoryDialog(DSDialog):
             f"{card_open}"
             f'<table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom: 8px;">'
             f"<tr>"
-            f'<td style="font-size: 12pt; font-weight: 700; color: {tokens.TEXT_PRIMARY}; vertical-align: middle;">'
+            f'<td style="font-size: 16px; font-weight: 700; color: {tokens.TEXT_PRIMARY}; vertical-align: middle;">'
             f"Data-edit group ({len(members)} edits)"
             f"</td>"
             f'<td align="right" style="vertical-align: middle;">{group_status}</td>'
             f"</tr>"
             f"</table>"
-            f'<table cellpadding="3" cellspacing="0" style="font-size: 9.5pt;">'
+            f'<table cellpadding="3" cellspacing="0" style="font-size: 13px;">'
             f'<tr><td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; vertical-align: top;">Actor:</td><td style="color: {tokens.TEXT_SECONDARY};">{actor}</td></tr>'
             f'<tr><td style="width: {SpatialTokens.LABEL_COL_WIDTH}px; color: {tokens.TEXT_MUTED}; vertical-align: top;">Status:</td><td style="color: {tokens.TEXT_SECONDARY}; font-style: italic;">{status_msg}</td></tr>'
             f"</table>"
             f"{card_close}"
-            f'<div style="font-size: 9pt; font-weight: 600; color: {tokens.TEXT_MUTED}; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px;">'
+            f'<div style="font-size: 12px; font-weight: 600; color: {tokens.TEXT_MUTED}; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px;">'
             f"Edits in this Group"
             f"</div>"
             f'{"".join(member_cards)}'

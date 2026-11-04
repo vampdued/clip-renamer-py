@@ -64,7 +64,7 @@ def _create_avatar_icon(name: str, width: int = 32, height: int = 42) -> QIcon:
     initials = "".join([part[0].upper() for part in name.split() if part])[:2] or "?"
     painter.setPen(QColor(tokens.TEXT_SECONDARY))
     font = QFont()
-    font.setPointSize(9)
+    font.setPixelSize(12)
     font.setBold(True)
     painter.setFont(font)
     painter.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, initials)
@@ -182,7 +182,7 @@ def _load_large_portrait_pixmap(
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.setPen(QColor(tokens.TEXT_MUTED))
     font = QFont()
-    font.setPointSize(14)
+    font.setPixelSize(14)
     font.setBold(True)
     p.setFont(font)
     p.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, "No Portrait")

@@ -56,7 +56,7 @@ def _create_placeholder_pixmap(name: str) -> QPixmap:
     initials = "".join([part[0].upper() for part in name.split() if part])[:2] or "?"
     painter.setPen(QColor(tokens.TEXT_SECONDARY))
     font = QFont()
-    font.setPointSize(11)
+    font.setPixelSize(14)
     font.setBold(True)
     painter.setFont(font)
     painter.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, initials)
@@ -140,7 +140,7 @@ class TmdbActressCard(QFrame):
         name_str = person_data.get("name") or "Unknown"
         self.name_label = QLabel(name_str)
         font = self.name_label.font()
-        font.setPointSize(11)
+        font.setPixelSize(14)
         font.setBold(True)
         self.name_label.setFont(font)
         title_row.addWidget(self.name_label)
