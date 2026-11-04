@@ -161,6 +161,12 @@ class AlreadyUndoneError(ControlPlaneError):
     code = "already_undone"
 
 
+class NotUndoneError(ControlPlaneError):
+    """A data edit not undone: the redo is refused, never double-applied."""
+
+    code = "not_undone"
+
+
 class RevisionMismatchError(ControlPlaneError):
     """The record changed since the agent read it: refuse, echo current values.
 
@@ -1291,6 +1297,122 @@ def op_undo_data_edit(
                 "'data_edit_id' (every clip/codebook/template edit returns one)."
             )
         return _undo_data_edit(plane, edit)
+
+
+def op_redo_data_edit(
+    cp: ControlPlane,
+    edit_id: int,
+    confirmed: bool = False,
+    instance_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Re-apply one undone captured data edit by its stable id (undo-migration Step 3).
+
+    The redo companion to :func:`op_undo_data_edit`, kept separate so
+    ``op_undo``'s contract stays intact. Only ``clip.edit`` rows have a redo
+    path in this thread: the GUI's field-edit commands are the sole redo
+    callers, and other operations' forward payloads differ. Redo re-applies
+    the stored forward payload through the same revision-checked path the
+    forward write used, expecting ``revision_before`` — the token the undo
+    restored — so a record changed after the undo refuses rather than
+    clobbering the newer change. Destructive: confirmed=True.
+    """
+    with targeted_plane(cp, instance_id) as plane:
+        _require_writable(plane, confirmed, "redo")
+        edit = plane.history_repo.get_data_edit(edit_id)
+        if edit is None:
+            raise NotFoundError(
+                f"redo: no data edit with id {edit_id}. Data-edit ids come from the edit tools' "
+                "'data_edit_id' (every clip/codebook/template edit returns one)."
+            )
+        if not edit.is_undone:
+            raise NotUndoneError(f"redo: data edit #{edit.id} ({edit.operation}) was not undone — nothing to re-apply.")
+        if edit.operation != "clip.edit":
+            raise ControlPlaneError(
+                f"redo: data edit #{edit.id} has operation {edit.operation!r} — only 'clip.edit' "
+                "rows have a redo path.",
+                code="usage",
+            )
+        return _redo_clip_edit(plane, edit)
+
+
+def _redo_out_of_order(plane: ControlPlane, edit: DataEditModel, current: Any) -> RevisionMismatchError:
+    """The redo refusal: the record moved off the token the undo restored.
+
+    Unlike undo's stack-order error, no "undo X first" hint is offered: after
+    an undo, a newer edit on top cannot be preserved through a redo of the
+    older edit, so the only honest action is refusal with the current token
+    named. The caller falls back to memory and says so visibly.
+    """
+    if current is None:
+        return RevisionMismatchError(
+            f"redo: data edit #{edit.id} ({edit.operation}) cannot be re-applied — its target no longer exists.",
+            current_revision=None,
+            current_values={},
+        )
+    current_rev = getattr(current, "revision", None)
+    values = current.to_dict() if hasattr(current, "to_dict") else {}
+    return RevisionMismatchError(
+        f"redo: data edit #{edit.id} ({edit.operation}) cannot be re-applied — its forward "
+        f"application expects revision {str(edit.revision_before)!r}, but the record is at "
+        f"{current_rev!r}. The record changed after the undo; re-applying now would clobber "
+        "the newer change, so redo was refused.",
+        current_revision=values.get("revision", current_rev),
+        current_values=values,
+    )
+
+
+def _redo_clip_edit(plane: ControlPlane, edit: DataEditModel) -> Dict[str, Any]:
+    """Re-apply one undone clip.edit's forward payload through update_checked."""
+    forward = edit.forward or {}
+    fields = forward.get("fields")
+    if not isinstance(fields, dict) or not fields:
+        raise ControlPlaneError(
+            f"redo: data edit #{edit.id} (clip.edit) has no usable forward payload.",
+            code="operational",
+        )
+    column_updates: Dict[str, Any] = {}
+    for fname, value in fields.items():
+        column = _CLIP_EDIT_FIELDS.get(fname)
+        if column is None:
+            raise ControlPlaneError(
+                f"redo: data edit #{edit.id} forward references unknown clip.edit field {fname!r}.",
+                code="operational",
+            )
+        if fname == "cast":
+            if not isinstance(value, list):
+                raise ControlPlaneError(
+                    f"redo: data edit #{edit.id} forward field 'cast' is not a list.",
+                    code="operational",
+                )
+            column_updates[column] = json.dumps(value, ensure_ascii=False)
+        else:
+            column_updates[column] = value
+    expected = _undo_int_token(edit.revision_before, edit, "revision_before")
+    try:
+        updated = plane.clip_repo.update_checked(edit.target, expected, column_updates)
+    except StaleRevisionError as exc:
+        raise _redo_out_of_order(plane, edit, exc.current) from None
+    plane.history_repo.mark_data_edit_redone(edit.id)
+    _record_activity(
+        plane,
+        "redo",
+        f"Redid data edit #{edit.id} ({edit.summary})",
+        {
+            "data_edit_id": edit.id,
+            "operation": "clip.edit",
+            "target": edit.target,
+            "revision": updated.revision,
+        },
+        affected=AffectedEvent({"paths": [updated.path]}),
+    )
+    return {
+        "data_edit_id": edit.id,
+        "kind": "data_edit",
+        "operation": "clip.edit",
+        "target": edit.target,
+        "redone": True,
+        "revision": updated.revision,
+    }
 
 
 # ---------------------------------------------------------------------------

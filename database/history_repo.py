@@ -731,6 +731,16 @@ class HistoryRepository:
             )
             return cur.rowcount > 0
 
+    def mark_data_edit_redone(self, edit_id: int) -> bool:
+        """Clear a captured data edit's undone flag (Phase 1 redo calls this)."""
+        with self.db.transaction() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "UPDATE data_edit_history SET is_undone = 0, undone_at = NULL WHERE id = ?",
+                (edit_id,),
+            )
+            return cur.rowcount > 0
+
     def newer_data_edit_for(self, target: str, revision_after: str) -> Optional[DataEditModel]:
         """The newest non-undone data edit that moved ``target`` OFF ``revision_after``.
 

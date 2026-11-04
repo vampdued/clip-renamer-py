@@ -124,14 +124,17 @@ from template_engine import FACTORY_PRESETS
 from instance_registry import get_instance, list_instances, register_instance, unregister_instance
 from snapshot_transport import LOOPBACK_HOST, SnapshotError, SnapshotServer, send_activation
 from control_plane import (
+    AlreadyUndoneError,
     ControlPlaneError,
     NotFoundError,
+    NotUndoneError,
     RevisionMismatchError,
     build_control_plane_from_handles,
     op_clip_edit,
     op_codebook_add,
     op_codebook_edit,
     op_execute,
+    op_redo_data_edit,
     op_template_add,
     op_template_delete,
     op_template_edit,
@@ -1590,6 +1593,89 @@ class ClipRenamerApp(QMainWindow):
             return UndoResult(0, [str(exc)])
         return UndoResult(result["success_count"], list(result["issues"]))
 
+    def _hydrate_video(self, video) -> None:
+        """Refresh one working-set clip from its re-read record + mirror its row.
+
+        The post-op half of a plane field undo/redo: the op inverse is
+        canonical, so the table follows the record — never the other way
+        round. A missing record leaves the clip untouched (the op would
+        already have refused in that case).
+        """
+        record = self.clip_repo.get_by_path(video.filepath)
+        if record is not None:
+            self.metadata_reconciler.hydrate(video, record)
+        row = self._video_row(video)
+        if 0 <= row < self.table_controller.row_count():
+            self.table_controller.set_field_cells(row, video, set(self.table_controller.EDIT_FIELD_COLUMNS))
+            self.table_controller.update_preview_for_video(video)
+
+    def _fields_via_plane(self, command, direction: str) -> UndoResult:
+        """Undo/redo one ClipFieldsCommand through the plane where it has data-edit ids (Step 3).
+
+        Per clip, in command order: no id → the memory applier, exactly as
+        today. With an id, the op path runs and the op inverse (undo) or
+        forward payload (redo) is canonical — the memory applier is NOT
+        also run, or name/code canonicalisation would diverge. After a
+        successful op the clip hydrates from the record.
+        - Already in the desired state (undone out-of-band, or never
+          undone): hydrate only, no warning — the record is already right.
+        - Stack-order refusal (RevisionMismatchError) or any other plane
+          error: NEVER force-undo. The table falls back to the memory
+          applier and the failure joins the single visible warning below,
+          so the table/record divergence is disclosed, never silent.
+        Bulk is partial-failure shaped by construction: each clip attempts
+        independently and all failures land in ONE dialog, mirroring how
+        bulk edit presents partial saves.
+        """
+        states = command.before if direction == "undo" else command.after
+        ids = list(command.data_edit_ids or [])
+        ids += [None] * (len(states) - len(ids))
+        issues: List[str] = []
+        reverted = 0
+        for state, edit_id in zip(states, ids):
+            video = state.video
+            if edit_id is None:
+                command.applier(video, state.fields)
+                reverted += 1
+                continue
+            try:
+                if direction == "undo":
+                    op_undo_data_edit(self._build_plane(), edit_id, confirmed=True)
+                else:
+                    op_redo_data_edit(self._build_plane(), edit_id, confirmed=True)
+            except (AlreadyUndoneError, NotUndoneError):
+                self._hydrate_video(video)
+                reverted += 1
+                continue
+            except RevisionMismatchError:
+                command.applier(video, state.fields)
+                issues.append(video.filename)
+                continue
+            except ControlPlaneError as exc:
+                command.applier(video, state.fields)
+                issues.append(f"{video.filename}: {exc}")
+                continue
+            self._hydrate_video(video)
+            reverted += 1
+        if issues:
+            if direction == "undo":
+                QMessageBox.warning(
+                    self,
+                    "Undo Partially Applied",
+                    f"{len(issues)} clip(s) could not be reverted in the saved record — a newer "
+                    "edit sits on top, so only the table shows the old values. Undo the newer "
+                    "edit first to fully revert:\n" + "\n".join(issues[:5]),
+                )
+            else:
+                QMessageBox.warning(
+                    self,
+                    "Redo Partially Applied",
+                    f"{len(issues)} clip(s) could not be re-applied in the saved record — the "
+                    "record changed after the undo, so only the table shows the new values. "
+                    "Re-apply them by hand if still wanted:\n" + "\n".join(issues[:5]),
+                )
+        return UndoResult(reverted, issues)
+
     @Slot()
     def redo_session_command(self) -> None:
         self._run_session_command("redo")
@@ -1688,18 +1774,28 @@ class ClipRenamerApp(QMainWindow):
             )
         )
 
-    def _record_field_changes(self, changes, label: str) -> None:
-        """Pushes one command for a batch of (video, before, after) field diffs."""
+    def _record_field_changes(self, changes, label: str, data_edit_ids: Optional[List[Optional[int]]] = None) -> None:
+        """Pushes one command for a batch of (video, before, after) field diffs.
+
+        When ``data_edit_ids`` is given (one id per change, aligned with
+        ``changes``; None for a clip with no data-edit row), the command
+        undoes/redoes through the plane (Step 3) instead of the memory
+        applier. No ids — cell edits, copilot applications — means the
+        command stays memory-only, exactly as before.
+        """
         if not changes or self._applying_command or self._loading_project or self._suppress_recording:
             return
-        self._push_command(
-            ClipFieldsCommand(
-                label=label,
-                before=[ClipFieldState(video, before) for video, before, _ in changes],
-                after=[ClipFieldState(video, after) for video, _, after in changes],
-                applier=self._apply_clip_fields,
-            )
+        command = ClipFieldsCommand(
+            label=label,
+            before=[ClipFieldState(video, before) for video, before, _ in changes],
+            after=[ClipFieldState(video, after) for video, _, after in changes],
+            applier=self._apply_clip_fields,
+            data_edit_ids=data_edit_ids,
         )
+        if data_edit_ids is not None:
+            command.undo_fn = lambda cmd: self._fields_via_plane(cmd, "undo")
+            command.redo_fn = lambda cmd: self._fields_via_plane(cmd, "redo")
+        self._push_command(command)
 
     # -------------------------------------------------- command callbacks ---
 
@@ -2099,7 +2195,7 @@ class ClipRenamerApp(QMainWindow):
         """Rebuild cached history for data-changing ops — once per tick (F-073)."""
         if rebuilt:
             return True
-        if ev.operation in ("execute", "undo", "clip.edit", "codebook.edit", "template.edit", "template.add"):
+        if ev.operation in ("execute", "undo", "redo", "clip.edit", "codebook.edit", "template.edit", "template.add"):
             self.rename_history = self.load_history()
             if self._history_dialog is not None:
                 self._history_dialog.refresh(self.rename_history, self._load_data_edit_dicts())
@@ -3627,10 +3723,10 @@ class ClipRenamerApp(QMainWindow):
         "content_type": "content_type",
     }
 
-    def _write_inspector_edit(self, video, before, after) -> Tuple[bool, str]:
+    def _write_inspector_edit(self, video, before, after) -> Tuple[bool, str, Optional[int]]:
         """Write one inspector edit through op_clip_edit (Phase 1c).
 
-        Returns (ok, error_message). Adapter rules, per the recorded design:
+        Returns (ok, error_message, data_edit_id or None). Adapter rules, per the recorded design:
         - The record revision is the source of truth: the current record is
           read fresh and its revision spent, never the working set's.
         - Older non-empty values are preserved: a blank inspector field
@@ -3645,14 +3741,17 @@ class ClipRenamerApp(QMainWindow):
         On success the clip is hydrated from the re-read record, so the
         table and the undo command capture post-write canonical values
         (resolved cast names, normalized source), as _record_clip did.
+        The returned data_edit_id (Step 3) lets the session command undo
+        through the plane; None means no op ran (no change, blank-preserved,
+        or recorder-created), so the command stays memory-only.
         """
         changed = self._changed_fields(before, after)
         if not changed:
-            return True, ""
+            return True, "", None
         record = self.clip_repo.get_by_path(video.filepath)
         if record is None:
             self._record_clip(video, current_path=video.filepath)
-            return True, ""
+            return True, "", None
         current_values = {
             "movie": record.movie_title,
             "year": record.year,
@@ -3673,9 +3772,9 @@ class ClipRenamerApp(QMainWindow):
             # Everything changed was a blank-over-stored-value: nothing to
             # write, and the working set must not keep the blanked values.
             self._apply_clip_fields(video, before)
-            return True, ""
+            return True, "", None
         try:
-            op_clip_edit(
+            result = op_clip_edit(
                 self._build_plane(),
                 src=video.filepath,
                 expected_revision=record.revision,
@@ -3685,14 +3784,14 @@ class ClipRenamerApp(QMainWindow):
             )
         except RevisionMismatchError:
             self._apply_clip_fields(video, before)
-            return False, "This record changed since you opened it. Refresh the row and try your edit again."
+            return False, "This record changed since you opened it. Refresh the row and try your edit again.", None
         except ControlPlaneError as exc:
             self._apply_clip_fields(video, before)
-            return False, str(exc)
+            return False, str(exc), None
         updated = self.clip_repo.get_by_path(video.filepath)
         if updated is not None:
             self.metadata_reconciler.hydrate(video, updated)
-        return True, ""
+        return True, "", result["data_edit_id"]
 
     @Slot()
     def update_selected_from_form(self):
@@ -3712,7 +3811,7 @@ class ClipRenamerApp(QMainWindow):
         # Inspector edits now go through the plane (Phase 1c): the op
         # canonicalises resolved fields and the hydrate below captures the
         # post-write working state, as the recorder did before it.
-        ok, error = self._write_inspector_edit(video, before, self._snapshot_fields(video))
+        ok, error, edit_id = self._write_inspector_edit(video, before, self._snapshot_fields(video))
         if not ok:
             QMessageBox.warning(self, "Details Not Saved", error)
             return
@@ -3723,7 +3822,7 @@ class ClipRenamerApp(QMainWindow):
         self.table_controller.update_preview_for_video(video)
         if changed:
             before_subset = {name: before[name] for name in changed}
-            self._record_field_changes([(video, before_subset, changed)], "Inspector edit")
+            self._record_field_changes([(video, before_subset, changed)], "Inspector edit", data_edit_ids=[edit_id])
 
         # No summary activity row: the plane op already emitted clip.edit
         # (actor "user", this window's instance id) for other GUIs to rescan.
@@ -4038,6 +4137,7 @@ class ClipRenamerApp(QMainWindow):
 
         changed_count = 0
         changes = []
+        change_edit_ids: List[Optional[int]] = []
         changed_paths: List[str] = []
         failures: List[str] = []
         for row in target_rows:
@@ -4048,7 +4148,7 @@ class ClipRenamerApp(QMainWindow):
             before = self._snapshot_fields(video)
             changed = edit.apply_to(video, only_non_empty=True, use_original_scene=use_original_scene)
             if changed:
-                ok, error = self._write_inspector_edit(video, before, self._snapshot_fields(video))
+                ok, error, edit_id = self._write_inspector_edit(video, before, self._snapshot_fields(video))
                 if not ok:
                     failures.append(f"{video.filename}: {error}")
                     continue
@@ -4056,13 +4156,14 @@ class ClipRenamerApp(QMainWindow):
                 diff_after = self._changed_fields(before, after)
                 if diff_after:
                     changes.append((video, {name: before[name] for name in diff_after}, diff_after))
+                    change_edit_ids.append(edit_id)
                 self.table_controller.set_field_cells(row, video, set(changed) | set(diff_after))
                 self.table_controller.update_preview_for_video(video)
                 changed_paths.append(video.filepath)
                 changed_count += 1
 
         if changes:
-            self._record_field_changes(changes, f"Bulk edit ({len(changes)} clips)")
+            self._record_field_changes(changes, f"Bulk edit ({len(changes)} clips)", data_edit_ids=change_edit_ids)
 
         # No summary activity row: each plane op already emitted clip.edit
         # for other GUIs to rescan.

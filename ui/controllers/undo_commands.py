@@ -34,19 +34,35 @@ class ClipFieldsCommand:
     cell commit, an inspector Apply (single or bulk), and the Quick-Add Cast
     Chips. ``before``/``after`` hold the same clips in the same order; the
     window's ``applier`` writes one state onto a clip and its table row.
+
+    Step 3: ``data_edit_ids`` holds one captured data-edit id per clip,
+    aligned with ``before``/``after`` (None for a clip with no data-edit
+    row). When it is set, ``undo_fn``/``redo_fn`` route through the plane
+    (``op_undo_data_edit`` / ``op_redo_data_edit`` + hydrate) instead of
+    the memory applier; without it the command stays memory-only, exactly
+    as before.
     """
 
     label: str
     before: List[ClipFieldState]
     after: List[ClipFieldState]
     applier: Callable[[VideoFile, EditFields], None]
+    data_edit_ids: Optional[List[Optional[int]]] = None
+    undo_fn: Optional[Callable[["ClipFieldsCommand"], UndoResult]] = None
+    redo_fn: Optional[Callable[["ClipFieldsCommand"], UndoResult]] = None
     last_result: Optional[UndoResult] = None
 
     def undo(self) -> None:
-        self._apply(self.before)
+        if self.undo_fn is not None:
+            self.last_result = self.undo_fn(self)
+        else:
+            self._apply(self.before)
 
     def redo(self) -> None:
-        self._apply(self.after)
+        if self.redo_fn is not None:
+            self.last_result = self.redo_fn(self)
+        else:
+            self._apply(self.after)
 
     def _apply(self, states: List[ClipFieldState]) -> None:
         for state in states:
