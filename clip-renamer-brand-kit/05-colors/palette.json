@@ -1,0 +1,71 @@
+{
+  "palette": {
+    "brand-orange": {
+      "hex": "#FF6500",
+      "rgb": [
+        255,
+        101,
+        0
+      ],
+      "cmyk": [
+        0,
+        60,
+        100,
+        0
+      ],
+      "hsl": [
+        24,
+        100,
+        50
+      ],
+      "role": "Tag accent and hinge pin"
+    },
+    "deep-charcoal": {
+      "hex": "#202124",
+      "rgb": [
+        32,
+        33,
+        36
+      ],
+      "cmyk": [
+        11,
+        8,
+        0,
+        86
+      ],
+      "hsl": [
+        220,
+        6,
+        13
+      ],
+      "role": "Primary structure, text"
+    },
+    "pure-white": {
+      "hex": "#FFFFFF",
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "cmyk": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "hsl": [
+        0,
+        0,
+        100
+      ],
+      "role": "Background, negative space"
+    }
+  },
+  "contrast_ratios": {
+    "charcoal-on-white": 16.1,
+    "orange-on-white": 2.95,
+    "orange-on-charcoal": 5.45,
+    "white-on-charcoal": 16.1,
+    "white-on-orange": 2.95
+  }
+}

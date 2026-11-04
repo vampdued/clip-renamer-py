@@ -1,0 +1,18 @@
+brand-orange
+  HEX  #FF6500
+  RGB  [255, 101, 0]
+  CMYK [0, 60, 100, 0] (approximate, proof before print)
+  HSL  [24, 100, 50]
+
+deep-charcoal
+  HEX  #202124
+  RGB  [32, 33, 36]
+  CMYK [11, 8, 0, 86] (approximate, proof before print)
+  HSL  [220, 6, 13]
+
+pure-white
+  HEX  #FFFFFF
+  RGB  [255, 255, 255]
+  CMYK [0, 0, 0, 0] (approximate, proof before print)
+  HSL  [0, 0, 100]
+
