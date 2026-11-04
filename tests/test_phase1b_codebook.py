@@ -88,12 +88,14 @@ def test_codebook_edit_tmdb_clash_refused(cp):
 
 def test_codebook_edit_still_refuses_uneditable_columns(cp):
     entry = _add(cp)
+    # biography is editable now (bulk enrichment routes through the plane);
+    # imdb_id is a real column the op still refuses.
     with pytest.raises(ControlPlaneError, match="unknown field"):
         op_codebook_edit(
             cp,
             entry_id=entry["id"],
             expected_revision=entry["revision"],
-            fields={"biography": "Nope"},
+            fields={"imdb_id": 123},
             confirmed=True,
         )
 

@@ -1085,6 +1085,7 @@ class ManageActressesDialog(QDialog):
             tmdb_client=self.tmdb_client,
             only_missing=True,
             parent=self,
+            plane=self.plane,
         )
 
         def _on_progress(current: int, total: int, name: str):

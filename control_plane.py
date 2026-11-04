@@ -3059,8 +3059,15 @@ def op_clip_backfill(
 #: The GUI-carried fields (tmdb_id, profile_path, tags, is_favorite) join
 #: the original name/code/aliases in Phase 1b, so direct picks and the
 #: Actress Manager dialog can migrate to this op without losing fields
-#: they already persist; biography, birthday, local photo, and popularity
-#: stay outside the checked path (bulk TMDB enrichment owns those).
+#: they already persist. The enrichment-owned columns (biography,
+#: birthday, place_of_birth, local_photo, popularity, known_for) join in
+#: the bulk-enrichment migration: Phase 1b kept them out because no plane
+#: caller needed them, not because they are unsafe — they are plain scalar
+#: columns with no uniqueness or identity semantics, and the allowlist
+#: still enumerates exactly what is writable, with per-field type
+#: validation below and ``update_checked`` enforcing the same list at the
+#: repo layer. Keeping them out would force a second, unchecked writer
+#: to exist, defeating the migration's purpose.
 _CODEBOOK_EDIT_FIELDS = {
     "name": "canonical_name",
     "code": "code",
@@ -3069,6 +3076,12 @@ _CODEBOOK_EDIT_FIELDS = {
     "profile_path": "profile_path",
     "tags": "tags_json",
     "is_favorite": "is_favorite",
+    "biography": "biography",
+    "birthday": "birthday",
+    "place_of_birth": "place_of_birth",
+    "local_photo": "local_photo",
+    "popularity": "popularity",
+    "known_for": "known_for",
 }
 
 
@@ -3082,7 +3095,7 @@ def op_codebook_edit(
     confirmed: bool = False,
     instance_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Edit an existing codebook entry (name/code/aliases/tmdb_id/profile_path/tags/is_favorite),
+    """Edit an existing codebook entry (name/code/aliases/tmdb_id/profile_path/tags/is_favorite/biography/birthday/place_of_birth/local_photo/popularity/known_for),
     revision-checked.
 
     Address the entry by ``entry_id`` XOR ``name`` (canonical name or alias,
@@ -3205,6 +3218,28 @@ def op_codebook_edit(
                 column_updates[column] = 1 if value else 0
                 inverse_columns[column] = 1 if current.is_favorite else 0
                 inverse_fields[fname] = bool(current.is_favorite)
+                forward_fields[fname] = value
+            elif fname in ("biography", "birthday", "place_of_birth", "local_photo", "known_for"):
+                # Enrichment-owned plain-text columns: same validation shape
+                # as profile_path. Agent field name == model attribute name.
+                if not isinstance(value, str):
+                    raise ControlPlaneError(
+                        f"codebook.edit: {fname!r} must be a string.",
+                        code="usage",
+                    )
+                column_updates[column] = value
+                inverse_columns[column] = getattr(current, fname)
+                inverse_fields[fname] = getattr(current, fname)
+                forward_fields[fname] = value
+            elif fname == "popularity":
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise ControlPlaneError(
+                        "codebook.edit: 'popularity' must be a number.",
+                        code="usage",
+                    )
+                column_updates[column] = value
+                inverse_columns[column] = current.popularity
+                inverse_fields[fname] = current.popularity
                 forward_fields[fname] = value
             elif fname == "name":
                 # No-delete: an entry with an empty name is a removal.

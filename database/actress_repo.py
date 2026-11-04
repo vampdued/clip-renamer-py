@@ -377,12 +377,26 @@ class ActressRepository:
 
     #: Fields Phase 6's ``codebook.edit`` may write. The control-plane op
     #: maps the agent-facing names (name/code/aliases plus the GUI-carried
-    #: tmdb_id/profile_path/tags/is_favorite) onto these columns;
-    #: the allowlist here is defense in depth — no other column (biography,
-    #: birthday, local photo, popularity, …) can be smuggled through the
-    #: checked path.
+    #: tmdb_id/profile_path/tags/is_favorite, plus the enrichment-owned
+    #: biography/birthday/place_of_birth/local_photo/popularity/known_for)
+    #: onto these columns; the allowlist here is defense in depth — no
+    #: other column can be smuggled through the checked path.
     _EDITABLE_COLUMNS = frozenset(
-        {"canonical_name", "code", "aliases_json", "tmdb_id", "profile_path", "tags_json", "is_favorite"}
+        {
+            "canonical_name",
+            "code",
+            "aliases_json",
+            "tmdb_id",
+            "profile_path",
+            "tags_json",
+            "is_favorite",
+            "biography",
+            "birthday",
+            "place_of_birth",
+            "local_photo",
+            "popularity",
+            "known_for",
+        }
     )
 
     def update_checked(
