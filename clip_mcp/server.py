@@ -58,6 +58,7 @@ from control_plane import (
     op_undo,
     targeted_plane,
 )
+from dispatcher import RequestContext, dispatch
 from version import __version__
 
 import registry
@@ -123,8 +124,25 @@ def _call(cp: ControlPlane, fn, *args, **kwargs) -> str:
     # here; the op's own targeted_plane does the second (and only other)
     # read. Success and error envelopes share the pre-resolved target.
     target = _target(cp, instance_id)
+    # The registry-generated tools thread their entry id as _op_id so
+    # the dispatcher can authorize a patched test double as the op it
+    # stands in for; pop it before the op ever sees it.
+    op_id_hint = kwargs.pop("_op_id", None)
     try:
-        return _ok(cp, fn(cp, *args, **kwargs), target)
+        if fn is _execute_core:
+            # Special, not a registered op: _execute_core dispatches its
+            # inner op_execute itself (below) with an MCP context, so
+            # the funnel still covers the actual op call.
+            return _ok(cp, fn(cp, *args, **kwargs), target)
+        ctx = RequestContext(
+            actor=ACTOR_MCP,
+            surface="mcp",
+            confirmed=bool(kwargs.get("confirmed", False)),
+            read_only=cp.read_only,
+            instance_id=instance_id,
+            op_id="",
+        )
+        return _ok(cp, dispatch(cp, fn, ctx=ctx, _op_id=op_id_hint, *args, **kwargs), target)
     except Exception as exc:
         return _err(cp, exc, target)
 
@@ -199,7 +217,15 @@ def _execute_core(
     # execute records against the target instance's feed.
     with targeted_plane(cp, instance_id) as plane:
         plan = load_plan(plane, plan_id=plan_id, plan_file=plan_file)
-        return op_execute(plane, plan, confirmed=confirm, on_progress=on_progress, force=force)
+        ctx = RequestContext(
+            actor=ACTOR_MCP,
+            surface="mcp",
+            confirmed=confirm,
+            read_only=plane.read_only,
+            instance_id=instance_id,
+            op_id="",
+        )
+        return dispatch(plane, op_execute, ctx=ctx, plan=plan, confirmed=confirm, on_progress=on_progress, force=force)
 
 
 def tool_execute(

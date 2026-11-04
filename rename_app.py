@@ -143,6 +143,7 @@ from control_plane import (
     op_undo_data_edit,
     plan_to_dict,
 )
+from dispatcher import dispatch, gui_context
 from clip_metadata_reconciler import ClipMetadataReconciler, RevisionState
 from data_directory import (
     ARG_FLAG,
@@ -1588,7 +1589,15 @@ class ClipRenamerApp(QMainWindow):
         failed session undo.
         """
         try:
-            result = op_undo(self._build_plane(), batch_id, confirmed=True, kind="batch")
+            result = dispatch(
+                self._build_plane(),
+                op_undo,
+                ctx=self._dispatch_ctx(),
+                _op_id="undo",
+                batch_id=batch_id,
+                confirmed=True,
+                kind="batch",
+            )
         except NotFoundError as exc:
             return UndoResult(0, [str(exc)])
         return UndoResult(result["success_count"], list(result["issues"]))
@@ -1640,9 +1649,23 @@ class ClipRenamerApp(QMainWindow):
                 continue
             try:
                 if direction == "undo":
-                    op_undo_data_edit(self._build_plane(), edit_id, confirmed=True)
+                    dispatch(
+                        self._build_plane(),
+                        op_undo_data_edit,
+                        ctx=self._dispatch_ctx(),
+                        _op_id="undo_data_edit",
+                        edit_id=edit_id,
+                        confirmed=True,
+                    )
                 else:
-                    op_redo_data_edit(self._build_plane(), edit_id, confirmed=True)
+                    dispatch(
+                        self._build_plane(),
+                        op_redo_data_edit,
+                        ctx=self._dispatch_ctx(),
+                        _op_id="redo_data_edit",
+                        edit_id=edit_id,
+                        confirmed=True,
+                    )
             except (AlreadyUndoneError, NotUndoneError):
                 self._hydrate_video(video)
                 reverted += 1
@@ -3467,8 +3490,11 @@ class ClipRenamerApp(QMainWindow):
         if existing is None:
             existing = repo.get_by_tmdb_id(tid)
         if existing is None:
-            op_codebook_add(
+            dispatch(
                 plane,
+                op_codebook_add,
+                ctx=self._dispatch_ctx(),
+                _op_id="codebook_add",
                 name=name,
                 code=code,
                 aliases=aliases,
@@ -3493,8 +3519,11 @@ class ClipRenamerApp(QMainWindow):
             fields["aliases"] = aliases
         if not fields:
             return
-        op_codebook_edit(
+        dispatch(
             plane,
+            op_codebook_edit,
+            ctx=self._dispatch_ctx(),
+            _op_id="codebook_edit",
             entry_id=existing.id,
             expected_revision=existing.revision,
             fields=fields,
@@ -3561,7 +3590,7 @@ class ClipRenamerApp(QMainWindow):
         plane = self._build_plane()
         before_presets = dict(self.custom_naming_presets)
         try:
-            detail = op_templates_detail(plane)
+            detail = dispatch(plane, op_templates_detail, ctx=self._dispatch_ctx(), _op_id="templates_detail")
             revisions = {e["name"]: e["revision"] for e in detail["presets"] if e["source"] == "custom"}
         except Exception as exc:
             self.logger.warning("Template dialog: could not read preset revisions: %s", exc)
@@ -3580,23 +3609,42 @@ class ClipRenamerApp(QMainWindow):
         failed_names: Set[str] = set()
         for name in sorted(set(before_presets) - set(new_presets)):
             try:
-                op_template_delete(
-                    plane, name=name, expected_revision=revisions.get(name), confirmed=True, instance_id=instance_id
+                dispatch(
+                    plane,
+                    op_template_delete,
+                    ctx=self._dispatch_ctx(),
+                    _op_id="template_delete",
+                    name=name,
+                    expected_revision=revisions.get(name),
+                    confirmed=True,
+                    instance_id=instance_id,
                 )
             except ControlPlaneError as exc:
                 errors.append(f"Delete '{name}': {exc}")
                 failed_names.add(name)
         for name in sorted(set(new_presets) - set(before_presets)):
             try:
-                op_template_add(plane, name=name, pattern=new_presets[name], confirmed=True, instance_id=instance_id)
+                dispatch(
+                    plane,
+                    op_template_add,
+                    ctx=self._dispatch_ctx(),
+                    _op_id="template_add",
+                    name=name,
+                    pattern=new_presets[name],
+                    confirmed=True,
+                    instance_id=instance_id,
+                )
             except ControlPlaneError as exc:
                 errors.append(f"Add '{name}': {exc}")
                 failed_names.add(name)
         for name in sorted(set(new_presets) & set(before_presets)):
             if new_presets[name] != before_presets[name]:
                 try:
-                    op_template_edit(
+                    dispatch(
                         plane,
+                        op_template_edit,
+                        ctx=self._dispatch_ctx(),
+                        _op_id="template_edit",
                         name=name,
                         expected_revision=revisions.get(name),
                         pattern=new_presets[name],
@@ -3607,7 +3655,7 @@ class ClipRenamerApp(QMainWindow):
                     errors.append(f"Edit '{name}': {exc}")
                     failed_names.add(name)
         try:
-            fresh = op_templates_detail(plane)
+            fresh = dispatch(plane, op_templates_detail, ctx=self._dispatch_ctx(), _op_id="templates_detail")
             self.custom_naming_presets = {e["name"]: e["pattern"] for e in fresh["presets"] if e["source"] == "custom"}
         except Exception as exc:
             self.logger.warning("Template dialog: could not reload presets after save: %s", exc)
@@ -3785,8 +3833,11 @@ class ClipRenamerApp(QMainWindow):
             self._apply_clip_fields(video, before)
             return True, "", None
         try:
-            result = op_clip_edit(
+            result = dispatch(
                 self._build_plane(),
+                op_clip_edit,
+                ctx=self._dispatch_ctx(),
+                _op_id="clip_edit",
                 src=video.filepath,
                 expected_revision=record.revision,
                 fields=fields,
@@ -3968,9 +4019,12 @@ class ClipRenamerApp(QMainWindow):
             template_pattern=self.active_template_pattern,
             options=options,
         )
-        result = op_execute(
+        result = dispatch(
             self._build_plane(),
-            plan_dict,
+            op_execute,
+            ctx=self._dispatch_ctx(),
+            _op_id="execute",
+            plan=plan_dict,
             confirmed=True,
             on_collision=on_collision_prompt if options.collision_strategy == 'ask' else None,
             instance_id=getattr(self, "gui_instance_id", None),
@@ -4818,6 +4872,16 @@ class ClipRenamerApp(QMainWindow):
                     report["stale_paths"].append(video.filepath)
         return report
 
+    def _dispatch_ctx(self):
+        """This window's dispatcher context (Phase 3).
+
+        Every GUI op call routes through the dispatcher with actor
+        "user" and this window's instance id; confirmation is the
+        dialog/pick gesture itself, exactly as the pre-dispatcher calls
+        passed ``confirmed=True``.
+        """
+        return gui_context(getattr(self, "gui_instance_id", None))
+
     def _build_plane(self):
         """Build this window's control plane from its own handles (Phase 1a).
 
@@ -4864,7 +4928,14 @@ class ClipRenamerApp(QMainWindow):
             return
         plane = self._build_plane()
         try:
-            result = op_undo_data_edit(plane, edit_id, confirmed=True)
+            result = dispatch(
+                plane,
+                op_undo_data_edit,
+                ctx=self._dispatch_ctx(),
+                _op_id="undo_data_edit",
+                edit_id=edit_id,
+                confirmed=True,
+            )
         except Exception as exc:
             QMessageBox.warning(self, "Undo Data Edit", f"Could not undo data edit #{edit_id}:\n{exc}")
             return

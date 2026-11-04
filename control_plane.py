@@ -2818,25 +2818,62 @@ def op_clip_enrich(
             }
 
         def commit(record: ClipRecordModel, fields: Dict[str, Any], expected: int) -> Optional[ClipRecordModel]:
+            # Nested dispatch (§B.6): inherit the ambient context — the
+            # top-level enrich attestation when dispatched, or the
+            # context the apply block sets from this op's own invocation
+            # when called directly. The op-level ``confirmed`` is taken
+            # from that same inherited context, never asserted here: the
+            # closure must not grant what the outer call did not.
+            from dispatcher import current_context as _cc
+            from dispatcher import dispatch as _dispatch
+
+            _outer = _cc()
+            _confirmed = _outer.confirmed if _outer is not None else False
             if record.record_id is not None:
-                op_clip_edit(
+                _dispatch(
                     plane,
+                    op_clip_edit,
                     record_id=record.record_id,
                     expected_revision=expected,
                     fields=fields,
-                    confirmed=True,
+                    confirmed=_confirmed,
                 )
                 return plane.clip_repo.get_by_record_id(record.record_id)
-            op_clip_edit(
+            _dispatch(
                 plane,
+                op_clip_edit,
                 src=record.path,
                 expected_revision=expected,
                 fields=fields,
-                confirmed=True,
+                confirmed=_confirmed,
             )
             return plane.clip_repo.get_by_path(record.path)
 
-        results = enrichment.apply(proposals, commit=commit)
+        # When this op runs outside the dispatcher (a direct call), its
+        # nested commits still need an ambient context to inherit: set
+        # one from this invocation's own attestation for the apply
+        # block only. When dispatched, the ambient context already
+        # exists and is left untouched (inheritance, not re-gating).
+        from dispatcher import ambient_context as _ambient_context
+        from dispatcher import current_context as _current_context
+
+        _ambient = _current_context()
+        results = None
+        if _ambient is None:
+            from dispatcher import RequestContext as _RequestContext
+
+            _apply_ctx = _RequestContext(
+                actor=plane.actor,
+                surface={"cli": "cli", "mcp": "mcp", "user": "gui"}.get(plane.actor, "cli"),
+                confirmed=confirmed,
+                read_only=plane.read_only,
+                instance_id=instance_id,
+                op_id="clip_enrich",
+            )
+            with _ambient_context(_apply_ctx):
+                results = enrichment.apply(proposals, commit=commit)
+        else:
+            results = enrichment.apply(proposals, commit=commit)
         applied = [result for result in results if result.status == "applied"]
         if applied:
             _record_activity(

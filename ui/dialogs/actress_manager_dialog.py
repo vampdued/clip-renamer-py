@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
 
 import tmdb
 from control_plane import ControlPlaneError, NotFoundError, op_codebook_add, op_codebook_delete, op_codebook_edit
+from dispatcher import dispatch, gui_context
 from ui.dialogs.tmdb_import_dialog import TmdbImportDialog
 from ui.tmdb_worker import TmdbEnrichmentWorker
 from design_system import DSButton, clamp_dialog_to_screen
@@ -1352,7 +1353,15 @@ class ManageActressesDialog(QDialog):
 
         for old_name in set(self._original_data.keys()) - set(self.heroine_data.keys()):
             try:
-                op_codebook_delete(plane, name=old_name, confirmed=True, instance_id=self.instance_id)
+                dispatch(
+                    plane,
+                    op_codebook_delete,
+                    ctx=gui_context(self.instance_id),
+                    _op_id="codebook_delete",
+                    name=old_name,
+                    confirmed=True,
+                    instance_id=self.instance_id,
+                )
             except NotFoundError:
                 pass  # Already gone: the delete's goal state already holds.
             except ControlPlaneError as exc:
@@ -1361,8 +1370,11 @@ class ManageActressesDialog(QDialog):
         for name, data in self.heroine_data.items():
             if name not in self._original_data:
                 try:
-                    op_codebook_add(
+                    dispatch(
                         plane,
+                        op_codebook_add,
+                        ctx=gui_context(self.instance_id),
+                        _op_id="codebook_add",
                         name=name,
                         code=data.get("code") or "",
                         aliases=list(data.get("aliases") or []),
@@ -1401,8 +1413,11 @@ class ManageActressesDialog(QDialog):
                 current = repo.get_by_tmdb_id(int(data.get("tmdb_id")))
             if current is None:
                 try:
-                    op_codebook_add(
+                    dispatch(
                         plane,
+                        op_codebook_add,
+                        ctx=gui_context(self.instance_id),
+                        _op_id="codebook_add",
                         name=name,
                         code=data.get("code") or "",
                         aliases=list(data.get("aliases") or []),
@@ -1417,8 +1432,11 @@ class ManageActressesDialog(QDialog):
                     errors.append(f"Re-add '{name}': {exc}")
                 continue
             try:
-                op_codebook_edit(
+                dispatch(
                     plane,
+                    op_codebook_edit,
+                    ctx=gui_context(self.instance_id),
+                    _op_id="codebook_edit",
                     entry_id=current.id,
                     expected_revision=current.revision,
                     fields=fields,

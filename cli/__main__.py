@@ -52,8 +52,12 @@ from control_plane import (
     targeted_plane,
 )
 from registry import RegistryError, build_cli_parsers, require_valid_registry
+from dispatcher import RequestContext, dispatch
 
 #: Error codes that mean "you asked wrong / you may not", not "something broke".
+#: ``authorization_denied`` and ``not_available`` are new funnel codes
+#: (draft §B.4); ``not_undone`` deliberately stays out — its CLI exit 1
+#: is the flagged follow-up, not a change smuggled in with Phase 3.
 REFUSAL_CODES = {
     "usage",
     "confirmation_required",
@@ -63,6 +67,8 @@ REFUSAL_CODES = {
     "ambiguous",
     "revision_mismatch",
     "already_undone",
+    "authorization_denied",
+    "not_available",
 }
 
 
@@ -99,11 +105,13 @@ def _load_enrich_targets(path: Optional[str]) -> Optional[List[Any]]:
     raise ControlPlaneError("clip.enrich: targets file must contain an object or a list of objects.", code="usage")
 
 
-def _run_clip_enrich(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
+def _run_clip_enrich(cp: ControlPlane, args: argparse.Namespace, ctx: RequestContext) -> Dict[str, Any]:
     targets = _load_enrich_targets(getattr(args, "targets_file", None))
     overrides = _parse_sets(getattr(args, "overrides", []), list_fields=frozenset({"cast"}))
-    return op_clip_enrich(
+    return dispatch(
         cp,
+        op_clip_enrich,
+        ctx=ctx,
         targets=targets,
         src=getattr(args, "src", None),
         record_id=getattr(args, "record_id", None),
@@ -206,11 +214,28 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
-    """Dispatch one command; returns the JSON-serializable result."""
+    """Dispatch one command; returns the JSON-serializable result.
+
+    Every op call routes through the Phase 3 dispatcher with one CLI
+    context for the invocation (actor from the plane, --yes as the
+    attestation, --instance-id as the target). The dispatcher resolves
+    each op_id from the function; ``confirmed`` still flows to the op
+    itself as its own defense-in-depth gate.
+    """
+    ctx = RequestContext(
+        actor=cp.actor,
+        surface="cli",
+        confirmed=args.yes,
+        read_only=cp.read_only,
+        instance_id=getattr(args, "instance_id", None),
+        op_id="",
+    )
     if args.command == "plan":
         heroines = [h.strip() for h in args.heroines.split(",") if h.strip()] if args.heroines else None
-        return op_plan(
+        return dispatch(
             cp,
+            op_plan,
+            ctx=ctx,
             files=args.files,
             template=args.template,
             template_pattern=args.template_pattern,
@@ -227,40 +252,46 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
     if args.command == "execute":
         plan = load_plan(cp, plan_id=args.plan_id, plan_file=args.plan_file)
         on_progress = emit_progress if getattr(args, "progress", False) else None
-        return op_execute(
+        return dispatch(
             cp,
-            plan,
+            op_execute,
+            ctx=ctx,
+            plan=plan,
             confirmed=args.yes,
             on_progress=on_progress,
             force=getattr(args, "force", False),
         )
     if args.command == "undo":
-        return op_undo(cp, batch_id=args.batch_id, confirmed=args.yes, kind=args.kind)
+        return dispatch(cp, op_undo, ctx=ctx, batch_id=args.batch_id, confirmed=args.yes, kind=args.kind)
     if args.command == "redo":
-        return op_redo_data_edit(cp, edit_id=args.edit_id, confirmed=args.yes)
+        return dispatch(cp, op_redo_data_edit, ctx=ctx, edit_id=args.edit_id, confirmed=args.yes)
     if args.command == "probe":
-        return op_probe(cp, files=args.files, recursive=args.recursive)
+        return dispatch(cp, op_probe, ctx=ctx, files=args.files, recursive=args.recursive)
     if args.command == "resolve-actress":
-        return op_resolve_actress(cp, names=args.names)
+        return dispatch(cp, op_resolve_actress, ctx=ctx, names=args.names)
     if args.command == "enrich-movie":
-        return op_enrich_movie(cp, query=args.query, year=args.year, limit=args.limit)
+        return dispatch(cp, op_enrich_movie, ctx=ctx, query=args.query, year=args.year, limit=args.limit)
     if args.command == "history":
-        return op_history(cp, limit=args.limit)
+        return dispatch(cp, op_history, ctx=ctx, limit=args.limit)
     if args.command == "list-instances":
-        return op_instances_list(cp)
+        return dispatch(cp, op_instances_list, ctx=ctx)
     if args.command == "gui-snapshot":
-        return op_gui_snapshot(cp, instance_id=getattr(args, "instance_id", None))
+        return dispatch(cp, op_gui_snapshot, ctx=ctx, instance_id=getattr(args, "instance_id", None))
     if args.command == "gui-screenshot":
-        return op_gui_screenshot(cp, instance_id=getattr(args, "instance_id", None))
+        return dispatch(cp, op_gui_screenshot, ctx=ctx, instance_id=getattr(args, "instance_id", None))
     if args.command == "working-set-list":
-        return op_working_set_list(cp, paths=args.paths or None, instance_id=getattr(args, "instance_id", None))
+        return dispatch(
+            cp, op_working_set_list, ctx=ctx, paths=args.paths or None, instance_id=getattr(args, "instance_id", None)
+        )
     if args.command == "working-set-update":
         raw = args.json.strip()
         if os.path.exists(raw):
             raw = Path(raw).read_text(encoding="utf-8")
         updates = json.loads(raw)
-        return op_working_set_update(
+        return dispatch(
             cp,
+            op_working_set_update,
+            ctx=ctx,
             updates=updates if isinstance(updates, list) else [updates],
             preserve_focused=not getattr(args, "no_preserve_focused", False),
             confirmed=args.yes,
@@ -276,22 +307,24 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
             print_only=getattr(args, "print_only", False),
         )
     if args.command == "templates":
-        return op_templates(cp)
+        return dispatch(cp, op_templates, ctx=ctx)
     if args.command == "tmdb-cache":
-        return op_tmdb_cache(cp, query=args.query, limit=args.limit)
+        return dispatch(cp, op_tmdb_cache, ctx=ctx, query=args.query, limit=args.limit)
     if args.command == "templates-detail":
-        return op_templates_detail(cp)
+        return dispatch(cp, op_templates_detail, ctx=ctx)
     if args.command == "settings-read":
-        return op_settings_read(cp)
+        return dispatch(cp, op_settings_read, ctx=ctx)
     if args.command == "plans-saved":
-        return op_plans_saved(cp)
+        return dispatch(cp, op_plans_saved, ctx=ctx)
     if args.command == "codebook":
         if args.codebook_command == "lookup":
-            return op_codebook_lookup(cp, query=args.query, limit=args.limit)
+            return dispatch(cp, op_codebook_lookup, ctx=ctx, query=args.query, limit=args.limit)
         if args.codebook_command == "edit":
             sets = _parse_sets(args.sets, list_fields=frozenset({"aliases"}))
-            return op_codebook_edit(
+            return dispatch(
                 cp,
+                op_codebook_edit,
+                ctx=ctx,
                 entry_id=args.id,
                 name=args.name,
                 expected_revision=args.expected_revision,
@@ -299,23 +332,34 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
                 confirmed=args.yes,
             )
         aliases = [a.strip() for a in args.aliases.split(",") if a.strip()] if args.aliases else []
-        return op_codebook_add(
-            cp, name=args.name, code=args.code, aliases=aliases, tmdb_id=args.tmdb_id, confirmed=args.yes
+        return dispatch(
+            cp,
+            op_codebook_add,
+            ctx=ctx,
+            name=args.name,
+            code=args.code,
+            aliases=aliases,
+            tmdb_id=args.tmdb_id,
+            confirmed=args.yes,
         )
     if args.command == "clips-list":
-        return op_clips_list(cp, path_filter=args.path_filter, limit=args.limit, offset=args.offset)
+        return dispatch(cp, op_clips_list, ctx=ctx, path_filter=args.path_filter, limit=args.limit, offset=args.offset)
     if args.command == "clip-enrich":
-        return _run_clip_enrich(cp, args)
+        return _run_clip_enrich(cp, args, ctx)
     if args.command == "clip":
         if args.clip_command == "list":
-            return op_clips_list(cp, path_filter=args.path_filter, limit=args.limit, offset=args.offset)
+            return dispatch(
+                cp, op_clips_list, ctx=ctx, path_filter=args.path_filter, limit=args.limit, offset=args.offset
+            )
         if args.clip_command == "get":
-            return op_clip_get(cp, clip_id=args.clip_id, path=args.path)
+            return dispatch(cp, op_clip_get, ctx=ctx, clip_id=args.clip_id, path=args.path)
         if args.clip_command == "enrich":
-            return _run_clip_enrich(cp, args)
+            return _run_clip_enrich(cp, args, ctx)
         if args.clip_command == "publish":
-            return op_clip_publish(
+            return dispatch(
                 cp,
+                op_clip_publish,
+                ctx=ctx,
                 clip_id=args.clip_id,
                 path=args.path,
                 all_clips=getattr(args, "all_clips", False),
@@ -323,8 +367,10 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
                 confirmed=args.yes,
             )
         if args.clip_command == "backfill":
-            return op_clip_backfill(
+            return dispatch(
                 cp,
+                op_clip_backfill,
+                ctx=ctx,
                 apply=args.apply,
                 rename=args.rename,
                 publish=args.publish,
@@ -332,8 +378,10 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
                 confirmed=args.yes,
             )
         sets = _parse_sets(args.sets, list_fields=frozenset({"cast"}))
-        return op_clip_edit(
+        return dispatch(
             cp,
+            op_clip_edit,
+            ctx=ctx,
             src=args.src,
             record_id=args.record_id,
             expected_revision=args.expected_revision,
@@ -342,11 +390,24 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
         )
     if args.command == "template":
         if args.template_command == "add":
-            return op_template_add(cp, name=args.name, pattern=args.pattern, confirmed=args.yes)
+            return dispatch(cp, op_template_add, ctx=ctx, name=args.name, pattern=args.pattern, confirmed=args.yes)
         if args.template_command == "delete":
-            return op_template_delete(cp, name=args.name, expected_revision=args.expected_revision, confirmed=args.yes)
-        return op_template_edit(
-            cp, name=args.name, pattern=args.pattern, expected_revision=args.expected_revision, confirmed=args.yes
+            return dispatch(
+                cp,
+                op_template_delete,
+                ctx=ctx,
+                name=args.name,
+                expected_revision=args.expected_revision,
+                confirmed=args.yes,
+            )
+        return dispatch(
+            cp,
+            op_template_edit,
+            ctx=ctx,
+            name=args.name,
+            pattern=args.pattern,
+            expected_revision=args.expected_revision,
+            confirmed=args.yes,
         )
     raise ControlPlaneError(f"Unknown command '{args.command}'.", code="usage")
 

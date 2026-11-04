@@ -1368,7 +1368,10 @@ def _invoke_generated(entry, call_fn, resolve_op, cp, params):
             else:
                 op_kwargs[name] = value
         op_kwargs["fields"] = fields
-        return call_fn(cp, op, **op_kwargs)
+        # Thread the entry id so the dispatcher can authorize a patched
+        # test double (whose __name__ is not the op name) as the op it
+        # stands in for; _call pops it before the op ever sees it.
+        return call_fn(cp, op, **op_kwargs, _op_id=entry.id)
     op_kwargs = {}
     for name, value in params.items():
         if name == "confirm":
@@ -1379,7 +1382,7 @@ def _invoke_generated(entry, call_fn, resolve_op, cp, params):
             op_kwargs["aliases"] = []
         else:
             op_kwargs[name] = value
-    return call_fn(cp, op, **op_kwargs)
+    return call_fn(cp, op, **op_kwargs, _op_id=entry.id)
 
 
 def make_mcp_tool(entry, call_fn, resolve_op):

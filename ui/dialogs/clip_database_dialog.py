@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from control_plane import ControlPlaneError, RevisionMismatchError, op_clip_edit
+from dispatcher import dispatch, gui_context
 from database.activity_repo import ActivityRepository
 from database.clip_repo import ClipQueryFilter, ClipRecordModel, ClipRepository
 from database.history_repo import HistoryRepository
@@ -970,8 +971,11 @@ class ClipDatabaseDialog(DSDialog):
             return
 
         try:
-            op_clip_edit(
+            dispatch(
                 self.plane,
+                op_clip_edit,
+                ctx=gui_context(self.instance_id),
+                _op_id="clip_edit",
                 src=self.selected_record.path,
                 expected_revision=self.selected_record.revision,
                 fields=fields,

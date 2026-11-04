@@ -24,6 +24,7 @@ from control_plane import (
     build_control_plane_from_handles,
     op_codebook_edit,
 )
+from dispatcher import dispatch, gui_context
 from database.actress_repo import ActressRepository
 import tmdb
 
@@ -104,8 +105,11 @@ class TmdbEnrichmentWorker(QThread):
         if fresh is None:
             raise NotFoundError(f"codebook entry {actress.id} vanished before enrichment could be written.")
         try:
-            return op_codebook_edit(
+            return dispatch(
                 plane,
+                op_codebook_edit,
+                ctx=gui_context(getattr(plane, "instance_id", None)),
+                _op_id="codebook_edit",
                 entry_id=fresh.id,
                 expected_revision=fresh.revision,
                 fields=fields,
@@ -115,8 +119,11 @@ class TmdbEnrichmentWorker(QThread):
             fresh = repo.get_by_id(actress.id)
             if fresh is None:
                 raise NotFoundError(f"codebook entry {actress.id} vanished before enrichment could be written.")
-            return op_codebook_edit(
+            return dispatch(
                 plane,
+                op_codebook_edit,
+                ctx=gui_context(getattr(plane, "instance_id", None)),
+                _op_id="codebook_edit",
                 entry_id=fresh.id,
                 expected_revision=fresh.revision,
                 fields=fields,
