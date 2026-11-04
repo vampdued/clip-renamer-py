@@ -129,8 +129,7 @@ def build_stylesheet(
             border-color: {c.BORDER_STRONG};
         }}
         QLineEdit#PillSearch:focus, QLineEdit#CommandBarSearch:focus, QLineEdit#SearchFilterEdit:focus {{
-            border: 2px solid {c.BORDER_FOCUS};
-            padding: 3px 7px;
+            border: 1px solid {c.BORDER_FOCUS};
             background-color: {c.BG_SURFACE};
         }}
         QLabel#SelectionCountPill {{
@@ -182,8 +181,8 @@ def build_stylesheet(
             border-color: {c.BORDER_DEFAULT};
         }}
         QPushButton:focus {{
-            border: 2px solid {c.BORDER_FOCUS};
-            padding: 4px 13px;
+            border: 1px solid {c.BORDER_FOCUS};
+            outline: none;
         }}
         QPushButton:disabled {{
             background-color: {c.BG_CANVAS};
@@ -204,7 +203,11 @@ def build_stylesheet(
         QPushButton[hasMenu="true"][buttonSize="sm"] {{
             padding-right: 24px;
         }}
-        QPushButton::menu-indicator:hover {{
+        QPushButton[hasMenu="true"][menuOpen="true"] {{
+            border: 1px solid {c.ACCENT_PRIMARY};
+            background-color: {c.BG_HOVER};
+        }}
+        QPushButton::menu-indicator:hover, QPushButton[hasMenu="true"][menuOpen="true"]::menu-indicator {{
             image: url("{chevron_down_accent}");
         }}
 
@@ -285,17 +288,17 @@ def build_stylesheet(
         /* Focus rings: variant borders outrank the base :focus rule, so each
            variant restates its ring. Filled variants ring in on-fill colors. */
         QPushButton[variant="primary"]:focus, QPushButton.accent-action:focus {{
-            border: 2px solid {c.TEXT_ON_ACCENT};
+            border: 1px solid {c.TEXT_ON_ACCENT};
         }}
         QPushButton[variant="commit"]:focus, QPushButton.primary-action:focus {{
-            border: 2px solid {c.TEXT_ON_COMMIT};
+            border: 1px solid {c.TEXT_ON_COMMIT};
         }}
         QPushButton[variant="danger"]:focus, QPushButton.danger-action:focus {{
-            border: 2px solid {c.BORDER_FOCUS};
+            border: 1px solid {c.BORDER_FOCUS};
         }}
         QPushButton[variant="ghost"]:focus, QPushButton[variant="ghost"]:checked:focus,
         QPushButton.ghost-action:focus, QPushButton.ghost-action:checked:focus {{
-            border: 2px solid {c.BORDER_FOCUS};
+            border: 1px solid {c.BORDER_FOCUS};
         }}
 
         /* Button Sizes */
@@ -304,16 +307,10 @@ def build_stylesheet(
             font-size: {t.SIZE_CAPTION}pt;
             min-height: 18px;
         }}
-        QPushButton[buttonSize="sm"]:focus {{
-            padding: 3px 10px;
-        }}
         QPushButton[buttonSize="md"] {{
             padding: 5px 14px;
             font-size: {t.SIZE_BODY}pt;
             min-height: 20px;
-        }}
-        QPushButton[buttonSize="md"]:focus {{
-            padding: 5px 14px;
         }}
         QPushButton[buttonSize="lg"] {{
             padding: 8px 18px;
@@ -377,8 +374,7 @@ def build_stylesheet(
             border-color: {c.BORDER_STRONG};
         }}
         QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus {{
-            border: 2px solid {c.BORDER_FOCUS};
-            padding: 4px 8px;
+            border: 1px solid {c.BORDER_FOCUS};
             background-color: {c.BG_SURFACE};
         }}
         QLineEdit:disabled, QTextEdit:disabled, QPlainTextEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{
@@ -446,7 +442,7 @@ def build_stylesheet(
             border-color: {c.ACCENT_PRIMARY_HOVER};
         }}
         QCheckBox::indicator:focus {{
-            border: 2px solid {c.BORDER_FOCUS};
+            border: 1px solid {c.BORDER_FOCUS};
         }}
         /* Checked fills sit directly on the surface, so a ring in the fill color
            would vanish; keyboard focus also tints the label. */
@@ -1097,7 +1093,7 @@ def build_stylesheet(
             border-color: {c.BORDER_STRONG};
         }}
         QFrame#HeroineChipsInput[focused="true"] {{
-            border: 2px solid {c.BORDER_FOCUS};
+            border: 1px solid {c.BORDER_FOCUS};
             background-color: {c.BG_SURFACE};
         }}
         QFrame#HeroineChip {{

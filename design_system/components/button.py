@@ -34,6 +34,8 @@ class DSButton(QPushButton):
         self._icon_color = icon_color
         self._hovered = False
 
+        self.setProperty("hasMenu", "false")
+        self.setProperty("menuOpen", "false")
         self.set_variant(variant)
         self.set_size(size)
 
@@ -47,8 +49,29 @@ class DSButton(QPushButton):
         register_icon_target(self)
 
     def setMenu(self, menu):
+        old_menu = self.menu()
+        if old_menu:
+            try:
+                old_menu.aboutToShow.disconnect(self._on_menu_about_to_show)
+                old_menu.aboutToHide.disconnect(self._on_menu_about_to_hide)
+            except (RuntimeError, TypeError):
+                pass
         super().setMenu(menu)
-        self.setProperty("hasMenu", "true")
+        self.setProperty("hasMenu", "true" if menu else "false")
+        self.setProperty("menuOpen", "false")
+        if menu:
+            menu.aboutToShow.connect(self._on_menu_about_to_show)
+            menu.aboutToHide.connect(self._on_menu_about_to_hide)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def _on_menu_about_to_show(self):
+        self.setProperty("menuOpen", "true")
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def _on_menu_about_to_hide(self):
+        self.setProperty("menuOpen", "false")
         self.style().unpolish(self)
         self.style().polish(self)
 
