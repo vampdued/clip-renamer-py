@@ -1024,9 +1024,19 @@ class ClipRenamerApp(QMainWindow):
                 if hasattr(self, 'toggle_sidebar_action'):
                     self.toggle_sidebar_action.setChecked(self._saved_sidebar_visible)
             if getattr(self, '_saved_col_widths', None) and hasattr(self, 'table_controller'):
-                self.table_controller.set_column_widths(self._saved_col_widths)
+                if (
+                    sum(self._saved_col_widths) > self.file_table.viewport().width()
+                    and self.table_controller.row_count() == 0
+                ):
+                    self.table_controller.auto_fit_columns()
+                else:
+                    self.table_controller.set_column_widths(self._saved_col_widths)
+            elif hasattr(self, 'table_controller'):
+                self.table_controller.auto_fit_columns()
         except Exception as e:
             print(f"Warning: could not restore UI layout: {e}")
+        finally:
+            self._update_empty_state()
 
     def setup_layouts(self):
         main_layout = QVBoxLayout(self.central_widget)
@@ -1923,6 +1933,8 @@ class ClipRenamerApp(QMainWindow):
         if hasattr(self, 'empty_drop_zone') and hasattr(self, 'table_controller'):
             if watched == self.table_controller.viewport and event.type() == QEvent.Type.Resize:
                 self.empty_drop_zone.setGeometry(self.table_controller.viewport.rect())
+                if self.table_controller.row_count() == 0 and not getattr(self, '_saved_col_widths', None):
+                    self.table_controller.auto_fit_columns()
         return super().eventFilter(watched, event)
 
     def _update_empty_state(self):
@@ -1931,8 +1943,15 @@ class ClipRenamerApp(QMainWindow):
         is_empty = self.table_controller.row_count() == 0
         self.empty_drop_zone.setVisible(is_empty)
         if is_empty:
+            self.file_table.horizontalScrollBar().setValue(0)
+            self.file_table.verticalScrollBar().setValue(0)
+            self.file_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.file_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             self.empty_drop_zone.setGeometry(self.table_controller.viewport.rect())
             self.empty_drop_zone.raise_()
+        else:
+            self.file_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+            self.file_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
 
     def dragEnterEvent(self, event: QDragEnterEvent):
         if event.mimeData().hasUrls():

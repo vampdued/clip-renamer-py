@@ -132,21 +132,10 @@ class ClipTableController(QObject):
         header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         header.customContextMenuRequested.connect(self._show_header_context_menu)
 
-        # Default clean column widths (fits cleanly without initial horizontal overflow)
-        default_widths = {
-            self.COL_ORIGINAL: 140,
-            self.COL_MOVIE: 120,
-            self.COL_YEAR: 50,
-            self.COL_RESOLUTION: 60,
-            self.COL_SOURCE: 70,
-            self.COL_MEDIA_FORMAT: 60,
-            self.COL_HEROINES: 100,
-            self.COL_SCENE: 75,
-            self.COL_DURATION: 60,
-            self.COL_NEW_NAME: 120,
-        }
-        for col, width in default_widths.items():
-            self.table.setColumnWidth(col, width)
+        # Initial auto-fit column widths and clean empty-state scrollbar policy
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.auto_fit_columns()
 
         # Install rich media delegates (they read live design_system tokens)
         self.table.setItemDelegateForColumn(
@@ -268,6 +257,50 @@ class ClipTableController(QObject):
         for i, w in enumerate(widths):
             if isinstance(w, int) and w > 10:
                 self.table.setColumnWidth(i, w)
+
+    def auto_fit_columns(self, viewport_width: Optional[int] = None) -> None:
+        """Proportionally distributes column widths to fit the viewport width without horizontal overflow."""
+        vw = viewport_width or self.table.viewport().width()
+        if vw <= 50:
+            vw = self.table.width() or 800
+
+        # Compact fixed-width metadata columns
+        fixed_widths = {
+            self.COL_YEAR: 50,
+            self.COL_RESOLUTION: 60,
+            self.COL_SOURCE: 70,
+            self.COL_MEDIA_FORMAT: 60,
+            self.COL_DURATION: 60,
+        }
+        # Proportional weights for content columns
+        flex_weights = {
+            self.COL_ORIGINAL: 0.28,
+            self.COL_MOVIE: 0.22,
+            self.COL_HEROINES: 0.18,
+            self.COL_SCENE: 0.14,
+            self.COL_NEW_NAME: 0.18,
+        }
+        min_flex = {
+            self.COL_ORIGINAL: 100,
+            self.COL_MOVIE: 90,
+            self.COL_HEROINES: 80,
+            self.COL_SCENE: 60,
+            self.COL_NEW_NAME: 90,
+        }
+
+        visible_fixed = {c: w for c, w in fixed_widths.items() if not self.table.isColumnHidden(c)}
+        visible_flex = [c for c in flex_weights if not self.table.isColumnHidden(c)]
+        fixed_total = sum(visible_fixed.values())
+        weight_total = sum(flex_weights[c] for c in visible_flex) or 1.0
+
+        avail_for_flex = max(sum(min_flex[c] for c in visible_flex), vw - fixed_total - 2)
+
+        for col, width in visible_fixed.items():
+            self.table.setColumnWidth(col, width)
+
+        for col in visible_flex:
+            w = max(min_flex[col], int(avail_for_flex * (flex_weights[col] / weight_total)))
+            self.table.setColumnWidth(col, w)
 
     def refresh_row(self, row: int) -> None:
         """Repopulates a row's cells from its clip (programmatic; no edit signals)."""
