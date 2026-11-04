@@ -63,7 +63,6 @@ from ui import (
     EmptyDropZoneOverlay,
     ClipDatabaseDialog,
     DatabaseManagerDialog,
-    ManageActressesDialog,
     MediaProbeQueue,
     MovieEnrichment,
     RenameHistoryDialog,
@@ -2453,7 +2452,7 @@ class ClipRenamerApp(QMainWindow):
     def _reload_template_presets(self) -> None:
         """Reloads naming presets after another instance saved templates.
 
-        Reads the settings file fresh (the remote gui.template_save wrote it
+        Reads the settings file fresh (another instance's template save wrote it
         via save_settings), then applies exactly the post-save treatment the
         local template dialog uses: combo refresh, controller format options,
         preview regeneration. Never raises.
@@ -3104,71 +3103,7 @@ class ClipRenamerApp(QMainWindow):
         self.statusBar().showMessage(f"Staged {len(new_videos)} new clip(s) from database ({len(records)} selected).")
 
     def show_manage_actresses_dialog(self):
-        import ui
-
-        if ManageActressesDialog is not ui.ManageActressesDialog:
-            dialog = ManageActressesDialog(
-                self.heroine_data,
-                self,
-                tmdb_cache=getattr(self, "tmdb_cache", None),
-                actress_repo=getattr(self, "actress_repo", None),
-            )
-            self._actress_dialog = dialog
-            self._refresh_snapshot()
-            try:
-                accepted = dialog.exec() == QDialog.DialogCode.Accepted
-            finally:
-                self._actress_dialog = None
-                self._refresh_snapshot()
-            if accepted:
-                self.heroine_data = self._heroine_data_from_repo()
-                self.rename_engine.resolver.invalidate()
-                self.heroine_names = sorted(list(self.heroine_data.keys()))
-                self.table_controller.refresh_heroine_completer_widgets(self.heroine_names, self.heroine_data)
-                self.inspector_panel.set_heroine_data(self.heroine_data, self.heroine_names)
-                self._record_user_activity("gui.codebook_edit", "Updated codebook in Actress Manager")
-                for name, data in self.heroine_data.items():
-                    tid = data.get("tmdb_id")
-                    if tid:
-                        self._enrich_tmdb_cache(name, int(tid), "")
-                self.clip_recorder.invalidate()
-            return
         self.open_database_manager(initial_tab=1)
-
-    def _legacy_show_manage_actresses_dialog(self):
-        dialog = ManageActressesDialog(
-            self.heroine_data,
-            self,
-            tmdb_cache=getattr(self, "tmdb_cache", None),
-            actress_repo=getattr(self, "actress_repo", None),
-        )
-        self._actress_dialog = dialog
-        self._refresh_snapshot()
-        try:
-            accepted = dialog.exec() == QDialog.DialogCode.Accepted
-        finally:
-            self._actress_dialog = None
-            self._refresh_snapshot()
-        if accepted:
-            # The dialog owns persistence (SQLite only). Rebuild the working
-            # set from the repository so Cancel (and a failed Save) cannot
-            # touch the parent.
-            self.heroine_data = self._heroine_data_from_repo()
-            self.rename_engine.resolver.invalidate()
-            self.heroine_names = sorted(list(self.heroine_data.keys()))
-            self.table_controller.refresh_heroine_completer_widgets(self.heroine_names, self.heroine_data)
-            self.inspector_panel.set_heroine_data(self.heroine_data, self.heroine_names)
-            self._record_user_activity("gui.codebook_edit", "Updated codebook in Actress Manager")
-            # A selected TMDB person is deliberately not enriched until Save:
-            # cancelling management must not mutate the offline cache either.
-            for name, data in self.heroine_data.items():
-                tid = data.get("tmdb_id")
-                if tid:
-                    self._enrich_tmdb_cache(name, int(tid), "")
-
-            # The actress data changed: drop the resolver's built index so the
-            # Clip Record projection re-reads the repository.
-            self.clip_recorder.invalidate()
 
     def show_tmdb_token_dialog(self):
         from ui.dialogs.tmdb_token_dialog import TmdbTokenDialog
@@ -5243,7 +5178,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     # GUI shutdown) and removes the registry entry.
     main_window.start_snapshot_listener()
     snapshot_port, snapshot_token = main_window.snapshot_endpoint()
-    # The feed stamps this instance_id on every gui.* row the user writes,
+    # The feed stamps this instance_id on every row the user writes,
     # so Phase 4's rescan can filter out this instance's own events.
     main_window.gui_instance_id = _register_gui_instance(
         app, data_dir, main_window, snapshot_port=snapshot_port, snapshot_token=snapshot_token

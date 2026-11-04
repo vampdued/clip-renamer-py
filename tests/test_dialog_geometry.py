@@ -3,6 +3,7 @@
 from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtWidgets import QDialog, QScrollArea, QWidget
 
+from control_plane import build_control_plane
 from design_system import DSDialog, clamp_dialog_to_screen
 from ui.dialogs.actress_manager_dialog import ManageActressesDialog
 
@@ -102,9 +103,13 @@ def test_ds_dialog_embedded_widget_bypass():
     assert not getattr(child_dialog, "_clamped_once", False)
 
 
-def test_actress_manager_detail_drawer_scroll_area():
+def test_actress_manager_detail_drawer_scroll_area(tmp_path):
     """Verify ManageActressesDialog wraps its detail drawer inside a scroll area for vertical elasticity."""
-    dialog = ManageActressesDialog(heroine_data={}, embedded=True)
+    dialog = ManageActressesDialog(
+        heroine_data={},
+        embedded=True,
+        plane=build_control_plane(data_dir=str(tmp_path / "plane-data")),
+    )
     assert isinstance(dialog.drawer_widget, QScrollArea)
     assert dialog.drawer_widget.widgetResizable()
     assert dialog.drawer_widget.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff

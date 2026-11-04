@@ -50,6 +50,16 @@ def sample_hub_data():
     }
 
 
+@pytest.fixture
+def dialog_plane(tmp_path):
+    """A throwaway plane for UI-only dialog constructions (never saved)."""
+    from control_plane import build_control_plane
+
+    plane = build_control_plane(data_dir=str(tmp_path / "plane-data"))
+    yield plane
+    plane.db.close()
+
+
 def test_calculate_age():
     assert _calculate_age(None) == ""
     age_str = _calculate_age("1990-01-01")
@@ -57,8 +67,8 @@ def test_calculate_age():
     assert "yrs" in age_str
 
 
-def test_manage_actresses_drawer_and_favorites(sample_hub_data, tmp_path):
-    dlg = ManageActressesDialog(sample_hub_data)
+def test_manage_actresses_drawer_and_favorites(sample_hub_data, tmp_path, dialog_plane):
+    dlg = ManageActressesDialog(sample_hub_data, plane=dialog_plane)
 
     assert dlg.table.rowCount() == 3
 
@@ -84,8 +94,8 @@ def test_manage_actresses_drawer_and_favorites(sample_hub_data, tmp_path):
     assert dlg.heroine_data["Pooja Hegde"]["is_favorite"] is True
 
 
-def test_manage_actresses_filter_pills(sample_hub_data, tmp_path):
-    dlg = ManageActressesDialog(sample_hub_data)
+def test_manage_actresses_filter_pills(sample_hub_data, tmp_path, dialog_plane):
+    dlg = ManageActressesDialog(sample_hub_data, plane=dialog_plane)
 
     # 1. Default (All)
     assert dlg.table.rowCount() == 3
@@ -143,9 +153,9 @@ def test_autocomplete_favorites_prioritization(sample_hub_data):
     assert items[0]["name"] == "Pooja Hegde"
 
 
-def test_hub_defers_and_caches_portraits(sample_hub_data, tmp_path):
+def test_hub_defers_and_caches_portraits(sample_hub_data, tmp_path, dialog_plane):
     """Opening/filtering must never decode photos synchronously; icons are cached per row."""
-    dlg = ManageActressesDialog(sample_hub_data)
+    dlg = ManageActressesDialog(sample_hub_data, plane=dialog_plane)
 
     # 1. Construction queues deferred portrait work instead of decoding it inline
     assert dlg._pending_icons
@@ -163,8 +173,8 @@ def test_hub_defers_and_caches_portraits(sample_hub_data, tmp_path):
     assert dlg._pending_icons == []
 
 
-def test_hub_closing_cancels_pending_portrait_work(sample_hub_data, tmp_path):
-    dlg = ManageActressesDialog(sample_hub_data)
+def test_hub_closing_cancels_pending_portrait_work(sample_hub_data, tmp_path, dialog_plane):
+    dlg = ManageActressesDialog(sample_hub_data, plane=dialog_plane)
     assert dlg._pending_icons
 
     stale_generation = dlg._populate_generation
@@ -175,9 +185,9 @@ def test_hub_closing_cancels_pending_portrait_work(sample_hub_data, tmp_path):
     dlg._process_icon_batch(stale_generation)
 
 
-def test_hub_add_tag_button_not_clipped(sample_hub_data, tmp_path):
+def test_hub_add_tag_button_not_clipped(sample_hub_data, tmp_path, dialog_plane):
     """Regression: the Add Tag button was pinned at 80px and clipped its label."""
-    dlg = ManageActressesDialog(sample_hub_data)
+    dlg = ManageActressesDialog(sample_hub_data, plane=dialog_plane)
 
     btn = dlg.drawer_add_tag_btn
     assert btn.maximumWidth() != 80

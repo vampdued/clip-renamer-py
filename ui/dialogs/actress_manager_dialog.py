@@ -352,7 +352,8 @@ class ManageActressesDialog(QDialog):
         tmdb_cache: Any = None,
         actress_repo: Any = None,
         embedded: bool = False,
-        plane: Any = None,
+        *,
+        plane: Any,
         instance_id: Optional[str] = None,
     ):
         super().__init__(parent)
@@ -367,10 +368,8 @@ class ManageActressesDialog(QDialog):
         self.tmdb_cache = tmdb_cache
         self.actress_repo = actress_repo or (getattr(parent, "actress_repo", None) if parent else None)
         self.tmdb_client = getattr(parent, "tmdb_client", None) or tmdb.get_default_client()
-        # Phase 1b: when a control plane is supplied (the live
-        # DatabaseManager path), Save routes through plane ops; without one
-        # (standalone/legacy construction, tests) Save keeps the previous
-        # repository path. The live surface is the plane path.
+        # The plane is required: Save routes through plane ops only. There
+        # is no repository-direct save path anymore.
         self.plane = plane
         self.instance_id = instance_id
 
@@ -1314,34 +1313,16 @@ class ManageActressesDialog(QDialog):
         if answer != QMessageBox.StandardButton.Yes:
             return
 
-        if self.plane is not None:
-            errors = self._save_via_plane()
-            if errors:
-                QMessageBox.warning(
-                    self,
-                    "Save Changes",
-                    "Some actress changes could not be saved:\n"
-                    + "\n".join(errors)
-                    + "\n\nFix the entries or cancel to discard.",
-                )
-                return
-        elif self.actress_repo is not None:
-            # Legacy standalone path (no plane supplied): the previous
-            # repository save, unchanged. The live DatabaseManager path
-            # always supplies a plane and never takes this branch.
-            try:
-                # The delete set is computed against the open-time snapshot,
-                # NOT the live repo: a remote codebook_add that landed after
-                # this dialog opened (and was deliberately kept out of the
-                # working set to protect staged edits) must survive the save.
-                for old_name in set(self._original_data.keys()) - set(self.heroine_data.keys()):
-                    self.actress_repo.delete(old_name)
-                # Upsert all current; the staged dict omits database-only fields
-                # (biography, birthday, popularity), so merge instead of replace.
-                for name, d in self.heroine_data.items():
-                    self.actress_repo.apply_codebook_entry(name, d)
-            except Exception as e:
-                logger.warning("Could not sync actresses to database repository: %s", e)
+        errors = self._save_via_plane()
+        if errors:
+            QMessageBox.warning(
+                self,
+                "Save Changes",
+                "Some actress changes could not be saved:\n"
+                + "\n".join(errors)
+                + "\n\nFix the entries or cancel to discard.",
+            )
+            return
 
         super().accept()
 

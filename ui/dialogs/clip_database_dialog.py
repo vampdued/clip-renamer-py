@@ -73,7 +73,8 @@ class ClipDatabaseDialog(DSDialog):
         instance_id: Optional[str] = None,
         parent: Optional[QWidget] = None,
         embedded: bool = False,
-        plane: Any = None,
+        *,
+        plane: Any,
     ) -> None:
         title = "" if embedded else "Clip Database Manager"
         subtitle = None if embedded else "Operational Archive & V.FaP Library Projection"
@@ -100,8 +101,7 @@ class ClipDatabaseDialog(DSDialog):
         self.rescan_callback = rescan_callback
         # Phase 1c: saves route through the control plane (agent field
         # names, actor "user" via the plane, undo rows + activity from the
-        # op). The live paths always supply a plane; without one, Save
-        # refuses rather than writing through a second edit path.
+        # op). The plane is a required constructor argument.
         self.plane = plane
         self.instance_id = instance_id
 
@@ -967,10 +967,6 @@ class ClipDatabaseDialog(DSDialog):
 
         if not fields:
             self.set_dirty(False)
-            return
-
-        if self.plane is None:
-            QMessageBox.critical(self, "Edit Failed", "Cannot save: this dialog was opened without a control plane.")
             return
 
         try:

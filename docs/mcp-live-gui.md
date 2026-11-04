@@ -151,15 +151,15 @@ startup by `_register_gui_instance` → `main_window.gui_instance_id`):
 
 | GUI action | operation | affected |
 |---|---|---|
-| Rename button / dry-run "Rename Now" | `gui.execute` | `{"moves": […]}` |
-| Menu / History-dialog undo | `gui.undo` | `{"moves": […]}` (reversed) |
-| TMDB person pick → new entry | `gui.codebook_add` | `{"codebook_ids": […]}` |
-| TMDB person pick → lazy HN→TMDB upgrade | `gui.codebook_edit` | `{"codebook_ids": […]}` |
-| Actress Manager → Save | `gui.codebook_edit` | `{}` |
-| Template dialog → Apply | `gui.template_save` | `{"templates": [name]}` |
-| Inspector single/bulk edit → apply | `gui.clip_edit` | `{"paths": […]}` |
+| Rename button / dry-run "Rename Now" | `execute` | `{"moves": […]}` |
+| Menu / History-dialog undo | `undo` | `{"moves": […]}` (reversed) |
+| TMDB person pick → new entry | `codebook_add` | `{"codebook_ids": […]}` |
+| TMDB person pick → lazy HN→TMDB upgrade | `codebook.edit` | `{"codebook_ids": […]}` |
+| Actress Manager → Save | `codebook_add` / `codebook.edit` / `codebook.delete` (one row per entry) | `{"codebook_ids": […]}` |
+| Template dialog → Apply | `template.add` / `template.edit` / `template.delete` (one row per preset) | `{"templates": [name]}` |
+| Inspector single/bulk edit → apply | `clip.edit` | `{"paths": […]}` |
 
-The existing 1s poll is unchanged: `gui.*` operations toast (so his own
+The existing 1s poll is unchanged: this window's own operations toast (so his own
 actions are visible in the feed agents poll) but don't rebuild this
 window's cached state — it already knows its own actions.
 

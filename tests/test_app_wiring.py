@@ -127,23 +127,35 @@ def test_picking_an_alias_spelling_keeps_one_person_and_her_data(tmp_path, monke
 
 def test_the_actress_manager_receives_the_window_working_set(renamer_app, monkeypatch):
     import rename_app as rename_app_module
+    from PySide6.QtCore import QObject, Signal
 
     captured = {}
 
-    class RecordingDialog:
-        def __init__(self, heroine_data, parent=None, **kwargs):
-            captured["heroine_data"] = heroine_data
+    class RecordingDialog(QObject):
+        libraryPathChanged = Signal(str)
+
+        def __init__(self, **kwargs):
+            super().__init__()
             captured.update(kwargs)
 
         def exec(self):
             return 0
 
-    monkeypatch.setattr(rename_app_module, "ManageActressesDialog", RecordingDialog)
+        def get_staged_records(self):
+            return []
+
+        def has_actress_changes(self):
+            return False
+
+    monkeypatch.setattr(rename_app_module, "DatabaseManagerDialog", RecordingDialog)
 
     renamer_app.show_manage_actresses_dialog()
 
+    assert captured["initial_tab"] == 1  # Performer Registry tab, via the plane path
     assert captured["heroine_data"] == renamer_app.heroine_data
     assert captured["actress_repo"] is renamer_app.actress_repo
+    assert captured["plane"] is not None
+    assert captured["plane"].actress_repo is renamer_app.actress_repo
     assert "filename" not in captured  # no flat-file target anymore
 
 

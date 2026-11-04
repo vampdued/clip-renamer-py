@@ -42,6 +42,16 @@ def sample_heroines():
     }
 
 
+@pytest.fixture
+def dialog_plane(tmp_path):
+    """A throwaway plane for UI-only dialog constructions (never saved)."""
+    from control_plane import build_control_plane
+
+    plane = build_control_plane(data_dir=str(tmp_path / "plane-data"))
+    yield plane
+    plane.db.close()
+
+
 # -------------------------------------------------- TmdbActressCard Tests ---
 
 
@@ -205,8 +215,8 @@ def test_import_dialog_imports_with_worker_only(monkeypatch):
 # ------------------------------------------------ ManageActressesDialog Tests ---
 
 
-def test_manage_actresses_dialog_populate_and_filter(sample_heroines, tmp_path):
-    dlg = ManageActressesDialog(sample_heroines)
+def test_manage_actresses_dialog_populate_and_filter(sample_heroines, tmp_path, dialog_plane):
+    dlg = ManageActressesDialog(sample_heroines, plane=dialog_plane)
     assert dlg.table.rowCount() == 3
 
     # Filter by name
@@ -224,8 +234,8 @@ def test_manage_actresses_dialog_populate_and_filter(sample_heroines, tmp_path):
     assert dlg.table.rowCount() == 3
 
 
-def test_manage_actresses_dialog_next_code(sample_heroines, tmp_path):
-    dlg = ManageActressesDialog(sample_heroines)
+def test_manage_actresses_dialog_next_code(sample_heroines, tmp_path, dialog_plane):
+    dlg = ManageActressesDialog(sample_heroines, plane=dialog_plane)
     # Highest HN is HN2 -> next should be HN3
     assert dlg.get_next_hn_code() == "HN3"
 
@@ -265,11 +275,19 @@ def test_manage_actresses_dialog_save_writes_database_only(sample_heroines, tmp_
 
     from database.actress_repo import ActressRepository
     from database.connection import AppDatabase
+    from control_plane import build_control_plane_from_handles
+    from data_directory import DataDirectory
 
     db = AppDatabase(str(tmp_path / "actresses.db"))
     try:
         repo = ActressRepository(db)
-        dlg = ManageActressesDialog(sample_heroines, actress_repo=repo)
+        plane = build_control_plane_from_handles(
+            data_dir=DataDirectory(tmp_path / "data"),
+            db=db,
+            actress_repo=repo,
+            actor="user",
+        )
+        dlg = ManageActressesDialog(sample_heroines, actress_repo=repo, plane=plane)
 
         # Modify data: add new entry
         dlg.heroine_data["New Actress"] = {"code": "HN99", "aliases": ["new"]}
@@ -299,10 +317,18 @@ def test_manage_actresses_save_keeps_database_only_fields(tmp_path, monkeypatch)
 
     from database.actress_repo import ActressModel, ActressRepository
     from database.connection import AppDatabase
+    from control_plane import build_control_plane_from_handles
+    from data_directory import DataDirectory
 
     db = AppDatabase(str(tmp_path / "actresses.db"))
     try:
         repo = ActressRepository(db)
+        plane = build_control_plane_from_handles(
+            data_dir=DataDirectory(tmp_path / "data"),
+            db=db,
+            actress_repo=repo,
+            actor="user",
+        )
         repo.upsert(
             ActressModel(
                 canonical_name="Samantha Ruth Prabhu",
@@ -320,7 +346,7 @@ def test_manage_actresses_save_keeps_database_only_fields(tmp_path, monkeypatch)
 
         heroine_data = {"Samantha Ruth Prabhu": {"code": "HN19", "aliases": ["samantha"], "tmdb_id": 225312}}
 
-        dlg = ManageActressesDialog(heroine_data, actress_repo=repo)
+        dlg = ManageActressesDialog(heroine_data, actress_repo=repo, plane=plane)
         # Mark the data dirty so accept() takes the save path.
         dlg.heroine_data["Samantha Ruth Prabhu"]["aliases"] = ["samantha", "srp"]
         monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes)
@@ -352,11 +378,19 @@ def test_manage_actresses_save_preserves_remote_additions(sample_heroines, tmp_p
 
     from database.actress_repo import ActressModel, ActressRepository
     from database.connection import AppDatabase
+    from control_plane import build_control_plane_from_handles
+    from data_directory import DataDirectory
 
     db = AppDatabase(str(tmp_path / "actresses.db"))
     try:
         repo = ActressRepository(db)
-        dlg = ManageActressesDialog(sample_heroines, actress_repo=repo)
+        plane = build_control_plane_from_handles(
+            data_dir=DataDirectory(tmp_path / "data"),
+            db=db,
+            actress_repo=repo,
+            actor="user",
+        )
+        dlg = ManageActressesDialog(sample_heroines, actress_repo=repo, plane=plane)
 
         # Remote addition AFTER the dialog snapshotted its working set.
         repo.upsert(ActressModel(canonical_name="Remote Actress", code="HN77", aliases=["remote"]))
@@ -389,12 +423,20 @@ def test_tmdb_enrichment_does_not_permanently_dirty_refresh(tmp_path):
     """
     from database.actress_repo import ActressModel, ActressRepository
     from database.connection import AppDatabase
+    from control_plane import build_control_plane_from_handles
+    from data_directory import DataDirectory
 
     db = AppDatabase(str(tmp_path / "actresses.db"))
     try:
         repo = ActressRepository(db)
+        plane = build_control_plane_from_handles(
+            data_dir=DataDirectory(tmp_path / "data"),
+            db=db,
+            actress_repo=repo,
+            actor="user",
+        )
         repo.upsert(ActressModel(canonical_name="Samantha Ruth Prabhu", code="HN19", aliases=["samantha"]))
-        dlg = ManageActressesDialog(repo.as_codebook_dict(), actress_repo=repo)
+        dlg = ManageActressesDialog(repo.as_codebook_dict(), actress_repo=repo, plane=plane)
 
         # Simulate the enrichment signal path: the worker persists the
         # enriched model, then emits it; the handler mirrors it into the
@@ -591,8 +633,8 @@ def test_design_system_icon_registry():
     assert not white_icon.isNull()
 
 
-def test_actress_manager_dynamic_button_states_and_icons(sample_heroines):
-    dlg = ManageActressesDialog(heroine_data=sample_heroines)
+def test_actress_manager_dynamic_button_states_and_icons(sample_heroines, dialog_plane):
+    dlg = ManageActressesDialog(heroine_data=sample_heroines, plane=dialog_plane)
 
     # Initial state: no selection -> Edit and Delete must be disabled
     assert not dlg.edit_btn.isEnabled()
