@@ -47,15 +47,17 @@ def test_design_system_tokens():
     dark = get_tokens("dark")
     light = get_tokens("light")
 
-    assert dark.BG_CANVAS == "#141517"
+    assert dark.BG_CANVAS == "#1b1c1f"
     assert dark.ACCENT_PRIMARY == "#ff6500"
     assert dark.ACCENT_COMMIT == "#ff6500"
-    assert dark.TEXT_PRIMARY == "#ffffff"
+    assert dark.TEXT_PRIMARY == "#f1f3f4"
+    assert dark.ACCENT_TEXT == "#ff8a3d"
 
-    assert light.BG_CANVAS == "#f6f7f9"
+    assert light.BG_CANVAS == "#f4f5f6"
     assert light.ACCENT_PRIMARY == "#ff6500"
     assert light.ACCENT_COMMIT == "#ff6500"
     assert light.TEXT_PRIMARY == "#202124"
+    assert light.ACCENT_TEXT == "#b84300"
 
 
 def test_token_attribute_completeness_and_hex_validity():

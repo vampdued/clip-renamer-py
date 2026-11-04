@@ -808,7 +808,7 @@ class ClipRenamerApp(QMainWindow):
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(6)
 
-        self.select_files_btn = DSButton("Add Files…", variant="primary", size="sm", icon_name="plus")
+        self.select_files_btn = DSButton("Add Files…", variant="default", size="sm", icon_name="plus")
         self.select_files_btn.setFixedHeight(28)
         self.select_files_btn.clicked.connect(self.select_files)
         left_layout.addWidget(self.select_files_btn)
@@ -995,7 +995,7 @@ class ClipRenamerApp(QMainWindow):
 
         # Global action buttons (status bar)
         self.history_btn = DSButton("History", variant="ghost", size="sm", icon_name="history")
-        self.rename_btn = DSButton("Rename Selected", variant="commit", size="sm", icon_name="sparkles")
+        self.rename_btn = DSButton("Rename Selected", variant="primary", size="sm", icon_name="sparkles")
         self.rename_btn.setEnabled(False)
 
     def restore_ui_state(self):

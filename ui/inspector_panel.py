@@ -447,8 +447,8 @@ class ClipInspectorPanel(QWidget):
 
         unified_form_layout.addRow(preview_card)
 
-        # 5. Action Commit Button
-        self.action_btn = DSButton("Update Selected Clip", variant="commit", size="md", icon_name="check")
+        # 5. Action Commit Button (Secondary per AGENTS-DESIGN.md)
+        self.action_btn = DSButton("Update Selected Clip", variant="default", size="md", icon_name="check")
         self.action_btn.clicked.connect(self.editsApplied.emit)
         unified_form_layout.addRow(self.action_btn)
 
