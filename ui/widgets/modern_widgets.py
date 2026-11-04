@@ -247,15 +247,20 @@ class BadgeItemDelegate(QStyledItemDelegate):
         super().__init__(parent)
         self.col_type = col_type
 
+    def _is_notable(self, text: str) -> bool:
+        """Only notable technical specs get badge chips; normal values (1080p, SDR) remain plain text (AGENTS-DESIGN.md Section 8)."""
+        val = text.upper().strip()
+        if self.col_type == "resolution":
+            return any(k in val for k in ("4K", "2160", "UHD", "480", "SD", "576"))
+        return any(k in val for k in ("DOVI", "VISION", "DV", "HDR"))
+
     def _get_badge_colors(self, text: str, tokens) -> Tuple[str, str, str]:
         val = text.upper().strip()
         if self.col_type == "resolution":
             if any(k in val for k in ("4K", "2160", "UHD")):
                 return (tokens.BADGE_4K_BG, tokens.BADGE_4K_FG, tokens.BADGE_4K_BORDER)
-            elif any(k in val for k in ("1080", "FHD")):
-                return (tokens.BADGE_1080_BG, tokens.BADGE_1080_FG, tokens.BADGE_1080_BORDER)
-            elif any(k in val for k in ("720", "HD")):
-                return (tokens.BADGE_720_BG, tokens.BADGE_720_FG, tokens.BADGE_720_BORDER)
+            elif any(k in val for k in ("480", "SD", "576")):
+                return (tokens.BADGE_MUTED_BG, tokens.BADGE_MUTED_FG, tokens.BADGE_MUTED_BORDER)
             return (tokens.BADGE_MUTED_BG, tokens.BADGE_MUTED_FG, tokens.BADGE_MUTED_BORDER)
 
         # Format column: Dolby Vision, HDR10/HDR10+, SDR
@@ -263,14 +268,28 @@ class BadgeItemDelegate(QStyledItemDelegate):
             return (tokens.BADGE_DOVI_BG, tokens.BADGE_DOVI_FG, tokens.BADGE_DOVI_BORDER)
         elif "HDR" in val:
             return (tokens.BADGE_HDR_BG, tokens.BADGE_HDR_FG, tokens.BADGE_HDR_BORDER)
-        elif "SDR" in val:
-            return (tokens.BADGE_SDR_BG, tokens.BADGE_SDR_FG, tokens.BADGE_SDR_BORDER)
         return (tokens.BADGE_MUTED_BG, tokens.BADGE_MUTED_FG, tokens.BADGE_MUTED_BORDER)
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex):
         text = index.data(Qt.ItemDataRole.DisplayRole)
         if not text or str(text).strip() in ("…", "Loading", "Unknown", "UNK", "N/A", ""):
             super().paint(painter, option, index)
+            return
+
+        # Normal/standard values (1080p, SDR) render as plain muted text without chip (AGENTS-DESIGN.md Section 8)
+        if not self._is_notable(str(text)):
+            opt = QStyleOptionViewItem(option)
+            self.initStyleOption(opt, index)
+            opt.displayAlignment = Qt.AlignmentFlag.AlignCenter
+            tokens = active_tokens()
+            fg_col = QColor(
+                tokens.TEXT_SECONDARY if not (opt.state & QStyle.StateFlag.State_Selected) else tokens.TEXT_PRIMARY
+            )
+            opt.palette.setColor(opt.palette.ColorRole.Text, fg_col)
+            opt.palette.setColor(opt.palette.ColorRole.HighlightedText, fg_col)
+            widget = option.widget
+            style = widget.style() if widget else QApplication.style()
+            style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, widget)
             return
 
         # 1. Paint underlying cell background (handles alternating rows, selection highlight, bottom border)

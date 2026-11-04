@@ -3,10 +3,10 @@
 from __future__ import annotations
 from typing import Optional, List, Set
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QContextMenuEvent, QMouseEvent, QKeyEvent
+from PySide6.QtGui import QContextMenuEvent, QMouseEvent, QKeyEvent, QPaintEvent, QPainter, QColor
 from PySide6.QtWidgets import QTableWidget, QWidget
 from design_system.components.menu import DSMenu
-from design_system.tokens import SpatialTokens
+from design_system.tokens import SpatialTokens, active_tokens
 
 
 class DSTableWidget(QTableWidget):
@@ -28,7 +28,8 @@ class DSTableWidget(QTableWidget):
         self.editable_columns: Set[int] = set()
         self.context_menu_enabled: bool = True
 
-        self.setAlternatingRowColors(True)
+        self.setAlternatingRowColors(False)
+        self.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         self.verticalHeader().setVisible(False)
@@ -38,6 +39,22 @@ class DSTableWidget(QTableWidget):
         header.setHighlightSections(False)
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setStretchLastSection(True)
+
+    def paintEvent(self, event: QPaintEvent):
+        super().paintEvent(event)
+        # Draw 2px selection bar on the left edge of selected rows (AGENTS-DESIGN.md Section 5 & 8)
+        sel_rows = self.selected_row_indices()
+        if not sel_rows:
+            return
+        painter = QPainter(self.viewport())
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(active_tokens().ACCENT_PRIMARY))
+        first_col = 0
+        for row in sel_rows:
+            rect = self.visualRect(self.model().index(row, first_col))
+            if rect.isValid() and rect.intersects(event.rect()):
+                painter.drawRect(rect.x(), rect.y(), 2, rect.height())
+        painter.end()
 
     def set_columns(self, headers: List[str], center_columns: Optional[List[int]] = None):
         """Sets column count and header titles in one call, optionally centering specific columns."""

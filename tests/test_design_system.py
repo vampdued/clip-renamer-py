@@ -265,7 +265,8 @@ def test_ds_table_widget():
     table = DSTableWidget()
     table.set_columns(["Col 1", "Col 2", "Col 3"])
     assert table.columnCount() == 3
-    assert table.alternatingRowColors()
+    assert not table.alternatingRowColors()  # No zebra striping (AGENTS-DESIGN.md Section 7)
+    assert table.textElideMode() == Qt.TextElideMode.ElideMiddle  # Middle elision (AGENTS-DESIGN.md Section 8)
     assert table.verticalHeader().defaultSectionSize() == 28  # dense studio rhythm
 
 
