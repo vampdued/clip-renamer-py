@@ -49,12 +49,12 @@ def test_design_system_tokens():
 
     assert dark.BG_CANVAS == "#141517"
     assert dark.ACCENT_PRIMARY == "#ff6500"
-    assert dark.ACCENT_COMMIT == "#34d399"
+    assert dark.ACCENT_COMMIT == "#ff6500"
     assert dark.TEXT_PRIMARY == "#ffffff"
 
     assert light.BG_CANVAS == "#f6f7f9"
     assert light.ACCENT_PRIMARY == "#ff6500"
-    assert light.ACCENT_COMMIT == "#047857"
+    assert light.ACCENT_COMMIT == "#ff6500"
     assert light.TEXT_PRIMARY == "#202124"
 
 

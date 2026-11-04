@@ -101,11 +101,11 @@ LIGHT_TOKENS = ColorTokens(
     TEXT_MUTED="#75797f",
     TEXT_DISABLED="#a0a5aa",
     TEXT_ON_ACCENT="#202124",  # charcoal on #ff6500 ≈ 5.45:1 (WCAG AA)
-    TEXT_ON_COMMIT="#ffffff",  # white on #047857 ≈ 5.4:1
+    TEXT_ON_COMMIT="#202124",  # charcoal on #ff6500 ≈ 5.45:1 (WCAG AA)
     ACCENT_PRIMARY="#ff6500",
     ACCENT_PRIMARY_HOVER="#e55b00",
-    ACCENT_COMMIT="#047857",
-    ACCENT_COMMIT_HOVER="#065f46",
+    ACCENT_COMMIT="#ff6500",
+    ACCENT_COMMIT_HOVER="#e55b00",
     ACCENT_DANGER="#dc2626",
     ACCENT_DANGER_HOVER="#b91c1c",
     ACCENT_WARNING="#b45309",
@@ -156,11 +156,11 @@ DARK_TOKENS = ColorTokens(
     TEXT_MUTED="#8f9297",
     TEXT_DISABLED="#5f6368",
     TEXT_ON_ACCENT="#202124",  # charcoal on #ff6500 ≈ 5.45:1 (WCAG AA)
-    TEXT_ON_COMMIT="#04291b",  # dark ink on #34d399 ≈ 8.9:1 (AAA)
+    TEXT_ON_COMMIT="#202124",  # charcoal on #ff6500 ≈ 5.45:1 (WCAG AA)
     ACCENT_PRIMARY="#ff6500",
     ACCENT_PRIMARY_HOVER="#ff7a1f",
-    ACCENT_COMMIT="#34d399",
-    ACCENT_COMMIT_HOVER="#6ee7b7",
+    ACCENT_COMMIT="#ff6500",
+    ACCENT_COMMIT_HOVER="#ff7a1f",
     ACCENT_DANGER="#ef4444",
     ACCENT_DANGER_HOVER="#dc2626",
     ACCENT_WARNING="#f59e0b",
@@ -250,6 +250,11 @@ def set_active_theme(theme: Literal["dark", "light"]):
     """Records which theme is currently applied application-wide."""
     global _ACTIVE_THEME
     _ACTIVE_THEME = theme
+
+
+def get_active_theme() -> Literal["dark", "light"]:
+    """Returns the currently active application theme name."""
+    return _ACTIVE_THEME
 
 
 def active_tokens() -> ColorTokens:

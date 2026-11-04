@@ -54,6 +54,17 @@ def test_window_icon_and_brand_elements(renamer_app):
     assert not drop_pixmap.isNull()
     assert drop_pixmap.width() > 0
 
+    # Test dynamic icon refresh on theme change
+    renamer_app.theme_manager.apply(app, "dark")
+    renamer_app.empty_drop_zone.refresh_icons()
+    dark_pixmap = renamer_app.empty_drop_zone.icon_label.pixmap()
+    assert dark_pixmap is not None and not dark_pixmap.isNull()
+
+    renamer_app.theme_manager.apply(app, "light")
+    renamer_app.empty_drop_zone.refresh_icons()
+    light_pixmap = renamer_app.empty_drop_zone.icon_label.pixmap()
+    assert light_pixmap is not None and not light_pixmap.isNull()
+
 
 def test_brand_assets_and_about_dialog():
     from design_system.brand import get_brand_mark_pixmap, get_brand_lockup_pixmap

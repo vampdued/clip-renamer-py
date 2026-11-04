@@ -8,7 +8,7 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QGuiApplication, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
-from design_system.tokens import _ACTIVE_THEME
+from design_system.tokens import get_active_theme
 
 
 def resolve_brand_asset_path(filename: str) -> Optional[str]:
@@ -31,7 +31,7 @@ def get_brand_mark_pixmap(
     size: int = 72,
 ) -> Optional[QPixmap]:
     """Returns crisp rendered QPixmap of the brand mark clapperboard tag."""
-    mode = theme or _ACTIVE_THEME
+    mode = theme or get_active_theme()
     filename = "clip-renamer-mark-reversed.svg" if mode == "dark" else "clip-renamer-mark-primary.svg"
     path = resolve_brand_asset_path(filename)
     if not path:
@@ -61,7 +61,7 @@ def get_brand_lockup_pixmap(
     height: int = 75,
 ) -> Optional[QPixmap]:
     """Returns crisp rendered QPixmap of the horizontal brand lockup (mark + wordmark)."""
-    mode = theme or _ACTIVE_THEME
+    mode = theme or get_active_theme()
     filename = (
         "clip-renamer-lockup-horizontal-reversed.svg"
         if mode == "dark"
