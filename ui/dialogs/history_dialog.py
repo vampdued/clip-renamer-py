@@ -82,7 +82,7 @@ class RenameHistoryDialog(DSDialog):
         # --------------------------------------------------------------
         master_container = QWidget()
         master_layout = QVBoxLayout(master_container)
-        master_layout.setContentsMargins(0, 0, 0, 0)
+        master_layout.setContentsMargins(0, 0, SpatialTokens.SPACE_2, 0)
         master_layout.setSpacing(SpatialTokens.SPACE_2)
 
         master_header = QWidget()
@@ -162,7 +162,7 @@ class RenameHistoryDialog(DSDialog):
         # --------------------------------------------------------------
         details_container = QWidget()
         details_layout = QVBoxLayout(details_container)
-        details_layout.setContentsMargins(0, 0, 0, 0)
+        details_layout.setContentsMargins(SpatialTokens.SPACE_2, 0, 0, 0)
         details_layout.setSpacing(SpatialTokens.SPACE_2)
 
         details_header = QWidget()
@@ -204,7 +204,7 @@ class RenameHistoryDialog(DSDialog):
             initial_ratio=(0.46, 0.54),
             min_master_width=360,
             min_detail_width=380,
-            handle_width=16,
+            handle_width=1,
         )
         self.content_layout.addWidget(self.master_detail, 1)
 

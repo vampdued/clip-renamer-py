@@ -28,7 +28,7 @@ class DSMasterDetailView(QWidget):
         initial_ratio: Tuple[float, float] = (0.38, 0.62),
         min_master_width: int = 300,
         min_detail_width: int = 380,
-        handle_width: int = 16,
+        handle_width: int = 1,
     ):
         super().__init__(parent)
         self.initial_ratio = initial_ratio

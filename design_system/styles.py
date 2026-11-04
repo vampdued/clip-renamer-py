@@ -1200,16 +1200,19 @@ def build_stylesheet(
             width: 1px;
         }}
         QSplitter#DSMasterDetailSplitter::handle:horizontal {{
-            width: 16px;
+            width: 1px;
+            background-color: {c.BORDER_DEFAULT};
         }}
         QSplitter::handle:vertical {{
             height: 1px;
         }}
-        QSplitter::handle:hover {{
-            background-color: {c.ACCENT_PRIMARY};
+        QSplitter::handle:hover,
+        QSplitter#DSMasterDetailSplitter::handle:hover {{
+            background-color: {c.BORDER_STRONG};
         }}
-        QSplitter::handle:pressed {{
-            background-color: {c.ACCENT_PRIMARY};
+        QSplitter::handle:pressed,
+        QSplitter#DSMasterDetailSplitter::handle:pressed {{
+            background-color: {c.BORDER_STRONG};
         }}
 
         /* === Minimal Sleek Scrollbars === */
