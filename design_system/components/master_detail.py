@@ -28,11 +28,13 @@ class DSMasterDetailView(QWidget):
         initial_ratio: Tuple[float, float] = (0.38, 0.62),
         min_master_width: int = 300,
         min_detail_width: int = 380,
+        handle_width: int = 16,
     ):
         super().__init__(parent)
         self.initial_ratio = initial_ratio
         self.min_master_width = min_master_width
         self.min_detail_width = min_detail_width
+        self.handle_width = handle_width
         self._initial_split_applied = False
 
         layout = QHBoxLayout(self)
@@ -42,6 +44,7 @@ class DSMasterDetailView(QWidget):
         self.splitter = QSplitter(Qt.Orientation.Horizontal, self)
         self.splitter.setChildrenCollapsible(False)
         self.splitter.setObjectName("DSMasterDetailSplitter")
+        self.splitter.setHandleWidth(handle_width)
 
         master_widget.setMinimumWidth(min_master_width)
         detail_widget.setMinimumWidth(min_detail_width)

@@ -304,10 +304,16 @@ def build_stylesheet(
             font-size: {t.SIZE_CAPTION}pt;
             min-height: 18px;
         }}
+        QPushButton[buttonSize="sm"]:focus {{
+            padding: 3px 10px;
+        }}
         QPushButton[buttonSize="md"] {{
             padding: 5px 14px;
             font-size: {t.SIZE_BODY}pt;
             min-height: 20px;
+        }}
+        QPushButton[buttonSize="md"]:focus {{
+            padding: 5px 14px;
         }}
         QPushButton[buttonSize="lg"] {{
             padding: 8px 18px;
@@ -842,6 +848,98 @@ def build_stylesheet(
             border-color: {c.ACCENT_PRIMARY_HOVER};
         }}
 
+        /* History Dialog Filter Tabs (Zero layout shift: identical 1px border in all states) */
+        QPushButton#HistoryFilterTab {{
+            background-color: transparent;
+            color: {c.TEXT_SECONDARY};
+            border: 1px solid transparent;
+            border-radius: {s.RADIUS_MD}px;
+            padding: 0px {s.SPACE_3}px;
+            font-size: {t.SIZE_CAPTION}pt;
+            font-weight: {t.WEIGHT_MEDIUM};
+            min-height: {s.CONTROL_HEIGHT}px;
+            max-height: {s.CONTROL_HEIGHT}px;
+        }}
+        QPushButton#HistoryFilterTab:hover {{
+            color: {c.TEXT_PRIMARY};
+            background-color: {c.BG_HOVER};
+            border: 1px solid transparent;
+        }}
+        QPushButton#HistoryFilterTab[active="true"] {{
+            background-color: {c.BG_SURFACE};
+            color: {c.TEXT_PRIMARY};
+            font-weight: {t.WEIGHT_SEMIBOLD};
+            border: 1px solid {c.ACCENT_PRIMARY};
+        }}
+        QPushButton#HistoryFilterTab:focus {{
+            border: 1px solid {c.BORDER_FOCUS};
+            outline: none;
+            padding: 0px {s.SPACE_3}px;
+        }}
+        QPushButton#HistoryFilterTab[active="true"]:focus {{
+            border: 1px solid {c.ACCENT_PRIMARY};
+            outline: none;
+            padding: 0px {s.SPACE_3}px;
+        }}
+
+        /* History Table (Rounded container, aligned vertical dividers, rounded row selection) */
+        QTableWidget#HistoryTable {{
+            background-color: {c.BG_SURFACE};
+            alternate-background-color: {c.BG_SUBTLE};
+            border: 1px solid {c.BORDER_DEFAULT};
+            border-radius: {s.RADIUS_MD}px;
+            gridline-color: transparent;
+            outline: none;
+        }}
+        QTableWidget#HistoryTable QHeaderView {{
+            background-color: transparent;
+            border: none;
+            border-bottom: 1px solid {c.BORDER_DEFAULT};
+        }}
+        QTableWidget#HistoryTable QHeaderView::section {{
+            background-color: {c.BG_CANVAS};
+            color: {c.TEXT_MUTED};
+            font-weight: {t.WEIGHT_SEMIBOLD};
+            font-size: {t.SIZE_CAPTION}pt;
+            padding: 0px {s.SPACE_2}px;
+            border: none;
+            border-right: 1px solid {c.BORDER_SUBTLE};
+            min-height: 32px;
+            max-height: 32px;
+        }}
+        QTableWidget#HistoryTable QHeaderView::section:first {{
+            border-top-left-radius: {s.RADIUS_MD}px;
+        }}
+        QTableWidget#HistoryTable QHeaderView::section:last {{
+            border-top-right-radius: {s.RADIUS_MD}px;
+            border-right: none;
+        }}
+        QTableWidget#HistoryTable::item {{
+            padding: 0px {s.SPACE_2}px;
+            height: {s.CONTROL_HEIGHT}px;
+            border-bottom: 1px solid {c.BORDER_SUBTLE};
+            border-right: 1px solid {c.BORDER_SUBTLE};
+        }}
+        QTableWidget#HistoryTable::item:selected {{
+            background-color: {c.SELECTION_BG};
+            color: {c.SELECTION_FG};
+            border-radius: {s.RADIUS_SM}px;
+        }}
+        QTableWidget#HistoryTable QScrollBar:vertical {{
+            background: transparent;
+            width: 8px;
+            margin: 4px 2px 4px 0px;
+            border-radius: 4px;
+        }}
+        QTableWidget#HistoryTable QScrollBar::handle:vertical {{
+            background: {c.BORDER_DEFAULT};
+            min-height: 24px;
+            border-radius: 4px;
+        }}
+        QTableWidget#HistoryTable QScrollBar::handle:vertical:hover {{
+            background: {c.BORDER_STRONG};
+        }}
+
         /* === Legacy Tab Widgets (compat until retirement) === */
         QTabWidget#SidebarTabs::pane {{
             border: 1px solid {c.BORDER_DEFAULT};
@@ -1104,6 +1202,9 @@ def build_stylesheet(
         }}
         QSplitter::handle:horizontal {{
             width: 1px;
+        }}
+        QSplitter#DSMasterDetailSplitter::handle:horizontal {{
+            width: 16px;
         }}
         QSplitter::handle:vertical {{
             height: 1px;

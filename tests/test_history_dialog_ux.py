@@ -72,6 +72,12 @@ def test_history_dialog_structure_and_components():
         assert dialog.undo_button._icon_name == "undo"
         assert dialog.undo_button._variant == "danger"
 
+        # Check table and splitter styling
+        assert dialog.summary_table.objectName() == "HistoryTable"
+        assert dialog.master_detail.splitter.handleWidth() == 16
+        assert dialog.btn_filter_all.property("active") == "true"
+        assert dialog.btn_filter_batches.property("active") == "false"
+
         # Check unified heights (SpatialTokens.CONTROL_HEIGHT = 28)
         assert dialog.search_input.maximumHeight() == SpatialTokens.CONTROL_HEIGHT
         assert dialog.btn_filter_all.maximumHeight() == SpatialTokens.CONTROL_HEIGHT

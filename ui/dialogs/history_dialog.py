@@ -22,11 +22,13 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QMessageBox,
+    QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QTextBrowser,
@@ -68,7 +70,7 @@ class RenameHistoryDialog(DSDialog):
             icon_name="history",
             parent=parent,
         )
-        self.set_preferred_size(960, 600)
+        self.set_preferred_size(980, 640)
         self.setMinimumSize(740, 480)
         self.history_data = history_data
         self.undo_callback = undo_callback
@@ -102,14 +104,22 @@ class RenameHistoryDialog(DSDialog):
         self.search_input.textCleared.connect(self._apply_filter)
         master_layout.addWidget(self.search_input)
 
-        # Filter Segment Pills
+        # Filter Segment Pills (Zero layout shift: identical 1px border in all states)
         filter_layout = QHBoxLayout()
         filter_layout.setSpacing(SpatialTokens.SPACE_2)
         filter_layout.setContentsMargins(0, 0, 0, 0)
 
-        self.btn_filter_all = DSButton("All", variant="default", size="sm")
-        self.btn_filter_batches = DSButton("Batches", variant="ghost", size="sm")
-        self.btn_filter_edits = DSButton("Data Edits", variant="ghost", size="sm")
+        self.btn_filter_all = QPushButton("All")
+        self.btn_filter_all.setObjectName("HistoryFilterTab")
+        self.btn_filter_all.setProperty("active", "true")
+
+        self.btn_filter_batches = QPushButton("Batches")
+        self.btn_filter_batches.setObjectName("HistoryFilterTab")
+        self.btn_filter_batches.setProperty("active", "false")
+
+        self.btn_filter_edits = QPushButton("Data Edits")
+        self.btn_filter_edits.setObjectName("HistoryFilterTab")
+        self.btn_filter_edits.setProperty("active", "false")
 
         for btn in (self.btn_filter_all, self.btn_filter_batches, self.btn_filter_edits):
             btn.setFixedHeight(SpatialTokens.CONTROL_HEIGHT)
@@ -126,15 +136,20 @@ class RenameHistoryDialog(DSDialog):
 
         # History Table
         self.summary_table = DSTableWidget()
+        self.summary_table.setObjectName("HistoryTable")
         self.summary_table.context_menu_enabled = False
         self.summary_table.setColumnCount(3)
         self.summary_table.setHorizontalHeaderLabels(["Date & Time", "Kind", "Summary"])
         self.summary_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.summary_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.summary_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.summary_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        self.summary_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.summary_table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.summary_table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.summary_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        self.summary_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
         self.summary_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.summary_table.setColumnWidth(0, 145)
+        self.summary_table.setColumnWidth(1, 95)
         self.summary_table.horizontalHeader().setDefaultAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         )
@@ -186,9 +201,10 @@ class RenameHistoryDialog(DSDialog):
         self.master_detail = DSMasterDetailView(
             master_container,
             details_container,
-            initial_ratio=(0.42, 0.58),
-            min_master_width=320,
+            initial_ratio=(0.46, 0.54),
+            min_master_width=360,
             min_detail_width=380,
+            handle_width=16,
         )
         self.content_layout.addWidget(self.master_detail, 1)
 
@@ -198,7 +214,7 @@ class RenameHistoryDialog(DSDialog):
         self.reapply_button = DSButton(
             "Re-apply Selected…",
             variant="default",
-            size="sm",
+            size="md",
             icon_name="redo",
             callback=self.on_reapply_clicked,
         )
@@ -209,7 +225,7 @@ class RenameHistoryDialog(DSDialog):
         self.undo_button = DSButton(
             "Undo Selected",
             variant="danger",
-            size="sm",
+            size="md",
             icon_name="undo",
             callback=self.on_undo_clicked,
         )
@@ -219,6 +235,17 @@ class RenameHistoryDialog(DSDialog):
 
         self.close_button = self.add_action_button("Close", callback=self.reject)
         self.close_button.setFixedHeight(SpatialTokens.CONTROL_HEIGHT)
+
+        # Tab Order
+        self.setTabOrder(self.search_input, self.btn_filter_all)
+        self.setTabOrder(self.btn_filter_all, self.btn_filter_batches)
+        self.setTabOrder(self.btn_filter_batches, self.btn_filter_edits)
+        self.setTabOrder(self.btn_filter_edits, self.summary_table)
+        self.setTabOrder(self.summary_table, self.details_text)
+        self.setTabOrder(self.details_text, self.copy_details_button)
+        self.setTabOrder(self.copy_details_button, self.reapply_button)
+        self.setTabOrder(self.reapply_button, self.undo_button)
+        self.setTabOrder(self.undo_button, self.close_button)
 
         self.summary_table.itemSelectionChanged.connect(self.on_history_select)
 
@@ -234,9 +261,12 @@ class RenameHistoryDialog(DSDialog):
 
     def _set_filter_mode(self, mode: str) -> None:
         self.current_filter_mode = mode
-        self.btn_filter_all.set_variant("default" if mode == "all" else "ghost")
-        self.btn_filter_batches.set_variant("default" if mode == "batch" else "ghost")
-        self.btn_filter_edits.set_variant("default" if mode == "data_edit" else "ghost")
+        self.btn_filter_all.setProperty("active", "true" if mode == "all" else "false")
+        self.btn_filter_batches.setProperty("active", "true" if mode == "batch" else "false")
+        self.btn_filter_edits.setProperty("active", "true" if mode == "data_edit" else "false")
+        for btn in (self.btn_filter_all, self.btn_filter_batches, self.btn_filter_edits):
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
         self._apply_filter()
 
     def _update_filter_counts(self) -> None:
@@ -538,14 +568,20 @@ class RenameHistoryDialog(DSDialog):
             if "matching" in heading
             else "Browse batches and data edits from the list on the left to inspect file diffs and rollback states."
         )
+        card_open = RenameHistoryDialog._card_table_open(tokens, margin_bottom=SpatialTokens.SPACE_2)
+        card_close = RenameHistoryDialog._card_table_close()
         self.details_text.setHtml(
-            f'<div style="text-align: center; margin-top: 80px; font-family: Inter, Segoe UI, sans-serif;">'
-            f'<div style="font-size: 11pt; font-weight: 600; color: {tokens.TEXT_SECONDARY}; margin-bottom: 6px;">'
+            f'<div style="text-align: center; margin-top: 48px; font-family: Inter, Segoe UI, sans-serif;">'
+            f"{card_open}"
+            f'<div style="padding: 24px 16px;">'
+            f'<div style="font-size: 11pt; font-weight: 700; color: {tokens.TEXT_PRIMARY}; margin-bottom: 8px;">'
             f"{heading}"
             f"</div>"
-            f'<div style="font-size: 9pt; color: {tokens.TEXT_MUTED};">'
+            f'<div style="font-size: 9pt; color: {tokens.TEXT_MUTED}; line-height: 16px; max-width: 340px; margin: 0 auto;">'
             f"{subtext}"
             f"</div>"
+            f"</div>"
+            f"{card_close}"
             f"</div>"
         )
 
