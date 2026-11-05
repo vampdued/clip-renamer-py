@@ -44,6 +44,9 @@ class AppConfig:
     win_state: Optional[str] = None
     horizontal_splitter_state: Optional[str] = None
     sidebar_visible: bool = True
+    sidebar_expanded: bool = True
+    active_sidebar_tab: str = "inspector"
+    drawer_width: int = 380
     column_widths: Optional[List[int]] = None
     visible_columns: Optional[List[str]] = None
     active_template_preset: str = "Canonical (Default)"
@@ -51,6 +54,13 @@ class AppConfig:
     recent_projects: List[str] = field(default_factory=list)
     movie_search_mode: str = DEFAULT_MOVIE_SEARCH_MODE
     extra: Dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self):
+        # Keep legacy sidebar_visible and modern sidebar_expanded in lockstep
+        if not self.sidebar_expanded and self.sidebar_visible:
+            self.sidebar_visible = False
+        elif not self.sidebar_visible and self.sidebar_expanded:
+            self.sidebar_expanded = False
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dict, merging extra unmodeled keys at top-level.
@@ -90,6 +100,12 @@ class AppConfig:
         strat = kwargs.get("collision_strategy", DEFAULT_COLLISION_STRATEGY)
         if strat not in VALID_COLLISION_STRATEGIES:
             kwargs["collision_strategy"] = DEFAULT_COLLISION_STRATEGY
+
+        # Sync legacy sidebar_visible with sidebar_expanded
+        if "sidebar_expanded" not in kwargs and "sidebar_visible" in kwargs:
+            kwargs["sidebar_expanded"] = kwargs["sidebar_visible"]
+        elif "sidebar_visible" not in kwargs and "sidebar_expanded" in kwargs:
+            kwargs["sidebar_visible"] = kwargs["sidebar_expanded"]
 
         # Validate movie_search_mode
         search_mode = kwargs.get("movie_search_mode", DEFAULT_MOVIE_SEARCH_MODE)

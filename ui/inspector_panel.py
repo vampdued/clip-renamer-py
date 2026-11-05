@@ -214,6 +214,7 @@ class ClipInspectorPanel(QWidget):
         parent: Optional[QWidget] = None,
         tmdb_client=None,
         settings_store: Optional[Any] = None,
+        show_header: bool = False,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("SidebarWidget")
@@ -231,23 +232,24 @@ class ClipInspectorPanel(QWidget):
         self.mode = "empty"
         self._movie_palette: Optional[SpotlightSearchPalette] = None
 
-        self._build_ui(self._heroine_names, self._heroine_data, tmdb_cache)
+        self._build_ui(self._heroine_names, self._heroine_data, tmdb_cache, show_header=show_header)
 
     def _build_ui(
         self,
         heroine_names: List[str],
         heroine_data: Dict[str, Any],
         tmdb_cache,
+        show_header: bool = False,
     ) -> None:
         sidebar_layout = QVBoxLayout(self)
         sidebar_layout.setContentsMargins(0, 0, 0, 0)
         sidebar_layout.setSpacing(6)
 
         # 1. Inspector Header bar with title and close button (height matches table header)
-        inspector_header = QFrame()
-        inspector_header.setObjectName("InspectorHeader")
-        inspector_header.setFixedHeight(32)
-        header_hlayout = QHBoxLayout(inspector_header)
+        self.inspector_header = QFrame()
+        self.inspector_header.setObjectName("InspectorHeader")
+        self.inspector_header.setFixedHeight(32)
+        header_hlayout = QHBoxLayout(self.inspector_header)
         header_hlayout.setContentsMargins(10, 0, 8, 0)
         header_hlayout.setSpacing(6)
         header_hlayout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
@@ -257,13 +259,14 @@ class ClipInspectorPanel(QWidget):
         header_hlayout.addWidget(inspector_title)
         header_hlayout.addStretch(1)
 
-        self.sidebar_close_btn = QPushButton(inspector_header)
+        self.sidebar_close_btn = QPushButton(self.inspector_header)
         self.sidebar_close_btn.setObjectName("InspectorCloseBtn")
         self.sidebar_close_btn.setToolTip("Collapse Inspector (Ctrl+B)")
         self.sidebar_close_btn.clicked.connect(self.closeRequested.emit)
         self.sidebar_close_btn.setVisible(False)
 
-        sidebar_layout.addWidget(inspector_header)
+        self.inspector_header.setVisible(show_header)
+        sidebar_layout.addWidget(self.inspector_header)
 
         # 2. Pinned Thumbnail Preview & Media Info at top of sidebar
         preview_box = QFrame()
@@ -785,6 +788,15 @@ class ClipInspectorPanel(QWidget):
     @Slot()
     def _emit_form_changed(self) -> None:
         self.formChanged.emit()
+
+    def clear(self) -> None:
+        """Reset panel to empty state (conforms to SideDrawerPresenter protocol)."""
+        self.bind([])
+
+    def set_header_visible(self, visible: bool) -> None:
+        """Toggle visibility of the internal inspector header bar."""
+        if hasattr(self, "inspector_header"):
+            self.inspector_header.setVisible(visible)
 
     # ------------------------------------------------------------- Preview ---
     def set_raw_preview(self, filename: str) -> None:

@@ -357,7 +357,9 @@ def test_listener_lifecycle_registry_and_abouttoquit(tmp_path, registry_home, gu
 
     # The registry entry actually reaches a live listener.
     payload = fetch_snapshot("127.0.0.1", port, token)
-    assert set(payload) == {"selection", "open_dialogs", "staged_edits", "probe_queue", "focused_table"}
+    assert set(payload) == {"selection", "open_dialogs", "staged_edits", "probe_queue", "focused_table", "sidebar"}
+    assert payload["sidebar"]["expanded"] is True
+    assert payload["sidebar"]["active_tab"] == "inspector"
 
     # aboutToQuit closes the listener and removes the registry entry.
     app.aboutToQuit.emit()

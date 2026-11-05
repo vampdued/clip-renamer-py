@@ -94,10 +94,12 @@ def test_selection_counter_and_adaptive_tabs(renamer_app):
 
 
 def test_status_bar_unified_actions(renamer_app):
-    # Central layout only contains command bar and main splitter (footer row eliminated)
+    # Central layout contains command bar and work area (which wraps splitter + activity strip)
     assert renamer_app.centralWidget().layout().count() == 2
     assert renamer_app.centralWidget().layout().itemAt(0).widget() == renamer_app.command_bar
-    assert renamer_app.centralWidget().layout().itemAt(1).widget() == renamer_app.main_splitter
+    assert renamer_app.centralWidget().layout().itemAt(1).widget() == renamer_app.work_area
+    assert renamer_app.work_area.layout().itemAt(0).widget() == renamer_app.main_splitter
+    assert renamer_app.work_area.layout().itemAt(1).widget() == renamer_app.activity_strip
 
     # Global action buttons are permanently embedded in the status bar
     assert hasattr(renamer_app, "status_actions_widget")
@@ -503,3 +505,30 @@ def test_spotlight_search_selection_updates_inspector_and_clips(renamer_app):
     assert len(clips) == 1
     assert clips[0].movie_name == "Leo"
     assert clips[0].year == "2023"
+
+
+def test_activity_strip_and_drawer_integration(renamer_app):
+    assert hasattr(renamer_app, "activity_strip")
+    assert hasattr(renamer_app, "drawer_container")
+    assert renamer_app.activity_strip.width() == 36
+    assert renamer_app.drawer_container.current_tab_id() == "inspector"
+
+    # Tab switching via activate_drawer_tab
+    renamer_app.activate_drawer_tab("cover_art")
+    assert renamer_app.drawer_container.current_tab_id() == "cover_art"
+    assert renamer_app.activity_strip.active_tab() == "cover_art"
+
+    renamer_app.activate_drawer_tab("mkv_props")
+    assert renamer_app.drawer_container.current_tab_id() == "mkv_props"
+    assert renamer_app.activity_strip.active_tab() == "mkv_props"
+
+    # Collapse via activity strip
+    renamer_app.activity_strip.collapseRequested.emit()
+    assert renamer_app.sidebar_widget.isHidden()
+    assert renamer_app.activity_strip.active_tab() is None
+
+    # Re-expand via shortcut/activation
+    renamer_app.activate_drawer_tab("inspector")
+    assert not renamer_app.sidebar_widget.isHidden()
+    assert renamer_app.drawer_container.current_tab_id() == "inspector"
+    assert renamer_app.activity_strip.active_tab() == "inspector"

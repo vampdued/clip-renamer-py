@@ -994,6 +994,75 @@ def build_stylesheet(
             font-weight: {t.WEIGHT_SEMIBOLD};
         }}
 
+        /* === Activity Strip (VS Code / STAAD.Pro Seam) === */
+        QFrame#ActivityStrip {{
+            background-color: {c.BG_ELEVATED};
+            border-left: 1px solid {c.BORDER_DEFAULT};
+            min-width: 36px;
+            max-width: 36px;
+        }}
+        QToolButton.activity-strip-tab {{
+            background-color: transparent;
+            border: 1px solid transparent;
+            border-radius: {s.RADIUS_SM}px;
+            min-width: 32px;
+            max-width: 32px;
+            min-height: 32px;
+            max-height: 32px;
+            padding: 0px;
+        }}
+        QToolButton.activity-strip-tab:hover {{
+            background-color: {c.BG_HOVER};
+            border-color: {c.BORDER_SUBTLE};
+        }}
+        QToolButton.activity-strip-tab[active="true"] {{
+            background-color: {c.BG_SURFACE};
+            border-left: 2px solid {c.ACCENT_PRIMARY};
+            border-top: 1px solid {c.BORDER_DEFAULT};
+            border-bottom: 1px solid {c.BORDER_DEFAULT};
+            border-right: 1px solid transparent;
+            border-top-left-radius: 0px;
+            border-bottom-left-radius: 0px;
+        }}
+
+        /* === Right Drawer Container === */
+        QWidget#RightDrawerContainer {{
+            background-color: {c.BG_SURFACE};
+            border: none;
+        }}
+        QStackedWidget#RightDrawerStack {{
+            background-color: {c.BG_SURFACE};
+            border: none;
+        }}
+        QFrame#RightDrawerHeader {{
+            background-color: {c.BG_CANVAS};
+            border-bottom: 1px solid {c.BORDER_DEFAULT};
+            min-height: 32px;
+            max-height: 32px;
+            padding: 0px 8px;
+        }}
+        QLabel#RightDrawerTitle {{
+            color: {c.TEXT_SECONDARY};
+            font-size: 12px;
+            font-weight: 600;
+            letter-spacing: 0.5px;
+        }}
+        QFrame.wireframe-card {{
+            background-color: {c.BG_CANVAS};
+            border: 1px dashed {c.BORDER_DEFAULT};
+            border-radius: {s.RADIUS_MD}px;
+            padding: 24px 16px;
+        }}
+        QLabel.wireframe-title {{
+            font-size: {t.SIZE_SECTION}px;
+            font-weight: {t.WEIGHT_BOLD};
+            color: {c.TEXT_PRIMARY};
+        }}
+        QLabel.wireframe-desc {{
+            font-size: {t.SIZE_BODY}px;
+            color: {c.TEXT_MUTED};
+        }}
+
         /* === Clip Inspector Panel === */
         #SidebarWidget {{
             background-color: {c.BG_SURFACE};

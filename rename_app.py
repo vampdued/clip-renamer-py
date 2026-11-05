@@ -70,6 +70,8 @@ from ui import (
     TemplateBuilderDialog,
 )
 from ui.seq_worker import SeqSignals, start_seq_job
+from ui.widgets.right_drawer import RightDrawerContainer
+from ui.wireframe_panels import CoverArtWireframePanel, MkvPropertiesWireframePanel
 from ui.controllers.undo_commands import (
     ClipFieldsCommand,
     ClipFieldState,
@@ -86,6 +88,7 @@ from design_system import (
     configure_font_engine,
     apply_application_font,
     set_active_theme,
+    DSActivityStrip,
 )
 from design_system.icons import get_icon
 from design_system.tokens import active_tokens
@@ -694,7 +697,9 @@ class ClipRenamerApp(QMainWindow):
         self._saved_splitter_state_b64 = cfg.horizontal_splitter_state
         self._saved_col_widths = cfg.column_widths
         self._saved_visible_cols = cfg.visible_columns
-        self._saved_sidebar_visible = cfg.sidebar_visible
+        self._saved_sidebar_visible = getattr(cfg, 'sidebar_expanded', cfg.sidebar_visible)
+        self._saved_sidebar_tab = getattr(cfg, 'active_sidebar_tab', 'inspector')
+        self._saved_drawer_width = getattr(cfg, 'drawer_width', 380)
 
     def save_settings(self):
         store = getattr(self, 'settings_store', None)
@@ -707,6 +712,8 @@ class ClipRenamerApp(QMainWindow):
         win_st = None
         splitter_st = None
         sidebar_vis = getattr(self, '_saved_sidebar_visible', True)
+        active_tab = getattr(self, '_saved_sidebar_tab', 'inspector')
+        drawer_w = getattr(self, '_saved_drawer_width', 380)
         col_widths = getattr(self, '_saved_col_widths', None)
         visible_cols = getattr(self, '_saved_visible_cols', None)
 
@@ -718,8 +725,15 @@ class ClipRenamerApp(QMainWindow):
                 win_st = b64encode(self.saveState().data()).decode('ascii')
             if hasattr(self, 'main_splitter'):
                 splitter_st = b64encode(self.main_splitter.saveState().data()).decode('ascii')
+                sizes = self.main_splitter.sizes()
+                if len(sizes) > 1 and sizes[1] > 100:
+                    drawer_w = sizes[1]
             if hasattr(self, 'sidebar_widget'):
                 sidebar_vis = not self.sidebar_widget.isHidden()
+            if hasattr(self, 'activity_strip') and self.activity_strip.active_tab():
+                active_tab = self.activity_strip.active_tab()
+            elif hasattr(self, 'drawer_container') and self.drawer_container.current_tab_id():
+                active_tab = self.drawer_container.current_tab_id()
             if hasattr(self, 'table_controller'):
                 col_widths = self.table_controller.column_widths()
             if hasattr(self, 'table_controller'):
@@ -751,6 +765,9 @@ class ClipRenamerApp(QMainWindow):
             win_state=win_st,
             horizontal_splitter_state=splitter_st,
             sidebar_visible=sidebar_vis,
+            sidebar_expanded=sidebar_vis,
+            active_sidebar_tab=active_tab,
+            drawer_width=drawer_w,
             column_widths=col_widths,
             visible_columns=visible_cols,
             recent_projects=list(getattr(self, "recent_projects", [])),
@@ -767,17 +784,48 @@ class ClipRenamerApp(QMainWindow):
             if len(sizes) > 1 and sizes[1] > 100:
                 self._last_sidebar_width = sizes[1]
             self.sidebar_widget.setVisible(False)
+            if hasattr(self, 'activity_strip'):
+                self.activity_strip.clear_active_tab()
         else:
             self.sidebar_widget.setVisible(True)
-            last_w = getattr(self, '_last_sidebar_width', 380)
+            last_w = getattr(self, '_last_sidebar_width', getattr(self, '_saved_drawer_width', 380))
             sizes = self.main_splitter.sizes()
             if len(sizes) > 1:
                 total_w = sum(sizes)
                 self.main_splitter.setSizes([max(100, total_w - last_w), last_w])
+            if hasattr(self, 'activity_strip') and hasattr(self, 'drawer_container'):
+                active = self.drawer_container.current_tab_id() or "inspector"
+                self.activity_strip.set_active_tab(active, emit_signal=False)
         if hasattr(self, 'sidebar_toggle_btn'):
             self.sidebar_toggle_btn.setChecked(new_state)
         if hasattr(self, 'toggle_sidebar_action'):
             self.toggle_sidebar_action.setChecked(new_state)
+
+    @Slot(str)
+    def _on_activity_tab_activated(self, tab_id: str):
+        """Handle tab activation from DSActivityStrip."""
+        if hasattr(self, 'drawer_container'):
+            self.drawer_container.set_active_page(tab_id)
+            if hasattr(self, 'table_controller'):
+                selected_clips = [
+                    self.table_controller.video_for_row(row) for row in self.table_controller.get_selected_row_indices()
+                ]
+                valid_clips = [c for c in selected_clips if c]
+                self.drawer_container.bind_active_page(valid_clips)
+
+        # If drawer was collapsed, expand it
+        if hasattr(self, 'sidebar_widget') and self.sidebar_widget.isHidden():
+            self.toggle_sidebar()
+
+    def activate_drawer_tab(self, tab_id: str):
+        """Activate the specified drawer tab via keyboard shortcut or programmatic call."""
+        if hasattr(self, 'activity_strip'):
+            self.activity_strip.set_active_tab(tab_id, emit_signal=True)
+
+    def _on_escape_key(self):
+        """Return keyboard focus to file table on Escape."""
+        if hasattr(self, 'file_table'):
+            self.file_table.setFocus()
 
     def update_selection_counter(self):
         if not hasattr(self, 'selection_count_label') or not hasattr(self, 'table_controller'):
@@ -972,8 +1020,30 @@ class ClipRenamerApp(QMainWindow):
             parent=self,
             tmdb_client=self.tmdb_client,
             settings_store=getattr(self, "settings_store", None),
+            show_header=False,
         )
-        self.sidebar_widget = self.inspector_panel
+
+        # 1. Pinned Activity Strip (36 px) flush to right seam
+        self.activity_strip = DSActivityStrip(self)
+        self.activity_strip.add_tab("inspector", "Inspector", "sliders", "Alt+1")
+        self.activity_strip.add_tab("cover_art", "Cover Art & Posters", "image", "Alt+2")
+        self.activity_strip.add_tab("mkv_props", "MKV Properties", "layers", "Alt+3")
+
+        # 2. Right Drawer Container (hosting StackedWidget)
+        self.cover_art_panel = CoverArtWireframePanel(self)
+        self.mkv_props_panel = MkvPropertiesWireframePanel(self)
+
+        self.drawer_container = RightDrawerContainer(self)
+        self.drawer_container.register_page("inspector", "CLIP INSPECTOR", self.inspector_panel)
+        self.drawer_container.register_page("cover_art", "COVER ART & POSTERS", self.cover_art_panel)
+        self.drawer_container.register_page("mkv_props", "MKV STREAM PROPERTIES", self.mkv_props_panel)
+
+        self.sidebar_widget = self.drawer_container
+
+        # Connect strip & drawer signals
+        self.activity_strip.tabActivated.connect(self._on_activity_tab_activated)
+        self.activity_strip.collapseRequested.connect(self.toggle_sidebar)
+        self.drawer_container.collapseRequested.connect(self.toggle_sidebar)
 
         # The panel is a module: the window hands clips in and receives edits out.
         self.inspector_panel.closeRequested.connect(self.toggle_sidebar)
@@ -1018,12 +1088,21 @@ class ClipRenamerApp(QMainWindow):
                     self.main_splitter.setSizes([850, 380])
                 elif not self.main_splitter.sizes() or self.main_splitter.sizes()[0] < 100:
                     self.main_splitter.setSizes([850, 380])
+            saved_tab = getattr(self, '_saved_sidebar_tab', 'inspector')
+            if hasattr(self, 'drawer_container'):
+                self.drawer_container.set_active_page(saved_tab)
             if hasattr(self, '_saved_sidebar_visible') and hasattr(self, 'sidebar_widget'):
-                self.sidebar_widget.setVisible(self._saved_sidebar_visible)
+                is_vis = self._saved_sidebar_visible
+                self.sidebar_widget.setVisible(is_vis)
+                if hasattr(self, 'activity_strip'):
+                    if is_vis:
+                        self.activity_strip.set_active_tab(saved_tab, emit_signal=False)
+                    else:
+                        self.activity_strip.clear_active_tab()
                 if hasattr(self, 'sidebar_toggle_btn'):
-                    self.sidebar_toggle_btn.setChecked(self._saved_sidebar_visible)
+                    self.sidebar_toggle_btn.setChecked(is_vis)
                 if hasattr(self, 'toggle_sidebar_action'):
-                    self.toggle_sidebar_action.setChecked(self._saved_sidebar_visible)
+                    self.toggle_sidebar_action.setChecked(is_vis)
             if getattr(self, '_saved_col_widths', None) and hasattr(self, 'table_controller'):
                 if (
                     sum(self._saved_col_widths) > self.file_table.viewport().width()
@@ -1047,16 +1126,25 @@ class ClipRenamerApp(QMainWindow):
         # 1. Top command toolbar
         main_layout.addWidget(self.command_bar)
 
-        # 2. Main Horizontal Splitter (Table on left, Sidebar on right)
+        # 2. Work Area (Splitter + Activity Strip outside the splitter)
+        self.work_area = QWidget(self.central_widget)
+        self.work_area.setObjectName("WorkAreaWidget")
+        work_layout = QHBoxLayout(self.work_area)
+        work_layout.setContentsMargins(0, 0, 0, 0)
+        work_layout.setSpacing(0)
+
+        # 3. Main Horizontal Splitter (Table on left, Drawer on right)
         self.main_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.main_splitter.addWidget(self.file_table)
-
-        # 3. Right Sidebar Inspector Panel (encapsulated in ClipInspectorPanel)
         self.main_splitter.addWidget(self.sidebar_widget)
         self.main_splitter.setCollapsible(0, False)
         self.main_splitter.setCollapsible(1, True)
         self.main_splitter.setSizes([850, 380])
-        main_layout.addWidget(self.main_splitter, 1)
+
+        work_layout.addWidget(self.main_splitter, 1)
+        work_layout.addWidget(self.activity_strip, 0)
+
+        main_layout.addWidget(self.work_area, 1)
         self._update_empty_state()
 
     def create_actions(self):
@@ -1167,6 +1255,16 @@ class ClipRenamerApp(QMainWindow):
         self.toggle_sidebar_action.setCheckable(True)
         self.toggle_sidebar_action.setChecked(True)
         self.toggle_sidebar_action.triggered.connect(self.toggle_sidebar)
+
+        # Drawer tool tabs shortcuts (Alt+1 / Alt+2 / Alt+3) & Escape navigation
+        self.tab1_shortcut = QShortcut(QKeySequence("Alt+1"), self)
+        self.tab1_shortcut.activated.connect(lambda: self.activate_drawer_tab("inspector"))
+        self.tab2_shortcut = QShortcut(QKeySequence("Alt+2"), self)
+        self.tab2_shortcut.activated.connect(lambda: self.activate_drawer_tab("cover_art"))
+        self.tab3_shortcut = QShortcut(QKeySequence("Alt+3"), self)
+        self.tab3_shortcut.activated.connect(lambda: self.activate_drawer_tab("mkv_props"))
+        self.esc_shortcut = QShortcut(QKeySequence("Escape"), self)
+        self.esc_shortcut.activated.connect(self._on_escape_key)
 
         # Log related
         self.open_log_action = QAction("Open Log File", self)
@@ -1422,6 +1520,8 @@ class ClipRenamerApp(QMainWindow):
         self.theme_manager.apply(app, theme_name)
         if hasattr(self, 'inspector_panel'):
             self.inspector_panel.refresh_theme(theme_name)
+        if hasattr(self, 'drawer_container'):
+            self.drawer_container.refresh_theme(theme_name)
         # Progress-bar specifics live in the design-system QSS (FileLoadProgressBar)
         self.update_all_icons()
 
@@ -2674,12 +2774,23 @@ class ClipRenamerApp(QMainWindow):
         except Exception:
             focused_table = None
 
+        sidebar_expanded = bool(not self.sidebar_widget.isHidden()) if hasattr(self, "sidebar_widget") else True
+        active_tab = "inspector"
+        if hasattr(self, "activity_strip") and self.activity_strip.active_tab():
+            active_tab = self.activity_strip.active_tab()
+        elif hasattr(self, "drawer_container") and self.drawer_container.current_tab_id():
+            active_tab = self.drawer_container.current_tab_id()
+
         return {
             "selection": selection,
             "open_dialogs": open_dialogs,
             "staged_edits": self._snapshot_staged_edits(),
             "probe_queue": {"pending": pending, "active": active},
             "focused_table": focused_table,
+            "sidebar": {
+                "expanded": sidebar_expanded,
+                "active_tab": active_tab,
+            },
         }
 
     def _snapshot_staged_edits(self) -> Dict[str, Dict[str, Any]]:
@@ -3752,7 +3863,10 @@ class ClipRenamerApp(QMainWindow):
         selected_clips = [
             self.table_controller.video_for_row(row) for row in self.table_controller.get_selected_row_indices()
         ]
-        self.inspector_panel.bind([clip for clip in selected_clips if clip])
+        valid_clips = [clip for clip in selected_clips if clip]
+        self.inspector_panel.bind(valid_clips)
+        if hasattr(self, 'drawer_container'):
+            self.drawer_container.bind_active_page(valid_clips)
 
     @Slot()
     def update_preview_from_form(self):
@@ -4395,6 +4509,10 @@ class ClipRenamerApp(QMainWindow):
     def _inspect_clip_by_row(self, target: Any):
         if hasattr(self, 'sidebar_widget') and self.sidebar_widget.isHidden():
             self.toggle_sidebar()
+        if hasattr(self, 'drawer_container'):
+            self.drawer_container.set_active_page("inspector")
+        if hasattr(self, 'activity_strip'):
+            self.activity_strip.set_active_tab("inspector", emit_signal=False)
         row_idx, _ = self._resolve_clip_target(target)
         if row_idx is not None and 0 <= row_idx < self.file_table.rowCount():
             self.table_controller.select_row(row_idx)

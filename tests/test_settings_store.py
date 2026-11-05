@@ -15,10 +15,32 @@ def test_default_config():
     assert cfg.collision_strategy == "ask"
     assert cfg.generate_nfo is True
     assert cfg.sidebar_visible is True
+    assert cfg.sidebar_expanded is True
+    assert cfg.active_sidebar_tab == "inspector"
+    assert cfg.drawer_width == 380
     assert cfg.tmdb_proxy_url is None
     assert cfg.active_template_preset == "Canonical (Default)"
     assert cfg.custom_naming_presets == {}
     assert cfg.extra == {}
+
+
+def test_sidebar_drawer_settings_roundtrip(tmp_path):
+    settings_file = str(tmp_path / "settings.json")
+    store = SettingsStore(settings_file)
+
+    cfg = AppConfig(
+        sidebar_expanded=False,
+        active_sidebar_tab="mkv_props",
+        drawer_width=450,
+    )
+    assert store.save(cfg) is True
+
+    store2 = SettingsStore(settings_file)
+    loaded = store2.load()
+    assert loaded.sidebar_expanded is False
+    assert loaded.sidebar_visible is False  # Synced
+    assert loaded.active_sidebar_tab == "mkv_props"
+    assert loaded.drawer_width == 450
 
 
 def test_save_load_roundtrip(tmp_path):
