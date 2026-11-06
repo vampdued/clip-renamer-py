@@ -3,8 +3,29 @@
 from __future__ import annotations
 from typing import List, Optional
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QCursor
+from PySide6.QtGui import QCursor, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QWidget
+from design_system.components.focus import DSFocusMixin
+
+
+class DSSegmentButton(DSFocusMixin, QPushButton):
+    """A segment button with the keyboard-only focus ring
+    (design-system-polish item 6).
+
+    A plain ``QPushButton`` has no hook for its own ``paintEvent``, so
+    the mixin cannot be adopted on the segments as they stand — this
+    subclass exists to carry it. Created by ``DSSegmentedTabs.add_tab``.
+    """
+
+    def __init__(self, label: str, parent: Optional[QWidget] = None):
+        super().__init__(label, parent)
+        self._ds_init_margins()
+
+    def paintEvent(self, event):  # noqa: N802 (Qt override)
+        super().paintEvent(event)
+        painter = QPainter(self)
+        self.ds_paint_focus_ring(painter)
+        painter.end()
 
 
 class DSSegmentedTabs(QFrame):
@@ -21,7 +42,7 @@ class DSSegmentedTabs(QFrame):
         self.layout.setContentsMargins(3, 3, 3, 3)
         self.layout.setSpacing(2)
 
-        self._buttons: List[QPushButton] = []
+        self._buttons: List[DSSegmentButton] = []
         self._current_index = 0
 
         if tabs:
@@ -32,7 +53,7 @@ class DSSegmentedTabs(QFrame):
 
     def add_tab(self, label: str):
         idx = len(self._buttons)
-        btn = QPushButton(label)
+        btn = DSSegmentButton(label)
         btn.setObjectName("DSSegmentTab")
         btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         btn.clicked.connect(lambda: self.set_current_index(idx))

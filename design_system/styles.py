@@ -176,10 +176,6 @@ def build_stylesheet(
             background-color: {c.BG_SUBTLE};
             border-color: {c.BORDER_DEFAULT};
         }}
-        QPushButton:focus {{
-            border: 1px solid {c.BORDER_FOCUS};
-            outline: none;
-        }}
         QPushButton:disabled {{
             background-color: {c.BG_CANVAS};
             color: {c.TEXT_DISABLED};
