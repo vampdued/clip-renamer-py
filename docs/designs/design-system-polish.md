@@ -711,8 +711,13 @@ the real laptop and each is re-justified.
    with real key presses — `QTest.keyClick` Tab to move focus
    onto the button versus `QTest.mouseClick` from another
    focused widget — assert the ring is painted for Tab and
-   not for click; edge cases `Backtab` (Shift+Tab key click)
-   and menu-bar focus. Do NOT simulate Tab with
+   not for click; edge cases `Backtab` (`QTest.keyClick` with
+   `Qt.Key.Key_Backtab`, NOT Tab with `ShiftModifier` — the
+   modifier form leaves Shift stuck down in
+   `QApplication.keyboardModifiers()` in this offscreen
+   environment, which breaks `selectRow` and everything
+   selection-dependent in later tests in the same process;
+   diagnosed 2026-11-06) and menu-bar focus. Do NOT simulate Tab with
    `setFocus(Qt.TabFocusReason)`: in this environment that
    call delivers `ActiveWindowFocusReason` instead of
    `TabFocusReason`, so the test would fail for the harness,

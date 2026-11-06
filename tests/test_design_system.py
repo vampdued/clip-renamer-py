@@ -428,10 +428,16 @@ def test_focus_ring_keyboard_only():
         assert target.ds_shows_focus_ring()
         assert orange_edge_pixels(target) > 50
 
-        # Backtab (Shift+Tab) edge case: ring paints too.
+        # Backtab edge case: use Key_Backtab, NOT Tab with ShiftModifier.
+        # QTest.keyClick with ShiftModifier leaves Shift stuck down in
+        # QApplication.keyboardModifiers() in this offscreen environment,
+        # which breaks selectRow (and everything selection-dependent) in
+        # later tests in the same process — diagnosed 2026-11-06 while
+        # chasing full-suite failures. Key_Backtab navigates backward
+        # with no modifier and leaves the modifiers clean.
         QTest.mouseClick(after, Qt.MouseButton.LeftButton)
         app.processEvents()
-        QTest.keyClick(win, Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
+        QTest.keyClick(win, Qt.Key.Key_Backtab)
         app.processEvents()
         assert app.focusWidget() is target
         assert target.ds_shows_focus_ring()
