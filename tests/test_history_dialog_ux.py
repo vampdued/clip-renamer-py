@@ -182,3 +182,24 @@ def test_history_dialog_copy_and_formatting():
         assert QApplication.clipboard().text() == "cr_yg0112f9mn"
     finally:
         dialog.close()
+
+
+def test_history_fixed_columns_fit_timestamp_and_kind():
+    """Eyeball 2026-11-06: Date & Time showed "2026-10-27 ..." and Kind
+    "Rename ..." — the old hardcoded 145/95 left no slack for the
+    timestamp or the kind label. Both columns must fit their content."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QFontMetrics
+
+    from design_system.font_config import get_ui_font
+
+    _ = QApplication.instance() or QApplication([])
+    dialog = RenameHistoryDialog(_sample_history_data(), undo_callback=lambda *a: None, data_edits=_sample_data_edits())
+    try:
+        table = dialog.summary_table
+        fm = QFontMetrics(get_ui_font(13))
+        for col, sample in [(0, "2026-10-27 12:14:16"), (1, "Rename batch"), (1, "Data edit")]:
+            area = table.columnWidth(col) - 2 * 8  # QSS HistoryTable item padding
+            assert fm.elidedText(sample, Qt.TextElideMode.ElideMiddle, area) == sample
+    finally:
+        dialog.close()

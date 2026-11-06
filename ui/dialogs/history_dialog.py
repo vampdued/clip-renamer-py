@@ -21,6 +21,7 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import Qt, QTimer, Slot
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -44,6 +45,7 @@ from design_system import (
     DSSearchInput,
     DSTableWidget,
 )
+from design_system.font_config import get_ui_font
 from design_system.tokens import SpatialTokens, active_tokens
 
 #: Row kinds carried in the selection model (column 0's UserRole).
@@ -148,8 +150,12 @@ class RenameHistoryDialog(DSDialog):
         self.summary_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
         self.summary_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
         self.summary_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        self.summary_table.setColumnWidth(0, 145)
-        self.summary_table.setColumnWidth(1, 95)
+        # Fixed columns are measured from the fonts in use, not hardcoded:
+        # the old 145/95 elided the timestamp ("2026-10-27 ...") and the
+        # kind ("Rename ...") — same zero-slack defect as the main table's
+        # fixed columns (found 2026-11-06 eyeball).
+        self.summary_table.setColumnWidth(0, self._fit_column_width("Date & Time", ["2026-10-27 12:14:16"]))
+        self.summary_table.setColumnWidth(1, self._fit_column_width("Kind", ["Rename batch", "Data edit"]))
         self.summary_table.horizontalHeader().setDefaultAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         )
@@ -333,6 +339,20 @@ class RenameHistoryDialog(DSDialog):
     # ------------------------------------------------------------------
     # Batch state helpers (per-item undo state)
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _fit_column_width(header_label: str, samples: List[str]) -> int:
+        """Width that fits a header label and its longest sample value.
+
+        Same accounting as the main table's content minimums (13px body,
+        12px semibold header, QSS cell padding + 4px slack).
+        """
+        body_fm = QFontMetrics(get_ui_font(13))
+        header_fm = QFontMetrics(get_ui_font(12, bold=True))
+        widest = header_fm.horizontalAdvance(header_label)
+        for sample in samples:
+            widest = max(widest, body_fm.horizontalAdvance(sample))
+        return widest + 2 * SpatialTokens.SPACE_2 + 4
 
     @staticmethod
     def _format_ts(raw: Any) -> str:
