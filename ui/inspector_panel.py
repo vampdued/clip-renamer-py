@@ -283,7 +283,11 @@ class ClipInspectorPanel(QWidget):
             pill = QFrame()
             pill.setProperty("class", "meta-pill")
             p_layout = QHBoxLayout(pill)
-            p_layout.setContentsMargins(4, 1, 4, 1)
+            # Tight inner margins: the three pills' sizeHints totalled
+            # ~290px against a ~288px row at a 320px panel, so any wider
+            # font (or narrower drawer) squeezed the last pill and clipped
+            # its value ("DUR 1:05:5:"). 2px here buys 12px across the row.
+            p_layout.setContentsMargins(2, 1, 2, 1)
             p_layout.setSpacing(4)
             tag = QLabel(tag_text)
             tag.setProperty("class", "meta-pill-tag")
@@ -706,6 +710,7 @@ class ClipInspectorPanel(QWidget):
         self.scene_tag_edit.clear()
         if shared["scene_tag"]:
             self.scene_tag_edit.setText(shared["scene_tag"])
+            self.scene_tag_edit.setCursorPosition(0)
         self.scene_tag_edit.setPlaceholderText("(Leave blank to keep existing)")
 
     @staticmethod
@@ -727,6 +732,10 @@ class ClipInspectorPanel(QWidget):
         editor = self._editors()[name]
         if value:
             editor.setText(value)
+            # Show the start of a long value, not the tail: setText leaves
+            # the cursor at the end and the field scrolls to it, so a long
+            # title rendered as its last words ("eason 2 S01E03 ...").
+            editor.setCursorPosition(0)
         else:
             editor.clear()
         editor.setPlaceholderText(placeholder)
@@ -857,6 +866,7 @@ class ClipInspectorPanel(QWidget):
         if clip is None:
             return
         self.scene_tag_edit.setText(str(getattr(clip, "original_basename_no_ext", "") or ""))
+        self.scene_tag_edit.setCursorPosition(0)
 
     @Slot(int)
     def _on_bulk_scene_toggled(self, state: int) -> None:
@@ -955,8 +965,10 @@ class ClipInspectorPanel(QWidget):
         url = movie_data.get("url", "")
         if title:
             self.movie_edit.setText(title)
+            self.movie_edit.setCursorPosition(0)
         if year:
             self.year_edit.setText(year)
+            self.year_edit.setCursorPosition(0)
         self.set_movie_link(url)
         self.editsApplied.emit()
         self.movieChosen.emit(movie_data)
