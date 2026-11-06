@@ -128,10 +128,6 @@ def build_stylesheet(
         QLineEdit#PillSearch:hover, QLineEdit#CommandBarSearch:hover, QLineEdit#SearchFilterEdit:hover {{
             border-color: {c.BORDER_STRONG};
         }}
-        QLineEdit#PillSearch:focus, QLineEdit#CommandBarSearch:focus, QLineEdit#SearchFilterEdit:focus {{
-            border: 1px solid {c.BORDER_FOCUS};
-            background-color: {c.BG_SURFACE};
-        }}
         QLabel#SelectionCountPill {{
             background-color: {c.BG_HOVER};
             color: {c.TEXT_SECONDARY};
@@ -357,7 +353,7 @@ def build_stylesheet(
         QLineEdit:hover, QTextEdit:hover, QPlainTextEdit:hover, QComboBox:hover, QSpinBox:hover {{
             border-color: {c.BORDER_STRONG};
         }}
-        QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus {{
+        QTextEdit:focus, QPlainTextEdit:focus, QSpinBox:focus {{
             border: 1px solid {c.BORDER_FOCUS};
             background-color: {c.BG_SURFACE};
         }}

@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 import tmdb
-from design_system import DSButton, DSDialog
+from design_system import DSButton, DSDialog, DSLineEdit
 
 
 _CHECK_TIMEOUT = 10.0
@@ -117,14 +117,14 @@ class TmdbTokenDialog(DSDialog):
         intro.setWordWrap(True)
         intro.setProperty("class", "hint-label")
 
-        self.token_edit = QLineEdit(self)
+        self.token_edit = DSLineEdit(parent=self)
         self.token_edit.setObjectName("tmdbTokenEdit")
         self.token_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.token_edit.setPlaceholderText("Paste your TMDB Read Access Token (optional if using Worker)")
         self.token_edit.setClearButtonEnabled(True)
         self.token_edit.textChanged.connect(self._on_token_changed)
 
-        self.proxy_edit = QLineEdit(self)
+        self.proxy_edit = DSLineEdit(parent=self)
         self.proxy_edit.setObjectName("tmdbProxyEdit")
         self.proxy_edit.setPlaceholderText("e.g. https://clip-renamer-tmdb-worker.yourname.workers.dev (optional)")
         self.proxy_edit.setClearButtonEnabled(True)

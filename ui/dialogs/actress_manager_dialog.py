@@ -27,7 +27,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QInputDialog,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -46,7 +45,7 @@ from dispatcher import dispatch, gui_context
 from ui.dialogs.tmdb_import_dialog import TmdbImportDialog
 from ui.tmdb_worker import TmdbEnrichmentWorker
 from design_system import DSButton, clamp_dialog_to_screen
-from design_system.components.input import DSSearchInput
+from design_system.components.input import DSLineEdit, DSSearchInput
 from design_system.icons import get_icon
 from design_system.tokens import active_tokens, SpatialTokens
 
@@ -227,16 +226,16 @@ class ManualAddActressDialog(QDialog):
         form_layout = QFormLayout()
         form_layout.setSpacing(8)
 
-        self.name_edit = QLineEdit()
+        self.name_edit = DSLineEdit()
         self.name_edit.setPlaceholderText("Full actress name (e.g. Scarlett Johansson)")
         form_layout.addRow("Name:", self.name_edit)
 
-        self.code_edit = QLineEdit()
+        self.code_edit = DSLineEdit()
         self.code_edit.setText(suggested_code)
         self.code_edit.setPlaceholderText("Codebook identifier (e.g. HN45)")
         form_layout.addRow("Code:", self.code_edit)
 
-        self.aliases_edit = QLineEdit()
+        self.aliases_edit = DSLineEdit()
         self.aliases_edit.setPlaceholderText("Optional: comma-separated aliases")
         form_layout.addRow("Aliases:", self.aliases_edit)
 
@@ -306,11 +305,11 @@ class EditAliasesDialog(QDialog):
         name_display.setFont(name_font)
         form_layout.addRow("Actress:", name_display)
 
-        self.code_edit = QLineEdit()
+        self.code_edit = DSLineEdit()
         self.code_edit.setText(current_code)
         form_layout.addRow("Code:", self.code_edit)
 
-        self.aliases_edit = QLineEdit()
+        self.aliases_edit = DSLineEdit()
         self.aliases_edit.setText(", ".join(current_aliases))
         self.aliases_edit.setPlaceholderText("Comma-separated aliases")
         form_layout.addRow("Aliases:", self.aliases_edit)

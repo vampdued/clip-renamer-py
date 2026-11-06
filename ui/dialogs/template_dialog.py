@@ -5,18 +5,16 @@ from __future__ import annotations
 from typing import Dict, Optional
 
 from PySide6.QtWidgets import (
-    QComboBox,
     QFrame,
     QHBoxLayout,
     QInputDialog,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QVBoxLayout,
     QWidget,
 )
 
-from design_system import DSButton, DSDialog
+from design_system import DSButton, DSComboBox, DSDialog, DSLineEdit
 from template_engine import FACTORY_PRESETS, TemplateEngine
 
 
@@ -61,7 +59,7 @@ class TemplateBuilderDialog(DSDialog):
         preset_label.setProperty("class", "field-label")
         preset_bar.addWidget(preset_label)
 
-        self.preset_combo = QComboBox()
+        self.preset_combo = DSComboBox()
         self.preset_combo.addItems(list(self.all_presets.keys()))
         self.preset_combo.setCurrentText(self.active_preset_name)
         self.preset_combo.currentTextChanged.connect(self._on_preset_selected)
@@ -96,7 +94,8 @@ class TemplateBuilderDialog(DSDialog):
         pattern_header.addWidget(self.folder_helper_btn)
         pattern_layout.addLayout(pattern_header)
 
-        self.pattern_edit = QLineEdit(self.active_pattern)
+        self.pattern_edit = DSLineEdit()
+        self.pattern_edit.setText(self.active_pattern)
         self.pattern_edit.setObjectName("TemplatePatternEdit")
         self.pattern_edit.textChanged.connect(self._on_pattern_text_changed)
         pattern_layout.addWidget(self.pattern_edit)

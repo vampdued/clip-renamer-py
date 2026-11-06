@@ -2,7 +2,7 @@
 
 from design_system.components.button import DSButton
 from design_system.components.focus import DSFocusMixin
-from design_system.components.input import DSLineEdit, DSSearchInput
+from design_system.components.input import DSComboBox, DSLineEdit, DSSearchInput
 from design_system.components.card import DSCard
 from design_system.components.tabs import DSSegmentedTabs
 from design_system.components.table import DSTableWidget
@@ -15,6 +15,7 @@ from design_system.components.activity_strip import DSActivityStrip
 __all__ = [
     "DSButton",
     "DSFocusMixin",
+    "DSComboBox",
     "DSLineEdit",
     "DSSearchInput",
     "DSCard",

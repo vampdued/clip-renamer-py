@@ -27,7 +27,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QProgressBar,
     QScrollArea,
@@ -37,7 +36,7 @@ from PySide6.QtWidgets import (
 
 import tmdb
 from ui.dialogs.tmdb_token_dialog import TmdbTokenDialog
-from design_system import DSButton, DSDialog
+from design_system import DSButton, DSDialog, DSLineEdit
 from design_system.tokens import active_tokens, SpatialTokens
 
 PORTRAIT_W = 50
@@ -436,7 +435,7 @@ class TmdbImportDialog(DSDialog):
         search_box_layout = QHBoxLayout()
         search_box_layout.setSpacing(8)
 
-        self.search_edit = QLineEdit()
+        self.search_edit = DSLineEdit()
         self.search_edit.setPlaceholderText("e.g. Margot Robbie, https://www.themoviedb.org/person/115440, 234352…")
         self.search_edit.returnPressed.connect(self.start_search)
         self.search_edit.setClearButtonEnabled(True)

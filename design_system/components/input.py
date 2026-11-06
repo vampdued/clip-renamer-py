@@ -3,13 +3,14 @@
 from __future__ import annotations
 from typing import Optional
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QLineEdit, QWidget
+from PySide6.QtGui import QAction, QPainter
+from PySide6.QtWidgets import QComboBox, QLineEdit, QWidget
+from design_system.components.focus import DSFocusMixin
 from design_system.icons import get_icon, register_icon_target
 from design_system.tokens import active_tokens
 
 
-class DSLineEdit(QLineEdit):
+class DSLineEdit(DSFocusMixin, QLineEdit):
     """Standard modern line edit with optional leading vector icon and clear action."""
 
     def __init__(
@@ -20,6 +21,7 @@ class DSLineEdit(QLineEdit):
         parent: Optional[QWidget] = None,
     ):
         super().__init__(parent)
+        self._ds_init_margins()
         if placeholder:
             self.setPlaceholderText(placeholder)
 
@@ -53,6 +55,39 @@ class DSLineEdit(QLineEdit):
                 color_override=self._leading_icon_color,
                 size=self._leading_icon_size,
             )
+
+    def _ds_init_margins(self) -> None:
+        # Item 5 geometry fix: QLineEdit's sizeHint includes contents
+        # margins, so the shared helper's 4px reservation grows the
+        # widget by 8px (measured: 151x38 vs plain 143x30). The QSS
+        # padding already clears the ring's 3px inset, so no margin is
+        # reserved here — the ring paints over the padding zone.
+        return None
+
+    def paintEvent(self, event):  # noqa: N802 (Qt override)
+        super().paintEvent(event)
+        painter = QPainter(self)
+        self.ds_paint_focus_ring(painter)
+        painter.end()
+
+
+class DSComboBox(DSFocusMixin, QComboBox):
+    """Combo box with the keyboard-only focus ring (design-system-polish item 5).
+
+    Created because no DS combo existed: combos were plain ``QComboBox``
+    styled by QSS, with no hook for a ``paintEvent``. Constructor takes
+    the same arguments as the plain usage it replaces.
+    """
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._ds_init_margins()
+
+    def paintEvent(self, event):  # noqa: N802 (Qt override)
+        super().paintEvent(event)
+        painter = QPainter(self)
+        self.ds_paint_focus_ring(painter)
+        painter.end()
 
 
 class DSSearchInput(DSLineEdit):

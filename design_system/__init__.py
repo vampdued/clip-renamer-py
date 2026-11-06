@@ -19,6 +19,7 @@ from design_system.icons import get_icon, set_global_icon_color, get_qss_icon_pa
 from design_system.brand import get_brand_mark_pixmap, get_brand_lockup_pixmap, resolve_brand_asset_path
 from design_system.components import (
     DSButton,
+    DSComboBox,
     DSLineEdit,
     DSSearchInput,
     DSCard,
@@ -111,6 +112,7 @@ __all__ = [
     "get_brand_lockup_pixmap",
     "resolve_brand_asset_path",
     "DSButton",
+    "DSComboBox",
     "DSLineEdit",
     "DSSearchInput",
     "DSCard",
