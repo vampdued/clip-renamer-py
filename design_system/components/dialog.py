@@ -89,7 +89,7 @@ class DSDialog(QDialog):
         self._clamped_once = False
 
         self.root_layout = QVBoxLayout(self)
-        self.root_layout.setContentsMargins(20, 18, 20, 18)
+        self.root_layout.setContentsMargins(24, 24, 24, 24)  # kit: 24px dialog padding
         self.root_layout.setSpacing(14)
 
         # Header Row

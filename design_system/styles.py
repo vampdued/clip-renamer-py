@@ -434,7 +434,7 @@ def build_stylesheet(
             background-color: {c.BG_SURFACE};
         }}
         QCheckBox::indicator:hover {{
-            border-color: {c.ACCENT_PRIMARY};
+            border-color: {c.BORDER_STRONG};
         }}
         QCheckBox::indicator:checked {{
             background-color: {c.ACCENT_PRIMARY};
@@ -573,11 +573,6 @@ def build_stylesheet(
             color: {c.BADGE_SDR_FG};
             border: 1px solid {c.BADGE_SDR_BORDER};
         }}
-        QLabel.badge-accent {{
-            background-color: {c.ACCENT_PRIMARY};
-            color: {c.TEXT_ON_ACCENT};
-            border: 1px solid {c.ACCENT_PRIMARY};
-        }}
         QLabel.badge-muted {{
             background-color: {c.BADGE_MUTED_BG};
             color: {c.BADGE_MUTED_FG};
@@ -629,7 +624,7 @@ def build_stylesheet(
 
         /* === Menus & Popups === */
         QMenu {{
-            background-color: {c.BG_ELEVATED};
+            background-color: {c.BG_SURFACE};
             color: {c.TEXT_PRIMARY};
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_LG}px;
@@ -732,7 +727,7 @@ def build_stylesheet(
         QLabel#PreviewText {{
             font-family: {t.FONT_FAMILY_MONO};
             font-size: {t.SIZE_MONO}px;
-            color: {c.ACCENT_PRIMARY};
+            color: {c.TEXT_PRIMARY};
             font-weight: {t.WEIGHT_SEMIBOLD};
         }}
         QFrame.panel-inset {{
@@ -749,7 +744,7 @@ def build_stylesheet(
         }}
         QFrame#ActressResultCard:hover {{
             background-color: {c.BG_HOVER};
-            border-color: {c.ACCENT_PRIMARY};
+            border-color: {c.BORDER_STRONG};
         }}
         QFrame#ActressResultCard[selected="true"] {{
             background-color: {c.SELECTION_BG};
@@ -782,7 +777,7 @@ def build_stylesheet(
             font-size: {t.SIZE_MONO}px;
         }}
         QLabel#TemplatePreviewResult {{
-            color: {c.ACCENT_PRIMARY};
+            color: {c.TEXT_PRIMARY};
             font-family: {t.FONT_FAMILY_MONO};
             font-size: {t.SIZE_MONO}px;
             font-weight: {t.WEIGHT_SEMIBOLD};
@@ -869,7 +864,7 @@ def build_stylesheet(
             background-color: {c.BG_SURFACE};
             color: {c.TEXT_PRIMARY};
             font-weight: {t.WEIGHT_SEMIBOLD};
-            border: 1px solid {c.ACCENT_PRIMARY};
+            border: 1px solid {c.BORDER_DEFAULT};
         }}
         QPushButton#HistoryFilterTab:focus {{
             border: 1px solid {c.BORDER_FOCUS};
@@ -947,8 +942,8 @@ def build_stylesheet(
             background-color: {c.BG_SURFACE};
         }}
         QTabBar::tab {{
-            background-color: {c.BG_CANVAS};
-            color: {c.TEXT_MUTED};
+            background-color: transparent;
+            color: {c.TEXT_SECONDARY};
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_MD}px;
             padding: 5px 14px;
@@ -957,9 +952,9 @@ def build_stylesheet(
             font-size: {t.SIZE_CAPTION}px;
         }}
         QTabBar::tab:selected {{
-            background-color: {c.ACCENT_PRIMARY};
-            color: {c.TEXT_ON_ACCENT};
-            border-color: {c.ACCENT_PRIMARY};
+            background-color: {c.BG_ELEVATED};
+            color: {c.TEXT_PRIMARY};
+            border-color: {c.BORDER_DEFAULT};
         }}
         QTabBar::tab:hover:!selected {{
             background-color: {c.BG_HOVER};
@@ -1008,7 +1003,7 @@ def build_stylesheet(
         QToolButton.activity-strip-tab {{
             background-color: transparent;
             border: 1px solid transparent;
-            border-radius: {s.RADIUS_SM}px;
+            border-radius: {s.RADIUS_MD}px;
             min-width: 32px;
             max-width: 32px;
             min-height: 32px;
@@ -1104,8 +1099,8 @@ def build_stylesheet(
         }}
         QPushButton#CopyPreviewBtn:hover {{
             background-color: {c.BG_HOVER};
-            color: {c.ACCENT_PRIMARY};
-            border-color: {c.ACCENT_PRIMARY};
+            color: {c.TEXT_PRIMARY};
+            border-color: {c.BORDER_STRONG};
         }}
         QFrame#ThumbnailBox {{
             background-color: {c.BG_INSET};
@@ -1136,7 +1131,7 @@ def build_stylesheet(
             font-weight: {t.WEIGHT_BOLD};
         }}
         QLabel.cast-chip, QPushButton.cast-chip {{
-            background-color: {c.BG_HOVER};
+            background-color: {c.BG_ELEVATED};
             color: {c.TEXT_SECONDARY};
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_PILL}px;
@@ -1146,13 +1141,13 @@ def build_stylesheet(
             min-height: 16px;
         }}
         QLabel.cast-chip:hover, QPushButton.cast-chip:hover {{
-            border-color: {c.ACCENT_PRIMARY};
+            border-color: {c.BORDER_STRONG};
             color: {c.TEXT_PRIMARY};
         }}
         QLabel.cast-chip[selected="true"], QPushButton.cast-chip[active="true"] {{
-            background-color: {c.SELECTION_BG};
-            color: {c.SELECTION_FG};
-            border-color: {c.ACCENT_PRIMARY};
+            background-color: {c.BG_ELEVATED};
+            color: {c.TEXT_PRIMARY};
+            border-color: {c.BORDER_DEFAULT};
         }}
 
         /* === Heroine Chips Input Component === */
@@ -1328,7 +1323,7 @@ def build_stylesheet(
             background: transparent;
         }}
         QScrollBar::handle:vertical:pressed, QScrollBar::handle:horizontal:pressed {{
-            background: {c.ACCENT_PRIMARY};
+            background: {c.BORDER_STRONG};
         }}
         QAbstractScrollArea::corner {{
             background: transparent;
