@@ -442,3 +442,67 @@ def test_focus_ring_keyboard_only():
         assert Qt.FocusReason.MenuBarFocusReason in _KEYBOARD_REASONS
     finally:
         win.close()
+
+
+def _relative_luminance(hex_color: str) -> float:
+    """WCAG 2.x relative luminance for a #RRGGBB colour."""
+    r, g, b = (int(hex_color[i : i + 2], 16) / 255 for i in (1, 3, 5))
+    channels = tuple(c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in (r, g, b))
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+
+
+def _contrast_ratio(foreground: str, background: str) -> float:
+    """WCAG contrast ratio between two #RRGGBB colours."""
+    light = max(_relative_luminance(foreground), _relative_luminance(background))
+    dark = min(_relative_luminance(foreground), _relative_luminance(background))
+    return (light + 0.05) / (dark + 0.05)
+
+
+def test_derived_pressed_and_hover_values():
+    """Item 14: S2's derived fills equal the values named in item 11,
+    and the token pairs they are computed against pass WCAG AA (4.5:1
+    for text). The pairs are the authoritative list in item 14:
+    primary/text-on-accent, commit/text-on-commit,
+    danger/text-on-danger, both themes. (The full machine-checked
+    suite lands in Slice 3, item 35; these Stage 1 assertions cover
+    only the pairs S2 derives from.)"""
+    for tokens in (get_tokens("light"), get_tokens("dark")):
+        assert tokens.ACCENT_PRIMARY_HOVER == "#ff7419"
+        assert tokens.ACCENT_PRIMARY_PRESSED == "#e85c00"
+        assert tokens.ACCENT_COMMIT_HOVER == "#ff7419"
+        assert tokens.ACCENT_COMMIT_PRESSED == "#e85c00"
+        assert tokens.TEXT_ON_DANGER == "#ffffff"
+
+    light = get_tokens("light")
+    dark = get_tokens("dark")
+    # Danger hover is the one literal that is NOT derived (item 11).
+    assert light.ACCENT_DANGER_HOVER == "#b02521"
+    assert dark.ACCENT_DANGER_HOVER == "#d13b40"
+    assert light.ACCENT_DANGER_PRESSED == "#a0221e"
+    assert dark.ACCENT_DANGER_PRESSED == "#be363a"
+    assert light.GHOST_PRESSED == "#d3d5d7"
+    assert dark.GHOST_PRESSED == "#2f3135"
+
+    pairs = []
+    for theme, tokens in (("light", light), ("dark", dark)):
+        for state, fill in (
+            ("base", tokens.ACCENT_PRIMARY),
+            ("hover", tokens.ACCENT_PRIMARY_HOVER),
+            ("pressed", tokens.ACCENT_PRIMARY_PRESSED),
+        ):
+            pairs.append((f"{theme} primary {state}", fill, tokens.TEXT_ON_ACCENT))
+        for state, fill in (
+            ("base", tokens.ACCENT_COMMIT),
+            ("hover", tokens.ACCENT_COMMIT_HOVER),
+            ("pressed", tokens.ACCENT_COMMIT_PRESSED),
+        ):
+            pairs.append((f"{theme} commit {state}", fill, tokens.TEXT_ON_COMMIT))
+        for state, fill in (
+            ("hover", tokens.ACCENT_DANGER_HOVER),
+            ("pressed", tokens.ACCENT_DANGER_PRESSED),
+        ):
+            pairs.append((f"{theme} danger {state}", fill, tokens.TEXT_ON_DANGER))
+
+    for name, fill, text in pairs:
+        ratio = _contrast_ratio(text, fill)
+        assert ratio >= 4.5, f"{name}: {text} on {fill} is {ratio:.2f}:1, below WCAG AA 4.5:1"
