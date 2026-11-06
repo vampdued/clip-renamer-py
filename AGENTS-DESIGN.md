@@ -1,4 +1,4 @@
-# Video Clip Renamer Pro: Design and UI Guide for AI Agents
+# Video Clip Renamer Pro: Design and UI Guide for AI Agents (Blue edition)
 
 Read this file fully before you change any UI, color, icon, copy or brand asset in this repository. If a rule here conflicts with an existing pattern in the code, follow this file and mention the conflict in your summary.
 
@@ -7,14 +7,23 @@ Read this file fully before you change any UI, color, icon, copy or brand asset 
 - Desktop app built with **Python 3.10+ and PySide6**. Presentation code is in `ui/` and `design_system/`. Business logic (`rename_engine.py`, `template_engine.py`, `control_plane.py`, `database/`) is headless and must not import from `ui/`.
 - Platform target is **Windows first**. Supported themes are **dark (default)** and **light**.
 - Tooling: `uv`, `ruff`, `pytest`. See section 13 for the verification gate.
-- Brand personality: bold, energetic, modern, confident, tech-oriented. Visual style: minimalist, geometric, flat, premium.
+- Brand personality: **clean, minimal, calm, precise, trustworthy.** Visual style: minimalist, geometric, flat. **Ship the light theme as the default** and keep dark at equal quality.
+
+## 1b. Design direction: clean and minimal
+
+- **90 / 9 / 1 rule:** about 90% neutral surfaces, 9% text and borders, 1% blue accent. If a screen looks blue, remove blue.
+- **Flat and quiet:** 1 px hairline borders, no shadows except under menus and dialogs, one 6 px radius on controls, generous spacing.
+- **One typeface family:** Inter for all UI text. Monospace only for filenames, IDs and paths.
+- **Neutral by default:** normal states are gray text with a small icon. Color is for real exceptions (failure, warning, the one primary action).
+- **Fewer chips and badges:** show ordinary values (1080p, SDR) as plain text. Use a chip only for notable values (2160p, 480p, HDR10+, Dolby Vision).
+- **Fewer controls on screen:** if an action is rare, move it into a menu rather than adding another button.
 
 ## 2. Non-negotiable rules
 
 1. **No hardcoded colors in widgets.** Every color comes from the theme tokens in section 4. Do not write hex values or `QColor("#...")` in `ui/` code.
-2. **Orange is a budget, not a default** (section 5). One solid orange button per view.
-3. **Never put white text on brand orange.** Use charcoal `#202124` (5.45:1). White on orange is 2.95:1 and fails WCAG AA.
-4. **Never use orange as body text on white.** Use the "accent as text" token instead.
+2. **Blue is a budget, not a default** (section 5). One solid blue button per view.
+3. **Never put white text on brand blue.** Use charcoal `#202124` (5.03:1). White on `#4C8DFF` is 3.2:1 and fails WCAG AA for normal text.
+4. **Never use `#4C8DFF` as text on white (3.2:1).** Use the `accent_text` token (`#2B5FD9`, 5.61:1) instead.
 5. **Flat design only:** no gradients, glows, bevels or decorative shadows in the app UI. The only allowed shadow is a subtle one under menus, popups and dialogs.
 6. **Do not recolor, stretch, rotate, outline or add effects to the logo.** Use the supplied files only (section 10).
 7. **Do not add text, play buttons, pencils or extra symbols to the logo or app icon.**
@@ -28,11 +37,11 @@ These three colors define the brand and appear in the logo, app icon, marketing 
 
 | Name | HEX |
 |---|---|
-| Brand orange | `#FF6500` |
+| Brand blue | `#4C8DFF` |
 | Deep charcoal | `#202124` |
 | Pure white | `#FFFFFF` |
 
-The app UI needs more than these three: neutrals for surfaces and text, and muted status colors. Use the tokens below.
+The app UI needs more than these three: neutrals for surfaces and text, and muted status colors. Use the tokens below. Brand blue has two jobs in the UI: the single primary action and a few small markers (section 5).
 
 ## 4. UI color tokens
 
@@ -40,40 +49,20 @@ Create or update the tokens in the design system package (for example `design_sy
 
 ```python
 DARK = dict(
-    bg="#1B1C1F",
-    surface="#202124",
-    raised="#2A2B2F",
-    hover="#34363A",
-    line="#3B3C40",
-    text="#F1F3F4",
-    text2="#B4B7BC",
-    text3="#8A8D93",
-    accent="#FF6500",
-    accent_hover="#FF7A26",
-    accent_press="#E65A00",
-    on_accent="#202124",
-    accent_text="#FF8A3D",
-    success="#3FB27F",
-    warning="#E8B931",
-    danger="#E5484D",
+    bg="#1B1C1F", surface="#202124", raised="#26272B", hover="#2E3035",
+    line="#34363A",
+    text="#F1F3F4", text2="#B4B7BC", text3="#8A8D93",
+    accent="#4C8DFF", accent_hover="#6AA0FF", accent_press="#4888F8",
+    on_accent="#202124", accent_text="#4C8DFF",
+    success="#3FB27F", warning="#E8B931", danger="#FF6A45",
 )
 LIGHT = dict(
-    bg="#F4F5F6",
-    surface="#FFFFFF",
-    raised="#F1F2F4",
-    hover="#E8EAED",
-    line="#E3E5E8",
-    text="#202124",
-    text2="#5F6368",
-    text3="#6B7076",
-    accent="#FF6500",
-    accent_hover="#FF7A26",
-    accent_press="#E65A00",
-    on_accent="#202124",
-    accent_text="#B84300",
-    success="#1E7A45",
-    warning="#8A6500",
-    danger="#C9302C",
+    bg="#F6F7F8", surface="#FFFFFF", raised="#F1F3F5", hover="#E9ECEF",
+    line="#E6E8EB",
+    text="#202124", text2="#5F6368", text3="#6B7076",
+    accent="#4C8DFF", accent_hover="#6AA0FF", accent_press="#4888F8",
+    on_accent="#202124", accent_text="#2B5FD9",
+    success="#1E7A45", warning="#8A6500", danger="#C2381A",
 )
 ```
 
@@ -87,30 +76,31 @@ Token usage:
 | `hover` | Hover fill for rows, buttons and menu items |
 | `line` | 1 px borders and dividers |
 | `text` / `text2` / `text3` | Primary, secondary, tertiary and placeholder text |
-| `text3` | Use only on `surface`, never on `raised`, because contrast drops below 4.5:1 |
+| `text3` | Use only on `surface` or `bg`, never on `raised`, because contrast drops to about 4.48:1 |
 | `accent` | Primary button fill, selection bar, focus ring, progress |
 | `on_accent` | Text and icons on an accent fill |
-| `accent_text` | Orange used as text or a link, which meets AA in each theme |
-| `success` / `warning` / `danger` | Status only, always paired with an icon or label |
+| `accent_text` | Blue used as text or a link. Use on `surface` or `bg`, where it meets AA in each theme |
+| `success` / `warning` / `danger` | Status only, always paired with an icon or label. Danger is a red-orange, clearly different from blue |
 
-## 5. The orange budget
+## 5. The accent budget
 
-Orange must cover **well under 5% of the pixels** on any screen.
+Blue must cover **about 1% of the pixels** and never more than 5% on any screen.
 
-**Orange is allowed only for:**
+**Blue is allowed only for:**
 
-1. The **single primary action** of the current view (one solid orange button).
+1. The **single primary action** of the current view (one solid blue button).
 2. The **selection indicator**: a 2 px bar on the left edge of the selected row, not a full-row tint.
 3. The **keyboard focus ring** on every control (2 px, 2 px offset).
 4. The **Clip ID** (`cr_xxxxxxxxxx`) inside the filename preview.
 5. **Progress** bars and activity indicators.
-6. **Brand moments:** empty-state illustration, About dialog, splash screen, app icon.
+6. **Links** (using `accent_text`) and **brand moments:** empty-state illustration, About dialog, splash screen, app icon.
 
-**Orange is not allowed for:**
+**Blue is not allowed for:**
 
 - Secondary buttons, toolbar buttons that are not the primary action, tab backgrounds, filter pills, table borders, or whole-row highlights.
 - Informational text such as TMDB IDs, counts or labels.
 - Entire text blocks such as the full filename preview.
+- Success states (use green) or warnings (use amber). Blue is for action and identity, not status.
 
 If you are unsure, use a neutral.
 
@@ -161,7 +151,7 @@ If you are unsure, use a neutral.
 ### Table (`DSTableWidget`)
 
 - Header: `surface`, 12 px semibold `text2`, bottom border `line`.
-- Selected row: `hover` fill plus the 2 px orange bar on the left. Do not tint the entire row orange.
+- Selected row: `hover` fill plus the 2 px blue bar on the left. Do not tint the entire row blue.
 - Cells: values that are normal (for example 1080p, SDR) are **plain muted text**. Only notable values (2160p, 480p, HDR10+, Dolby Vision) get a chip.
 - Long names: **elide in the middle**, so the Clip ID and extension at the end stay visible.
 - Numeric columns are right-aligned. Sorting stays natural and semantic.
@@ -178,21 +168,21 @@ If you are unsure, use a neutral.
 
 ### Menus and dialogs
 
-- Menus: `surface`, 1 px `line` border, radius 10 px, item height 32 px, hover `hover`. Checked items use a check icon in `text`, not orange.
-- Dialogs: `surface`, 24 px padding, title 18 px bold. Footer: Cancel (secondary) on the left of the confirm button. Confirm is the only orange button, and it is labeled with a verb (Save changes, Rename 12 clips).
-- Tabs and segmented controls: selected segment uses `raised` with `text`, and unselected segments use `text2`. Do not fill tabs with orange.
+- Menus: `surface`, 1 px `line` border, radius 10 px, item height 32 px, hover `hover`. Checked items use a check icon in `text`, not blue.
+- Dialogs: `surface`, 24 px padding, title 18 px bold. Footer: Cancel (secondary) on the left of the confirm button. Confirm is the only blue button, and it is labeled with a verb (Save changes, Rename 12 clips).
+- Tabs and segmented controls: selected segment uses `raised` with `text`, and unselected segments use `text2`. Do not fill tabs with blue.
 
 ## 9. Screen specs
 
 **Main window**
 - Toolbar left: Add Files, undo and redo, Select, Remove. Center: search. Right: Template selector, column-layout toggle, inspector toggle.
 - Add Files is **neutral secondary** once at least one clip is loaded. It is primary only in the empty-state drop zone.
-- Inspector toggle active state: `raised` fill, no orange border.
+- Inspector toggle active state: `raised` fill, no blue border.
 - Footer: file count, History (tertiary), **Rename Selected as the single primary button**. It shows the count, for example "Rename 12 clips".
 - Update Selected Clip in the inspector is **secondary**.
 
 **Empty state**
-- One orange Add Files button inside the drop zone. The toolbar copy is neutral. Dashed border uses `line`, not orange. The logo mark may appear in full color.
+- One blue Add Files button inside the drop zone. The toolbar copy is neutral. Dashed border uses `line`, not blue. The logo mark may appear in full color.
 
 **Clip inspector**
 - Section titles 12 px semibold `text2`. Labels `text2`. Fields use the input spec.
@@ -202,7 +192,7 @@ If you are unsure, use a neutral.
 - Tabs (Clip Records, Performer Registry, Library Store) use the neutral segmented style.
 - Filter pills (All, Favorites) neutral, selected uses `raised`.
 - Table border `line`. TMDB IDs are `text2`. A linked performer shows a small check icon in `success`.
-- Only **Save Changes** is orange. Add from TMDB, Enrich via TMDB, Add Manually and Edit Aliases are secondary. Delete Selected is destructive.
+- Only **Save Changes** is blue. Add from TMDB, Enrich via TMDB, Add Manually and Edit Aliases are secondary. Delete Selected is destructive.
 
 **Settings menu**
 - Check marks in `text`. Submenu arrows `text3`. Dividers `line`.
@@ -219,7 +209,7 @@ If you are unsure, use a neutral.
 ## 11. Accessibility
 
 - Text contrast at least **4.5:1** (3:1 for text 18 px or larger and for UI graphics).
-- Reference ratios: charcoal on white 16.1, white on charcoal 16.1, charcoal on orange 5.45, orange on charcoal 5.45, orange on white 2.95 (not allowed for text), white on orange 2.95 (not allowed).
+- Reference ratios: charcoal on white 16.1, white on charcoal 16.1, charcoal on blue 5.03, blue on charcoal 5.03, blue on white 3.2 (not allowed for text), white on blue 3.2 (not allowed for text).
 - Never rely on color alone. Status needs an icon or text label as well.
 - All controls reachable by keyboard with a visible focus ring. Keep the documented shortcuts working (Ctrl+O, Ctrl+S, Ctrl+F, Ctrl+B and so on).
 - Minimum click target 28 px high for dense toolbars, 32 px elsewhere.
@@ -251,21 +241,19 @@ uv run pytest
 
 ```python
 def lum(h):
-    c = [int(h[i : i + 2], 16) / 255 for i in (1, 3, 5)]
-    c = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in c]
-    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
-
-
+    c = [int(h[i:i+2], 16) / 255 for i in (1, 3, 5)]
+    c = [v / 12.92 if v <= .03928 else ((v + .055) / 1.055) ** 2.4 for v in c]
+    return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]
 def ratio(a, b):
     hi, lo = sorted((lum(a), lum(b)), reverse=True)
-    return (hi + 0.05) / (lo + 0.05)
+    return (hi + .05) / (lo + .05)
 ```
 
 ## 14. Definition of done
 
 - [ ] No hardcoded hex colors remain in `ui/` or `design_system/` outside the token file.
-- [ ] Each view has at most one solid orange button, and the orange budget in section 5 is respected.
-- [ ] No white text on orange anywhere.
+- [ ] Each view has at most one solid blue button, and the blue budget in section 5 is respected.
+- [ ] No white text on blue anywhere.
 - [ ] Dark and light themes both checked on the main window, empty state, inspector, menus and Database Manager.
 - [ ] All states (hover, pressed, focus, disabled, selected) work.
 - [ ] Tables elide in the middle and the Clip ID stays visible.
@@ -276,7 +264,7 @@ def ratio(a, b):
 ## 15. Do not
 
 - Do not introduce new accent colors, gradients, glows or heavy shadows.
-- Do not use orange for hover on neutral controls.
+- Do not use blue for hover on neutral controls.
 - Do not restyle widgets individually when a design-system component exists.
 - Do not change filenames, Clip ID generation, template tokens or rename behavior as part of a visual task.
 - Do not add decorative animation, emoji or stock icons that do not match the 1.5 px outline set.
