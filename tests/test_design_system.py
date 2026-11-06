@@ -506,3 +506,68 @@ def test_derived_pressed_and_hover_values():
     for name, fill, text in pairs:
         ratio = _contrast_ratio(text, fill)
         assert ratio >= 4.5, f"{name}: {text} on {fill} is {ratio:.2f}:1, below WCAG AA 4.5:1"
+
+
+def test_current_row_ring_rendered():
+    """Item 18: the current-row ring renders on the current row's
+    bounding rect, selected rows keep their selection rendering, and
+    a current row that is also selected shows both.
+
+    Edge-row counting only: text subpixel AA produces orange-ish
+    fringe pixels inside a row band, so the assertion counts the
+    ring colour on the row's top/bottom edge rows, where text never
+    reaches.
+    """
+    from PySide6.QtWidgets import QTableWidgetItem, QVBoxLayout, QWidget
+
+    def orange_on_edge_row(img, y):
+        count = 0
+        for x in range(img.width()):
+            px = img.pixelColor(x, y)
+            if px.red() > 200 and px.green() < 150 and px.blue() < 80:
+                count += 1
+        return count
+
+    ThemeManager().apply(app, "light")
+    win = QWidget()
+    layout = QVBoxLayout(win)
+    table = DSTableWidget(3, 2)
+    for row in range(3):
+        table.setItem(row, 0, QTableWidgetItem(f"clip_{row}.mkv"))
+        table.setItem(row, 1, QTableWidgetItem("Heroine"))
+    layout.addWidget(table)
+    win.show()
+    app.processEvents()
+    try:
+        table.setCurrentCell(1, 0)
+        app.processEvents()
+        img = table.viewport().grab().toImage()
+        row1 = table.visualRect(table.model().index(1, 0))
+        assert orange_on_edge_row(img, row1.y()) > 100
+        assert orange_on_edge_row(img, row1.y() + row1.height() - 1) > 100
+        row0 = table.visualRect(table.model().index(0, 0))
+        assert orange_on_edge_row(img, row0.y()) == 0
+        assert orange_on_edge_row(img, row0.y() + row0.height() - 1) == 0
+
+        # Selected rows keep their selection rendering (fill + 2px bar).
+        from PySide6.QtWidgets import QTableWidgetSelectionRange
+
+        table.setRangeSelected(QTableWidgetSelectionRange(0, 0, 0, 1), True)
+        app.processEvents()
+        img = table.viewport().grab().toImage()
+        mid0 = row0.y() + row0.height() // 2
+        assert img.pixelColor(img.width() - 5, mid0).name() == "#e8eaed"
+        assert img.pixelColor(0, mid0).name() == "#ff6500"
+        assert img.pixelColor(1, mid0).name() == "#ff6500"
+
+        # Edge case: current row also selected shows both ring and selection.
+        table.setRangeSelected(QTableWidgetSelectionRange(1, 0, 1, 1), True)
+        app.processEvents()
+        img = table.viewport().grab().toImage()
+        mid1 = row1.y() + row1.height() // 2
+        assert orange_on_edge_row(img, row1.y()) > 100
+        assert orange_on_edge_row(img, row1.y() + row1.height() - 1) > 100
+        assert img.pixelColor(img.width() - 5, mid1).name() == "#e8eaed"
+        assert img.pixelColor(0, mid1).name() == "#ff6500"
+    finally:
+        win.close()

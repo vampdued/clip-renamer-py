@@ -62,6 +62,8 @@ substitute.**
 | 22 | Table current row, dark | pair | same |
 | 23 | Table current row that is also selected, light | pair | ring + selection bar + selection fill all visible, none hiding another |
 | 24 | Table row hover, light | pair | row hover fill visible under the current-row ring (if hover fires) |
+| 25 | Table with a 35-row batch, current row mid-list, light | pair | ring visible around the current row in a full batch, no clipping at the viewport edge |
+| 26 | Table with a 35-row batch, current row mid-list, dark | pair | same |
 
 ## Results
 
