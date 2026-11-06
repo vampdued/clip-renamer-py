@@ -489,6 +489,9 @@ def build_stylesheet(
             background-color: {c.SELECTION_BG};
             color: {c.SELECTION_FG};
         }}
+        QTableWidget::item:hover {{
+            background-color: {c.BG_HOVER};
+        }}
         /* Main clip grid: docked flush under the command bar */
         QTableWidget#ClipTable {{
             border: none;
