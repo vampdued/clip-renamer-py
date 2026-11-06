@@ -49,20 +49,40 @@ Create or update the tokens in the design system package (for example `design_sy
 
 ```python
 DARK = dict(
-    bg="#1B1C1F", surface="#202124", raised="#26272B", hover="#2E3035",
+    bg="#1B1C1F",
+    surface="#202124",
+    raised="#26272B",
+    hover="#2E3035",
     line="#34363A",
-    text="#F1F3F4", text2="#B4B7BC", text3="#8A8D93",
-    accent="#4C8DFF", accent_hover="#6AA0FF", accent_press="#4888F8",
-    on_accent="#202124", accent_text="#4C8DFF",
-    success="#3FB27F", warning="#E8B931", danger="#FF6A45",
+    text="#F1F3F4",
+    text2="#B4B7BC",
+    text3="#8A8D93",
+    accent="#4C8DFF",
+    accent_hover="#6AA0FF",
+    accent_press="#4888F8",
+    on_accent="#202124",
+    accent_text="#4C8DFF",
+    success="#3FB27F",
+    warning="#E8B931",
+    danger="#FF6A45",
 )
 LIGHT = dict(
-    bg="#F6F7F8", surface="#FFFFFF", raised="#F1F3F5", hover="#E9ECEF",
+    bg="#F6F7F8",
+    surface="#FFFFFF",
+    raised="#F1F3F5",
+    hover="#E9ECEF",
     line="#E6E8EB",
-    text="#202124", text2="#5F6368", text3="#6B7076",
-    accent="#4C8DFF", accent_hover="#6AA0FF", accent_press="#4888F8",
-    on_accent="#202124", accent_text="#2B5FD9",
-    success="#1E7A45", warning="#8A6500", danger="#C2381A",
+    text="#202124",
+    text2="#5F6368",
+    text3="#6B7076",
+    accent="#4C8DFF",
+    accent_hover="#6AA0FF",
+    accent_press="#4888F8",
+    on_accent="#202124",
+    accent_text="#2B5FD9",
+    success="#1E7A45",
+    warning="#8A6500",
+    danger="#C2381A",
 )
 ```
 
@@ -241,12 +261,14 @@ uv run pytest
 
 ```python
 def lum(h):
-    c = [int(h[i:i+2], 16) / 255 for i in (1, 3, 5)]
-    c = [v / 12.92 if v <= .03928 else ((v + .055) / 1.055) ** 2.4 for v in c]
-    return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]
+    c = [int(h[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    c = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in c]
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+
 def ratio(a, b):
     hi, lo = sorted((lum(a), lum(b)), reverse=True)
-    return (hi + .05) / (lo + .05)
+    return (hi + 0.05) / (lo + 0.05)
 ```
 
 ## 14. Definition of done
