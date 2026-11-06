@@ -98,3 +98,20 @@ def test_brand_assets_and_about_dialog():
     assert dlg.windowTitle() == "About Clip Renamer"
     assert dlg.lockup_lbl.pixmap() is not None
     dlg.close()
+
+
+def test_compact_mark_below_32px():
+    """Kit section 10: below 32 px the compact mark is used, not the full mark."""
+    from design_system.brand import get_brand_mark_pixmap, resolve_brand_asset_path
+
+    assert resolve_brand_asset_path("clip-renamer-mark-compact-primary.svg") is not None
+    assert resolve_brand_asset_path("clip-renamer-mark-compact-reversed.svg") is not None
+
+    small_light = get_brand_mark_pixmap(theme="light", size=24)
+    assert small_light is not None and not small_light.isNull()
+    small_dark = get_brand_mark_pixmap(theme="dark", size=24)
+    assert small_dark is not None and not small_dark.isNull()
+
+    # At 32 px and above the full mark still applies.
+    full = get_brand_mark_pixmap(theme="light", size=32)
+    assert full is not None and not full.isNull()

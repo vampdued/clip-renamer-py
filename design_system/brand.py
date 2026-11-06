@@ -30,9 +30,19 @@ def get_brand_mark_pixmap(
     theme: Optional[Literal["dark", "light"]] = None,
     size: int = 72,
 ) -> Optional[QPixmap]:
-    """Returns crisp rendered QPixmap of the brand mark clapperboard tag."""
+    """Returns crisp rendered QPixmap of the brand mark clapperboard tag.
+
+    Kit rule (section 10): below 32 px use the compact mark; the full mark
+    has a 32 px minimum.
+    """
     mode = theme or get_active_theme()
-    filename = "clip-renamer-mark-reversed.svg" if mode == "dark" else "clip-renamer-mark-primary.svg"
+    compact = size < 32
+    if compact:
+        filename = (
+            "clip-renamer-mark-compact-reversed.svg" if mode == "dark" else "clip-renamer-mark-compact-primary.svg"
+        )
+    else:
+        filename = "clip-renamer-mark-reversed.svg" if mode == "dark" else "clip-renamer-mark-primary.svg"
     path = resolve_brand_asset_path(filename)
     if not path:
         return None
