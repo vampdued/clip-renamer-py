@@ -1,13 +1,16 @@
 """design_system.tokens — Central Design Tokens for Clip Renamer.
 
-The "Studio" visual language: calm LCD-calibrated surfaces, soft warm brand
-selections, and color-coded media badges. Studio Dark is the default theme,
-anchored on Deep Charcoal (#202124) and vibrant Brand Orange (#FF6500).
+The "Blue" visual language (brand kit v2.0): clean, minimal, calm, precise.
+Deep Charcoal (#202124) surfaces with Brand Blue (#4C8DFF) as the single
+accent, used on a 90/9/1 budget — about 1% of pixels. Light is the default
+theme; dark is kept at equal quality.
 
 Accessibility contract: solid accent fills always pair with a dedicated
-"on-fill" text token (``TEXT_ON_ACCENT`` / ``TEXT_ON_COMMIT``). For Brand Orange
-(#FF6500), dark Deep Charcoal (#202124) text is enforced to guarantee WCAG AA
-5.45:1 compliance (whereas white text on orange achieves only 2.95:1).
+"on-fill" text token (``TEXT_ON_ACCENT`` / ``TEXT_ON_COMMIT``). For Brand Blue
+(#4C8DFF), dark Deep Charcoal (#202124) text is enforced to guarantee WCAG AA
+5.03:1 compliance (whereas white text on blue achieves only 3.2:1). Blue as
+text uses ``ACCENT_TEXT`` (#2B5FD9 light, #4C8DFF dark), never raw #4C8DFF
+on white (3.2:1).
 """
 
 from __future__ import annotations
@@ -42,13 +45,13 @@ class ColorTokens:
     # Semantic Accents
     ACCENT_PRIMARY: str  # primary UI accent: focus, active tabs, primary CTA
     ACCENT_PRIMARY_HOVER: str
+    ACCENT_PRESS: str  # pressed state for primary/commit fills (kit: #4888F8)
     ACCENT_COMMIT: str  # reserved strictly for final rename/apply actions
     ACCENT_COMMIT_HOVER: str
     ACCENT_DANGER: str
     ACCENT_DANGER_HOVER: str
     ACCENT_WARNING: str  # no _HOVER variant: warning states are static (F-134)
-    ACCENT_INFO: str
-    ACCENT_TEXT: str  # AA-compliant orange as text/link (#FF8A3D dark, #B84300 light)
+    ACCENT_TEXT: str  # AA-compliant blue as text/link (#2B5FD9 light, #4C8DFF dark)
 
     # Selection & Highlights
     SELECTION_BG: str  # soft tinted row/tab selection (never a solid fill)
@@ -84,116 +87,120 @@ class ColorTokens:
     ICON_COLOR: str
 
 
-# === Studio Light — crisp clean-gray canvas, pure white cards, vibrant brand orange ===
+# === Blue Light — kit tokens: bg #F6F7F8, surface #FFFFFF, accent #4C8DFF ===
+# Chips are neutral by default (raised fill); only the danger chip carries a
+# status tint (12% of danger on the surface, 30% for its border).
 LIGHT_TOKENS = ColorTokens(
-    BG_CANVAS="#f4f5f6",
+    BG_CANVAS="#f6f7f8",
     BG_SURFACE="#ffffff",
-    BG_ELEVATED="#f1f2f4",
-    BG_SUBTLE="#f4f5f6",
-    BG_HOVER="#e8eaed",
-    BG_INSET="#e8eaed",
-    BORDER_SUBTLE="#eeeeee",
-    BORDER_DEFAULT="#e3e5e8",
+    BG_ELEVATED="#f1f3f5",
+    BG_SUBTLE="#f6f7f8",
+    BG_HOVER="#e9ecef",
+    BG_INSET="#e9ecef",
+    BORDER_SUBTLE="#edeff1",
+    BORDER_DEFAULT="#e6e8eb",
     BORDER_STRONG="#c8ccd0",
-    BORDER_FOCUS="#ff6500",
+    BORDER_FOCUS="#4c8dff",
     TEXT_PRIMARY="#202124",
     TEXT_SECONDARY="#5f6368",
     TEXT_MUTED="#6b7076",
     TEXT_DISABLED="#a0a5aa",
-    TEXT_ON_ACCENT="#202124",  # charcoal on #ff6500 ≈ 5.45:1 (WCAG AA)
+    TEXT_ON_ACCENT="#202124",  # charcoal on #4c8dff ≈ 5.03:1 (WCAG AA)
     TEXT_ON_COMMIT="#202124",
-    ACCENT_PRIMARY="#ff6500",
-    ACCENT_PRIMARY_HOVER="#ff7a26",
-    ACCENT_COMMIT="#ff6500",
-    ACCENT_COMMIT_HOVER="#ff7a26",
-    ACCENT_DANGER="#c9302c",
-    ACCENT_DANGER_HOVER="#b02521",
+    ACCENT_PRIMARY="#4c8dff",
+    ACCENT_PRIMARY_HOVER="#6aa0ff",
+    ACCENT_PRESS="#4888f8",
+    ACCENT_COMMIT="#4c8dff",
+    ACCENT_COMMIT_HOVER="#6aa0ff",
+    ACCENT_DANGER="#c2381a",
+    ACCENT_DANGER_HOVER="#b03318",  # darker(110) of #c2381a
     ACCENT_WARNING="#8a6500",
-    ACCENT_INFO="#b84300",
-    ACCENT_TEXT="#b84300",
-    SELECTION_BG="#e8eaed",
+    ACCENT_TEXT="#2b5fd9",  # 5.61:1 on white; raw #4c8dff is only 3.2:1
+    SELECTION_BG="#e9ecef",
     SELECTION_FG="#202124",
-    BADGE_4K_BG="#fff0e6",
-    BADGE_4K_FG="#d95300",
-    BADGE_4K_BORDER="#ffd1b3",
-    BADGE_1080_BG="#f0f2f5",
+    BADGE_4K_BG="#f1f3f5",
+    BADGE_4K_FG="#202124",
+    BADGE_4K_BORDER="#e6e8eb",
+    BADGE_1080_BG="#f1f3f5",
     BADGE_1080_FG="#202124",
-    BADGE_1080_BORDER="#dcdfe3",
-    BADGE_720_BG="#f4f4f4",
+    BADGE_1080_BORDER="#e6e8eb",
+    BADGE_720_BG="#f1f3f5",
     BADGE_720_FG="#5f6368",
-    BADGE_720_BORDER="#e3e3e3",
-    BADGE_HDR_BG="#fff0e6",
-    BADGE_HDR_FG="#d95300",
-    BADGE_HDR_BORDER="#ffd1b3",
-    BADGE_DOVI_BG="#fff0e6",
-    BADGE_DOVI_FG="#d95300",
-    BADGE_DOVI_BORDER="#ffd1b3",
-    BADGE_SDR_BG="#f4f4f4",
+    BADGE_720_BORDER="#e6e8eb",
+    BADGE_HDR_BG="#f1f3f5",
+    BADGE_HDR_FG="#202124",
+    BADGE_HDR_BORDER="#e6e8eb",
+    BADGE_DOVI_BG="#f1f3f5",
+    BADGE_DOVI_FG="#202124",
+    BADGE_DOVI_BORDER="#e6e8eb",
+    BADGE_SDR_BG="#f1f3f5",
     BADGE_SDR_FG="#5f6368",
-    BADGE_SDR_BORDER="#e3e3e3",
-    BADGE_MUTED_BG="#f4f4f4",
+    BADGE_SDR_BORDER="#e6e8eb",
+    BADGE_MUTED_BG="#f1f3f5",
     BADGE_MUTED_FG="#5f6368",
-    BADGE_MUTED_BORDER="#e3e3e3",
-    BADGE_DANGER_BG="#fee2e2",
-    BADGE_DANGER_FG="#991b1b",
-    BADGE_DANGER_BORDER="#fca5a5",
+    BADGE_MUTED_BORDER="#e6e8eb",
+    BADGE_DANGER_BG="#f8e7e4",  # 12% of #c2381a on white
+    BADGE_DANGER_FG="#c2381a",
+    BADGE_DANGER_BORDER="#edc3ba",  # 30% of #c2381a on white
     ICON_COLOR="#5f6368",
 )
 
-# === Studio Dark — Deep Charcoal (#202124) surfaces, vibrant brand orange accent ===
+# === Blue Dark — kit tokens: bg #1B1C1F, surface #202124, accent #4C8DFF ===
+# Chips are neutral by default (raised fill); only the danger chip carries a
+# status tint (12% of danger on the surface, 30% for its border).
 DARK_TOKENS = ColorTokens(
     BG_CANVAS="#1b1c1f",
     BG_SURFACE="#202124",
-    BG_ELEVATED="#2a2b2f",
+    BG_ELEVATED="#26272b",
     BG_SUBTLE="#1b1c1f",
-    BG_HOVER="#34363a",
+    BG_HOVER="#2e3035",
     BG_INSET="#1b1c1f",
-    BORDER_SUBTLE="#2a2b2f",
-    BORDER_DEFAULT="#3b3c40",
+    BORDER_SUBTLE="#26272b",
+    BORDER_DEFAULT="#34363a",
     BORDER_STRONG="#4f525a",
-    BORDER_FOCUS="#ff6500",
+    BORDER_FOCUS="#4c8dff",
     TEXT_PRIMARY="#f1f3f4",
     TEXT_SECONDARY="#b4b7bc",
     TEXT_MUTED="#8a8d93",
     TEXT_DISABLED="#5f6368",
-    TEXT_ON_ACCENT="#202124",  # charcoal on #ff6500 ≈ 5.45:1 (WCAG AA)
+    TEXT_ON_ACCENT="#202124",  # charcoal on #4c8dff ≈ 5.03:1 (WCAG AA)
     TEXT_ON_COMMIT="#202124",
-    ACCENT_PRIMARY="#ff6500",
-    ACCENT_PRIMARY_HOVER="#ff7a26",
-    ACCENT_COMMIT="#ff6500",
-    ACCENT_COMMIT_HOVER="#ff7a26",
-    ACCENT_DANGER="#e5484d",
-    ACCENT_DANGER_HOVER="#d13b40",
+    ACCENT_PRIMARY="#4c8dff",
+    ACCENT_PRIMARY_HOVER="#6aa0ff",
+    ACCENT_PRESS="#4888f8",
+    ACCENT_COMMIT="#4c8dff",
+    ACCENT_COMMIT_HOVER="#6aa0ff",
+    ACCENT_DANGER="#ff6a45",
+    ACCENT_DANGER_HOVER="#e8603f",  # darker(110) of #ff6a45
     ACCENT_WARNING="#e8b931",
-    ACCENT_INFO="#ff8a3d",
-    ACCENT_TEXT="#ff8a3d",
-    SELECTION_BG="#34363a",
+    ACCENT_TEXT="#4c8dff",  # 5.03:1 on charcoal
+    SELECTION_BG="#2e3035",
     SELECTION_FG="#f1f3f4",
-    BADGE_4K_BG="#381e0e",
-    BADGE_4K_FG="#ff6500",
-    BADGE_4K_BORDER="#663300",
-    BADGE_1080_BG="#292a2d",
-    BADGE_1080_FG="#ffffff",
-    BADGE_1080_BORDER="#383a40",
-    BADGE_720_BG="#292a2d",
-    BADGE_720_FG="#94a3b8",
-    BADGE_720_BORDER="#383a40",
-    BADGE_HDR_BG="#381e0e",
-    BADGE_HDR_FG="#ff7a1f",
-    BADGE_HDR_BORDER="#663300",
-    BADGE_DOVI_BG="#381e0e",
-    BADGE_DOVI_FG="#ff6500",
-    BADGE_DOVI_BORDER="#663300",
-    BADGE_SDR_BG="#292a2d",
-    BADGE_SDR_FG="#94a3b8",
-    BADGE_SDR_BORDER="#383a40",
-    BADGE_MUTED_BG="#292a2d",
-    BADGE_MUTED_FG="#94a3b8",
-    BADGE_MUTED_BORDER="#383a40",
-    BADGE_DANGER_BG="#3b1b1f",
-    BADGE_DANGER_FG="#fca5a5",
-    BADGE_DANGER_BORDER="#7f1d1d",
-    ICON_COLOR="#c9c9c9",
+    BADGE_4K_BG="#26272b",
+    BADGE_4K_FG="#f1f3f4",
+    BADGE_4K_BORDER="#34363a",
+    BADGE_1080_BG="#26272b",
+    BADGE_1080_FG="#f1f3f4",
+    BADGE_1080_BORDER="#34363a",
+    BADGE_720_BG="#26272b",
+    BADGE_720_FG="#b4b7bc",
+    BADGE_720_BORDER="#34363a",
+    BADGE_HDR_BG="#26272b",
+    BADGE_HDR_FG="#f1f3f4",
+    BADGE_HDR_BORDER="#34363a",
+    BADGE_DOVI_BG="#26272b",
+    BADGE_DOVI_FG="#f1f3f4",
+    BADGE_DOVI_BORDER="#34363a",
+    BADGE_SDR_BG="#26272b",
+    BADGE_SDR_FG="#b4b7bc",
+    BADGE_SDR_BORDER="#34363a",
+    BADGE_MUTED_BG="#26272b",
+    BADGE_MUTED_FG="#b4b7bc",
+    BADGE_MUTED_BORDER="#34363a",
+    BADGE_DANGER_BG="#3b2a28",  # 12% of #ff6a45 on #202124
+    BADGE_DANGER_FG="#ff6a45",
+    BADGE_DANGER_BORDER="#63372e",  # 30% of #ff6a45 on #202124
+    ICON_COLOR="#b4b7bc",
 )
 
 
@@ -233,11 +240,11 @@ class SpatialTokens:
     RADIUS_PILL: int = 14
 
     HEIGHT_SM: int = 24
-    HEIGHT_MD: int = 28
+    HEIGHT_MD: int = 32  # kit: buttons 32px (compact 28px)
     HEIGHT_LG: int = 34
 
-    ROW_HEIGHT: int = 28  # dense studio table rhythm
-    CONTROL_HEIGHT: int = 28  # standardized interactive control height on 4/8px grid
+    ROW_HEIGHT: int = 36  # kit: 36px table rows, no zebra striping
+    CONTROL_HEIGHT: int = 32  # kit: 32px interactive controls
     LABEL_COL_WIDTH: int = 96  # fixed-width metadata label column (12 * 8px)
 
 

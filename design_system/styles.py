@@ -223,11 +223,11 @@ def build_stylesheet(
             border-color: {c.ACCENT_PRIMARY_HOVER};
         }}
         QPushButton[variant="primary"]:pressed, QPushButton.accent-action:pressed {{
-            background-color: {c.ACCENT_PRIMARY};
-            border-color: {c.ACCENT_PRIMARY};
+            background-color: {c.ACCENT_PRESS};
+            border-color: {c.ACCENT_PRESS};
         }}
 
-        /* Commit variant: emerald, reserved for final rename/apply actions */
+        /* Commit variant: blue, reserved for final rename/apply actions */
         QPushButton[variant="commit"], QPushButton.primary-action, QPushButton[class~="primary-action"] {{
             background-color: {c.ACCENT_COMMIT};
             color: {c.TEXT_ON_COMMIT};
@@ -237,6 +237,10 @@ def build_stylesheet(
         QPushButton[variant="commit"]:hover, QPushButton.primary-action:hover, QPushButton[class~="primary-action"]:hover {{
             background-color: {c.ACCENT_COMMIT_HOVER};
             border-color: {c.ACCENT_COMMIT_HOVER};
+        }}
+        QPushButton[variant="commit"]:pressed, QPushButton.primary-action:pressed, QPushButton[class~="primary-action"]:pressed {{
+            background-color: {c.ACCENT_PRESS};
+            border-color: {c.ACCENT_PRESS};
         }}
 
         /* Danger variant: outline by default, filled on hover */

@@ -56,7 +56,7 @@ def highlight_filename_syntax(filename: str) -> str:
 
     escaped = html.escape(filename)
 
-    # 1. Clip ID (cr_xxxxxxxxxx) in accent_text (only element in orange per AGENTS-DESIGN.md Section 5 & 8)
+    # 1. Clip ID (cr_xxxxxxxxxx) in accent_text (only element in blue per AGENTS-DESIGN.md Section 5 & 8)
     escaped = re.sub(
         r'(cr_[a-km-z0-9]{10})',
         rf'<span style="color: {c_clip_id}; font-weight: 600;">\1</span>',

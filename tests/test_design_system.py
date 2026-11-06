@@ -27,6 +27,7 @@ from design_system.tokens import (
     ColorTokens,
     DARK_TOKENS,
     LIGHT_TOKENS,
+    SpatialTokens,
     active_tokens,
     set_active_theme,
 )
@@ -48,16 +49,18 @@ def test_design_system_tokens():
     light = get_tokens("light")
 
     assert dark.BG_CANVAS == "#1b1c1f"
-    assert dark.ACCENT_PRIMARY == "#ff6500"
-    assert dark.ACCENT_COMMIT == "#ff6500"
+    assert dark.ACCENT_PRIMARY == "#4c8dff"
+    assert dark.ACCENT_COMMIT == "#4c8dff"
+    assert dark.ACCENT_PRESS == "#4888f8"
     assert dark.TEXT_PRIMARY == "#f1f3f4"
-    assert dark.ACCENT_TEXT == "#ff8a3d"
+    assert dark.ACCENT_TEXT == "#4c8dff"
 
-    assert light.BG_CANVAS == "#f4f5f6"
-    assert light.ACCENT_PRIMARY == "#ff6500"
-    assert light.ACCENT_COMMIT == "#ff6500"
+    assert light.BG_CANVAS == "#f6f7f8"
+    assert light.ACCENT_PRIMARY == "#4c8dff"
+    assert light.ACCENT_COMMIT == "#4c8dff"
+    assert light.ACCENT_PRESS == "#4888f8"
     assert light.TEXT_PRIMARY == "#202124"
-    assert light.ACCENT_TEXT == "#b84300"
+    assert light.ACCENT_TEXT == "#2b5fd9"
 
 
 def test_token_attribute_completeness_and_hex_validity():
@@ -267,7 +270,9 @@ def test_ds_table_widget():
     assert table.columnCount() == 3
     assert not table.alternatingRowColors()  # No zebra striping (AGENTS-DESIGN.md Section 7)
     assert table.textElideMode() == Qt.TextElideMode.ElideMiddle  # Middle elision (AGENTS-DESIGN.md Section 8)
-    assert table.verticalHeader().defaultSectionSize() == 28  # dense studio rhythm
+    assert (
+        table.verticalHeader().defaultSectionSize() == SpatialTokens.ROW_HEIGHT
+    )  # 36px rows (AGENTS-DESIGN.md Section 7)
 
 
 def test_ds_dialog():
