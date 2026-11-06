@@ -1,8 +1,8 @@
-CLIP RENAMER BRAND KIT v1.0
+CLIP RENAMER BRAND KIT v2.0 (BLUE)
 
-Open 06-guidelines/brand-guidelines.html in a browser for the full guidelines.
+Open 06-guidelines/brand-guidelines.html in a browser for the full guidelines. AI agents should read 06-guidelines/AGENTS-DESIGN.md first.
 
-Colors: #FF6500 (orange), #202124 (charcoal), #FFFFFF (white).
+Colors: #4C8DFF (blue), #202124 (charcoal), #FFFFFF (white).
 Typeface: Inter (wordmark is outlined in the lockup SVGs).
 
 Quick picks

@@ -1,24 +1,24 @@
 {
-  "palette": {
-    "brand-orange": {
-      "hex": "#FF6500",
+  "brand": {
+    "brand-blue": {
+      "hex": "#4C8DFF",
       "rgb": [
-        255,
-        101,
-        0
+        76,
+        141,
+        255
       ],
       "cmyk": [
+        70,
+        45,
         0,
-        60,
-        100,
         0
       ],
       "hsl": [
-        24,
+        218,
         100,
-        50
+        65
       ],
-      "role": "Tag accent and hinge pin"
+      "role": "Tag accent, hinge pin, primary action"
     },
     "deep-charcoal": {
       "hex": "#202124",
@@ -61,11 +61,49 @@
       "role": "Background, negative space"
     }
   },
+  "ui_tokens": {
+    "dark": {
+      "bg": "#1B1C1F",
+      "surface": "#202124",
+      "raised": "#26272B",
+      "hover": "#2E3035",
+      "line": "#34363A",
+      "text": "#F1F3F4",
+      "text2": "#B4B7BC",
+      "text3": "#8A8D93",
+      "accent": "#4C8DFF",
+      "accent_hover": "#6AA0FF",
+      "accent_press": "#4888F8",
+      "on_accent": "#202124",
+      "accent_text": "#4C8DFF",
+      "success": "#3FB27F",
+      "warning": "#E8B931",
+      "danger": "#FF6A45"
+    },
+    "light": {
+      "bg": "#F6F7F8",
+      "surface": "#FFFFFF",
+      "raised": "#F1F3F5",
+      "hover": "#E9ECEF",
+      "line": "#E6E8EB",
+      "text": "#202124",
+      "text2": "#5F6368",
+      "text3": "#6B7076",
+      "accent": "#4C8DFF",
+      "accent_hover": "#6AA0FF",
+      "accent_press": "#4888F8",
+      "on_accent": "#202124",
+      "accent_text": "#2B5FD9",
+      "success": "#1E7A45",
+      "warning": "#8A6500",
+      "danger": "#C2381A"
+    }
+  },
   "contrast_ratios": {
     "charcoal-on-white": 16.1,
-    "orange-on-white": 2.95,
-    "orange-on-charcoal": 5.45,
+    "blue-on-white": 3.2,
+    "blue-on-charcoal": 5.03,
     "white-on-charcoal": 16.1,
-    "white-on-orange": 2.95
+    "white-on-blue": 3.2
   }
 }
