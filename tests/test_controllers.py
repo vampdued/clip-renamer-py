@@ -548,3 +548,53 @@ def test_numeric_columns_right_aligned(table_controller):
     fmt_align = table.item(0, table_controller.COL_MEDIA_FORMAT).textAlignment()
     assert res_align & Qt.AlignmentFlag.AlignHCenter
     assert fmt_align & Qt.AlignmentFlag.AlignHCenter
+
+
+# ---------------------------------------------------------------
+# Column widths must fit their content (eyeball 2026-11-06)
+# ---------------------------------------------------------------
+
+
+def test_fixed_columns_fit_header_and_longest_value(table_controller):
+    """The old hardcoded widths (Year 50, Res/Format/Duration 60) left
+    ~0px slack: the Duration header clipped to "Duratior", 7-char
+    durations and "HDR10+" elided, and "Resolution" elided to "Res".
+    Fixed columns must fit their header label and longest common value."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QFontMetrics
+
+    from design_system.font_config import get_monospace_font, get_ui_font
+
+    table = table_controller.table
+    body_fm = QFontMetrics(get_ui_font(13))
+    header_fm = QFontMetrics(get_ui_font(12, bold=True))
+    mono_fm = QFontMetrics(get_monospace_font(13))
+    labels = {c: label for c, _key, label, _locked in table_controller.COLUMNS_SPEC}
+    for col, samples in table_controller._FIXED_CONTENT_MAXIMA.items():
+        area = table.columnWidth(col) - 2 * 8  # QSS QTableWidget::item padding
+        fm = mono_fm if col == table_controller.COL_DURATION else body_fm
+        assert header_fm.elidedText(labels[col], Qt.TextElideMode.ElideMiddle, area) == labels[col]
+        for sample in samples:
+            assert fm.elidedText(sample, Qt.TextElideMode.ElideMiddle, area) == sample
+
+
+def test_narrow_saved_widths_are_clamped_on_restore(table_controller):
+    """A persisted width below a fixed column's content minimum is stale,
+    not a preference: restoring it must clamp up instead of re-applying
+    the broken state on every launch (the user's screenshot widths)."""
+    narrow = [200, 168, 42, 44, 46, 44, 116, 104, 44, 288]
+    table_controller.set_column_widths(narrow)
+    minima = table_controller.min_column_widths()
+    for col, minimum in minima.items():
+        assert table_controller.table.columnWidth(col) >= minimum
+    # Flex columns keep the restored widths untouched.
+    assert table_controller.table.columnWidth(table_controller.COL_NEW_NAME) == 288
+
+
+def test_column_widths_never_persists_a_sub_minimum_width(table_controller):
+    """A drag below a fixed column's content minimum is a live choice,
+    but it must never be saved: the persisted widths are clamped."""
+    table = table_controller.table
+    table.setColumnWidth(table_controller.COL_DURATION, 40)
+    widths = table_controller.column_widths()
+    assert widths[table_controller.COL_DURATION] >= table_controller.min_column_widths()[table_controller.COL_DURATION]
