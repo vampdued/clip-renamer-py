@@ -5,6 +5,7 @@ from typing import Optional, Literal, Callable
 from PySide6.QtCore import Qt, QSize, QEvent
 from PySide6.QtGui import QCursor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QPushButton, QWidget
+from design_system.components.focus import DSFocusMixin
 from design_system.icons import get_icon, register_icon_target
 from design_system.tokens import active_tokens
 
@@ -13,7 +14,7 @@ ButtonVariant = Literal["default", "primary", "commit", "danger", "ghost"]
 ButtonSize = Literal["sm", "md", "lg"]
 
 
-class DSButton(QPushButton):
+class DSButton(DSFocusMixin, QPushButton):
     """Modern accessible button with typed variants, sizing, and vector SVG icon support."""
 
     def __init__(
@@ -27,6 +28,7 @@ class DSButton(QPushButton):
         parent: Optional[QWidget] = None,
     ):
         super().__init__(text, parent)
+        self._ds_init_margins()
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self._variant = variant
         self._size = size
@@ -78,9 +80,28 @@ class DSButton(QPushButton):
     def set_variant(self, variant: ButtonVariant):
         self._variant = variant
         self.setProperty("variant", variant)
+        # Focus-ring colour per variant (design-system-polish item 3):
+        # a BORDER_FOCUS ring is invisible on a filled orange button, so
+        # filled variants ring in their on-fill colour. Set from the
+        # active tokens; a theme switch leaves this stale until the
+        # variant is re-set — the accepted Stage 1 gap (item 19 closes
+        # it in Slice 2). The values are identical in both themes today.
+        tokens = active_tokens()
+        if variant == "primary":
+            self.ds_ring_color = tokens.TEXT_ON_ACCENT
+        elif variant == "commit":
+            self.ds_ring_color = tokens.TEXT_ON_COMMIT
+        else:
+            self.ds_ring_color = tokens.BORDER_FOCUS
         self.style().unpolish(self)
         self.style().polish(self)
         self.refresh_vector_icon()
+
+    def paintEvent(self, event):  # noqa: N802 (Qt override)
+        super().paintEvent(event)
+        painter = QPainter(self)
+        self.ds_paint_focus_ring(painter)
+        painter.end()
 
     def set_size(self, size: ButtonSize):
         self._size = size

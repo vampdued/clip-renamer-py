@@ -14,6 +14,7 @@ from design_system.tokens import (
     active_tokens,
 )
 from design_system.styles import build_stylesheet
+from design_system.components.focus import DSFocusMixin
 from design_system.icons import get_icon, set_global_icon_color, get_qss_icon_path, refresh_registered_icons
 from design_system.brand import get_brand_mark_pixmap, get_brand_lockup_pixmap, resolve_brand_asset_path
 from design_system.components import (
@@ -78,6 +79,17 @@ class ThemeManager:
         # 3. Apply compiled QSS stylesheet
         stylesheet = build_stylesheet(tokens)
         app.setStyleSheet(stylesheet)
+
+        # 3b. Focus-ring geometry/colour for the mixin (design-system-polish
+        # item 3): set from the applied theme's tokens on every apply, so
+        # the ring tracks the theme for plain surfaces. Per-variant
+        # colours live on the widgets themselves (DSButton.set_variant);
+        # a theme switch leaves those stale until the variant is re-set —
+        # the accepted Stage 1 gap, closed by the callback registry in
+        # Slice 2 (item 19).
+        DSFocusMixin.ds_ring_width = SpatialTokens.FOCUS_RING_WIDTH
+        DSFocusMixin.ds_ring_offset = SpatialTokens.FOCUS_RING_OFFSET
+        DSFocusMixin.ds_ring_color = tokens.BORDER_FOCUS
 
         # 4. Re-tint every live icon bearer so no widget keeps a stale tint
         refresh_registered_icons()

@@ -285,22 +285,6 @@ def build_stylesheet(
             border: 1px solid {c.ACCENT_PRIMARY};
         }}
 
-        /* Focus rings: variant borders outrank the base :focus rule, so each
-           variant restates its ring. Filled variants ring in on-fill colors. */
-        QPushButton[variant="primary"]:focus, QPushButton.accent-action:focus {{
-            border: 1px solid {c.TEXT_ON_ACCENT};
-        }}
-        QPushButton[variant="commit"]:focus, QPushButton.primary-action:focus {{
-            border: 1px solid {c.TEXT_ON_COMMIT};
-        }}
-        QPushButton[variant="danger"]:focus, QPushButton.danger-action:focus {{
-            border: 1px solid {c.BORDER_FOCUS};
-        }}
-        QPushButton[variant="ghost"]:focus, QPushButton[variant="ghost"]:checked:focus,
-        QPushButton.ghost-action:focus, QPushButton.ghost-action:checked:focus {{
-            border: 1px solid {c.BORDER_FOCUS};
-        }}
-
         /* Button Sizes */
         QPushButton[buttonSize="sm"] {{
             padding: 3px 10px;
