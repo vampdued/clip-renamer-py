@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from design_system import DSTableWidget
+from design_system.components.table import DSCurrentRowDelegate
 from rename_engine import RenameEngine, VideoFile
 from ui.inspector_panel import FIELD_ATTRS
 from ui.widgets.modern_widgets import BadgeItemDelegate, MonospaceItemDelegate
@@ -137,18 +138,20 @@ class ClipTableController(QObject):
         self.table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.auto_fit_columns()
 
-        # Install rich media delegates (they read live design_system tokens)
+        # Install rich media delegates (they read live design_system tokens).
+        # Each is wrapped in DSCurrentRowDelegate so the current-row ring
+        # has no gaps at these columns (item 15).
         self.table.setItemDelegateForColumn(
             self.COL_RESOLUTION,
-            BadgeItemDelegate(self.table, "resolution"),
+            DSCurrentRowDelegate(self.table, BadgeItemDelegate(self.table, "resolution")),
         )
         self.table.setItemDelegateForColumn(
             self.COL_MEDIA_FORMAT,
-            BadgeItemDelegate(self.table, "format"),
+            DSCurrentRowDelegate(self.table, BadgeItemDelegate(self.table, "format")),
         )
         self.table.setItemDelegateForColumn(
             self.COL_DURATION,
-            MonospaceItemDelegate(self.table),
+            DSCurrentRowDelegate(self.table, MonospaceItemDelegate(self.table)),
         )
 
     def _connect_signals(self) -> None:

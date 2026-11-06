@@ -2,12 +2,74 @@
 
 from __future__ import annotations
 from typing import Optional, List, Set
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QContextMenuEvent, QMouseEvent, QKeyEvent, QPaintEvent, QPainter, QColor
-from PySide6.QtWidgets import QTableWidget, QWidget
+from PySide6.QtCore import QModelIndex, Qt, Signal
+from PySide6.QtGui import QContextMenuEvent, QMouseEvent, QKeyEvent, QPaintEvent, QPainter, QColor, QPen
+from PySide6.QtWidgets import QStyledItemDelegate, QStyleOptionViewItem, QTableWidget, QWidget
 from design_system.components.focus import DSFocusMixin
 from design_system.components.menu import DSMenu
 from design_system.tokens import SpatialTokens, active_tokens
+
+
+class DSCurrentRowDelegate(QStyledItemDelegate):
+    """Draws the 1px current-row ring, one cell segment at a time (item 15).
+
+    A delegate paints one cell at a time, so the row outline is composed
+    per cell: top and bottom edges always, the left edge only on the
+    first visible cell, the right edge only on the last visible cell.
+    The current row comes from ``option.widget.currentIndex()`` and all
+    visual values from style-option flags; the delegate holds no other
+    app state. The ring means currency (current row); the 2px orange
+    selection bar (left edge, from ``DSTableWidget.paintEvent``) means
+    selection — a current row that is also selected shows both.
+
+    An optional ``inner`` delegate paints the cell first (the default
+    ``QStyledItemDelegate`` painting when absent). This exists so the
+    per-column badge/monospace delegates can be wrapped instead of
+    replaced — without it, their columns would leave gaps in the ring.
+    """
+
+    def __init__(self, parent: Optional[QWidget] = None, inner: Optional[QStyledItemDelegate] = None):
+        super().__init__(parent)
+        self._inner = inner
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex):  # noqa: N802 (Qt override)
+        if self._inner is not None:
+            self._inner.paint(painter, option, index)
+        else:
+            super().paint(painter, option, index)
+        view = option.widget
+        if view is None or index.row() != view.currentIndex().row():
+            return
+        first_col, last_col = self._visible_columns(view, index.row())
+        if first_col is None:
+            return
+        pen = QPen(QColor(active_tokens().BORDER_FOCUS))
+        pen.setWidth(1)
+        rect = option.rect
+        painter.save()
+        painter.setPen(pen)
+        painter.drawLine(rect.topLeft(), rect.topRight())
+        painter.drawLine(rect.bottomLeft(), rect.bottomRight())
+        if index.column() == first_col:
+            painter.drawLine(rect.topLeft(), rect.bottomLeft())
+        if index.column() == last_col:
+            painter.drawLine(rect.topRight(), rect.bottomRight())
+        painter.restore()
+
+    @staticmethod
+    def _visible_columns(view, row: int):
+        """First/last column whose cell rect intersects the viewport."""
+        first_col = None
+        last_col = None
+        model = view.model()
+        viewport_rect = view.viewport().rect()
+        for col in range(view.columnCount()):
+            rect = view.visualRect(model.index(row, col))
+            if rect.isValid() and rect.intersects(viewport_rect):
+                if first_col is None:
+                    first_col = col
+                last_col = col
+        return first_col, last_col
 
 
 class DSTableWidget(DSFocusMixin, QTableWidget):
@@ -34,6 +96,7 @@ class DSTableWidget(DSFocusMixin, QTableWidget):
         self.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
+        self.setItemDelegate(DSCurrentRowDelegate(self))
         self.verticalHeader().setVisible(False)
         self.verticalHeader().setDefaultSectionSize(SpatialTokens().ROW_HEIGHT)  # dense studio rhythm
 
