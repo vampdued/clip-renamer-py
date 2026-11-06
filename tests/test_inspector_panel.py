@@ -288,3 +288,44 @@ def test_heroines_browse_button_sits_alongside_input():
     assert panel.browse_heroines_btn.width() == 26
     assert panel.browse_heroines_btn.height() == 26
     assert panel.heroines_input.minimumHeight() == 28
+
+
+def test_bind_single_shows_start_of_long_movie_title():
+    """Eyeball 2026-11-06: a long title showed its tail ("eason 2 S01E03
+    ...") because setText leaves the cursor at the end and the field
+    scrolls to it. Binding must leave the cursor at the start."""
+    panel = ClipInspectorPanel()
+    clip = FakeClip(
+        movie_name="Jayammu Nischayammuraa with Jagapathi Babu Season 2 S01E03 Allu Arjun",
+        year="2016",
+        source="WEB-DL",
+    )
+
+    panel.bind([clip])
+
+    assert panel.movie_edit.text().startswith("Jayammu")
+    assert panel.movie_edit.cursorPosition() == 0
+
+
+def test_metadata_pills_fit_at_narrow_drawer_width():
+    """Eyeball 2026-11-06: the DUR pill's value clipped to "1:05:5:" — the
+    three pills' sizeHints totalled ~290px against a ~288px row at a
+    320px panel. At that width every pill value must fit its label."""
+    from PySide6.QtGui import QFontMetrics
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    panel = ClipInspectorPanel()
+    panel.resize(320, 900)
+    panel.show()
+    app.processEvents()
+    clip = FakeClip(movie_name="Jayammu", year="2016", source="WEB-DL")
+    clip.media_info = {"resolution": "1080p", "media_format": "SDR", "duration": "1:05:56"}
+
+    panel.bind([clip])
+    app.processEvents()
+
+    for label in (panel.resolution_label, panel.media_format_label, panel.duration_label):
+        need = QFontMetrics(label.font()).horizontalAdvance(label.text())
+        assert label.width() >= need, f"{label.text()!r} needs {need}px, label is {label.width()}px"
+    panel.close()
