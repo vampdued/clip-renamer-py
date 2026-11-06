@@ -106,9 +106,11 @@ class ClipTableController(QObject):
                 "New Name",
             ],
             center_columns=[
-                self.COL_YEAR,
                 self.COL_RESOLUTION,
                 self.COL_MEDIA_FORMAT,
+            ],
+            right_columns=[
+                self.COL_YEAR,
                 self.COL_DURATION,
             ],
         )
@@ -467,6 +469,7 @@ class ClipTableController(QObject):
             text: str,
             editable: bool = False,
             align_center: bool = False,
+            align_right: bool = False,
             data_role_val: Optional[Any] = None,
         ) -> None:
             item = self.table.item(row, col)
@@ -476,6 +479,8 @@ class ClipTableController(QObject):
             item.setText(str(text) if text is not None else "")
             if align_center:
                 item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            elif align_right:
+                item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             flags = Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled
             if editable:
                 flags |= Qt.ItemFlag.ItemIsEditable
@@ -485,7 +490,7 @@ class ClipTableController(QObject):
 
         set_or_update(self.COL_ORIGINAL, video.filename, data_role_val=video.filepath)
         set_or_update(self.COL_MOVIE, video.movie_name, editable=True)
-        set_or_update(self.COL_YEAR, video.year, editable=True, align_center=True)
+        set_or_update(self.COL_YEAR, video.year, editable=True, align_right=True)
         set_or_update(
             self.COL_RESOLUTION,
             video.media_info.get("resolution", "…"),
@@ -509,7 +514,7 @@ class ClipTableController(QObject):
             self.COL_DURATION,
             video.media_info.get("duration", "…"),
             editable=False,
-            align_center=True,
+            align_right=True,
         )
         set_or_update(self.COL_NEW_NAME, video.new_filename)
 

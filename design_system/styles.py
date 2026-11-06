@@ -514,8 +514,8 @@ def build_stylesheet(
             border-right: 1px solid {c.BORDER_DEFAULT};
         }}
         QHeaderView::section {{
-            background-color: {c.BG_CANVAS};
-            color: {c.TEXT_MUTED};
+            background-color: {c.BG_SURFACE};
+            color: {c.TEXT_SECONDARY};
             font-weight: {t.WEIGHT_SEMIBOLD};
             font-size: {t.SIZE_CAPTION}px;
             padding: 0px {s.SPACE_2}px;

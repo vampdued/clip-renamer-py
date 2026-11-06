@@ -33,7 +33,9 @@ class DSTableWidget(QTableWidget):
         self.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         self.verticalHeader().setVisible(False)
-        self.verticalHeader().setDefaultSectionSize(SpatialTokens().ROW_HEIGHT)  # dense studio rhythm
+        self.verticalHeader().setDefaultSectionSize(
+            SpatialTokens().ROW_HEIGHT
+        )  # 36px rows (AGENTS-DESIGN.md Section 7)
 
         header = self.horizontalHeader()
         header.setHighlightSections(False)
@@ -56,8 +58,15 @@ class DSTableWidget(QTableWidget):
                 painter.drawRect(rect.x(), rect.y(), 2, rect.height())
         painter.end()
 
-    def set_columns(self, headers: List[str], center_columns: Optional[List[int]] = None):
-        """Sets column count and header titles in one call, optionally centering specific columns."""
+    def set_columns(
+        self,
+        headers: List[str],
+        center_columns: Optional[List[int]] = None,
+        right_columns: Optional[List[int]] = None,
+    ):
+        """Sets column count and header titles in one call, optionally centering
+        specific columns and right-aligning numeric ones (AGENTS-DESIGN.md
+        Section 8: numeric columns are right-aligned)."""
         self.setColumnCount(len(headers))
         self.setHorizontalHeaderLabels(headers)
         if center_columns:
@@ -66,6 +75,12 @@ class DSTableWidget(QTableWidget):
                     item = self.horizontalHeaderItem(col)
                     if item:
                         item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        if right_columns:
+            for col in right_columns:
+                if 0 <= col < len(headers):
+                    item = self.horizontalHeaderItem(col)
+                    if item:
+                        item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
     def selected_row_indices(self) -> List[int]:
         """Returns sorted list of unique selected row indices."""

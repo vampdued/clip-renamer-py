@@ -523,3 +523,28 @@ def test_row_action_signals_and_video_for_row_safety(table_controller):
     assert played_rows == [0]
     assert inspected_rows == [0]
     assert opened_rows == [0]
+
+
+def test_numeric_columns_right_aligned(table_controller):
+    """Year and Duration cells and headers are right-aligned (kit section 8);
+    Res and Format stay centered."""
+    from PySide6.QtCore import Qt
+
+    v1 = VideoFile("C:/fake/path/Movie.2024.1080p.mkv")
+    v1.movie_name = "Kalki"
+    v1.year = "2024"
+    v1.media_info = {"resolution": "1080p", "media_format": "HDR10+", "duration": "1:05:56"}
+    table_controller.add_video(v1)
+
+    table = table_controller.table
+    year_align = table.item(0, table_controller.COL_YEAR).textAlignment()
+    dur_align = table.item(0, table_controller.COL_DURATION).textAlignment()
+    assert year_align & Qt.AlignmentFlag.AlignRight
+    assert dur_align & Qt.AlignmentFlag.AlignRight
+    assert table.horizontalHeaderItem(table_controller.COL_YEAR).textAlignment() & Qt.AlignmentFlag.AlignRight
+    assert table.horizontalHeaderItem(table_controller.COL_DURATION).textAlignment() & Qt.AlignmentFlag.AlignRight
+
+    res_align = table.item(0, table_controller.COL_RESOLUTION).textAlignment()
+    fmt_align = table.item(0, table_controller.COL_MEDIA_FORMAT).textAlignment()
+    assert res_align & Qt.AlignmentFlag.AlignHCenter
+    assert fmt_align & Qt.AlignmentFlag.AlignHCenter
