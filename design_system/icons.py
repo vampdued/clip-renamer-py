@@ -13,6 +13,8 @@ from PySide6.QtCore import QByteArray, QRectF, Qt
 from PySide6.QtGui import QGuiApplication, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
+from design_system.tokens import LIGHT_TOKENS
+
 SVG_REGISTRY: Dict[str, str] = {
     # Actions & Editing
     "plus": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>""",
@@ -110,7 +112,7 @@ ICON_ALIASES = {
 class IconRegistry:
     """Manages creation, tinting, and caching of QIcons from raw SVG vectors."""
 
-    def __init__(self, default_color: str = "#94a3b8"):
+    def __init__(self, default_color: str = LIGHT_TOKENS.ICON_COLOR):
         self.theme_icon_color = default_color
         self._cache: Dict[str, QIcon] = {}
 
@@ -204,7 +206,7 @@ def refresh_registered_icons() -> None:
 _QSS_ICON_DIR = os.path.join(tempfile.gettempdir(), "clip_renamer_qss_icons")
 
 
-def get_qss_icon_path(name: str, color: str = "#57606a") -> str:
+def get_qss_icon_path(name: str, color: str = LIGHT_TOKENS.ICON_COLOR) -> str:
     """Writes a standalone tinted SVG for use in QSS ``url()`` rules; returns a forward-slash path."""
     os.makedirs(_QSS_ICON_DIR, exist_ok=True)
     clean_color = color.replace("#", "").replace(" ", "").replace("(", "").replace(")", "").replace(",", "_").lower()

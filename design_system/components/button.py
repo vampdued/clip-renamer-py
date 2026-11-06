@@ -115,11 +115,9 @@ class DSButton(QPushButton):
             color = tokens.TEXT_ON_COMMIT
         elif self._variant == "danger":
             # outline red normally, but the hover fill is solid red.
-            # F-131: the "#ffffff" here pairs with the
-            # QPushButton[variant="danger"]:hover QSS rule, which hardcodes
-            # the same value — keep the two in sync (no TEXT_ON_DANGER
-            # token exists yet).
-            color = "#ffffff" if self._hovered else tokens.ACCENT_DANGER
+            # The hover text uses the TEXT_ON_DANGER token, matching the
+            # QPushButton[variant="danger"]:hover QSS rule.
+            color = tokens.TEXT_ON_DANGER if self._hovered else tokens.ACCENT_DANGER
         elif self.isChecked():
             color = tokens.SELECTION_FG
         else:

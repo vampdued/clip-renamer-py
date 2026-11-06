@@ -41,6 +41,7 @@ class ColorTokens:
     TEXT_DISABLED: str
     TEXT_ON_ACCENT: str  # text/icons painted on solid accent fills
     TEXT_ON_COMMIT: str  # text/icons painted on solid commit (rename) fills
+    TEXT_ON_DANGER: str  # text/icons painted on solid danger fills (#ffffff)
 
     # Semantic Accents
     ACCENT_PRIMARY: str  # primary UI accent: focus, active tabs, primary CTA
@@ -108,6 +109,7 @@ LIGHT_TOKENS = ColorTokens(
     TEXT_DISABLED="#a0a5aa",
     TEXT_ON_ACCENT="#202124",  # charcoal on #4c8dff ≈ 5.03:1 (WCAG AA)
     TEXT_ON_COMMIT="#202124",
+    TEXT_ON_DANGER="#ffffff",  # white on danger hover #b03318 ≈ 6.3:1
     ACCENT_PRIMARY="#4c8dff",
     ACCENT_PRIMARY_HOVER="#6aa0ff",
     ACCENT_PRESS="#4888f8",
@@ -167,13 +169,14 @@ DARK_TOKENS = ColorTokens(
     TEXT_DISABLED="#5f6368",
     TEXT_ON_ACCENT="#202124",  # charcoal on #4c8dff ≈ 5.03:1 (WCAG AA)
     TEXT_ON_COMMIT="#202124",
+    TEXT_ON_DANGER="#ffffff",  # white on danger hover #c45235 ≈ 4.56:1
     ACCENT_PRIMARY="#4c8dff",
     ACCENT_PRIMARY_HOVER="#6aa0ff",
     ACCENT_PRESS="#4888f8",
     ACCENT_COMMIT="#4c8dff",
     ACCENT_COMMIT_HOVER="#6aa0ff",
     ACCENT_DANGER="#ff6a45",
-    ACCENT_DANGER_HOVER="#e8603f",  # darker(110) of #ff6a45
+    ACCENT_DANGER_HOVER="#c45235",  # darker(130) of #ff6a45: white text needs 4.5:1
     ACCENT_WARNING="#e8b931",
     ACCENT_SUCCESS="#3fb27f",
     ACCENT_TEXT="#4c8dff",  # 5.03:1 on charcoal

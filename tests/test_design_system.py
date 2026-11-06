@@ -53,6 +53,8 @@ def test_design_system_tokens():
     assert dark.ACCENT_COMMIT == "#4c8dff"
     assert dark.ACCENT_PRESS == "#4888f8"
     assert dark.ACCENT_SUCCESS == "#3fb27f"
+    assert dark.ACCENT_DANGER_HOVER == "#c45235"  # white on it is 4.56:1
+    assert dark.TEXT_ON_DANGER == "#ffffff"
     assert dark.TEXT_PRIMARY == "#f1f3f4"
     assert dark.ACCENT_TEXT == "#4c8dff"
 
@@ -61,6 +63,8 @@ def test_design_system_tokens():
     assert light.ACCENT_COMMIT == "#4c8dff"
     assert light.ACCENT_PRESS == "#4888f8"
     assert light.ACCENT_SUCCESS == "#1e7a45"
+    assert light.ACCENT_DANGER_HOVER == "#b03318"  # white on it is 6.3:1
+    assert light.TEXT_ON_DANGER == "#ffffff"
     assert light.TEXT_PRIMARY == "#202124"
     assert light.ACCENT_TEXT == "#2b5fd9"
 

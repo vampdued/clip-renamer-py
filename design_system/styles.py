@@ -252,7 +252,7 @@ def build_stylesheet(
         }}
         QPushButton[variant="danger"]:hover, QPushButton.danger-action:hover, QPushButton[class~="danger-action"]:hover {{
             background-color: {c.ACCENT_DANGER_HOVER};
-            color: #ffffff;
+            color: {c.TEXT_ON_DANGER};
             border-color: {c.ACCENT_DANGER_HOVER};
         }}
         QPushButton[variant="danger"]:disabled, QPushButton.danger-action:disabled, QPushButton[class~="danger-action"]:disabled {{
