@@ -155,30 +155,39 @@ def test_modern_command_bar_and_invert_selection(renamer_app):
 
 
 def test_table_delegates_installed(renamer_app):
+    from design_system.components.table import DSCurrentRowDelegate
     from ui.widgets.modern_widgets import BadgeItemDelegate, MonospaceItemDelegate
 
     del_res = renamer_app.file_table.itemDelegateForColumn(renamer_app.COL_RESOLUTION)
     del_fmt = renamer_app.file_table.itemDelegateForColumn(renamer_app.COL_MEDIA_FORMAT)
     del_dur = renamer_app.file_table.itemDelegateForColumn(renamer_app.COL_DURATION)
 
-    assert isinstance(del_res, BadgeItemDelegate)
-    assert isinstance(del_fmt, BadgeItemDelegate)
-    assert isinstance(del_dur, MonospaceItemDelegate)
+    # Item 15 wraps each per-column delegate in DSCurrentRowDelegate so
+    # the current-row ring has no gaps at those columns.
+    assert isinstance(del_res, DSCurrentRowDelegate)
+    assert isinstance(del_fmt, DSCurrentRowDelegate)
+    assert isinstance(del_dur, DSCurrentRowDelegate)
+    assert isinstance(del_res._inner, BadgeItemDelegate)
+    assert isinstance(del_fmt._inner, BadgeItemDelegate)
+    assert isinstance(del_dur._inner, MonospaceItemDelegate)
+
+    # The table's default delegate is the ring delegate itself.
+    assert isinstance(renamer_app.file_table.itemDelegate(), DSCurrentRowDelegate)
 
     # Test badge color derivation (delegates read live design_system tokens)
     from design_system.tokens import get_tokens
 
     tokens = get_tokens("dark")
-    bg_4k, fg_4k, border_4k = del_res._get_badge_colors("4K", tokens)
+    bg_4k, fg_4k, border_4k = del_res._inner._get_badge_colors("4K", tokens)
     assert bg_4k == tokens.BADGE_4K_BG
     assert fg_4k == tokens.BADGE_4K_FG
     assert border_4k == tokens.BADGE_4K_BORDER
 
-    bg_1080, fg_1080, border_1080 = del_res._get_badge_colors("1080p", tokens)
+    bg_1080, fg_1080, border_1080 = del_res._inner._get_badge_colors("1080p", tokens)
     assert bg_1080 == tokens.BADGE_1080_BG
     assert border_1080 == tokens.BADGE_1080_BORDER
 
-    bg_hdr, fg_hdr, border_hdr = del_fmt._get_badge_colors("HDR10", tokens)
+    bg_hdr, fg_hdr, border_hdr = del_fmt._inner._get_badge_colors("HDR10", tokens)
     assert bg_hdr == tokens.BADGE_HDR_BG
     assert border_hdr == tokens.BADGE_HDR_BORDER
 
