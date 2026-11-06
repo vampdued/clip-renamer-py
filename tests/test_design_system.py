@@ -369,3 +369,76 @@ def test_ds_master_detail_view():
     assert len(sizes) == 2
     assert sizes[0] >= 300
     assert sizes[1] >= 380
+
+
+def test_focus_ring_keyboard_only():
+    """Item 9: the ring shows for real Tab/Backtab key presses, never for a mouse click.
+
+    Uses real key presses on purpose: ``setFocus(Qt.TabFocusReason)``
+    delivers ``ActiveWindowFocusReason`` in this offscreen environment,
+    so it would fail for the harness, not the ring.
+    """
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+    from design_system.components.focus import _KEYBOARD_REASONS
+
+    ThemeManager().apply(app, "light")
+    win = QWidget()
+    layout = QVBoxLayout(win)
+    first = DSButton("Before")
+    target = DSButton("Target")
+    after = DSButton("After")
+    layout.addWidget(first)
+    layout.addWidget(target)
+    layout.addWidget(after)
+    win.show()
+    app.processEvents()
+
+    def orange_edge_pixels(widget):
+        img = widget.grab().toImage()
+        count = 0
+        width, height = img.width(), img.height()
+        for y in range(height):
+            for x in range(width):
+                if x < 6 or y < 6 or x >= width - 6 or y >= height - 6:
+                    px = img.pixelColor(x, y)
+                    if px.red() > 200 and px.green() < 150 and px.blue() < 80:
+                        count += 1
+        return count
+
+    try:
+        # Mouse click from another focused widget: no ring, no ring pixels.
+        QTest.mouseClick(first, Qt.MouseButton.LeftButton)
+        app.processEvents()
+        assert app.focusWidget() is first
+        assert not first.ds_shows_focus_ring()
+        QTest.mouseClick(target, Qt.MouseButton.LeftButton)
+        app.processEvents()
+        assert app.focusWidget() is target
+        assert not target.ds_shows_focus_ring()
+        assert orange_edge_pixels(target) == 0
+
+        # Real Tab key press onto the button: ring paints.
+        QTest.mouseClick(first, Qt.MouseButton.LeftButton)
+        app.processEvents()
+        QTest.keyClick(win, Qt.Key.Key_Tab)
+        app.processEvents()
+        assert app.focusWidget() is target
+        assert target.ds_shows_focus_ring()
+        assert orange_edge_pixels(target) > 50
+
+        # Backtab (Shift+Tab) edge case: ring paints too.
+        QTest.mouseClick(after, Qt.MouseButton.LeftButton)
+        app.processEvents()
+        QTest.keyClick(win, Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
+        app.processEvents()
+        assert app.focusWidget() is target
+        assert target.ds_shows_focus_ring()
+
+        # Menu-bar focus edge case: MenuBarFocusReason is a keyboard
+        # reason in the mixin, so focus arriving from the menu bar
+        # shows the ring (not directly drivable offscreen).
+        assert Qt.FocusReason.MenuBarFocusReason in _KEYBOARD_REASONS
+    finally:
+        win.close()
