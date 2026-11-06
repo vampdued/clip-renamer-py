@@ -14,6 +14,23 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from PySide6.QtGui import QColor
+
+
+def _derive(base: str, mode: Literal["darker", "lighter"], factor: int = 110) -> str:
+    """Derive a hover/pressed fill from a base token (item 11).
+
+    One derivation point, Qt factors: ``darker(110)`` divides the value
+    by 1.1, ``lighter(110)`` multiplies it by 1.1 (both clamp at 255).
+    The danger hover is the one exception — it is NOT derived (see
+    ``ACCENT_DANGER_HOVER``), because ``lighter(110)`` of the danger
+    base fails white-text contrast; only its pressed state derives,
+    from the hover literal.
+    """
+    color = QColor(base)
+    derived = color.darker(factor) if mode == "darker" else color.lighter(factor)
+    return derived.name()
+
 
 @dataclass(frozen=True)
 class ColorTokens:
@@ -38,14 +55,19 @@ class ColorTokens:
     TEXT_DISABLED: str
     TEXT_ON_ACCENT: str  # text/icons painted on solid accent fills
     TEXT_ON_COMMIT: str  # text/icons painted on solid commit (rename) fills
+    TEXT_ON_DANGER: str  # text/icons painted on solid danger fills (white, both themes)
 
     # Semantic Accents
     ACCENT_PRIMARY: str  # primary UI accent: focus, active tabs, primary CTA
     ACCENT_PRIMARY_HOVER: str
+    ACCENT_PRIMARY_PRESSED: str
     ACCENT_COMMIT: str  # reserved strictly for final rename/apply actions
     ACCENT_COMMIT_HOVER: str
+    ACCENT_COMMIT_PRESSED: str
     ACCENT_DANGER: str
     ACCENT_DANGER_HOVER: str
+    ACCENT_DANGER_PRESSED: str
+    GHOST_PRESSED: str  # ghost pressed fill, derived from BG_HOVER
     ACCENT_WARNING: str  # no _HOVER variant: warning states are static (F-134)
     ACCENT_INFO: str
     ACCENT_TEXT: str  # AA-compliant orange as text/link (#FF8A3D dark, #B84300 light)
@@ -102,12 +124,24 @@ LIGHT_TOKENS = ColorTokens(
     TEXT_DISABLED="#a0a5aa",
     TEXT_ON_ACCENT="#202124",  # charcoal on #ff6500 ≈ 5.45:1 (WCAG AA)
     TEXT_ON_COMMIT="#202124",
+    TEXT_ON_DANGER="#ffffff",
     ACCENT_PRIMARY="#ff6500",
-    ACCENT_PRIMARY_HOVER="#ff7a26",
+    # Hover/pressed are derived (item 11), not hand-written literals:
+    # hover changes #ff7a26 -> #ff7419 deliberately (lighter(110)).
+    ACCENT_PRIMARY_HOVER=_derive("#ff6500", "lighter"),
+    ACCENT_PRIMARY_PRESSED=_derive("#ff6500", "darker"),
     ACCENT_COMMIT="#ff6500",
-    ACCENT_COMMIT_HOVER="#ff7a26",
+    ACCENT_COMMIT_HOVER=_derive("#ff6500", "lighter"),
+    ACCENT_COMMIT_PRESSED=_derive("#ff6500", "darker"),
     ACCENT_DANGER="#c9302c",
+    # Danger hover is NOT derived: lighter(110) of #c9302c is #dd3530,
+    # and of dark #e5484d is #fc4f55 — white on #fc4f55 is 3.29:1,
+    # below WCAG AA. The literals below are darker shades chosen for
+    # white-text contrast (6.70:1 light, 4.76:1 dark). Only the pressed
+    # state derives, from the hover literal.
     ACCENT_DANGER_HOVER="#b02521",
+    ACCENT_DANGER_PRESSED=_derive("#b02521", "darker"),
+    GHOST_PRESSED=_derive("#e8eaed", "darker"),  # base is BG_HOVER
     ACCENT_WARNING="#8a6500",
     ACCENT_INFO="#b84300",
     ACCENT_TEXT="#b84300",
@@ -158,12 +192,20 @@ DARK_TOKENS = ColorTokens(
     TEXT_DISABLED="#5f6368",
     TEXT_ON_ACCENT="#202124",  # charcoal on #ff6500 ≈ 5.45:1 (WCAG AA)
     TEXT_ON_COMMIT="#202124",
+    TEXT_ON_DANGER="#ffffff",
     ACCENT_PRIMARY="#ff6500",
-    ACCENT_PRIMARY_HOVER="#ff7a26",
+    # Hover/pressed derived (item 11): hover #ff7a26 -> #ff7419.
+    ACCENT_PRIMARY_HOVER=_derive("#ff6500", "lighter"),
+    ACCENT_PRIMARY_PRESSED=_derive("#ff6500", "darker"),
     ACCENT_COMMIT="#ff6500",
-    ACCENT_COMMIT_HOVER="#ff7a26",
+    ACCENT_COMMIT_HOVER=_derive("#ff6500", "lighter"),
+    ACCENT_COMMIT_PRESSED=_derive("#ff6500", "darker"),
     ACCENT_DANGER="#e5484d",
+    # Danger hover NOT derived (see light-theme note); pressed derives
+    # from the hover literal.
     ACCENT_DANGER_HOVER="#d13b40",
+    ACCENT_DANGER_PRESSED=_derive("#d13b40", "darker"),
+    GHOST_PRESSED=_derive("#34363a", "darker"),  # base is BG_HOVER
     ACCENT_WARNING="#e8b931",
     ACCENT_INFO="#ff8a3d",
     ACCENT_TEXT="#ff8a3d",
