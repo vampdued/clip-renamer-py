@@ -7,7 +7,7 @@ import re
 from typing import Any, Dict, List, Optional, Set
 
 from PySide6.QtCore import QObject, QPoint, Qt, Signal, Slot
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QBrush, QColor, QFontMetrics
 from PySide6.QtWidgets import (
     QApplication,
     QHeaderView,
@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
 
 from design_system import DSTableWidget
 from design_system.components.table import DSCurrentRowDelegate
+from design_system.font_config import get_monospace_font, get_ui_font
+from design_system.tokens import SpatialTokens
 from rename_engine import RenameEngine, VideoFile
 from ui.inspector_panel import FIELD_ATTRS
 from ui.widgets.modern_widgets import BadgeItemDelegate, MonospaceItemDelegate
@@ -52,6 +54,21 @@ class ClipTableController(QObject):
         (COL_DURATION, "duration", "Duration", False),
         (COL_NEW_NAME, "new_name", "New Name", False),
     ]
+
+    # Longest value each compact metadata column must show without eliding.
+    # The header label counts too: a column narrower than its own header
+    # elides the header itself ("Resolution" -> "Res", "Duration" clipped).
+    # These are the common worst cases for each column's bounded vocabulary
+    # (4-digit years, 5-char resolutions, short source/format tokens,
+    # h:mm:ss durations); a rarer longer value still elides, as long text
+    # does everywhere else in the table.
+    _FIXED_CONTENT_MAXIMA = {
+        COL_YEAR: ("2015",),
+        COL_RESOLUTION: ("1080p", "2160p"),
+        COL_SOURCE: ("WEB-DL", "Blu-ray"),
+        COL_MEDIA_FORMAT: ("HDR10+", "SDR"),
+        COL_DURATION: ("1:05:56",),
+    }
 
     # Signals for parent window and inspector coordination
     selection_changed = Signal(list)  # List[VideoFile]
@@ -248,18 +265,59 @@ class ClipTableController(QObject):
     def has_selection(self) -> bool:
         return self.selected_count() > 0
 
+    def min_column_widths(self) -> Dict[int, int]:
+        """Narrowest width each compact metadata column may take without eliding.
+
+        Measured from the fonts actually in use — 13px body for text
+        columns, 13px monospace for Duration (its delegate paints mono),
+        12px semibold for header labels — plus the QSS cell padding
+        (``QTableWidget::item``: 0px SPACE_2) and 4px slack. The design
+        fonts are used directly (not the widget's font) so the result is
+        the same whenever it runs, even before the theme is applied.
+
+        Found 2026-11-06 (eyeball): the old hardcoded widths (Year 50,
+        Res/Source/Format/Duration 60/70/60/60) left ~0-6px slack under
+        Inter and broke outright on anything wider — the Duration header
+        clipped to "Duratior", 7-char durations elided, "HDR10+" elided,
+        and the "Resolution" header elided to "Res".
+        """
+        body_fm = QFontMetrics(get_ui_font(13))
+        header_fm = QFontMetrics(get_ui_font(12, bold=True))
+        mono_fm = QFontMetrics(get_monospace_font(13))
+        pad = 2 * SpatialTokens.SPACE_2 + 4  # cell padding + slack
+        labels = {col: label for col, _key, label, _locked in self.COLUMNS_SPEC}
+        minima: Dict[int, int] = {}
+        for col, samples in self._FIXED_CONTENT_MAXIMA.items():
+            fm = mono_fm if col == self.COL_DURATION else body_fm
+            widest = header_fm.horizontalAdvance(labels[col])
+            for sample in samples:
+                widest = max(widest, fm.horizontalAdvance(sample))
+            minima[col] = widest + pad
+        return minima
+
     def column_widths(self) -> List[int]:
         if self.table.columnCount() == 0:
             return []
-        return [self.table.columnWidth(c) for c in range(self.table.columnCount())]
+        # Never persist a fixed column narrower than its content: a drag
+        # below the minimum is a live choice, but saving it would restore
+        # the broken state on every later launch.
+        minima = self.min_column_widths()
+        return [max(self.table.columnWidth(c), minima.get(c, 0)) for c in range(self.table.columnCount())]
 
     def set_column_widths(self, widths) -> None:
-        """Restores persisted column widths (same guards as the settings restore)."""
+        """Restores persisted column widths (same guards as the settings restore).
+
+        Widths below a fixed column's content minimum are clamped up: a
+        width saved by an older build (or a drag) that cannot show its own
+        content is stale, not a preference. This is what heals the narrow
+        columns from before this fix on the next launch.
+        """
         if not isinstance(widths, list) or len(widths) != self.table.columnCount():
             return
+        minima = self.min_column_widths()
         for i, w in enumerate(widths):
             if isinstance(w, int) and w > 10:
-                self.table.setColumnWidth(i, w)
+                self.table.setColumnWidth(i, max(w, minima.get(i, 0)))
 
     def auto_fit_columns(self, viewport_width: Optional[int] = None) -> None:
         """Proportionally distributes column widths to fit the viewport width without horizontal overflow."""
@@ -267,14 +325,10 @@ class ClipTableController(QObject):
         if vw <= 50:
             vw = self.table.width() or 800
 
-        # Compact fixed-width metadata columns
-        fixed_widths = {
-            self.COL_YEAR: 50,
-            self.COL_RESOLUTION: 60,
-            self.COL_SOURCE: 70,
-            self.COL_MEDIA_FORMAT: 60,
-            self.COL_DURATION: 60,
-        }
+        # Compact fixed-width metadata columns: measured from the fonts in
+        # use (see min_column_widths), never the old hardcoded 50/60/70
+        # constants that left ~0px slack and elided common values.
+        fixed_widths = self.min_column_widths()
         # Proportional weights for content columns
         flex_weights = {
             self.COL_ORIGINAL: 0.28,

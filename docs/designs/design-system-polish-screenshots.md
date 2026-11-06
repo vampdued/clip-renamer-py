@@ -71,3 +71,44 @@ Fill in after the run. One line per shot: shot # / pass / fail /
 notes.
 
 - (pending)
+
+## Eyeball findings (2026-11-06) — table columns too narrow
+
+First eyeball run (dark theme, main window + History dialog) found the
+Stage 1 states themselves working — the current-row ring is visible on
+the selected row in both screenshots — but the table's content was
+unreadable. Not a Stage 1 regression: the widths were broken before
+Stage 1, and Stage 1's delegate does not touch the text rect.
+
+1. **Main table: stale saved column widths restored forever.** The
+   widths on screen (~42–52px for the fixed columns; flex proportions
+   matching no `auto_fit_columns` viewport) were persisted widths from
+   an earlier session. `rename_app` restores them verbatim and the only
+   re-fit branch fires for an *empty* table, so with clips loaded the
+   narrow widths came back on every launch. `set_column_widths` only
+   checked `w > 10`, and the header menu has no auto-fit/reset.
+2. **Even a fresh fit was too tight.** The hardcoded fixed widths
+   (Year 50, Res/Source/Format/Duration 60/70/60/60) left ~0–6px slack
+   under Inter: the Duration header clipped to "Duratior", 7-char
+   durations elided, "HDR10+" elided, the "Resolution" header elided
+   to "Res", "WEB-DL" had 2px spare. The screenshots also render in a
+   wider font than the VM's Inter (digit widths match Segoe UI), which
+   eats the slack entirely.
+3. **History dialog, same class:** Kind "Rename batch" elided to
+   "Rename ..." (95px vs 108 needed); Date & Time elided the time.
+4. **Inspector, same "unreadable text" class:** a long movie title
+   showed its tail ("eason 2 S01E03 ...") because programmatic
+   `setText` leaves the cursor at the end; the DUR pill value clipped
+   to "1:05:5:" (three pills totalled ~290px against a ~288px row).
+
+Fix (commits on this branch, after the Stage 1 commits): fixed-column
+minimums measured from the fonts in use at runtime
+(`ClipTableController.min_column_widths`), used by `auto_fit_columns`
+and clamped on restore (`set_column_widths`) and on save
+(`column_widths`), so stale narrow widths heal on the next launch;
+History Date/Kind measured the same way; inspector fields reset the
+cursor to 0 after programmatic `setText`; pill inner margins trimmed
+2px/side. Regression tests in `test_controllers.py`,
+`test_history_dialog_ux.py`, `test_inspector_panel.py`. Re-run the
+checklist after pulling this fix: the table values, headers, History
+timestamps and the inspector title/pills should all read fully.
