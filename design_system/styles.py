@@ -215,11 +215,11 @@ def build_stylesheet(
             border-color: {c.ACCENT_PRIMARY_HOVER};
         }}
         QPushButton[variant="primary"]:pressed, QPushButton.accent-action:pressed {{
-            background-color: {c.ACCENT_PRIMARY};
-            border-color: {c.ACCENT_PRIMARY};
+            background-color: {c.ACCENT_PRIMARY_PRESSED};
+            border-color: {c.ACCENT_PRIMARY_PRESSED};
         }}
 
-        /* Commit variant: emerald, reserved for final rename/apply actions */
+        /* Commit variant: orange, reserved for final rename/apply actions */
         QPushButton[variant="commit"], QPushButton.primary-action, QPushButton[class~="primary-action"] {{
             background-color: {c.ACCENT_COMMIT};
             color: {c.TEXT_ON_COMMIT};
@@ -229,6 +229,10 @@ def build_stylesheet(
         QPushButton[variant="commit"]:hover, QPushButton.primary-action:hover, QPushButton[class~="primary-action"]:hover {{
             background-color: {c.ACCENT_COMMIT_HOVER};
             border-color: {c.ACCENT_COMMIT_HOVER};
+        }}
+        QPushButton[variant="commit"]:pressed, QPushButton.primary-action:pressed {{
+            background-color: {c.ACCENT_COMMIT_PRESSED};
+            border-color: {c.ACCENT_COMMIT_PRESSED};
         }}
 
         /* Danger variant: outline by default, filled on hover */
@@ -240,8 +244,13 @@ def build_stylesheet(
         }}
         QPushButton[variant="danger"]:hover, QPushButton.danger-action:hover, QPushButton[class~="danger-action"]:hover {{
             background-color: {c.ACCENT_DANGER_HOVER};
-            color: #ffffff;
+            color: {c.TEXT_ON_DANGER};
             border-color: {c.ACCENT_DANGER_HOVER};
+        }}
+        QPushButton[variant="danger"]:pressed, QPushButton.danger-action:pressed {{
+            background-color: {c.ACCENT_DANGER_PRESSED};
+            color: {c.TEXT_ON_DANGER};
+            border-color: {c.ACCENT_DANGER_PRESSED};
         }}
         QPushButton[variant="danger"]:disabled, QPushButton.danger-action:disabled, QPushButton[class~="danger-action"]:disabled {{
             color: {c.TEXT_DISABLED};
@@ -270,6 +279,10 @@ def build_stylesheet(
             background-color: {c.BG_HOVER};
             border-color: transparent;
             color: {c.TEXT_PRIMARY};
+        }}
+        QPushButton[variant="ghost"]:pressed, QPushButton.ghost-action:pressed {{
+            background-color: {c.GHOST_PRESSED};
+            border-color: transparent;
         }}
         QPushButton[variant="ghost"]:checked, QPushButton.ghost-action:checked {{
             background-color: {c.SELECTION_BG};
