@@ -117,7 +117,7 @@ class BaseWireframePanel(QWidget):
             row = QHBoxLayout()
             row.setSpacing(6)
             bullet = QLabel("✓")
-            bullet.setProperty("class", "accent-label")
+            bullet.setProperty("class", "success-label")
             text = QLabel(cap)
             text.setProperty("class", "hint-label")
             text.setWordWrap(True)

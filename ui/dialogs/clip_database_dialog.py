@@ -385,9 +385,7 @@ class ClipDatabaseDialog(DSDialog):
 
         # 7. Bridge Actions
         single_layout.addWidget(self._create_field_label("RECORD BRIDGES"))
-        self.single_stage_btn = DSButton(
-            "Stage into Rename Table", variant="primary", icon_name="stage", callback=self.stage_selected
-        )
+        self.single_stage_btn = DSButton("Stage into Rename Table", icon_name="stage", callback=self.stage_selected)
         self.single_publish_btn = DSButton(
             "Publish to V.FaP...", variant="default", icon_name="database", callback=self.publish_selected
         )
@@ -455,7 +453,7 @@ class ClipDatabaseDialog(DSDialog):
 
         multi_layout.addWidget(self._create_field_label("BATCH BRIDGES"))
         self.multi_stage_btn = DSButton(
-            "Stage Selected into Rename Table", variant="primary", icon_name="stage", callback=self.stage_selected
+            "Stage Selected into Rename Table", icon_name="stage", callback=self.stage_selected
         )
         self.multi_publish_btn = DSButton(
             "Publish Selected to V.FaP...", variant="default", icon_name="database", callback=self.publish_selected

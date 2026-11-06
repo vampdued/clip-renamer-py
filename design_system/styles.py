@@ -19,10 +19,10 @@ def build_stylesheet(
 
     # QSS-embeddable tinted SVG assets (menus, combos, checkboxes)
     chevron_down_muted = get_qss_icon_path("chevron_down", c.TEXT_MUTED)
-    chevron_down_accent = get_qss_icon_path("chevron_down", c.ACCENT_PRIMARY)
+    chevron_down_text = get_qss_icon_path("chevron_down", c.TEXT_PRIMARY)
     chevron_right_muted = get_qss_icon_path("chevron_right", c.TEXT_MUTED)
     chevron_right_sel = get_qss_icon_path("chevron_right", c.SELECTION_FG)
-    check_accent = get_qss_icon_path("check", c.ACCENT_PRIMARY)
+    check_text = get_qss_icon_path("check", c.TEXT_PRIMARY)
     check_on_accent = get_qss_icon_path("check", c.TEXT_ON_ACCENT)
 
     return f"""
@@ -81,12 +81,12 @@ def build_stylesheet(
             font-size: {t.SIZE_SECTION}px;
             font-weight: {t.WEIGHT_BOLD};
         }}
-        QLabel.accent-label {{
-            color: {c.ACCENT_PRIMARY};
+        QLabel.success-label {{
+            color: {c.ACCENT_SUCCESS};
             font-weight: {t.WEIGHT_SEMIBOLD};
         }}
         QLabel[status="success"] {{
-            color: {c.ACCENT_COMMIT};
+            color: {c.ACCENT_SUCCESS};
             font-weight: {t.WEIGHT_SEMIBOLD};
         }}
         QLabel[status="error"] {{
@@ -156,9 +156,9 @@ def build_stylesheet(
             border-color: {c.BORDER_STRONG};
         }}
         QPushButton#InspectorToggleBtn:checked {{
-            background-color: {c.SELECTION_BG};
-            color: {c.SELECTION_FG};
-            border: 1px solid {c.ACCENT_PRIMARY};
+            background-color: {c.BG_ELEVATED};
+            color: {c.TEXT_PRIMARY};
+            border: 1px solid {c.BORDER_DEFAULT};
         }}
 
         /* === Buttons (DSButton & Standard QPushButton) === */
@@ -208,7 +208,7 @@ def build_stylesheet(
             background-color: {c.BG_HOVER};
         }}
         QPushButton::menu-indicator:hover, QPushButton[hasMenu="true"][menuOpen="true"]::menu-indicator {{
-            image: url("{chevron_down_accent}");
+            image: url("{chevron_down_text}");
         }}
 
         /* Primary variant: solid accent fill with AA-compliant on-fill text */
@@ -284,9 +284,9 @@ def build_stylesheet(
             color: {c.TEXT_PRIMARY};
         }}
         QPushButton[variant="ghost"]:checked, QPushButton.ghost-action:checked {{
-            background-color: {c.SELECTION_BG};
-            color: {c.SELECTION_FG};
-            border: 1px solid {c.ACCENT_PRIMARY};
+            background-color: {c.BG_ELEVATED};
+            color: {c.TEXT_PRIMARY};
+            border: 1px solid {c.BORDER_DEFAULT};
         }}
 
         /* Focus rings: variant borders outrank the base :focus rule, so each
@@ -339,9 +339,9 @@ def build_stylesheet(
             color: {c.TEXT_PRIMARY};
         }}
         QPushButton.filter-pill:checked {{
-            background-color: {c.SELECTION_BG};
-            color: {c.SELECTION_FG};
-            border-color: {c.ACCENT_PRIMARY};
+            background-color: {c.BG_ELEVATED};
+            color: {c.TEXT_PRIMARY};
+            border-color: {c.BORDER_DEFAULT};
             font-weight: {t.WEIGHT_SEMIBOLD};
         }}
         QPushButton.filter-pill[goldText="true"]:!checked {{
@@ -361,8 +361,8 @@ def build_stylesheet(
             min-height: 16px;
         }}
         QPushButton.token-chip:hover {{
-            color: {c.ACCENT_PRIMARY};
-            border-color: {c.ACCENT_PRIMARY};
+            color: {c.TEXT_PRIMARY};
+            border-color: {c.BORDER_STRONG};
         }}
 
         /* === Text Inputs, Combos & Spin Boxes === */
@@ -398,7 +398,7 @@ def build_stylesheet(
             height: 10px;
         }}
         QComboBox::down-arrow:hover {{
-            image: url("{chevron_down_accent}");
+            image: url("{chevron_down_text}");
         }}
         QComboBox QAbstractItemView {{
             background-color: {c.BG_ELEVATED};
@@ -476,9 +476,9 @@ def build_stylesheet(
             color: {c.TEXT_PRIMARY};
         }}
         QToolButton:checked {{
-            background-color: {c.SELECTION_BG};
-            color: {c.SELECTION_FG};
-            border-color: {c.ACCENT_PRIMARY};
+            background-color: {c.BG_ELEVATED};
+            color: {c.TEXT_PRIMARY};
+            border-color: {c.BORDER_DEFAULT};
         }}
         QToolButton:focus {{
             border-color: {c.BORDER_FOCUS};
@@ -674,7 +674,7 @@ def build_stylesheet(
             margin-left: 6px;
         }}
         QMenu::indicator:checked {{
-            image: url("{check_accent}");
+            image: url("{check_text}");
             width: 14px;
             height: 14px;
         }}
@@ -838,14 +838,14 @@ def build_stylesheet(
             background-color: {c.BG_HOVER};
         }}
         QPushButton#DSSegmentTab[active="true"] {{
-            background-color: {c.ACCENT_PRIMARY};
-            color: {c.TEXT_ON_ACCENT};
+            background-color: {c.BG_ELEVATED};
+            color: {c.TEXT_PRIMARY};
             font-weight: {t.WEIGHT_SEMIBOLD};
-            border: 1px solid {c.ACCENT_PRIMARY};
+            border: 1px solid {c.BORDER_DEFAULT};
         }}
         QPushButton#DSSegmentTab[active="true"]:hover {{
-            background-color: {c.ACCENT_PRIMARY_HOVER};
-            border-color: {c.ACCENT_PRIMARY_HOVER};
+            background-color: {c.BG_HOVER};
+            border-color: {c.BORDER_DEFAULT};
         }}
 
         /* History Dialog Filter Tabs (Zero layout shift: identical 1px border in all states) */

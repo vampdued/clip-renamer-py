@@ -51,6 +51,7 @@ class ColorTokens:
     ACCENT_DANGER: str
     ACCENT_DANGER_HOVER: str
     ACCENT_WARNING: str  # no _HOVER variant: warning states are static (F-134)
+    ACCENT_SUCCESS: str  # kit status green, never blue, for success states
     ACCENT_TEXT: str  # AA-compliant blue as text/link (#2B5FD9 light, #4C8DFF dark)
 
     # Selection & Highlights
@@ -115,6 +116,7 @@ LIGHT_TOKENS = ColorTokens(
     ACCENT_DANGER="#c2381a",
     ACCENT_DANGER_HOVER="#b03318",  # darker(110) of #c2381a
     ACCENT_WARNING="#8a6500",
+    ACCENT_SUCCESS="#1e7a45",
     ACCENT_TEXT="#2b5fd9",  # 5.61:1 on white; raw #4c8dff is only 3.2:1
     SELECTION_BG="#e9ecef",
     SELECTION_FG="#202124",
@@ -173,6 +175,7 @@ DARK_TOKENS = ColorTokens(
     ACCENT_DANGER="#ff6a45",
     ACCENT_DANGER_HOVER="#e8603f",  # darker(110) of #ff6a45
     ACCENT_WARNING="#e8b931",
+    ACCENT_SUCCESS="#3fb27f",
     ACCENT_TEXT="#4c8dff",  # 5.03:1 on charcoal
     SELECTION_BG="#2e3035",
     SELECTION_FG="#f1f3f4",

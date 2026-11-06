@@ -489,10 +489,9 @@ class ManageActressesDialog(QDialog):
         action_bar = QHBoxLayout()
         action_bar.setSpacing(8)
 
-        # Creation actions
+        # Creation actions (secondary per AGENTS-DESIGN.md: only Save Changes is blue)
         self.add_tmdb_btn = DSButton(
             "Add from TMDB…",
-            variant="primary",
             icon_name="sparkles",
             callback=self.open_tmdb_import_dialog,
         )

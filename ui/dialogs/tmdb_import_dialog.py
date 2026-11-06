@@ -457,7 +457,7 @@ class TmdbImportDialog(DSDialog):
         )
         search_box_layout.addWidget(self.indian_preference_check)
 
-        self.search_button = DSButton("Search TMDB", variant="primary", icon_name="search", callback=self.start_search)
+        self.search_button = DSButton("Search TMDB", icon_name="search", callback=self.start_search)
         search_box_layout.addWidget(self.search_button)
 
         self.content_layout.addLayout(search_box_layout)
@@ -495,7 +495,6 @@ class TmdbImportDialog(DSDialog):
         sel_layout.addWidget(self.deselect_all_btn)
 
         self.selected_count_label = QLabel("0 selected")
-        self.selected_count_label.setProperty("class", "accent-label")
         sel_layout.addWidget(self.selected_count_label)
 
         self.selection_bar.hide()
