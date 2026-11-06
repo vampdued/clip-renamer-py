@@ -5,11 +5,12 @@ from typing import Optional, List, Set
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QContextMenuEvent, QMouseEvent, QKeyEvent, QPaintEvent, QPainter, QColor
 from PySide6.QtWidgets import QTableWidget, QWidget
+from design_system.components.focus import DSFocusMixin
 from design_system.components.menu import DSMenu
 from design_system.tokens import SpatialTokens, active_tokens
 
 
-class DSTableWidget(QTableWidget):
+class DSTableWidget(DSFocusMixin, QTableWidget):
     """High-contrast LCD-friendly table widget with built-in context menu and keyboard shortcuts."""
 
     # Action signals
@@ -24,6 +25,7 @@ class DSTableWidget(QTableWidget):
 
     def __init__(self, rows: int = 0, columns: int = 0, parent: Optional[QWidget] = None):
         super().__init__(rows, columns, parent)
+        self._ds_init_margins()
 
         self.editable_columns: Set[int] = set()
         self.context_menu_enabled: bool = True
@@ -40,20 +42,34 @@ class DSTableWidget(QTableWidget):
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setStretchLastSection(True)
 
+    def _ds_init_margins(self) -> None:
+        # Item 7 geometry fix: the ring is painted on the viewport
+        # (a QPainter on the scroll area itself cannot begin inside its
+        # paintEvent — Qt quirk, verified), so reserving 4px of contents
+        # margin would shrink the viewport and push the ring 7px from
+        # the outer edge instead of 3px. No margin is reserved here.
+        return None
+
     def paintEvent(self, event: QPaintEvent):
         super().paintEvent(event)
+        # Both the selection bar and the focus ring are painted on the
+        # viewport: a QPainter on the scroll area itself cannot begin
+        # inside this paintEvent (verified — painter stays inactive).
+        painter = QPainter(self.viewport())
         # Draw 2px selection bar on the left edge of selected rows (AGENTS-DESIGN.md Section 5 & 8)
         sel_rows = self.selected_row_indices()
-        if not sel_rows:
-            return
-        painter = QPainter(self.viewport())
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(active_tokens().ACCENT_PRIMARY))
-        first_col = 0
-        for row in sel_rows:
-            rect = self.visualRect(self.model().index(row, first_col))
-            if rect.isValid() and rect.intersects(event.rect()):
-                painter.drawRect(rect.x(), rect.y(), 2, rect.height())
+        if sel_rows:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(active_tokens().ACCENT_PRIMARY))
+            first_col = 0
+            for row in sel_rows:
+                rect = self.visualRect(self.model().index(row, first_col))
+                if rect.isValid() and rect.intersects(event.rect()):
+                    painter.drawRect(rect.x(), rect.y(), 2, rect.height())
+        # Focus ring paints after the selection bar, and even when
+        # nothing is selected (item 7) — the old early return skipped
+        # it in the no-selection case.
+        self.ds_paint_focus_ring(painter, rect=self.viewport().rect())
         painter.end()
 
     def set_columns(self, headers: List[str], center_columns: Optional[List[int]] = None):

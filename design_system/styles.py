@@ -476,9 +476,6 @@ def build_stylesheet(
             background-color: {c.SELECTION_BG};
             color: {c.SELECTION_FG};
         }}
-        QTableWidget:focus, QTableView:focus {{
-            border-color: {c.BORDER_FOCUS};
-        }}
         /* Main clip grid: docked flush under the command bar */
         QTableWidget#ClipTable {{
             border: none;

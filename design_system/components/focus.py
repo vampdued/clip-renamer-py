@@ -77,14 +77,20 @@ class DSFocusMixin:
         return hasattr(self, "hasFocus") and self.hasFocus() and self._ds_focus_reason in _KEYBOARD_REASONS
 
     # -- painting --------------------------------------------------------
-    def ds_paint_focus_ring(self, painter: QPainter, radius: int = 6) -> None:
-        """Draw the ring in the reserved margin. Call after normal painting."""
+    def ds_paint_focus_ring(self, painter: QPainter, radius: int = 6, rect=None) -> None:
+        """Draw the ring in the reserved margin. Call after normal painting.
+
+        ``rect`` defaults to the widget's own rect; a scroll area passes
+        its viewport rect, because a ``QPainter`` on the scroll area
+        itself cannot begin inside its ``paintEvent`` (Qt quirk, verified
+        on QTableWidget) — the ring is painted on the viewport instead.
+        """
         if not self.ds_shows_focus_ring():
             return
         width = int(type(self).ds_ring_width)
         offset = int(type(self).ds_ring_offset)
         inset = offset + width / 2.0
-        rect = self.rect().adjusted(inset, inset, -inset, -inset)
+        rect = (self.rect() if rect is None else rect).adjusted(inset, inset, -inset, -inset)
         # Instance-first lookup: a widget may override the colour per
         # variant (see the module docstring); otherwise the class default.
         pen = QPen(QColor(self.ds_ring_color))

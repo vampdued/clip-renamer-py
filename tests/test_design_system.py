@@ -125,10 +125,16 @@ def test_design_system_menu_and_focus_selectors():
         "QCheckBox:focus",
         "QScrollBar::handle:vertical:pressed",
         "QAbstractScrollArea::corner",
-        "QTableWidget:focus",
         "QToolTip",
     ):
         assert selector in qss
+
+    # Item 7 deleted QTableWidget:focus / QTableView:focus on purpose:
+    # the table's focus indication is the mixin ring now, and keeping
+    # the QSS rule would double-render. QCheckBox/QToolButton keep
+    # theirs (no Stage 1 adoption for those widgets).
+    assert "QTableWidget:focus" not in qss
+    assert "QTableView:focus" not in qss
 
     # Popup windows must be translucent for the QSS border-radius to show.
     menu = DSMenu("TestMenu")
