@@ -277,6 +277,13 @@ def build_control_plane(
     else:
         dd = resolve_data_dir(argv=[])
 
+    if dd.mode == "fallback":
+        orig = getattr(dd, "original_target", None)
+        raise ControlPlaneError(
+            f"Portable data directory {orig} is not writable. Fallback to host storage refused in headless mode.",
+            code="read_only",
+        )
+
     database_path = str(dd.file(DATABASE_NAME))
     db = get_database(database_path)
     _ensure_data_dir_writes(dd, db)

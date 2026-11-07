@@ -2,7 +2,7 @@
 
 Personal-use packaging: a lean, single-file PyInstaller build (`onefile`) by default, or an optional `onedir` folder — no signing, no installer. `ffmpeg` / `ffprobe` are **never bundled**; they must be on `PATH` for probing to work. Unused Qt subsystems and translations are pruned for minimum file footprint (~52 MB standalone executable).
 
-> **Decided, not yet the script default (E1 + E3):** the release build is the onedir folder plus portable data — build with `uv run --extra dev python scripts/build_exe.py --onedir`, then place an empty `clip-renamer.portable` file beside `ClipRenamer.exe` so the exe's folder becomes the Data Directory (`--data-dir` / `CLIP_RENAMER_DATA_DIR` override it; the TMDB token stays in the OS keyring; ffmpeg/ffprobe stay PATH-only). Do not change the onefile-default lines above until `scripts/build_exe.py` itself changes its default; they describe the script as it stands.
+> **Decided, not yet the script default (E1 + E3):** the release build is the onedir folder plus portable data — build with `uv run --extra dev python scripts/build_exe.py --onedir`, which automatically generates `dist/ClipRenamer/portable.txt`. When present, all application state (databases, settings, caches, logs) is kept in the dedicated `ClipRenamerData/` subfolder beside the executable (`--data-dir` / `CLIP_RENAMER_DATA_DIR` override it; the TMDB token stays in the OS keyring; ffmpeg/ffprobe stay PATH-only). Do not change the onefile-default lines above until `scripts/build_exe.py` itself changes its default; they describe the script as it stands.
 
 ## Build
 

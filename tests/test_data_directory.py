@@ -12,7 +12,10 @@ from data_directory import (
     APP_DIR_NAME,
     DATABASE_NAME,
     ENV_OVERRIDE,
+    LEGACY_PORTABLE_MARKER,
+    PORTABLE_DATA_DIRNAME,
     PORTABLE_MARKER,
+    PORTABLE_MARKER_TXT,
     SETTINGS_NAME,
     TMDB_CACHE_NAME,
     DataDirectory,
@@ -98,7 +101,35 @@ def test_marker_beside_application_means_portable(tmp_path):
 
     resolved = resolve_data_dir(argv=[], env={}, app_dir=app_dir)
 
-    assert resolved.root == Path(os.path.abspath(app_dir))
+    assert resolved.root == Path(os.path.abspath(app_dir / PORTABLE_DATA_DIRNAME))
+    assert resolved.mode == "portable"
+
+
+def test_portable_txt_marker_resolves_to_subfolder(tmp_path):
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    (app_dir / PORTABLE_MARKER_TXT).write_text("portable mode", encoding="utf-8")
+
+    resolved = resolve_data_dir(argv=[], env={}, app_dir=app_dir)
+
+    assert resolved.root == Path(os.path.abspath(app_dir / PORTABLE_DATA_DIRNAME))
+    assert resolved.mode == "portable"
+
+
+def test_read_only_portable_media_triggers_fallback(tmp_path, monkeypatch):
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    (app_dir / PORTABLE_MARKER_TXT).write_text("portable mode", encoding="utf-8")
+
+    # Simulate read-only storage failure in write probe
+    monkeypatch.setattr(data_directory, "_test_directory_writable", lambda target: False)
+
+    fake_env = {"APPDATA": str(tmp_path / "appdata")}
+    resolved = resolve_data_dir(argv=[], env=fake_env, app_dir=app_dir)
+
+    assert resolved.mode == "fallback"
+    assert resolved.original_target == Path(os.path.abspath(app_dir / PORTABLE_DATA_DIRNAME))
+    assert resolved.root == default_root(fake_env)
 
 
 def test_no_signal_falls_back_to_per_user_default(tmp_path, monkeypatch):
@@ -115,7 +146,11 @@ def test_no_signal_falls_back_to_per_user_default(tmp_path, monkeypatch):
 
 
 def test_portable_marker_path_sits_beside_the_application(tmp_path):
-    assert portable_marker(tmp_path) == tmp_path / PORTABLE_MARKER
+    assert portable_marker(tmp_path) == tmp_path / PORTABLE_MARKER_TXT
+    (tmp_path / LEGACY_PORTABLE_MARKER).write_text("", encoding="utf-8")
+    assert portable_marker(tmp_path) == tmp_path / LEGACY_PORTABLE_MARKER
+    (tmp_path / PORTABLE_MARKER_TXT).write_text("", encoding="utf-8")
+    assert portable_marker(tmp_path) == tmp_path / PORTABLE_MARKER_TXT
 
 
 # --- Per-user default ------------------------------------------------------
@@ -208,6 +243,55 @@ def test_migration_accepts_an_explicit_name_subset(tmp_path):
     assert (legacy / DATABASE_NAME).exists()
 
 
+def test_migrate_legacy_data_atomic_sqlite_tuples(tmp_path):
+    legacy = tmp_path / "legacy"
+    legacy.mkdir()
+    (legacy / DATABASE_NAME).write_text("main_db", encoding="utf-8")
+    (legacy / f"{DATABASE_NAME}-wal").write_text("wal_data", encoding="utf-8")
+    (legacy / f"{DATABASE_NAME}-shm").write_text("shm_data", encoding="utf-8")
+    target = DataDirectory(tmp_path / "data")
+
+    moved = migrate_legacy_data(target, [legacy])
+
+    moved_names = {path.name for path in moved}
+    assert DATABASE_NAME in moved_names
+    assert f"{DATABASE_NAME}-wal" in moved_names
+    assert f"{DATABASE_NAME}-shm" in moved_names
+    assert not (legacy / DATABASE_NAME).exists()
+    assert not (legacy / f"{DATABASE_NAME}-wal").exists()
+    assert not (legacy / f"{DATABASE_NAME}-shm").exists()
+
+
+def test_migrate_legacy_data_skipped_on_fallback(tmp_path):
+    legacy = tmp_path / "legacy"
+    legacy.mkdir()
+    (legacy / DATABASE_NAME).write_text("db", encoding="utf-8")
+    target = DataDirectory(tmp_path / "data", mode="fallback")
+
+    moved = migrate_legacy_data(target, [legacy])
+
+    assert moved == []
+    assert (legacy / DATABASE_NAME).exists()
+
+
+def test_canary_write_probe_real_filesystem(tmp_path):
+    target = tmp_path / "writable_dir"
+    assert data_directory._test_directory_writable(target) is True
+    # Verify no dangling canary probe files left behind
+    assert not any(p.name.startswith(".write_test_") for p in target.iterdir())
+
+
+def test_instances_dir_scoped_in_portable_mode(tmp_path):
+    import instance_registry
+
+    portable_root = tmp_path / "app" / PORTABLE_DATA_DIRNAME
+    portable_dir = DataDirectory(portable_root, mode="portable")
+    set_data_directory(portable_dir)
+
+    scoped_dir = instance_registry.instances_dir()
+    assert scoped_dir == portable_root / "instances"
+
+
 # --- Process-wide accessor -------------------------------------------------
 
 
@@ -297,6 +381,41 @@ def test_main_style_invocation_accepts_the_equals_form(tmp_path):
     target = tmp_path / "explicit"
     resolved = resolve_data_dir(argv=_application_args([f"--data-dir={target}"]))
     assert resolved.root == target.resolve()
+
+
+def test_gui_fallback_prompt_quit_exits_without_writing(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    import rename_app
+
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    (app_dir / PORTABLE_MARKER_TXT).write_text("portable mode", encoding="utf-8")
+
+    # Storage is not writable -> fallback mode
+    monkeypatch.setattr(data_directory, "_test_directory_writable", lambda target: False)
+    monkeypatch.setattr(data_directory, "application_dir", lambda: app_dir)
+    monkeypatch.delenv(ENV_OVERRIDE, raising=False)
+
+    # Force offscreen check to run
+    monkeypatch.setenv("QT_QPA_PLATFORM", "windows")
+
+    clicked = []
+
+    def fake_exec(self):
+        for btn in self.buttons():
+            if btn.text() == "Quit":
+                self._clicked = btn
+                clicked.append("Quit")
+                break
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec)
+    monkeypatch.setattr(QMessageBox, "clickedButton", lambda self: getattr(self, "_clicked", None))
+
+    rc = rename_app.main(argv=[])
+    assert rc == 0
+    assert clicked == ["Quit"]
 
 
 def test_application_args_default_to_the_real_command_line(monkeypatch):

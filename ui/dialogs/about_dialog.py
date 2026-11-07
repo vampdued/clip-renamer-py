@@ -33,11 +33,13 @@ class AboutDialog(DSDialog):
         ffprobe_available: bool = False,
         log_path: str = "",
         settings_path: str = "",
+        data_dir_path: str = "",
+        storage_mode: str = "Default",
         batch_count: int = 0,
         thread_count: int = 1,
     ):
         super().__init__(title="About Clip Renamer", parent=parent)
-        self.set_preferred_size(460, 480)
+        self.set_preferred_size(460, 510)
 
         # 1. Hero Brand Lockup
         lockup_box = QHBoxLayout()
@@ -104,6 +106,7 @@ class AboutDialog(DSDialog):
             status="success" if ffprobe_available else "warn",
         )
         add_row(4, "History Batches:", f"{batch_count} recorded")
+        add_row(5, "Storage Mode:", storage_mode.capitalize())
 
         self.content_layout.addWidget(stats_card)
 
@@ -124,8 +127,9 @@ class AboutDialog(DSDialog):
             paths_grid.addWidget(k_lbl, row, 0)
             paths_grid.addWidget(v_lbl, row, 1)
 
-        add_path_row(0, "Settings:", os.path.abspath(settings_path) if settings_path else "")
-        add_path_row(1, "Log File:", os.path.abspath(log_path) if log_path else "")
+        add_path_row(0, "Data Directory:", os.path.abspath(data_dir_path) if data_dir_path else "")
+        add_path_row(1, "Settings:", os.path.abspath(settings_path) if settings_path else "")
+        add_path_row(2, "Log File:", os.path.abspath(log_path) if log_path else "")
 
         self.content_layout.addWidget(paths_card)
 

@@ -181,6 +181,11 @@ def main(argv: list[str] | None = None) -> int:
     if build_mode == "onedir":
         folder_size = sum(f.stat().st_size for f in dist_target.parent.rglob("*") if f.is_file())
         print(f"Total folder size: {folder_size / (1024 * 1024):.1f} MB")
+        from data_directory import PORTABLE_TEXT_CONTENT
+
+        portable_txt_path = dist_target.parent / "portable.txt"
+        portable_txt_path.write_text(PORTABLE_TEXT_CONTENT, encoding="utf-8")
+        print(f"Generated portable mode marker: {portable_txt_path}")
     print("ffmpeg/ffprobe are not bundled; keep them on PATH.")
     return 0
 

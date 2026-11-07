@@ -15,11 +15,14 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+import logging
 from typing import Any, Dict, List, Optional
 
 from mcp.server.mcpserver import Context, MCPServer
 
 import instance_registry
+
+logger = logging.getLogger(__name__)
 from control_plane import (
     ACTOR_MCP,
     ControlPlane,
@@ -339,7 +342,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    cp = build_control_plane(data_dir=args.data_dir, read_only=args.read_only, actor=ACTOR_MCP)
+    try:
+        cp = build_control_plane(data_dir=args.data_dir, read_only=args.read_only, actor=ACTOR_MCP)
+    except ControlPlaneError as exc:
+        logger.error("MCP server startup failed: %s", exc)
+        return 1
     server = create_server(cp)
     server.run()
     return 0

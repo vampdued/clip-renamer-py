@@ -26,6 +26,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence
@@ -42,6 +43,7 @@ LOG_NAME = "app.log"
 THUMBNAILS_DIRNAME = "thumbnails"
 TMDB_PHOTOS_DIRNAME = "tmdb_photos"
 PROJECTS_DIRNAME = "projects"
+PLANS_DIRNAME = "plans"
 
 #: Relative names a legacy install may have left beside the executable or in
 #: the working directory. Moved into the Data Directory once, on first start.
@@ -50,11 +52,24 @@ LEGACY_ARTEFACTS: tuple[str, ...] = (
     f"{DATABASE_NAME}-wal",
     f"{DATABASE_NAME}-shm",
     TMDB_CACHE_NAME,
+    f"{TMDB_CACHE_NAME}-wal",
+    f"{TMDB_CACHE_NAME}-shm",
     HISTORY_JSON_NAME,
     SETTINGS_NAME,
     LOG_NAME,
+    "allowlist.json",
+    "recovery.crproj",
+    THUMBNAILS_DIRNAME,
     ".thumbnails",
     TMDB_PHOTOS_DIRNAME,
+    PROJECTS_DIRNAME,
+    PLANS_DIRNAME,
+)
+
+#: Database file tuples that must be migrated together atomically.
+DB_TUPLES: tuple[tuple[str, ...], ...] = (
+    (DATABASE_NAME, f"{DATABASE_NAME}-wal", f"{DATABASE_NAME}-shm"),
+    (TMDB_CACHE_NAME, f"{TMDB_CACHE_NAME}-wal", f"{TMDB_CACHE_NAME}-shm"),
 )
 
 # --- Resolution inputs -----------------------------------------------------
@@ -63,7 +78,23 @@ APP_DIR_NAME = "ClipRenamer"
 POSIX_DIR_NAME = "clip-renamer"
 ENV_OVERRIDE = "CLIP_RENAMER_DATA_DIR"
 ARG_FLAG = "--data-dir"
-PORTABLE_MARKER = "clip-renamer.portable"
+PORTABLE_MARKER_TXT = "portable.txt"
+LEGACY_PORTABLE_MARKER = "clip-renamer.portable"
+PORTABLE_MARKER = LEGACY_PORTABLE_MARKER  # Backward-compatible alias
+PORTABLE_DATA_DIRNAME = "ClipRenamerData"
+
+PORTABLE_TEXT_CONTENT = """\
+Clip Renamer portable mode
+
+While this file sits next to ClipRenamer.exe, Clip Renamer keeps its operational
+database, settings, TMDB offline cache, poster artwork, thumbnails, logs, and
+projects in the ClipRenamerData folder beside it, and writes nothing to %APPDATA%.
+Copy the whole folder to move Clip Renamer with its data.
+
+Delete this file to use the normal per-user folder instead: %APPDATA%\\ClipRenamer.
+If ClipRenamerData cannot be written (for example on a read-only drive or protected
+location), Clip Renamer warns you and falls back to %APPDATA%\\ClipRenamer instead.
+"""
 
 
 @dataclass(frozen=True)
@@ -75,9 +106,17 @@ class DataDirectory:
     """
 
     root: Path
+    mode: str = "default"  # "default" | "portable" | "flag" | "env" | "fallback"
+    original_target: Optional[Path] = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "root", Path(os.path.abspath(os.path.expanduser(str(self.root)))))
+        if self.original_target is not None:
+            object.__setattr__(
+                self,
+                "original_target",
+                Path(os.path.abspath(os.path.expanduser(str(self.original_target)))),
+            )
 
     def file(self, name: str) -> Path:
         """Return the path of a named artefact inside the Data Directory."""
@@ -115,8 +154,15 @@ def application_dir() -> Path:
 
 
 def portable_marker(app_dir: Optional[Path] = None) -> Path:
-    """Path of the Portable Mode marker file."""
-    return (Path(app_dir) if app_dir is not None else application_dir()) / PORTABLE_MARKER
+    """Path of the Portable Mode marker file (portable.txt preferred, fallback to legacy marker)."""
+    base = Path(app_dir) if app_dir is not None else application_dir()
+    txt = base / PORTABLE_MARKER_TXT
+    if txt.is_file():
+        return txt
+    legacy = base / LEGACY_PORTABLE_MARKER
+    if legacy.is_file():
+        return legacy
+    return txt
 
 
 def legacy_search_dirs(extra: Iterable[Path] = ()) -> List[Path]:
@@ -182,6 +228,26 @@ def _path_from_argv(argv: Sequence[str]) -> Optional[str]:
     return None
 
 
+def _test_directory_writable(target: Path) -> bool:
+    """Test whether target directory can be created and written to."""
+    test_file: Optional[Path] = None
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        test_file = target / f".write_test_{os.getpid()}_{uuid.uuid4().hex[:6]}"
+        test_file.write_text("probe", encoding="utf-8")
+        return True
+    except (OSError, PermissionError):
+        return False
+    finally:
+        if test_file is not None and test_file.exists():
+            try:
+                test_file.unlink(missing_ok=True)
+            except OSError:
+                # On Windows, real-time antivirus scanners may hold a transient read lock;
+                # inability to immediately unlink does not negate verified write capability.
+                pass
+
+
 def resolve_data_dir(
     argv: Optional[Sequence[str]] = None,
     env: Optional[Dict[str, str]] = None,
@@ -192,14 +258,32 @@ def resolve_data_dir(
     environment = os.environ if env is None else env
     directory = Path(app_dir) if app_dir is not None else application_dir()
 
-    explicit = _path_from_argv(args) or environment.get(ENV_OVERRIDE)
-    if explicit:
-        return DataDirectory(Path(explicit))
+    from_flag = _path_from_argv(args)
+    if from_flag:
+        return DataDirectory(Path(from_flag), mode="flag")
 
-    if (directory / PORTABLE_MARKER).exists():
-        return DataDirectory(directory)
+    from_env = environment.get(ENV_OVERRIDE)
+    if from_env:
+        return DataDirectory(Path(from_env), mode="env")
 
-    return DataDirectory(default_root(environment))
+    # Portable marker detection: portable.txt takes precedence, followed by clip-renamer.portable
+    has_portable_txt = (directory / PORTABLE_MARKER_TXT).is_file()
+    has_legacy_marker = (directory / LEGACY_PORTABLE_MARKER).is_file()
+    if has_portable_txt or has_legacy_marker:
+        candidate = directory / PORTABLE_DATA_DIRNAME
+        if _test_directory_writable(candidate):
+            return DataDirectory(candidate, mode="portable")
+        logger.warning(
+            "Portable data directory %s is not writable; falling back to per-user storage.",
+            candidate,
+        )
+        return DataDirectory(
+            root=default_root(environment),
+            mode="fallback",
+            original_target=candidate,
+        )
+
+    return DataDirectory(default_root(environment), mode="default")
 
 
 def migrate_legacy_data(
@@ -213,9 +297,16 @@ def migrate_legacy_data(
     and a source directory that *is* the target is skipped. Returns the paths
     that were moved.
     """
+    if target.mode == "fallback":
+        logger.info("Skipping legacy data migration because storage is in fallback mode.")
+        return []
+
     target.ensure()
     moved: List[Path] = []
     target_key = os.path.normcase(os.path.abspath(str(target.root)))
+
+    requested_names = set(names)
+    tuple_files: set[str] = {fname for tup in DB_TUPLES for fname in tup}
 
     for source in source_dirs:
         source_path = Path(source)
@@ -225,7 +316,65 @@ def migrate_legacy_data(
         except OSError:
             continue
 
+        # 1. Process Database Tuples Atomically
+        for db_tuple in DB_TUPLES:
+            if not any(fname in requested_names for fname in db_tuple):
+                continue
+            existing_members = [fname for fname in db_tuple if (source_path / fname).exists()]
+            if not existing_members:
+                continue
+
+            # If any member already exists in target, skip the entire tuple
+            if any((target.root / fname).exists() for fname in existing_members):
+                logger.info("Database tuple %s already exists in %s; skipping migration.", db_tuple[0], target.root)
+                continue
+
+            # Pre-flight check: can all existing source files be opened for read/write?
+            all_accessible = True
+            for fname in existing_members:
+                src_file = source_path / fname
+                try:
+                    with open(src_file, "r+b"):
+                        pass
+                except (OSError, PermissionError) as exc:
+                    logger.warning("Database file %s is locked or inaccessible: %s; skipping tuple.", src_file, exc)
+                    all_accessible = False
+                    break
+
+            if not all_accessible:
+                continue
+
+            # Move tuple members sequentially with rollback on failure
+            tuple_moved: List[tuple[Path, Path]] = []
+            move_failed = False
+            for fname in existing_members:
+                src = source_path / fname
+                dst = target.root / fname
+                try:
+                    shutil.move(str(src), str(dst))
+                    tuple_moved.append((src, dst))
+                except Exception as exc:
+                    logger.warning("Failed moving %s -> %s: %s; initiating tuple rollback.", src, dst, exc)
+                    move_failed = True
+                    break
+
+            if move_failed:
+                # Rollback already-moved members back to source
+                for src_orig, dst_target in reversed(tuple_moved):
+                    try:
+                        shutil.move(str(dst_target), str(src_orig))
+                        logger.info("Rolled back %s -> %s", dst_target, src_orig)
+                    except Exception as rb_exc:
+                        logger.error("Failed to rollback %s -> %s: %s", dst_target, src_orig, rb_exc)
+            else:
+                for _, dst in tuple_moved:
+                    moved.append(dst)
+                    logger.info("Moved legacy database artefact -> %s", dst)
+
+        # 2. Process non-tuple artefacts
         for name in names:
+            if name in tuple_files:
+                continue
             src = source_path / name
             dst = target.root / name
             if not src.exists() or dst.exists():

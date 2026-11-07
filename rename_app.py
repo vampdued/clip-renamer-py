@@ -1,5 +1,6 @@
 import sys
 import os
+from pathlib import Path
 import base64
 import subprocess
 import re
@@ -404,13 +405,14 @@ class ClipRenamerApp(QMainWindow):
         "scene_tag": "Scene tag",
     }
 
-    def __init__(self, data_dir: Optional[DataDirectory] = None):
+    def __init__(self, data_dir: Optional[DataDirectory] = None, migrated_count: int = 0):
         super().__init__()
         self.setWindowTitle("Video Clip Renamer Pro")
         self.setWindowIcon(get_app_icon())
         self._apply_initial_geometry()
         self.current_theme = "light"
         self.theme_manager = ThemeManager()
+        self.migrated_count = migrated_count
 
         # The single Data Directory owns every durable artefact (ADR-0006).
         # Injected for tests; otherwise resolved from flag/env/Portable Mode/default.
@@ -1449,6 +1451,8 @@ class ClipRenamerApp(QMainWindow):
             ffprobe_available=self.ffprobe_available,
             log_path=self.log_path,
             settings_path=self.settings_path,
+            data_dir_path=str(self.data_dir.root),
+            storage_mode=self.data_dir.mode,
             batch_count=batch_count,
             thread_count=thread_count,
         )
@@ -1457,7 +1461,10 @@ class ClipRenamerApp(QMainWindow):
     def create_status_bar(self):
         status_bar = self.statusBar()
         status_bar.setSizeGripEnabled(False)
-        status_bar.showMessage("Ready. Drag and drop video files here or use 'Select Files'.")
+        if getattr(self, "migrated_count", 0) > 0:
+            status_bar.showMessage(f"Migrated {self.migrated_count} legacy files into ClipRenamerData/", 5000)
+        else:
+            status_bar.showMessage("Ready. Drag and drop video files here or use 'Select Files'.")
 
         self.selection_count_label = QLabel("0 files")
         self.selection_count_label.setObjectName("SelectionCountPill")
@@ -5498,26 +5505,50 @@ def acquire_single_instance_lock(data_dir: DataDirectory) -> Optional[QLockFile]
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    """Entry point: resolve the Data Directory, migrate legacy artefacts once, then start the GUI."""
+    """Entry point: resolve Data Directory, evaluate fallback, migrate legacy artefacts, and launch GUI."""
     args = _application_args(argv)
 
-    data_dir = resolve_data_dir(argv=args).ensure()
+    configure_font_engine()
+    program = sys.argv[0] if sys.argv else "clip-renamer"
+    app = QApplication.instance() or QApplication(_qt_argv([program] + args))
+
+    data_dir = resolve_data_dir(argv=args)
+
+    # If portable mode was requested but storage is read-only, prompt the user before touching host storage
+    if data_dir.mode == "fallback" and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+        box = QMessageBox()
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Portable Storage Write-Protected")
+        orig_path = str(data_dir.original_target) if data_dir.original_target else "portable storage"
+        box.setText(
+            f"Clip Renamer cannot write to your portable data folder:\n"
+            f"{orig_path}\n\n"
+            f"The location is read-only or write-protected.\n\n"
+            f"To prevent data loss, you can continue using standard local storage at:\n"
+            f"{data_dir.root}\n\n"
+            f"Note: Changes made in this session will NOT be saved to your portable drive."
+        )
+        continue_btn = box.addButton("Continue to App", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Quit", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() != continue_btn:
+            return 0  # User chose Quit: terminate immediately without writing to host disk
+
+    data_dir.ensure()
     set_data_directory(data_dir)
 
     gui_lock = acquire_single_instance_lock(data_dir)
     if gui_lock is None:
         return 0
 
-    # The migration MOVES files, so it must never target an ephemeral directory:
-    # a Data Directory under %TEMP% would take the user's data with it when the
-    # OS cleans up.
+    moved: List[Path] = []
     if is_ephemeral(data_dir.root):
         logger.warning(
             "Data Directory %s is a temporary location; skipping the legacy migration "
             "so existing data is not moved into a directory that may be wiped.",
             data_dir.root,
         )
-    else:
+    elif data_dir.mode != "fallback":
         moved = migrate_legacy_data(data_dir, legacy_search_dirs())
         if moved:
             logger.warning(
@@ -5526,9 +5557,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 data_dir.root,
                 ", ".join(sorted(path.name for path in moved)),
             )
-    configure_font_engine()
-    program = sys.argv[0] if sys.argv else "clip-renamer"
-    app = QApplication(_qt_argv([program] + args))
+
     app.aboutToQuit.connect(gui_lock.unlock)
     configure_font_engine()
     apply_application_font(app)
@@ -5538,7 +5567,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if "Fusion" in available_styles:
         app.setStyle(QStyleFactory.create("Fusion"))
 
-    main_window = ClipRenamerApp(data_dir=data_dir)
+    main_window = ClipRenamerApp(data_dir=data_dir, migrated_count=len(moved))
     main_window.show()
     # Phase 3: start the loopback snapshot listener BEFORE registering, so
     # its port/token land in the registry entry agents read. aboutToQuit

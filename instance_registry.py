@@ -59,14 +59,42 @@ _FILETIME_UNITS_PER_S = 10_000_000
 _INSTANCE_ID_RE = re.compile(r"^[0-9]+-[0-9]+$")
 
 
-def instances_dir() -> Path:
-    """The well-known registry directory: ``<default_root>/instances/``.
+def instances_dir(data_dir: Optional[Union[str, Path]] = None) -> Path:
+    """The registry directory: <data_dir>/instances/ for portable data dirs, else <default_root>/instances/."""
+    if data_dir is not None:
+        p = Path(data_dir)
+        from data_directory import LEGACY_PORTABLE_MARKER, PORTABLE_DATA_DIRNAME, PORTABLE_MARKER_TXT
 
-    Deliberately the *default* root, not the process's Data Directory: two
-    GUIs on two different data dirs (and an MCP on a third) must all find the
-    same registry.
-    """
+        if (
+            p.name == PORTABLE_DATA_DIRNAME
+            or (p.parent / PORTABLE_MARKER_TXT).is_file()
+            or (p.parent / LEGACY_PORTABLE_MARKER).is_file()
+        ):
+            return p / INSTANCES_DIRNAME
+    try:
+        from data_directory import get_data_directory
+
+        dd = get_data_directory()
+        if dd.mode == "portable":
+            return dd.file(INSTANCES_DIRNAME)
+    except Exception:
+        pass
     return default_root() / INSTANCES_DIRNAME
+
+
+def _registry_search_dirs() -> List[Path]:
+    dirs = [default_root() / INSTANCES_DIRNAME]
+    try:
+        from data_directory import get_data_directory
+
+        dd = get_data_directory()
+        if dd.mode == "portable":
+            pdir = dd.file(INSTANCES_DIRNAME)
+            if pdir not in dirs:
+                dirs.insert(0, pdir)
+    except Exception:
+        pass
+    return dirs
 
 
 def _check_instance_id(instance_id: str) -> str:
@@ -76,7 +104,13 @@ def _check_instance_id(instance_id: str) -> str:
 
 
 def _entry_path(instance_id: str) -> Path:
-    return instances_dir() / f"{_check_instance_id(instance_id)}.json"
+    checked = _check_instance_id(instance_id)
+    filename = f"{checked}.json"
+    for d in _registry_search_dirs():
+        candidate = d / filename
+        if candidate.is_file():
+            return candidate
+    return instances_dir() / filename
 
 
 # ---------------------------------------------------------------------------
@@ -130,7 +164,8 @@ def _current_process_start_epoch() -> float:
 
 def _write_entry(instance_id: str, payload: Dict[str, Any]) -> Path:
     """Atomically write one registry file (tmp + os.replace)."""
-    directory = instances_dir()
+    target_data_dir = payload.get("data_dir")
+    directory = instances_dir(data_dir=target_data_dir)
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / f"{instance_id}.json"
     tmp = directory / f".{instance_id}.json.tmp"
@@ -221,25 +256,30 @@ def list_instances() -> List[Dict[str, Any]]:
     Corrupt or misshapen files are skipped but left alone — the reaper only
     deletes files it could parse and verify as stale.
     """
-    directory = instances_dir()
-    if not directory.is_dir():
-        return []
+    seen_ids: set[str] = set()
     live: List[Dict[str, Any]] = []
-    for path in sorted(directory.glob("*.json")):
-        payload = _read_entry(path)
-        if payload is None:
+    for directory in _registry_search_dirs():
+        if not directory.is_dir():
             continue
-        if not _reap_if_stale(path, payload):
-            continue
-        live.append(
-            {
-                "instance_id": payload.get("instance_id") or path.stem,
-                "pid": payload["pid"],
-                "data_dir": payload["data_dir"],
-                "started_at": payload["started_at"],
-                "alive": True,
-            }
-        )
+        for path in sorted(directory.glob("*.json")):
+            payload = _read_entry(path)
+            if payload is None:
+                continue
+            if not _reap_if_stale(path, payload):
+                continue
+            inst_id = payload.get("instance_id") or path.stem
+            if inst_id in seen_ids:
+                continue
+            seen_ids.add(inst_id)
+            live.append(
+                {
+                    "instance_id": inst_id,
+                    "pid": payload["pid"],
+                    "data_dir": payload["data_dir"],
+                    "started_at": payload["started_at"],
+                    "alive": True,
+                }
+            )
     live.sort(key=lambda entry: entry["started_at"])
     return live
 
