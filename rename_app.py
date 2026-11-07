@@ -19,6 +19,7 @@ from PySide6.QtCore import (
     QBuffer,
     QIODevice,
     QTimer,
+    QSize,
     QByteArray,
     QThreadPool,
     QEvent,
@@ -885,6 +886,9 @@ class ClipRenamerApp(QMainWindow):
         self.select_all_action.setShortcut(QKeySequence.StandardKey.SelectAll)
         self.select_none_action = self.select_menu.addAction("Select None", self.select_no_files)
         self.invert_action = self.select_menu.addAction("Invert Selection", self.invert_selection)
+        self._tag_action(self.select_all_action, "check_square")
+        self._tag_action(self.select_none_action, "clear")
+        self._tag_action(self.invert_action, "invert")
 
         # Backwards-compatibility aliases for tests and icon manager
         self.select_all_btn = self.select_all_action
@@ -1066,7 +1070,7 @@ class ClipRenamerApp(QMainWindow):
 
         # Global action buttons (status bar)
         self.history_btn = DSButton("History", variant="ghost", size="sm", icon_name="history")
-        self.rename_btn = DSButton("Rename Selected", variant="primary", size="sm", icon_name="sparkles")
+        self.rename_btn = DSButton("Rename Selected", variant="primary", size="sm", icon_name="rename")
         self.rename_btn.setEnabled(False)
 
     def restore_ui_state(self):
@@ -1147,43 +1151,59 @@ class ClipRenamerApp(QMainWindow):
         main_layout.addWidget(self.work_area, 1)
         self._update_empty_state()
 
+    def _make_action(self, icon_name: str, text: str, parent: Optional[QWidget] = None) -> QAction:
+        """Creates a QAction with a themed vector icon that survives theme switches.
+
+        The glyph name is stamped on the action so ``update_all_icons`` can
+        re-resolve it on a theme change instead of every caller remembering to.
+        """
+        action = QAction(get_icon(icon_name), text, parent or self)
+        action.setProperty("vectorIcon", icon_name)
+        return action
+
+    def _tag_action(self, action: QAction, icon_name: str) -> QAction:
+        """Adds the themed vector icon to an action created by a menu builder."""
+        action.setIcon(get_icon(icon_name))
+        action.setProperty("vectorIcon", icon_name)
+        return action
+
     def create_actions(self):
-        self.quit_action = QAction(get_icon("log_out"), "&Quit", self)
+        self.quit_action = self._make_action("log_out", "&Quit")
         self.quit_action.setShortcut(QKeySequence.StandardKey.Quit)
         self.quit_action.triggered.connect(self.close)
 
-        self.select_files_action = QAction(get_icon("folder"), "Select &Files...", self)
+        self.select_files_action = self._make_action("folder", "Select &Files...")
         self.select_files_action.setShortcut("Ctrl+O")
         self.select_files_action.triggered.connect(self.select_files)
 
         # Project file actions (ADR-0007). Ctrl+O stays "Select Files".
-        self.new_project_action = QAction(get_icon("file_plus"), "&New Project", self)
+        self.new_project_action = self._make_action("file_plus", "&New Project")
         self.new_project_action.setShortcut("Ctrl+N")
         self.new_project_action.triggered.connect(self.new_project)
-        self.open_project_action = QAction(get_icon("folder"), "&Open Project...", self)
+        self.open_project_action = self._make_action("folder", "&Open Project...")
         self.open_project_action.setShortcut("Ctrl+Shift+O")
         self.open_project_action.triggered.connect(self.open_project_dialog)
-        self.save_project_action = QAction(get_icon("save"), "&Save Project", self)
+        self.save_project_action = self._make_action("save", "&Save Project")
         self.save_project_action.setShortcut("Ctrl+S")
         self.save_project_action.triggered.connect(self.save_project)
-        self.save_project_as_action = QAction(get_icon("save"), "Save Project &As...", self)
+        self.save_project_as_action = self._make_action("save", "Save Project &As...")
         self.save_project_as_action.setShortcut("Ctrl+Shift+S")
         self.save_project_as_action.triggered.connect(self.save_project_as_dialog)
 
-        self.preview_all_action = QAction("Preview &All New Names")
+        self.preview_all_action = self._make_action("preview", "Preview &All New Names")
         self.preview_all_action.triggered.connect(self.preview_all)
-        self.dry_run_action = QAction("Dry-Run Rename Plan", self)
+        self.dry_run_action = self._make_action("play", "Dry-Run Rename Plan")
         self.dry_run_action.triggered.connect(self.show_dry_run_dialog)
-        self.undo_action = QAction(get_icon("undo"), "&Undo", self)
+        self.undo_action = self._make_action("undo", "&Undo")
         self.undo_action.setShortcut(QKeySequence("Ctrl+Z"))
         self.undo_action.setEnabled(False)
         self.undo_action.triggered.connect(self.undo_session_command)
-        self.redo_action = QAction(get_icon("redo"), "&Redo", self)
+        self.redo_action = self._make_action("redo", "&Redo")
         self.redo_action.setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
         self.redo_action.setEnabled(False)
         self.redo_action.triggered.connect(self.redo_session_command)
 
-        self.history_action = QAction("&View Rename History")
+        self.history_action = self._make_action("history", "&View Rename History")
         self.history_action.triggered.connect(self.show_history_window)
 
         self.res_action = QAction("Use Standard Resolutions (e.g., 2160p)", self)
@@ -1200,11 +1220,11 @@ class ClipRenamerApp(QMainWindow):
         self.nfo_generation_action.triggered.connect(self.toggle_nfo_generation)
 
         # --- Theme Actions ---
-        self.light_theme_action = QAction("Light", self)
+        self.light_theme_action = self._make_action("sun", "Light")
         self.light_theme_action.setCheckable(True)
         self.light_theme_action.triggered.connect(lambda: self.set_theme("light"))
 
-        self.dark_theme_action = QAction("Dark", self)
+        self.dark_theme_action = self._make_action("moon", "Dark")
         self.dark_theme_action.setCheckable(True)
         self.dark_theme_action.triggered.connect(lambda: self.set_theme("dark"))
 
@@ -1250,7 +1270,7 @@ class ClipRenamerApp(QMainWindow):
             self.movie_search_mode = DEFAULT_MOVIE_SEARCH_MODE
             self.movie_search_mode_actions[DEFAULT_MOVIE_SEARCH_MODE].setChecked(True)
         # Inspector / Sidebar
-        self.toggle_sidebar_action = QAction("Toggle &Inspector", self)
+        self.toggle_sidebar_action = self._make_action("sidebar", "Toggle &Inspector")
         self.toggle_sidebar_action.setShortcut("Ctrl+B")
         self.toggle_sidebar_action.setCheckable(True)
         self.toggle_sidebar_action.setChecked(True)
@@ -1267,20 +1287,20 @@ class ClipRenamerApp(QMainWindow):
         self.esc_shortcut.activated.connect(self._on_escape_key)
 
         # Log related
-        self.open_log_action = QAction("Open Log File", self)
+        self.open_log_action = self._make_action("file_text", "Open Log File")
         self.open_log_action.triggered.connect(self.open_log_file)
         # About
-        self.about_action = QAction("About Clip Renamer", self)
+        self.about_action = self._make_action("info", "About Clip Renamer")
         self.about_action.triggered.connect(self.show_about_dialog)
 
         # Edit menu remove clips action
-        self.remove_clips_action = QAction(get_icon("trash"), "&Remove Selected Clips", self)
+        self.remove_clips_action = self._make_action("trash", "&Remove Selected Clips")
         self.remove_clips_action.setShortcut(QKeySequence.StandardKey.Delete)
         self.remove_clips_action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.remove_clips_action.triggered.connect(self.remove_selected_files)
 
         # View menu preview refresh
-        self.refresh_previews_action = QAction(get_icon("refresh"), "&Refresh Previews", self)
+        self.refresh_previews_action = self._make_action("refresh", "&Refresh Previews")
         self.refresh_previews_action.setShortcut(QKeySequence("F5"))
         self.refresh_previews_action.triggered.connect(self.preview_all)
 
@@ -1292,7 +1312,7 @@ class ClipRenamerApp(QMainWindow):
         file_menu.addAction(self.new_project_action)
         file_menu.addAction(self.open_project_action)
         self.recent_projects_menu = DSMenu("Recent &Projects", file_menu)
-        self.recent_projects_menu.setIcon(get_icon("history"))
+        self._tag_action(self.recent_projects_menu.menuAction(), "history")
         file_menu.addMenu(self.recent_projects_menu)
         file_menu.addAction(self.save_project_action)
         file_menu.addAction(self.save_project_as_action)
@@ -1309,11 +1329,11 @@ class ClipRenamerApp(QMainWindow):
         edit_menu.addAction(self.select_none_action)
         edit_menu.addAction(self.invert_action)
         edit_menu.addSeparator()
-        self.spotlight_action = QAction("Spotlight &Search…", self)
+        self.spotlight_action = self._make_action("search", "Spotlight &Search…")
         self.spotlight_action.setShortcut(QKeySequence("Ctrl+K"))
         self.spotlight_action.triggered.connect(self._open_spotlight_search)
         edit_menu.addAction(self.spotlight_action)
-        self.spotlight_actresses_action = QAction("Spotlight &Actresses…", self)
+        self.spotlight_actresses_action = self._make_action("users", "Spotlight &Actresses…")
         self.spotlight_actresses_action.setShortcut(QKeySequence("Ctrl+Shift+K"))
         self.spotlight_actresses_action.triggered.connect(self._open_spotlight_actresses)
         edit_menu.addAction(self.spotlight_actresses_action)
@@ -1327,11 +1347,11 @@ class ClipRenamerApp(QMainWindow):
     def _create_view_menu(self, menubar) -> None:
         view_menu = DSMenu("&View", self)
         menubar.addMenu(view_menu)
-        self.toggle_sidebar_action.setIcon(get_icon("sidebar"))
         view_menu.addAction(self.toggle_sidebar_action)
         view_menu.addSeparator()
         self.columns_menu = DSMenu("&Columns", view_menu)
         self.columns_menu.setIcon(get_icon("sliders"))
+        self.columns_menu.menuAction().setProperty("vectorIcon", "sliders")
         self.columns_menu.aboutToShow.connect(self._sync_view_columns_menu)
         self._sync_view_columns_menu()
         view_menu.addMenu(self.columns_menu)
@@ -1344,7 +1364,8 @@ class ClipRenamerApp(QMainWindow):
         tools_menu.addAction(self.preview_all_action)
         tools_menu.addAction(self.dry_run_action)
         tools_menu.addSeparator()
-        self.clip_database_action = tools_menu.addAction("Database Manager…")
+        self.clip_database_action = tools_menu.addAction(get_icon("database"), "Database Manager…")
+        self.clip_database_action.setProperty("vectorIcon", "database")
         self.clip_database_action.setShortcut("Ctrl+Shift+D")
         self.clip_database_action.triggered.connect(lambda: self.open_database_manager(initial_tab=0))
         tools_menu.addAction(self.history_action)
@@ -1373,18 +1394,24 @@ class ClipRenamerApp(QMainWindow):
         for act in self.movie_search_mode_actions.values():
             movie_search_menu.addAction(act)
         settings_menu.addSeparator()
-        self.manage_actresses_action = settings_menu.addAction("Manage Actresses…")
+        self.manage_actresses_action = settings_menu.addAction(get_icon("users"), "Manage Actresses…")
+        self.manage_actresses_action.setProperty("vectorIcon", "users")
         self.manage_actresses_action.triggered.connect(lambda: self.open_database_manager(initial_tab=1))
-        self.templates_action = settings_menu.addAction("Naming Templates && Presets…")
+        self.templates_action = settings_menu.addAction(get_icon("template"), "Naming Templates && Presets…")
+        self.templates_action.setProperty("vectorIcon", "template")
         self.templates_action.triggered.connect(self.show_template_dialog)
-        self.tmdb_token_action = settings_menu.addAction("TMDB API Token…")
+        self.tmdb_token_action = settings_menu.addAction(get_icon("sparkles"), "TMDB API Token…")
+        self.tmdb_token_action.setProperty("vectorIcon", "sparkles")
         self.tmdb_token_action.triggered.connect(self.show_tmdb_token_dialog)
         settings_menu.addSeparator()
         self.library_menu = DSMenu("Library Catalogue", settings_menu)
+        self._tag_action(self.library_menu.menuAction(), "book_open")
         settings_menu.addMenu(self.library_menu)
-        self.library_catalogue_action = self.library_menu.addAction("")
+        self.library_catalogue_action = self.library_menu.addAction(get_icon("book_open"), "")
+        self.library_catalogue_action.setProperty("vectorIcon", "book_open")
         self.library_catalogue_action.triggered.connect(self.choose_library_catalogue)
-        self.clear_library_catalogue_action = self.library_menu.addAction("Clear Library Catalogue")
+        self.clear_library_catalogue_action = self.library_menu.addAction(get_icon("clear"), "Clear Library Catalogue")
+        self.clear_library_catalogue_action.setProperty("vectorIcon", "clear")
         self.clear_library_catalogue_action.triggered.connect(self.clear_library_catalogue)
         self._update_library_indicator()
 
@@ -1394,7 +1421,7 @@ class ClipRenamerApp(QMainWindow):
         help_menu = DSMenu("&Help", self)
         menubar.addMenu(help_menu)
         help_menu.addAction(self.about_action)
-        self.docs_action = QAction("Documentation & GitHub…", self)
+        self.docs_action = self._make_action("external_link", "Documentation & GitHub…")
         self.docs_action.triggered.connect(
             lambda: QDesktopServices.openUrl(QUrl("https://github.com/vampdued/clip-renamer-py"))
         )
@@ -1448,7 +1475,9 @@ class ClipRenamerApp(QMainWindow):
         status_bar.addPermanentWidget(self.status_actions_widget)
         # Phase 4 live rescan: one-click reload for stale-badged rows. Hidden
         # unless a remote event touched rows with staged (unsaved) edits.
-        self._stale_reload_btn = QPushButton("\u21bb Refresh from records")
+        self._stale_reload_btn = QPushButton("Refresh from records")
+        self._stale_reload_btn.setIcon(get_icon("refresh"))
+        self._stale_reload_btn.setIconSize(QSize(14, 14))
         self._stale_reload_btn.setToolTip(
             "Rows whose Clip Record changed after this project was saved (or whose\n"
             "path moved in another instance). Your saved overrides were kept.\n"
@@ -1526,67 +1555,21 @@ class ClipRenamerApp(QMainWindow):
         self.update_all_icons()
 
     def update_all_icons(self):
-        """Re-tints legacy icon bearers: menu actions and plain QPushButtons.
+        """Re-tints the window's QAction glyphs after a theme change.
 
-        DSButton / DSSearchInput instances re-tint themselves through the
-        design_system icon refresh registry when the theme changes.
+        Each action was stamped with its glyph name by ``_make_action`` /
+        ``_tag_action``, so this pass re-resolves the name instead of keeping a
+        parallel list that could drift from the construction sites. DSButton /
+        DSSearchInput instances re-tint themselves through the design_system
+        icon refresh registry, so they need nothing here.
         """
-        tokens = active_tokens()
-        self.select_files_action.setIcon(get_icon("folder"))
-        if hasattr(self, "new_project_action"):
-            self.new_project_action.setIcon(get_icon("file_plus"))
-        if hasattr(self, "open_project_action"):
-            self.open_project_action.setIcon(get_icon("folder"))
-        if hasattr(self, "recent_projects_menu"):
-            self.recent_projects_menu.setIcon(get_icon("history"))
-        if hasattr(self, "save_project_action"):
-            self.save_project_action.setIcon(get_icon("save"))
-        if hasattr(self, "save_project_as_action"):
-            self.save_project_as_action.setIcon(get_icon("save"))
-        if hasattr(self, "quit_action"):
-            self.quit_action.setIcon(get_icon("log_out"))
-        if hasattr(self, "remove_clips_action"):
-            self.remove_clips_action.setIcon(get_icon("trash"))
-        if hasattr(self, "toggle_sidebar_action"):
-            self.toggle_sidebar_action.setIcon(get_icon("sidebar"))
-        if hasattr(self, "columns_menu"):
-            self.columns_menu.setIcon(get_icon("sliders"))
-        if hasattr(self, "refresh_previews_action"):
-            self.refresh_previews_action.setIcon(get_icon("refresh"))
-        if hasattr(self, "about_action"):
-            self.about_action.setIcon(get_icon("info"))
-        if hasattr(self, "docs_action"):
-            self.docs_action.setIcon(get_icon("external_link"))
-        if hasattr(self, "select_btn"):
-            self.select_btn.set_vector_icon("check_square")
-        if hasattr(self, "undo_action"):
-            self.undo_action.setIcon(get_icon("undo"))
-        if hasattr(self, "redo_action"):
-            self.redo_action.setIcon(get_icon("redo"))
-        self.preview_all_action.setIcon(get_icon("preview"))
-        self.dry_run_action.setIcon(get_icon("play"))
-        if hasattr(self, "clip_database_action"):
-            self.clip_database_action.setIcon(get_icon("database"))
-        self.history_action.setIcon(get_icon("history"))
-        if hasattr(self, "open_log_action"):
-            self.open_log_action.setIcon(get_icon("file_text"))
-        if hasattr(self, "manage_actresses_action"):
-            self.manage_actresses_action.setIcon(get_icon("users"))
-        if hasattr(self, "templates_action"):
-            self.templates_action.setIcon(get_icon("template"))
-        if hasattr(self, "tmdb_token_action"):
-            self.tmdb_token_action.setIcon(get_icon("sparkles"))
-        if hasattr(self, "library_catalogue_action"):
-            self.library_catalogue_action.setIcon(get_icon("book_open"))
-        if hasattr(self, 'select_all_btn'):
-            self.select_all_btn.setIcon(get_icon("check_square"))
-        if hasattr(self, 'select_none_btn'):
-            self.select_none_btn.setIcon(get_icon("clear"))
-        if hasattr(self, 'invert_action'):
-            self.invert_action.setIcon(get_icon("invert"))
-        self.history_btn.setIcon(get_icon("history"))
-        self.rename_btn.setIcon(get_icon("rename", color_override=tokens.TEXT_ON_COMMIT))
-        if hasattr(self, 'empty_drop_zone'):
+        for action in self.findChildren(QAction):
+            icon_name = action.property("vectorIcon")
+            if icon_name:
+                action.setIcon(get_icon(icon_name))
+
+        self._stale_reload_btn.setIcon(get_icon("refresh"))
+        if hasattr(self, "empty_drop_zone"):
             self.empty_drop_zone.refresh_icons()
 
     @Slot(str)

@@ -403,7 +403,7 @@ class EmptyDropZoneOverlay(QWidget):
         card_layout.addWidget(self.sub_label)
 
         # Add Files Button (DSButton keeps the icon state-coherent across themes)
-        self.add_btn = DSButton("Add Files…", variant="primary")
+        self.add_btn = DSButton("Add Files…", variant="primary", icon_name="file_plus")
         self.add_btn.setObjectName("DropZoneAddBtn")
         self.add_btn.setMinimumHeight(34)
         self.add_btn.setFixedWidth(160)

@@ -48,6 +48,40 @@ def test_redo_icon_registered():
     assert "M21 7v6h-6" in SVG_REGISTRY["redo"]
 
 
+def test_every_action_icon_is_present_and_retints(renamer_window):
+    """Actions carry a glyph from construction and keep one across a theme switch.
+
+    The window stamps each icon-bearing action with its glyph name, so a missing
+    icon here means a menu entry that was never given one.
+    """
+    from PySide6.QtGui import QAction
+
+    stamped = [a for a in renamer_window.findChildren(QAction) if a.property("vectorIcon")]
+    assert len(stamped) >= 20
+    for action in stamped:
+        assert not action.icon().isNull(), f"no icon at construction: {action.text()}"
+
+    renamer_window.apply_theme("light")
+    for action in stamped:
+        assert not action.icon().isNull(), f"icon lost on theme switch: {action.text()}"
+
+
+def test_previously_bare_menu_actions_have_icons(renamer_window):
+    """Actions that had no glyph at all now carry one."""
+    for action in (
+        renamer_window.spotlight_action,
+        renamer_window.spotlight_actresses_action,
+        renamer_window.light_theme_action,
+        renamer_window.dark_theme_action,
+        renamer_window.library_catalogue_action,
+        renamer_window.clear_library_catalogue_action,
+        renamer_window.preview_all_action,
+        renamer_window.dry_run_action,
+        renamer_window.history_action,
+    ):
+        assert not action.icon().isNull(), action.text()
+
+
 def test_command_bar_clusters_and_undo_redo_sync(renamer_window):
     """Verify 3-zone layout, presence of undo/redo buttons, and live synchronization with UndoStack."""
     assert hasattr(renamer_window, "undo_btn")

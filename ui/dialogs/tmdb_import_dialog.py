@@ -488,10 +488,10 @@ class TmdbImportDialog(DSDialog):
 
         sel_layout.addStretch(1)
 
-        self.select_all_btn = DSButton("Select All", size="sm", callback=self.select_all)
+        self.select_all_btn = DSButton("Select All", size="sm", icon_name="check_square", callback=self.select_all)
         sel_layout.addWidget(self.select_all_btn)
 
-        self.deselect_all_btn = DSButton("Deselect All", size="sm", callback=self.deselect_all)
+        self.deselect_all_btn = DSButton("Deselect All", size="sm", icon_name="clear", callback=self.deselect_all)
         sel_layout.addWidget(self.deselect_all_btn)
 
         self.selected_count_label = QLabel("0 selected")

@@ -863,7 +863,7 @@ class SpotlightSearchPalette(DSDialog):
         self.tmdb_btn.setEnabled(False)
         footer_layout.addWidget(self.tmdb_btn)
 
-        self.deselect_all_btn = DSButton("Deselect All", variant="ghost", size="sm")
+        self.deselect_all_btn = DSButton("Deselect All", variant="ghost", size="sm", icon_name="clear")
         self.deselect_all_btn.clicked.connect(self._on_deselect_all)
         self.deselect_all_btn.setVisible(False)
         footer_layout.addWidget(self.deselect_all_btn)
@@ -872,7 +872,7 @@ class SpotlightSearchPalette(DSDialog):
         self.cancel_btn.clicked.connect(self.reject)
         footer_layout.addWidget(self.cancel_btn)
 
-        self.select_btn = DSButton("Select Movie", variant="primary", size="sm")
+        self.select_btn = DSButton("Select Movie", variant="primary", size="sm", icon_name="check")
         self.select_btn.clicked.connect(self._on_commit_selection)
         self.select_btn.setEnabled(False)
         footer_layout.addWidget(self.select_btn)

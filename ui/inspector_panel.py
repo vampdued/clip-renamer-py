@@ -406,7 +406,9 @@ class ClipInspectorPanel(QWidget):
         self.scene_tag_edit = DSLineEdit(placeholder="e.g. Song, Climax…", clearable=True)
         scene_tag_layout.addWidget(self.scene_tag_edit, 1)
 
-        self.use_original_filename_as_scene_btn = DSButton("From Filename", variant="default", size="sm")
+        self.use_original_filename_as_scene_btn = DSButton(
+            "From Filename", variant="default", size="sm", icon_name="file_text"
+        )
         self.use_original_filename_as_scene_btn.setToolTip("Set scene tag from original video filename")
         self.use_original_filename_as_scene_btn.clicked.connect(self._on_scene_from_original)
         scene_tag_layout.addWidget(self.use_original_filename_as_scene_btn)

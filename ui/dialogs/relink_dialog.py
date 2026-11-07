@@ -69,8 +69,10 @@ class RelinkDialog(DSDialog):
 
         self.locate_button = DSButton("Locate Selected…", icon_name="folder", callback=self.locate_selected)
         self.search_button = DSButton("Search Folder…", icon_name="search", callback=self.search_folder)
-        self.remove_button = DSButton("Remove Selected", variant="danger", callback=self.remove_selected)
-        self.keep_button = DSButton("Keep Missing", callback=self.keep_selected)
+        self.remove_button = DSButton(
+            "Remove Selected", variant="danger", icon_name="trash", callback=self.remove_selected
+        )
+        self.keep_button = DSButton("Keep Missing", icon_name="check", callback=self.keep_selected)
         self.footer_layout.insertWidget(0, self.locate_button)
         self.footer_layout.insertWidget(1, self.search_button)
         self.footer_layout.insertWidget(2, self.remove_button)
