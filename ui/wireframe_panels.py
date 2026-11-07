@@ -175,7 +175,7 @@ class CoverArtWireframePanel(BaseWireframePanel):
             title="Cover Art & Poster Browser",
             subtitle="Browse TMDB movie posters, drag & drop external images, or extract keyframe stills directly from the source video.",
             icon_name="image",
-            phase_label="Phase 2 Feature • Wireframe Mode",
+            phase_label="Preview — coming soon",
             capabilities=[
                 "TMDB multi-poster carousel with high-res caching",
                 "Drag-and-drop custom cover artwork assignment",
@@ -194,7 +194,7 @@ class MkvPropertiesWireframePanel(BaseWireframePanel):
             title="MKV Stream Properties & Tags",
             subtitle="Deep container stream analysis and lightning-fast header tagging via mkvpropedit without remuxing.",
             icon_name="layers",
-            phase_label="Phase 4 Feature • Wireframe Mode",
+            phase_label="Preview — coming soon",
             capabilities=[
                 "Video, audio, and subtitle track breakdown table",
                 "ISO 639-2 language code assignment and naming",
