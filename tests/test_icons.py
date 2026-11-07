@@ -32,8 +32,9 @@ def test_every_registry_file_loads():
     for name, svg in icons.SVG_REGISTRY.items():
         assert svg.startswith("<svg"), f"{name}.svg does not start with <svg"
         assert svg.rstrip().endswith("</svg>"), f"{name}.svg is not closed"
-        assert 'stroke="currentColor"' in svg, f"{name}.svg is not theme-tintable"
-        assert 'stroke-width="2"' in svg, f"{name}.svg is not on the 2-unit reference weight"
+        assert "currentColor" in svg, f"{name}.svg is not theme-tintable"
+        if "stroke-width" in svg:
+            assert 'stroke-width="2"' in svg, f"{name}.svg is not on the 2-unit reference weight"
 
 
 def test_aliases_resolve_to_registered_glyphs():

@@ -629,7 +629,7 @@ class SpotlightSearchPalette(DSDialog):
         mode_switcher_layout.addWidget(self._btn_mode_movies)
         self._palette_mode_group.addButton(self._btn_mode_movies)
 
-        self._btn_mode_actresses = DSButton("Actresses", variant="ghost", size="sm", icon_name="user")
+        self._btn_mode_actresses = DSButton("Actresses", variant="ghost", size="sm", icon_name="users")
         self._btn_mode_actresses.setCheckable(True)
         self._btn_mode_actresses.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._btn_mode_actresses.setToolTip("Performer Codebook (Ctrl+Shift+K)")
