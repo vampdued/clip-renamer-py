@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QHeaderView,
     QMessageBox,
+    QStyle,
     QTableWidgetItem,
     QTableWidgetSelectionRange,
 )
@@ -62,11 +63,11 @@ class ClipTableController(QObject):
     # h:mm:ss durations); a rarer longer value still elides, as long text
     # does everywhere else in the table.
     _FIXED_CONTENT_MAXIMA = {
-        COL_YEAR: ("2015",),
+        COL_YEAR: ("8888",),
         COL_RESOLUTION: ("1080p", "2160p"),
-        COL_SOURCE: ("WEB-DL", "Blu-ray"),
+        COL_SOURCE: ("WEB-DL", "Blu-ray", "BDREMUX"),
         COL_MEDIA_FORMAT: ("HDR10+", "SDR"),
-        COL_DURATION: ("1:05:56",),
+        COL_DURATION: ("00:03:21",),
     }
 
     # Signals for parent window and inspector coordination
@@ -270,20 +271,41 @@ class ClipTableController(QObject):
         Measured from the fonts actually in use — 13px body for text
         columns, 13px monospace for Duration (its delegate paints mono),
         12px semibold for header labels — plus the QSS cell padding
-        (``QTableWidget::item``: 0px SPACE_2) and 4px slack. The design
-        fonts are used directly (not the widget's font) so the result is
-        the same whenever it runs, even before the theme is applied.
+        (``QTableWidget::item``: 0px SPACE_2), 4px slack, and the chrome
+        the text rect actually loses: the default item delegate reserves
+        ``PM_FocusFrameHMargin`` per side, headers reserve
+        ``PM_HeaderMargin`` per side, and the frame costs
+        ``PM_DefaultFrameWidth``. The metrics are read from the live
+        style, so the result adapts to Fusion (VM) and windowsvista (his
+        laptop). The design fonts are used directly (not the widget's
+        font) so the result is the same whenever it runs, even before
+        the theme is applied.
 
         Found 2026-11-06 (eyeball): the old hardcoded widths (Year 50,
         Res/Source/Format/Duration 60/70/60/60) left ~0-6px slack under
         Inter and broke outright on anything wider — the Duration header
         clipped to "Duratior", 7-char durations elided, "HDR10+" elided,
         and the "Resolution" header elided to "Res".
+
+        Corrected 2026-11-07 (smoke test): the 2026-11-06 pad counted
+        only the QSS padding + 4px slack and missed the ~9px of
+        delegate/header/frame chrome above, so real values still elided
+        at the computed minima — "2022" rendered as "...", "00:03:21"
+        as "00...21", "BDREMUX" as "BD...UX". The samples are worst
+        case now ("8888", 8-char duration, 6-char source) so the
+        minima cover real data, not just the examples first measured.
         """
         body_fm = QFontMetrics(get_ui_font(13))
         header_fm = QFontMetrics(get_ui_font(12, bold=True))
         mono_fm = QFontMetrics(get_monospace_font(13))
-        pad = 2 * SpatialTokens.SPACE_2 + 4  # cell padding + slack
+        style = self.table.style()
+        pad = (
+            2 * SpatialTokens.SPACE_2
+            + 4  # QSS cell padding + slack
+            + 2 * style.pixelMetric(QStyle.PM_FocusFrameHMargin, None, self.table)
+            + 2 * style.pixelMetric(QStyle.PM_HeaderMargin, None, self.table)
+            + style.pixelMetric(QStyle.PM_DefaultFrameWidth, None, self.table)
+        )
         labels = {col: label for col, _key, label, _locked in self.COLUMNS_SPEC}
         minima: Dict[int, int] = {}
         for col, samples in self._FIXED_CONTENT_MAXIMA.items():

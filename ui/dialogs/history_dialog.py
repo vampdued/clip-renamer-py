@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QStyle,
     QTableWidget,
     QTableWidgetItem,
     QTextBrowser,
@@ -340,19 +341,29 @@ class RenameHistoryDialog(DSDialog):
     # Batch state helpers (per-item undo state)
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _fit_column_width(header_label: str, samples: List[str]) -> int:
+    def _fit_column_width(self, header_label: str, samples: List[str]) -> int:
         """Width that fits a header label and its longest sample value.
 
         Same accounting as the main table's content minimums (13px body,
-        12px semibold header, QSS cell padding + 4px slack).
+        12px semibold header, QSS cell padding + 4px slack, plus the
+        delegate focus-frame margins, header margins and frame width
+        read from the live style — the ~9px the 2026-11-06 accounting
+        missed on the main table, corrected 2026-11-07).
         """
         body_fm = QFontMetrics(get_ui_font(13))
         header_fm = QFontMetrics(get_ui_font(12, bold=True))
         widest = header_fm.horizontalAdvance(header_label)
         for sample in samples:
             widest = max(widest, body_fm.horizontalAdvance(sample))
-        return widest + 2 * SpatialTokens.SPACE_2 + 4
+        style = self.summary_table.style()
+        pad = (
+            2 * SpatialTokens.SPACE_2
+            + 4
+            + 2 * style.pixelMetric(QStyle.PM_FocusFrameHMargin, None, self.summary_table)
+            + 2 * style.pixelMetric(QStyle.PM_HeaderMargin, None, self.summary_table)
+            + style.pixelMetric(QStyle.PM_DefaultFrameWidth, None, self.summary_table)
+        )
+        return widest + pad
 
     @staticmethod
     def _format_ts(raw: Any) -> str:

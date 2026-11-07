@@ -559,23 +559,88 @@ def test_fixed_columns_fit_header_and_longest_value(table_controller):
     """The old hardcoded widths (Year 50, Res/Format/Duration 60) left
     ~0px slack: the Duration header clipped to "Duratior", 7-char
     durations and "HDR10+" elided, and "Resolution" elided to "Res".
-    Fixed columns must fit their header label and longest common value."""
+    Fixed columns must fit their header label and longest common value
+    at exactly their minimum widths — the widths auto-fit actually
+    assigns, not the Qt default 100px — with the full delegate/header
+    chrome subtracted, not just the QSS padding (the 2026-11-06 test
+    used only the padding and so passed while real values elided)."""
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QFontMetrics
+    from PySide6.QtWidgets import QStyle
 
     from design_system.font_config import get_monospace_font, get_ui_font
+    from design_system.tokens import SpatialTokens
 
     table = table_controller.table
+    for col, width in table_controller.min_column_widths().items():
+        table.setColumnWidth(col, width)
+    style = table.style()
+    # The chrome the text rect actually loses. Note: this deliberately
+    # EXCLUDES the 4px slack in min_column_widths() — slack is headroom,
+    # not consumed space. The int-rounded advance under-reports the true
+    # (fractional) advance by up to ~1px ("Resolution" measures 64 but
+    # elides at width 64), so the slack is what absorbs that rounding.
+    chrome = (
+        2 * SpatialTokens.SPACE_2
+        + 2 * style.pixelMetric(QStyle.PM_FocusFrameHMargin, None, table)
+        + 2 * style.pixelMetric(QStyle.PM_HeaderMargin, None, table)
+        + style.pixelMetric(QStyle.PM_DefaultFrameWidth, None, table)
+    )
     body_fm = QFontMetrics(get_ui_font(13))
     header_fm = QFontMetrics(get_ui_font(12, bold=True))
     mono_fm = QFontMetrics(get_monospace_font(13))
     labels = {c: label for c, _key, label, _locked in table_controller.COLUMNS_SPEC}
     for col, samples in table_controller._FIXED_CONTENT_MAXIMA.items():
-        area = table.columnWidth(col) - 2 * 8  # QSS QTableWidget::item padding
+        area = table.columnWidth(col) - chrome
         fm = mono_fm if col == table_controller.COL_DURATION else body_fm
         assert header_fm.elidedText(labels[col], Qt.TextElideMode.ElideMiddle, area) == labels[col]
         for sample in samples:
             assert fm.elidedText(sample, Qt.TextElideMode.ElideMiddle, area) == sample
+
+
+def test_min_column_widths_cover_full_chrome(table_controller):
+    """Regression for the 2026-11-07 smoke test: the 2026-11-06 minima
+    counted only the QSS padding + 4px slack and missed the delegate's
+    focus-frame margins, the header margins and the frame width (~9px),
+    so real values elided at the computed minima ("2022" -> "...",
+    "00:03:21" -> "00...21", "BDREMUX" -> "BD...UX"). The worst-case
+    samples are hardcoded here, not read from _FIXED_CONTENT_MAXIMA,
+    so narrowing the samples later fails loudly instead of silently
+    re-introducing the elision. Chrome is recomputed from the live
+    style in the test, so dropping a term from the implementation fails."""
+    from PySide6.QtGui import QFontMetrics
+    from PySide6.QtWidgets import QStyle
+
+    from design_system.font_config import get_monospace_font, get_ui_font
+    from design_system.tokens import SpatialTokens
+
+    table = table_controller.table
+    style = table.style()
+    chrome = (
+        2 * SpatialTokens.SPACE_2
+        + 4
+        + 2 * style.pixelMetric(QStyle.PM_FocusFrameHMargin, None, table)
+        + 2 * style.pixelMetric(QStyle.PM_HeaderMargin, None, table)
+        + style.pixelMetric(QStyle.PM_DefaultFrameWidth, None, table)
+    )
+    body_fm = QFontMetrics(get_ui_font(13))
+    header_fm = QFontMetrics(get_ui_font(12, bold=True))
+    mono_fm = QFontMetrics(get_monospace_font(13))
+    labels = {c: label for c, _key, label, _locked in table_controller.COLUMNS_SPEC}
+    worst_case = {
+        table_controller.COL_YEAR: ("8888",),
+        table_controller.COL_RESOLUTION: ("2160p",),
+        table_controller.COL_SOURCE: ("BDREMUX",),
+        table_controller.COL_MEDIA_FORMAT: ("HDR10+",),
+        table_controller.COL_DURATION: ("00:03:21",),
+    }
+    minima = table_controller.min_column_widths()
+    for col, samples in worst_case.items():
+        fm = mono_fm if col == table_controller.COL_DURATION else body_fm
+        widest = header_fm.horizontalAdvance(labels[col])
+        for sample in samples:
+            widest = max(widest, fm.horizontalAdvance(sample))
+        assert widest + chrome <= minima[col]
 
 
 def test_narrow_saved_widths_are_clamped_on_restore(table_controller):
