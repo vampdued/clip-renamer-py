@@ -464,7 +464,7 @@ class StyleGallery(QMainWindow):
         thumb_layout.setContentsMargins(0, 10, 0, 10)
         thumb_layout.setSpacing(4)
         thumb_layout.addStretch(1)
-        thumb_layout.addWidget(self._tinted_icon_label("play", 26), 0, Qt.AlignmentFlag.AlignHCenter)
+        thumb_layout.addWidget(self._tinted_icon_label("play", 24), 0, Qt.AlignmentFlag.AlignHCenter)
         thumb_caption = QLabel("Double-click to preview")
         thumb_caption.setObjectName("ThumbnailLabel")
         thumb_layout.addWidget(thumb_caption, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -686,7 +686,7 @@ class StyleGallery(QMainWindow):
         drop_layout.setSpacing(10)
         drop_layout.setAlignment(Qt.AlignmentFlag.AlignHCenter)
 
-        icon = self._tinted_icon_label("plus_circle", 34)
+        icon = self._tinted_icon_label("plus_circle", 36)
         drop_layout.addWidget(icon, 0, Qt.AlignmentFlag.AlignHCenter)
         title = QLabel("Drop video files here")
         title.setObjectName("DropZoneTitle")

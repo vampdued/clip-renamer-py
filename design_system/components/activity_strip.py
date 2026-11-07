@@ -2,7 +2,7 @@
 
 Modeled after engineering CAD (STAAD.Pro) and modern IDE (VS Code) ergonomics:
 - 36 px invariant fixed width anchored flush to the right window seam
-- 32 × 32 px hit targets with 18 × 18 px crisp vector icons
+- 32 × 32 px hit targets with 16 × 16 px crisp vector icons
 - Exclusive tab selection with 2 px accent line indicator
 - Clicking active tab emits collapseRequested; clicking inactive tab emits tabActivated
 """
@@ -57,8 +57,8 @@ class DSActivityStrip(QFrame):
         btn.setProperty("class", "activity-strip-tab")
         btn.setFixedSize(32, 32)
         btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        btn.setIconSize(QSize(18, 18))
-        btn.setIcon(get_icon(icon_name, size=18))
+        btn.setIconSize(QSize(16, 16))
+        btn.setIcon(get_icon(icon_name, size=16))
 
         tooltip = f"{title} ({shortcut})" if shortcut else title
         btn.setToolTip(tooltip)
@@ -113,4 +113,4 @@ class DSActivityStrip(QFrame):
     def refresh_vector_icon(self) -> None:
         """Re-render cached icons with the active theme tint."""
         for tab in self._tabs.values():
-            tab.button.setIcon(get_icon(tab.icon_name, size=18))
+            tab.button.setIcon(get_icon(tab.icon_name, size=16))

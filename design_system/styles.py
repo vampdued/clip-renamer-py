@@ -18,12 +18,12 @@ def build_stylesheet(
     s = spatial
 
     # QSS-embeddable tinted SVG assets (menus, combos, checkboxes)
-    chevron_down_muted = get_qss_icon_path("chevron_down", c.TEXT_MUTED, 10)
-    chevron_down_text = get_qss_icon_path("chevron_down", c.TEXT_PRIMARY, 10)
-    chevron_right_muted = get_qss_icon_path("chevron_right", c.TEXT_MUTED, 9)
-    chevron_right_sel = get_qss_icon_path("chevron_right", c.SELECTION_FG, 9)
+    chevron_down_muted = get_qss_icon_path("chevron_down", c.TEXT_MUTED, 14)
+    chevron_down_text = get_qss_icon_path("chevron_down", c.TEXT_PRIMARY, 14)
+    chevron_right_muted = get_qss_icon_path("chevron_right", c.TEXT_MUTED, 14)
+    chevron_right_sel = get_qss_icon_path("chevron_right", c.SELECTION_FG, 14)
     check_text = get_qss_icon_path("check", c.TEXT_PRIMARY, 14)
-    check_on_accent = get_qss_icon_path("check", c.TEXT_ON_ACCENT, 14)
+    check_on_accent = get_qss_icon_path("check", c.TEXT_ON_ACCENT, 16)
 
     return f"""
         /* === Global Window & Font Defaults === */
@@ -194,8 +194,8 @@ def build_stylesheet(
             subcontrol-origin: padding;
             subcontrol-position: center right;
             right: 8px;
-            width: 10px;
-            height: 10px;
+            width: 14px;
+            height: 14px;
         }}
         QPushButton[hasMenu="true"] {{
             padding-right: 24px;
@@ -394,8 +394,8 @@ def build_stylesheet(
         }}
         QComboBox::down-arrow {{
             image: url("{chevron_down_muted}");
-            width: 10px;
-            height: 10px;
+            width: 14px;
+            height: 14px;
         }}
         QComboBox::down-arrow:hover {{
             image: url("{chevron_down_text}");
@@ -656,8 +656,8 @@ def build_stylesheet(
         }}
         QMenu::right-arrow {{
             image: url("{chevron_right_muted}");
-            width: 9px;
-            height: 9px;
+            width: 14px;
+            height: 14px;
             margin-right: 8px;
         }}
         QMenu::right-arrow:selected {{

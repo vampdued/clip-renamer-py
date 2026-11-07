@@ -237,7 +237,7 @@ def get_app_icon() -> QIcon:
         icon = QIcon(path)
         if not icon.isNull():
             return icon
-    return get_icon("film")
+    return get_icon("film", size=48)
 
 
 def get_app_logo_pixmap(width: int = 24, height: int = 24) -> Optional[QPixmap]:

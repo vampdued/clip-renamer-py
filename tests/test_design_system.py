@@ -270,6 +270,23 @@ def test_ds_segmented_tabs():
     assert tabs.current_index() == 1
 
 
+def test_ds_segmented_tabs_icons():
+    """Tab icons must be explicit: size set, themed glyph applied, bad index ignored."""
+    tabs = DSSegmentedTabs(["Tab 1", "Tab 2"])
+    tabs.set_tab_icon(0, "database")
+
+    first = tabs._buttons[0]
+    assert not first.icon().isNull()
+    assert first.iconSize().width() == 16
+    assert first.iconSize().height() == 16
+
+    # Out-of-range indexes are ignored rather than raising.
+    tabs.set_tab_icon(99, "users")
+
+    tabs.set_tab_icon(1, "users", size=20)
+    assert tabs._buttons[1].iconSize().width() == 20
+
+
 def test_ds_table_widget():
     table = DSTableWidget()
     table.set_columns(["Col 1", "Col 2", "Col 3"])

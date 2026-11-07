@@ -32,7 +32,6 @@ from design_system import (
     DSLineEdit,
     DSSegmentedTabs,
 )
-from design_system.icons import get_icon
 from design_system.tokens import active_tokens
 import library_publisher
 from ui.dialogs.actress_manager_dialog import ManageActressesDialog
@@ -275,10 +274,8 @@ class DatabaseManagerDialog(DSDialog):
         # 1. Segmented tab controller
         tabs_row = QHBoxLayout()
         self.tabs = DSSegmentedTabs(["Clip Records", "Performer Registry", "Library Store"], parent=self)
-        if len(self.tabs._buttons) >= 3:
-            self.tabs._buttons[0].setIcon(get_icon("database"))
-            self.tabs._buttons[1].setIcon(get_icon("users"))
-            self.tabs._buttons[2].setIcon(get_icon("book_open"))
+        for index, icon_name in enumerate(("database", "users", "book_open")):
+            self.tabs.set_tab_icon(index, icon_name)
 
         tabs_row.addWidget(self.tabs)
         tabs_row.addStretch(1)

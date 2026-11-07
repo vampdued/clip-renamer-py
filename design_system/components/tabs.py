@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 from typing import List, Optional
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QSize, Signal
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QWidget
+
+from design_system.icons import get_icon
 
 
 class DSSegmentedTabs(QFrame):
@@ -35,9 +37,20 @@ class DSSegmentedTabs(QFrame):
         btn = QPushButton(label)
         btn.setObjectName("DSSegmentTab")
         btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        # Explicit size: a button left to its style default would draw a 16 px
+        # pixmap at an implementation-defined size.
+        btn.setIconSize(QSize(16, 16))
         btn.clicked.connect(lambda: self.set_current_index(idx))
         self._buttons.append(btn)
         self.layout.addWidget(btn)
+
+    def set_tab_icon(self, index: int, icon_name: str, size: int = 16) -> None:
+        """Puts a themed vector icon on one tab, rendered at ``size``."""
+        if not (0 <= index < len(self._buttons)):
+            return
+        button = self._buttons[index]
+        button.setIconSize(QSize(size, size))
+        button.setIcon(get_icon(icon_name, size=size))
 
     def set_current_index(self, index: int):
         if not (0 <= index < len(self._buttons)):

@@ -218,9 +218,9 @@ class CandidateCardDelegate(QStyledItemDelegate):
             painter.drawPixmap(thumb_x, thumb_y, scaled, crop_x, crop_y, thumb_w, thumb_h)
         else:
             painter.fillRect(thumb_rect, QColor(tokens.BG_SUBTLE))
-            icon = get_icon("user")
+            icon = get_icon("user", size=20)
             if not icon.isNull():
-                icon_rect = QRect(thumb_x + 11, thumb_y + 11, 22, 22)
+                icon_rect = QRect(thumb_x + 12, thumb_y + 12, 20, 20)
                 icon.paint(painter, icon_rect)
 
         painter.restore()
@@ -409,7 +409,7 @@ class CandidateCardDelegate(QStyledItemDelegate):
             painter.drawPixmap(thumb_x, thumb_y, scaled, crop_x, crop_y, thumb_w, thumb_h)
         else:
             painter.fillRect(thumb_rect, QColor(tokens.BG_SUBTLE))
-            icon = get_icon("film")
+            icon = get_icon("film", size=24)
             if not icon.isNull():
                 icon_rect = QRect(thumb_x + 10, thumb_y + 21, 24, 24)
                 icon.paint(painter, icon_rect)
@@ -547,7 +547,7 @@ class SpotlightSearchPalette(DSDialog):
         if parent is not None and not parent.windowIcon().isNull():
             self.setWindowIcon(parent.windowIcon())
         else:
-            icon = get_icon("film")
+            icon = get_icon("film", size=48)
             if not icon.isNull():
                 self.setWindowIcon(icon)
         self.set_preferred_size(880, 560)
@@ -1448,9 +1448,11 @@ class SpotlightSearchPalette(DSDialog):
         pix.fill(QColor(tokens.BG_SUBTLE))
         painter = QPainter(pix)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        icon = get_icon(icon_name)
+        # Snap to the 36/48/72 illustration ladder so the vector renders at
+        # the size it is drawn instead of being upscaled from the 16 px default.
+        icon_size = min((36, 48, 72), key=lambda step: abs(step - min(width, height) // 3))
+        icon = get_icon(icon_name, size=icon_size)
         if not icon.isNull():
-            icon_size = min(width, height) // 3
             rect = QRect((width - icon_size) // 2, (height - icon_size) // 2, icon_size, icon_size)
             icon.paint(painter, rect)
         painter.end()
