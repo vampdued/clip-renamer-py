@@ -18,12 +18,12 @@ def build_stylesheet(
     s = spatial
 
     # QSS-embeddable tinted SVG assets (menus, combos, checkboxes)
-    chevron_down_muted = get_qss_icon_path("chevron_down", c.TEXT_MUTED)
-    chevron_down_text = get_qss_icon_path("chevron_down", c.TEXT_PRIMARY)
-    chevron_right_muted = get_qss_icon_path("chevron_right", c.TEXT_MUTED)
-    chevron_right_sel = get_qss_icon_path("chevron_right", c.SELECTION_FG)
-    check_text = get_qss_icon_path("check", c.TEXT_PRIMARY)
-    check_on_accent = get_qss_icon_path("check", c.TEXT_ON_ACCENT)
+    chevron_down_muted = get_qss_icon_path("chevron_down", c.TEXT_MUTED, 10)
+    chevron_down_text = get_qss_icon_path("chevron_down", c.TEXT_PRIMARY, 10)
+    chevron_right_muted = get_qss_icon_path("chevron_right", c.TEXT_MUTED, 9)
+    chevron_right_sel = get_qss_icon_path("chevron_right", c.SELECTION_FG, 9)
+    check_text = get_qss_icon_path("check", c.TEXT_PRIMARY, 14)
+    check_on_accent = get_qss_icon_path("check", c.TEXT_ON_ACCENT, 14)
 
     return f"""
         /* === Global Window & Font Defaults === */

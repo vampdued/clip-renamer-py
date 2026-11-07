@@ -6,14 +6,38 @@ Provides automatic caching, stroke tinting, and zero external font or image file
 
 from __future__ import annotations
 import os
+import re
 import tempfile
 import weakref
 from typing import Dict, List, Optional
 from PySide6.QtCore import QByteArray, QRectF, Qt
-from PySide6.QtGui import QGuiApplication, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 from design_system.tokens import LIGHT_TOKENS
+
+# --- Rendering constants -------------------------------------------------------
+#: Design-spec stroke (AGENTS-DESIGN §7): the outline must *measure* 1.5 px at
+#: the size it is drawn, not carry a fixed stroke-width attribute. The art lives
+#: on a 24-unit grid, so the SVG attribute is 1.5 * 24 / size.
+_STROKE_PX = 1.5
+_GRID = 24.0
+#: At this size and above the glyph is an illustration, not a UI icon: keep the
+#: art's own relative stroke so it scales with the drawing instead of vanishing.
+_ILLUSTRATION_MIN = 32
+#: Windows display scalings the icon is pre-rendered for. QIcon picks the best
+#: variant per screen, which is what makes mixed-DPI multi-monitor setups crisp.
+_DPR_VARIANTS = (1.0, 1.25, 1.5, 1.75, 2.0)
+
+#: Rendered in place of an unknown icon name so a typo is visible, not blank.
+_MISSING_ICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" '
+    'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+    'stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3" '
+    'stroke-dasharray="3 2"/><path d="M9.5 9a2.5 2.5 0 1 1 3.4 2.34c-.55.23-.9.77-.9 1.37v.29"/>'
+    '<line x1="12" y1="16.8" x2="12.01" y2="16.8"/></svg>'
+)
+_MISSING_ICON_COLOR = "#e5484d"
 
 SVG_REGISTRY: Dict[str, str] = {
     # Actions & Editing
@@ -73,10 +97,43 @@ SVG_REGISTRY: Dict[str, str] = {
 }
 
 
-def _current_device_pixel_ratio() -> float:
-    """Returns the primary screen DPR so SVG pixmaps render device-crisp."""
-    screen = QGuiApplication.primaryScreen()
-    return float(screen.devicePixelRatio()) if screen is not None else 1.0
+def _stroke_width_for(size: int) -> float:
+    """Stroke-width attribute that renders as 1.5 px at ``size``."""
+    if size >= _ILLUSTRATION_MIN:
+        return 2.0
+    return round(_STROKE_PX * _GRID / max(1, size), 2)
+
+
+def _prepare_svg(svg: str, color: str, size: int) -> str:
+    """Tints and rescales one registry SVG for a concrete render size."""
+    prepared = re.sub(r'stroke-width="[0-9.]+"', f'stroke-width="{_stroke_width_for(size):g}"', svg)
+    prepared = prepared.replace('stroke="currentColor"', f'stroke="{color}"')
+    return prepared.replace('fill="currentColor"', f'fill="{color}"')
+
+
+def _render_pixmap(svg: str, color: str, size: int, dpr: float, right_inset: int = 0) -> QPixmap:
+    """Rasterises one tinted SVG at a physical resolution for ``dpr``.
+
+    ``right_inset`` widens the logical pixmap, leaving transparent space to the
+    right of the glyph — the icon/label gap Qt's stylesheet engine cannot set.
+    """
+    logical_width = size + right_inset
+    physical_w = max(1, round(logical_width * dpr))
+    physical_h = max(1, round(size * dpr))
+    pixmap = QPixmap(physical_w, physical_h)
+    pixmap.setDevicePixelRatio(dpr)
+    pixmap.fill(Qt.GlobalColor.transparent)
+
+    renderer = QSvgRenderer(QByteArray(_prepare_svg(svg, color, size).encode("utf-8")))
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    # Explicit logical target rect: with devicePixelRatio set, Qt scales the
+    # painter by the DPR, and an unscaled render() call would overflow the
+    # pixmap and clip the glyph's right/bottom edges.
+    renderer.render(painter, QRectF(0.0, 0.0, float(size), float(size)))
+    painter.end()
+    return pixmap
 
 
 # The single icon-alias vocabulary (F-129): fallback names for icons that
@@ -121,49 +178,60 @@ class IconRegistry:
             self.theme_icon_color = color
             self._cache.clear()
 
-    def get_icon(self, name: str, color_override: Optional[str] = None, size: int = 20) -> QIcon:
-        dpr = _current_device_pixel_ratio()
-        cache_key = f"{name}:{color_override or self.theme_icon_color}:{size}:{dpr}"
-        if cache_key in self._cache:
-            return self._cache[cache_key]
+    def get_icon(
+        self,
+        name: str,
+        color_override: Optional[str] = None,
+        size: int = 16,
+        right_inset: int = 0,
+    ) -> QIcon:
+        color = color_override or self.theme_icon_color
+        cache_key = f"{name}:{color}:{size}:{right_inset}"
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached
 
+        svg = self._svg_for(name)
+
+        if not svg:
+            # Loud fallback: a missing glyph must be visible in review, never a
+            # silently blank button. tests/test_icons.py keeps this unreachable
+            # by failing on any unknown name in the source tree.
+            svg = _MISSING_ICON_SVG
+            color = _MISSING_ICON_COLOR
+
+        icon = QIcon()
+        for dpr in _DPR_VARIANTS:
+            icon.addPixmap(_render_pixmap(svg, color, size, dpr, right_inset))
+
+        self._cache[cache_key] = icon
+        return icon
+
+    @staticmethod
+    def _svg_for(name: str) -> Optional[str]:
+        """Registry lookup with alias fallback (``None`` when unknown)."""
         svg = SVG_REGISTRY.get(name)
         if not svg:
             # Fallback aliases (shared ICON_ALIASES table, F-129).
             svg = SVG_REGISTRY.get(ICON_ALIASES.get(name, ""))
-
-        if not svg:
-            return QIcon()
-
-        color = color_override or self.theme_icon_color
-        svg_colored = svg.replace('stroke="currentColor"', f'stroke="{color}"')
-
-        renderer = QSvgRenderer(QByteArray(svg_colored.encode("utf-8")))
-        physical = max(1, round(size * dpr))
-        pixmap = QPixmap(physical, physical)
-        pixmap.setDevicePixelRatio(dpr)
-        pixmap.fill(Qt.GlobalColor.transparent)
-
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        # Explicit logical target rect: with devicePixelRatio set, Qt scales the
-        # painter by the DPR, and an unscaled render() call would overflow the
-        # pixmap and clip the glyph's right/bottom edges.
-        renderer.render(painter, QRectF(0.0, 0.0, float(size), float(size)))
-        painter.end()
-
-        icon = QIcon(pixmap)
-        self._cache[cache_key] = icon
-        return icon
+        return svg
 
 
 _GLOBAL_ICON_REGISTRY = IconRegistry()
 
 
-def get_icon(name: str, color_override: Optional[str] = None, size: int = 20) -> QIcon:
-    """Convenience helper to retrieve a cached tinted QIcon."""
-    return _GLOBAL_ICON_REGISTRY.get_icon(name, color_override=color_override, size=size)
+def get_icon(
+    name: str,
+    color_override: Optional[str] = None,
+    size: int = 16,
+    right_inset: int = 0,
+) -> QIcon:
+    """Convenience helper to retrieve a cached tinted QIcon (16 px by default).
+
+    ``right_inset`` widens the pixmap with transparent space on the right, which
+    is how labelled buttons get their icon/label gap without a pixmap hack.
+    """
+    return _GLOBAL_ICON_REGISTRY.get_icon(name, color_override=color_override, size=size, right_inset=right_inset)
 
 
 def set_global_icon_color(color: str):
@@ -206,20 +274,20 @@ def refresh_registered_icons() -> None:
 _QSS_ICON_DIR = os.path.join(tempfile.gettempdir(), "clip_renamer_qss_icons")
 
 
-def get_qss_icon_path(name: str, color: str = LIGHT_TOKENS.ICON_COLOR) -> str:
-    """Writes a standalone tinted SVG for use in QSS ``url()`` rules; returns a forward-slash path."""
+def get_qss_icon_path(name: str, color: str = LIGHT_TOKENS.ICON_COLOR, size: int = 16) -> str:
+    """Writes a standalone tinted SVG for use in QSS ``url()`` rules; returns a forward-slash path.
+
+    ``size`` is the size the stylesheet draws the file at, so the 1.5 px
+    stroke target survives the round-trip through the file.
+    """
     os.makedirs(_QSS_ICON_DIR, exist_ok=True)
     clean_color = color.replace("#", "").replace(" ", "").replace("(", "").replace(")", "").replace(",", "_").lower()
-    filename = f"{name}_{clean_color}.svg"
+    filename = f"{name}_{clean_color}_{size}.svg"
     filepath = os.path.join(_QSS_ICON_DIR, filename)
 
-    svg = SVG_REGISTRY.get(name)
-    if not svg:
-        svg = SVG_REGISTRY.get(ICON_ALIASES.get(name, ""))
-
+    svg = _GLOBAL_ICON_REGISTRY._svg_for(name)
     if svg:
-        svg_colored = svg.replace('stroke="currentColor"', f'stroke="{color}"')
         with open(filepath, "w", encoding="utf-8") as f:
-            f.write(svg_colored)
+            f.write(_prepare_svg(svg, color, size))
 
     return filepath.replace("\\", "/")

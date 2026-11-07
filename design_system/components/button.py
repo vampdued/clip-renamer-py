@@ -3,7 +3,7 @@
 from __future__ import annotations
 from typing import Optional, Literal, Callable
 from PySide6.QtCore import Qt, QSize, QEvent
-from PySide6.QtGui import QCursor, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QPushButton, QWidget
 from design_system.icons import get_icon, register_icon_target
 from design_system.tokens import active_tokens
@@ -120,32 +120,16 @@ class DSButton(QPushButton):
             color = tokens.TEXT_ON_DANGER if self._hovered else tokens.ACCENT_DANGER
         elif self.isChecked():
             color = tokens.SELECTION_FG
+        elif self._hovered:
+            # Spec §7: icons inherit text2, and turn text on hover.
+            color = tokens.TEXT_PRIMARY
         else:
             color = None  # global themed icon color
 
         icon_px = self._icon_px()[0]  # F-130: single source via the helper
-        self.setIcon(self._compose_icon(self._icon_name, color, icon_px))
-
-    def _compose_icon(self, name: str, color: Optional[str], px: int) -> QIcon:
-        """Builds the button icon; labelled buttons get a right inset so the glyph
-        doesn't touch the text (the QSS style draws icon and label with no gap)."""
-        icon = get_icon(name, color_override=color, size=px)
-        if not self.text() or icon.isNull():
-            return icon
-
-        base = icon.pixmap(px)
-        if base.isNull() or base.width() == 0 or base.height() == 0:
-            return icon
-        dpr = base.devicePixelRatio() or 1.0
-        gap = max(1, round(4 * dpr))
-        padded = QPixmap(base.width() + gap, base.height())
-        padded.setDevicePixelRatio(dpr)
-        padded.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(padded)
-        painter.drawPixmap(0, 0, base)
-        painter.end()
-        self.setIconSize(QSize(px + 4, px))
-        return QIcon(padded)
+        inset = 4 if self.text() else 0
+        self.setIcon(get_icon(self._icon_name, color_override=color, size=icon_px, right_inset=inset))
+        self.setIconSize(QSize(icon_px + inset, icon_px))
 
     def _on_toggled(self, _checked: bool):
         self.refresh_vector_icon()
