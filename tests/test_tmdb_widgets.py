@@ -31,12 +31,15 @@ def test_cast_chips_bar_set_cast_and_toggle_signal():
     trisha_btn, trisha_name = bar._chip_buttons["trisha krishnan"]
     assert trisha_name == "Trisha Krishnan"
     assert trisha_btn.property("active") == "true"
-    assert "✓" in trisha_btn.text()
+    assert trisha_btn.text() == "Trisha Krishnan"
+    active_icon_key = trisha_btn.icon().cacheKey()
 
     priya_btn, priya_name = bar._chip_buttons["priya anand"]
     assert priya_name == "Priya Anand"
     assert priya_btn.property("active") == "false"
-    assert "+" in priya_btn.text()
+    assert priya_btn.text() == "Priya Anand"
+    assert not priya_btn.icon().isNull()
+    assert priya_btn.icon().cacheKey() != active_icon_key
 
     # Test click signal
     emitted = []
@@ -52,14 +55,15 @@ def test_cast_chips_bar_update_active_heroines():
 
     trisha_btn, _ = bar._chip_buttons["trisha krishnan"]
     assert trisha_btn.property("active") == "false"
+    idle_icon_key = trisha_btn.icon().cacheKey()
 
     bar.update_active_heroines("Trisha Krishnan, Some Other")
     assert trisha_btn.property("active") == "true"
-    assert "✓" in trisha_btn.text()
+    assert trisha_btn.icon().cacheKey() != idle_icon_key
 
     bar.update_active_heroines("")
     assert trisha_btn.property("active") == "false"
-    assert "+" in trisha_btn.text()
+    assert trisha_btn.icon().cacheKey() == idle_icon_key
 
 
 def test_cast_chips_bar_clear_and_repopulate():

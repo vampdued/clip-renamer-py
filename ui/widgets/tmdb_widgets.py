@@ -20,7 +20,7 @@ from __future__ import annotations
 import os
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import Qt, QTimer, Signal, Slot, QRunnable, QThreadPool, QObject, QSize, QPoint
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal, Slot, QRunnable, QThreadPool, QObject, QSize, QPoint
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QLabel,
@@ -34,6 +34,8 @@ from PySide6.QtWidgets import (
 )
 
 from design_system.components.flow_layout import DSFlowLayout
+from design_system.icons import badge_icon, get_icon
+from design_system.tokens import active_tokens
 
 import tmdb
 
@@ -96,14 +98,17 @@ class _TmdbSearchJob(QRunnable):
             pass
 
 
-def _thumb_icon(path: Optional[str]) -> Optional[QIcon]:
+def _thumb_pixmap(path: Optional[str]) -> Optional[QPixmap]:
     if not path or not os.path.exists(path):
         return None
     pix = QPixmap(path)
     if pix.isNull():
         return None
-    return QIcon(
-        pix.scaled(THUMB_PX, THUMB_PX, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    return pix.scaled(
+        THUMB_PX,
+        THUMB_PX,
+        Qt.AspectRatioMode.KeepAspectRatio,
+        Qt.TransformationMode.SmoothTransformation,
     )
 
 
@@ -312,20 +317,34 @@ class TmdbHeroineEdit(QLineEdit):
             name = it["name"]
             h_data = (self.heroine_data or {}).get(name, {})
             is_fav = bool(h_data.get("is_favorite", False))
-            display_name = f"★ {name}" if is_fav else name
 
             sub = it.get("known_for") or ""
             tag = {"cache": "local", "legacy": "codebook", "tmdb": "TMDB"}.get(it.get("source"), "")
             if it.get("match_kind") == "close":
                 tag = f"{tag} · close match" if tag else "close match"
             if sub or tag:
-                label = f"{display_name}\n{sub + ' · ' if sub else ''}{tag}"
+                label = f"{name}\n{sub + ' · ' if sub else ''}{tag}"
             else:
-                label = display_name
+                label = name
             entry = QListWidgetItem(label)
-            icon = _thumb_icon(it.get("thumb"))
-            if icon:
-                entry.setIcon(icon)
+            thumb = _thumb_pixmap(it.get("thumb"))
+            if is_fav:
+                tokens = active_tokens()
+                if thumb is None:
+                    entry.setIcon(get_icon("star_filled", color_override=tokens.ACCENT_WARNING, size=16))
+                else:
+                    entry.setIcon(
+                        badge_icon(
+                            thumb,
+                            "star_filled",
+                            size=THUMB_PX,
+                            badge_size=16,
+                            color=tokens.ACCENT_WARNING,
+                            background=tokens.BG_ELEVATED,
+                        )
+                    )
+            elif thumb is not None:
+                entry.setIcon(QIcon(thumb))
             entry.setData(Qt.ItemDataRole.UserRole, it)
             self._popup.addItem(entry)
         if not items:
@@ -510,6 +529,7 @@ class CastChipsBar(QWidget):
             btn.setProperty("class", "cast-chip")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setFixedHeight(22)
+            btn.installEventFilter(self)
             self._update_button_state(btn, name, is_active)
             btn.clicked.connect(lambda checked=False, n=name: self.actress_toggled.emit(n))
             self._chips_layout.addWidget(btn)
@@ -528,11 +548,37 @@ class CastChipsBar(QWidget):
         return {k: v[0] for k, v in self._chip_buttons.items()}
 
     def _update_button_state(self, btn: QPushButton, name: str, is_active: bool) -> None:
-        """Flips a chip between '+ Name' (idle) and '✓ Name' (assigned to the clip)."""
+        """Flips a chip between an idle plus and a check for assigned cast."""
         btn.setProperty("active", "true" if is_active else "false")
-        btn.setText(f"✓ {name}" if is_active else f"+ {name}")
+        btn.setText(name)
+        self._apply_chip_icon(btn, is_active, hovered=False)
         btn.style().unpolish(btn)
         btn.style().polish(btn)
+
+    def _apply_chip_icon(self, btn: QPushButton, is_active: bool, *, hovered: bool) -> None:
+        """Matches the glyph tint to the chip text: text2 at rest, text on hover."""
+        tokens = active_tokens()
+        colour = tokens.TEXT_PRIMARY if (is_active or hovered) else tokens.TEXT_SECONDARY
+        btn.setIcon(get_icon("check" if is_active else "plus", color_override=colour, size=14))
+        btn.setIconSize(QSize(14, 14))
+
+    def eventFilter(self, watched, event):
+        """Brightens the glyph on hover, mirroring the chip's QSS text colour."""
+        if event.type() in (QEvent.Type.Enter, QEvent.Type.Leave):
+            for btn, _name in self._chip_buttons.values():
+                if watched is btn:
+                    self._apply_chip_icon(
+                        btn,
+                        btn.property("active") == "true",
+                        hovered=event.type() == QEvent.Type.Enter,
+                    )
+                    break
+        return super().eventFilter(watched, event)
+
+    def refresh_theme(self) -> None:
+        """Re-tints the chip glyphs; the chip text colour follows the QSS polish."""
+        for btn, original_name in self._chip_buttons.values():
+            self._update_button_state(btn, original_name, btn.property("active") == "true")
 
     def clear_cast(self) -> None:
         self.set_cast([])

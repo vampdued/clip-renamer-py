@@ -3,7 +3,7 @@
 Provides a unified, visual management experience:
   - Master-detail split layout with spreadsheet table and detail inspector drawer.
   - Portrait photo thumbnails with rounded avatars and smooth caching.
-  - Single-click Favorite (★) pinning and tagging taxonomy with filter pills.
+  - Single-click Favorite pinning and tagging taxonomy with filter pills.
   - Detail drawer with high-res portrait, biography, calculated age/birthday, tags, and 1-click TMDB link.
   - Background async TMDB batch enrichment engine.
   - Two-tier staging: changes are highlighted in the UI and committed atomically only on 'Save Changes'.
@@ -17,7 +17,7 @@ import logging
 import os
 from typing import Any, Dict, List, Optional, Set
 
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap, QShowEvent
 from PySide6.QtWidgets import (
     QDialog,
@@ -54,14 +54,20 @@ logger = logging.getLogger(__name__)
 
 
 def _create_avatar_icon(name: str, width: int = 32, height: int = 42) -> QIcon:
-    """Create a crisp initials placeholder icon."""
+    """Create a crisp initials placeholder icon (or a silhouette when there are none)."""
     tokens = active_tokens()
     pix = QPixmap(width, height)
     pix.fill(QColor(tokens.BG_INSET))
     painter = QPainter(pix)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-    initials = "".join([part[0].upper() for part in name.split() if part])[:2] or "?"
+    initials = "".join([part[0].upper() for part in name.split() if part])[:2]
+    if not initials:
+        glyph = get_icon("user", color_override=tokens.TEXT_MUTED, size=20)
+        glyph.paint(painter, QRect((width - 20) // 2, (height - 20) // 2, 20, 20))
+        painter.end()
+        return QIcon(pix)
+
     painter.setPen(QColor(tokens.TEXT_SECONDARY))
     font = QFont()
     font.setPixelSize(12)
@@ -73,7 +79,12 @@ def _create_avatar_icon(name: str, width: int = 32, height: int = 42) -> QIcon:
 
 
 def _load_portrait_icon(
-    data: Dict[str, Any], tmdb_cache=None, width: int = 36, height: int = 46, tmdb_client=None
+    data: Dict[str, Any],
+    tmdb_cache=None,
+    width: int = 36,
+    height: int = 46,
+    tmdb_client=None,
+    name: str = "",
 ) -> QIcon:
     """Attempt to load a local portrait or thumbnail for the actress table."""
     tid = data.get("tmdb_id")
@@ -124,7 +135,7 @@ def _load_portrait_icon(
                 p.end()
                 return QIcon(target)
 
-    return _create_avatar_icon(data.get("name", ""), width, height)
+    return _create_avatar_icon(name or data.get("name", ""), width, height)
 
 
 def _load_large_portrait_pixmap(
@@ -174,18 +185,21 @@ def _load_large_portrait_pixmap(
                 p.end()
                 return target
 
-    # Placeholder
+    # Placeholder: silhouette plus caption, never bare text in an empty frame.
     tokens = active_tokens()
     pix = QPixmap(width, height)
     pix.fill(QColor(tokens.BG_INSET))
     p = QPainter(pix)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    glyph_px = 48
+    glyph = get_icon("user", color_override=tokens.TEXT_MUTED, size=glyph_px)
+    glyph.paint(p, QRect((width - glyph_px) // 2, height // 2 - glyph_px - 8, glyph_px, glyph_px))
     p.setPen(QColor(tokens.TEXT_MUTED))
     font = QFont()
-    font.setPixelSize(14)
+    font.setPixelSize(12)
     font.setBold(True)
     p.setFont(font)
-    p.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, "No Portrait")
+    p.drawText(QRect(0, height // 2 + 8, width, 20), Qt.AlignmentFlag.AlignCenter, "No Portrait")
     p.end()
     return pix
 
@@ -897,7 +911,7 @@ class ManageActressesDialog(QDialog):
                 photo_item.setIcon(cached_icon)
             else:
                 photo_item.setIcon(_create_avatar_icon(name, 36, 46))
-                pending_icons.append((row, cache_key, data))
+                pending_icons.append((row, cache_key, data, name))
             self.table.setItem(row, 0, photo_item)
 
             # Col 1: Name (Kept exact for backwards compatibility with tests)
@@ -931,12 +945,14 @@ class ManageActressesDialog(QDialog):
             # Col 5: Status / Favorite
             is_staged = name in self._staged_new
             tid = data.get("tmdb_id")
+            status_icon = None
             if is_staged:
                 status_str = "Staged (New)"
                 color = QColor(tokens.ACCENT_COMMIT)
             elif is_fav:
-                status_str = "★ Favorite"
+                status_str = "Favorite"
                 color = QColor(tokens.ACCENT_WARNING)
+                status_icon = get_icon("star_filled", color_override=tokens.ACCENT_WARNING, size=14)
             elif tid:
                 status_str = f"TMDB #{tid}"
                 color = QColor(tokens.ACCENT_PRIMARY)
@@ -945,6 +961,8 @@ class ManageActressesDialog(QDialog):
                 color = QColor(tokens.TEXT_MUTED)
 
             status_item = QTableWidgetItem(status_str)
+            if status_icon is not None:
+                status_item.setIcon(status_icon)
             status_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             status_item.setFlags(status_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             status_item.setForeground(color)
@@ -1000,7 +1018,7 @@ class ManageActressesDialog(QDialog):
             return  # dialog torn down with work still pending
         batch = self._pending_icons[:8]
         self._pending_icons = self._pending_icons[8:]
-        for row, cache_key, data in batch:
+        for row, cache_key, data, name in batch:
             icon = self._icon_cache.get(cache_key)
             if icon is None:
                 # F-077: same cap/eviction as _drawer_pix_cache — the icon
@@ -1008,7 +1026,12 @@ class ManageActressesDialog(QDialog):
                 # otherwise grow without bound across filter/open cycles.
                 if len(self._icon_cache) > 256:
                     self._icon_cache.clear()
-                icon = _load_portrait_icon(data, tmdb_cache=self.tmdb_cache, tmdb_client=self.tmdb_client)
+                icon = _load_portrait_icon(
+                    data,
+                    tmdb_cache=self.tmdb_cache,
+                    tmdb_client=self.tmdb_client,
+                    name=name,
+                )
                 self._icon_cache[cache_key] = icon
             item = table.item(row, 0)
             if item is not None:

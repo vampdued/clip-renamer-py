@@ -275,13 +275,8 @@ class CandidateCardDelegate(QStyledItemDelegate):
 
         if is_fav:
             star_x = content_x + fm.horizontalAdvance(elided_name) + 4
-            star_font = QFont(option.font)
-            star_font.setPixelSize(13)
-            star_font.setStyleStrategy(QFont.StyleStrategy.PreferQuality | QFont.StyleStrategy.PreferAntialias)
-            star_font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
-            painter.setFont(star_font)
-            painter.setPen(QColor(active_tokens().ACCENT_WARNING))
-            painter.drawText(star_x, rect.top() + 20, "★")
+            star_icon = get_icon("star_filled", color_override=tokens.ACCENT_WARNING, size=14)
+            star_icon.paint(painter, QRect(star_x, rect.top() + 6, 14, 14))
 
         # Badges row: Code badge + TMDB ID pill
         badge_y = rect.top() + 30
@@ -1042,7 +1037,7 @@ class SpotlightSearchPalette(DSDialog):
                 for c in cached:
                     c["is_cached"] = True
                 self.set_candidates(cached)
-                self.status_label.setText("⚠️ Offline (Cache Fallback)")
+                self.status_label.setText("Offline (Cache Fallback)")
                 return
             self.status_label.setText("Searching live…")
             if immediate_live:
@@ -1343,9 +1338,9 @@ class SpotlightSearchPalette(DSDialog):
             for c in cached:
                 c["is_cached"] = True
             self.set_candidates(cached)
-            self.status_label.setText("⚠️ Offline (Cache Fallback)")
+            self.status_label.setText("Offline (Cache Fallback)")
         else:
-            self.status_label.setText("⚠️ Offline (0 cached)")
+            self.status_label.setText("Offline (0 cached)")
 
     # --------------------------------------------------------------------------
     # Preview & Photo / Poster Cache
@@ -1567,7 +1562,7 @@ class SpotlightSearchPalette(DSDialog):
         tags = data.get("tags") or []
         notes = data.get("notes") or ""
 
-        self.preview_title_lbl.setText(f"★ {name}" if is_fav else name)
+        self.preview_title_lbl.setText(name)
         self.preview_sub_lbl.setText(f"Codebook Code: [{code}]" if code else ("Custom Performer" if is_custom else ""))
 
         if is_fav:

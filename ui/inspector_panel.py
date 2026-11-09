@@ -793,6 +793,8 @@ class ClipInspectorPanel(QWidget):
             self.browse_heroines_btn.setIcon(get_icon("search", size=14))
         if hasattr(self, "heroines_input") and hasattr(self.heroines_input, "refresh_theme"):
             self.heroines_input.refresh_theme(theme_name)
+        if hasattr(self, "cast_chips_bar"):
+            self.cast_chips_bar.refresh_theme()
         if self._raw_preview_text:
             self.set_raw_preview(self._raw_preview_text)
 

@@ -14,7 +14,7 @@ import tempfile
 import weakref
 from typing import Dict, List, Optional
 from PySide6.QtCore import QByteArray, QRectF, Qt
-from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 from design_system.tokens import LIGHT_TOKENS
@@ -246,6 +246,80 @@ def get_icon(
 def set_global_icon_color(color: str):
     """Sets the default tint color for all global icons."""
     _GLOBAL_ICON_REGISTRY.set_theme_color(color)
+
+
+def badge_icon(
+    base: Optional[QPixmap],
+    badge_name: str,
+    *,
+    size: int = 64,
+    badge_size: int = 16,
+    color: Optional[str] = None,
+    background: Optional[str] = None,
+) -> QIcon:
+    """Returns a multi-DPR icon of ``base`` with ``badge_name`` in the top-right corner.
+
+    ``base`` is scaled to fill a ``size`` × ``size`` tile; pass ``None`` for a bare
+    badge centred on an empty tile. ``background`` paints a disc behind the badge
+    so it stays legible over artwork or a photo of any brightness.
+    """
+    color = color or _GLOBAL_ICON_REGISTRY.theme_icon_color
+    svg = _GLOBAL_ICON_REGISTRY._svg_for(badge_name) or _MISSING_ICON_SVG
+    icon = QIcon()
+    margin = 2
+
+    for dpr in _DPR_VARIANTS:
+        physical = max(1, round(size * dpr))
+        tile = QPixmap(physical, physical)
+        tile.fill(Qt.GlobalColor.transparent)
+
+        painter = QPainter(tile)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+        has_base = base is not None and not base.isNull()
+        if has_base:
+            painter.drawPixmap(
+                0,
+                0,
+                base.scaled(
+                    physical,
+                    physical,
+                    Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                    Qt.TransformationMode.SmoothTransformation,
+                ),
+            )
+
+        badge_physical = max(1, round(badge_size * dpr))
+        if has_base:
+            badge_x = physical - badge_physical - round(margin * dpr)
+            badge_y = round(margin * dpr)
+        else:
+            badge_x = badge_y = (physical - badge_physical) // 2
+
+        if background:
+            diameter = badge_physical + round(4 * dpr)
+            painter.setBrush(QColor(background))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawEllipse(
+                QRectF(
+                    badge_x + badge_physical / 2 - diameter / 2,
+                    badge_y + badge_physical / 2 - diameter / 2,
+                    diameter,
+                    diameter,
+                )
+            )
+
+        # Render the badge straight into the physical tile: the stroke is prepared
+        # for the logical size, so the target rect scales it with the tile (1.5 px).
+        renderer = QSvgRenderer(QByteArray(_prepare_svg(badge_name, svg, color, badge_size).encode("utf-8")))
+        renderer.render(painter, QRectF(badge_x, badge_y, badge_physical, badge_physical))
+        painter.end()
+
+        tile.setDevicePixelRatio(dpr)
+        icon.addPixmap(tile)
+
+    return icon
 
 
 # === Icon refresh registry ===

@@ -41,6 +41,7 @@ from design_system import (
     DSTableWidget,
 )
 from design_system.tokens import active_tokens
+from design_system.icons import get_icon
 from library_publisher import inspect_publish_conflicts, publish_record_best_effort
 import source_tags
 from ui.controllers.presence_worker import FilePresenceWorker, PresenceSignals
@@ -283,14 +284,18 @@ class ClipDatabaseDialog(DSDialog):
 
         id_row.addStretch(1)
 
-        self.presence_badge = QLabel("● Online")
-        self.presence_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.presence_badge.setStyleSheet(
-            f"background-color: {tokens.BG_SUBTLE}; color: {tokens.TEXT_MUTED}; "
-            f"border: 1px solid {tokens.BORDER_DEFAULT}; border-radius: 10px; "
-            f"padding: 2px 8px; font-size: 10px; font-weight: 700;"
-        )
+        self.presence_badge = QFrame()
+        self.presence_badge.setObjectName("PresenceBadge")
+        badge_layout = QHBoxLayout(self.presence_badge)
+        badge_layout.setContentsMargins(8, 1, 8, 1)
+        badge_layout.setSpacing(4)
+        self.presence_dot = QLabel()
+        self.presence_dot.setFixedSize(14, 14)
+        badge_layout.addWidget(self.presence_dot)
+        self.presence_text = QLabel("Checking...")
+        badge_layout.addWidget(self.presence_text)
         id_row.addWidget(self.presence_badge)
+        self._update_presence_badge(None)
         single_layout.addLayout(id_row)
 
         # 2. File Path
@@ -511,32 +516,34 @@ class ClipDatabaseDialog(DSDialog):
             self.copy_id_btn.setToolTip("Copied!")
             QTimer.singleShot(1500, lambda: self.copy_id_btn.setToolTip("Copy Clip ID to clipboard"))
 
-    def _update_presence_badge(self, is_online: Optional[bool]) -> None:
+    @staticmethod
+    def _presence_icon(is_online: Optional[bool]):
+        """Semantic presence glyph: filled success, filled danger, or hollow muted."""
         tokens = active_tokens()
         if is_online is True:
-            self.presence_badge.setText("● Online")
-            self.presence_badge.setStyleSheet(
-                f"background-color: {tokens.BADGE_1080_BG}; color: {tokens.ACCENT_COMMIT}; "
-                f"border: 1px solid {tokens.BADGE_1080_BORDER}; border-radius: 10px; "
-                f"padding: 2px 8px; font-size: 10px; font-weight: 700;"
-            )
+            return get_icon("dot", color_override=tokens.ACCENT_SUCCESS, size=14)
+        if is_online is False:
+            return get_icon("dot", color_override=tokens.ACCENT_DANGER, size=14)
+        return get_icon("dot_outline", color_override=tokens.TEXT_MUTED, size=14)
+
+    def _update_presence_badge(self, is_online: Optional[bool]) -> None:
+        """Points the pill at a QSS state; styling lives in the stylesheet, not here."""
+        if is_online is True:
+            self.presence_text.setText("Online")
+            self.presence_badge.setProperty("presence", "online")
             self.presence_badge.setToolTip("File verified present on disk")
         elif is_online is False:
-            self.presence_badge.setText("● Offline")
-            self.presence_badge.setStyleSheet(
-                f"background-color: {tokens.BADGE_DANGER_BG}; color: {tokens.ACCENT_DANGER}; "
-                f"border: 1px solid {tokens.BADGE_DANGER_BORDER}; border-radius: 10px; "
-                f"padding: 2px 8px; font-size: 10px; font-weight: 700;"
-            )
+            self.presence_text.setText("Offline")
+            self.presence_badge.setProperty("presence", "offline")
             self.presence_badge.setToolTip("File path is missing or inaccessible on disk")
         else:
-            self.presence_badge.setText("○ Checking...")
-            self.presence_badge.setStyleSheet(
-                f"background-color: {tokens.BG_SUBTLE}; color: {tokens.TEXT_MUTED}; "
-                f"border: 1px solid {tokens.BORDER_DEFAULT}; border-radius: 10px; "
-                f"padding: 2px 8px; font-size: 10px; font-weight: 700;"
-            )
+            self.presence_text.setText("Checking...")
+            self.presence_badge.setProperty("presence", "unknown")
             self.presence_badge.setToolTip("Verifying file presence...")
+        style = self.presence_badge.style()
+        style.unpolish(self.presence_badge)
+        style.polish(self.presence_badge)
+        self.presence_dot.setPixmap(self._presence_icon(is_online).pixmap(14, 14))
 
     # ----------------------------------------------------------------------
     # Data Loading & Pagination
@@ -621,16 +628,13 @@ class ClipDatabaseDialog(DSDialog):
 
     def _on_presence_updated(self, clip_id: str, is_online: bool) -> None:
         self.presence_cache[clip_id] = is_online
-        tokens = active_tokens()
 
         for row in range(self.table.rowCount()):
             cid_item = self.table.item(row, 1)
             if cid_item and cid_item.text() == clip_id:
                 status_item = self.table.item(row, 0)
                 if status_item:
-                    status_item.setText("●")
-                    status_item.setFont(QFont("Arial", 11, QFont.Weight.Bold))
-                    status_item.setForeground(QColor(tokens.ACCENT_COMMIT if is_online else tokens.ACCENT_DANGER))
+                    status_item.setIcon(self._presence_icon(is_online))
                     status_item.setToolTip("Online — file exists on disk" if is_online else "Missing / Offline on disk")
                 break
 
@@ -669,22 +673,15 @@ class ClipDatabaseDialog(DSDialog):
             # 0: Status dot
             is_online = self.presence_cache.get(rec.clip_id)
             if is_online is True:
-                dot_text = "●"
-                dot_color = tokens.ACCENT_COMMIT
                 tooltip = "Online"
             elif is_online is False:
-                dot_text = "●"
-                dot_color = tokens.ACCENT_DANGER
                 tooltip = "Missing / Offline"
             else:
-                dot_text = "○"
-                dot_color = tokens.TEXT_MUTED
                 tooltip = "Checking presence..."
 
-            item_status = QTableWidgetItem(dot_text)
+            item_status = QTableWidgetItem("")
+            item_status.setIcon(self._presence_icon(is_online))
             item_status.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            item_status.setFont(QFont("Arial", 11, QFont.Weight.Bold))
-            item_status.setForeground(QColor(dot_color))
             item_status.setToolTip(tooltip)
             self.table.setItem(row, 0, item_status)
 

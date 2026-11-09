@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import QEvent, QPoint, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QSize, Qt, Signal
 from PySide6.QtGui import QCursor, QFont, QKeyEvent
 from PySide6.QtWidgets import (
     QFrame,
@@ -24,6 +24,7 @@ from design_system import (
     active_tokens,
 )
 from design_system.components.flow_layout import DSFlowLayout
+from design_system.icons import get_icon, register_icon_target
 
 logger = logging.getLogger(__name__)
 
@@ -54,11 +55,12 @@ class _HeroineChip(QFrame):
 
         tokens = active_tokens()
 
-        # Optional favorite star
+        # Optional favourite star
+        self._star_label: Optional[QLabel] = None
         if is_favorite:
-            star_lbl = QLabel("★")
-            star_lbl.setStyleSheet(f"color: {tokens.ACCENT_WARNING}; font-size: 12px;")
-            layout.addWidget(star_lbl)
+            self._star_label = QLabel()
+            self._star_label.setFixedSize(14, 14)
+            layout.addWidget(self._star_label)
 
         # Name label
         name_lbl = QLabel(name)
@@ -79,17 +81,45 @@ class _HeroineChip(QFrame):
             tip_parts.append(f"Aliases: {', '.join(aliases)}")
         self.setToolTip("\n".join(tip_parts))
 
-        # ✕ Remove Button
-        remove_btn = QPushButton("✕")
-        remove_btn.setObjectName("HeroineChipRemoveBtn")
-        remove_btn.setFixedSize(14, 14)
-        remove_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        remove_btn.clicked.connect(lambda: self.removeClicked.emit(self._name))
-        layout.addWidget(remove_btn)
+        # Remove Button
+        self._remove_btn = QPushButton()
+        self._remove_btn.setObjectName("HeroineChipRemoveBtn")
+        self._remove_btn.setFixedSize(14, 14)
+        self._remove_btn.setIconSize(QSize(14, 14))
+        self._remove_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self._remove_btn.clicked.connect(lambda: self.removeClicked.emit(self._name))
+        self._remove_btn.installEventFilter(self)
+        layout.addWidget(self._remove_btn)
+
+        self._refresh_icons()
+        register_icon_target(self)
 
     @property
     def name(self) -> str:
         return self._name
+
+    def _set_remove_tint(self, color: str) -> None:
+        self._remove_btn.setIcon(get_icon("close", color_override=color, size=14))
+
+    def _refresh_icons(self) -> None:
+        tokens = active_tokens()
+        if self._star_label is not None:
+            self._star_label.setPixmap(
+                get_icon("star_filled", color_override=tokens.ACCENT_WARNING, size=14).pixmap(14, 14)
+            )
+        self._set_remove_tint(tokens.TEXT_MUTED)
+
+    def refresh_vector_icon(self) -> None:
+        """Re-tints the star and remove glyph after a theme change."""
+        self._refresh_icons()
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self._remove_btn:
+            if event.type() == QEvent.Type.Enter:
+                self._set_remove_tint(active_tokens().ACCENT_DANGER)
+            elif event.type() == QEvent.Type.Leave:
+                self._set_remove_tint(active_tokens().TEXT_MUTED)
+        return super().eventFilter(watched, event)
 
 
 class _InlineHeroineEdit(QLineEdit):
@@ -235,13 +265,14 @@ class _InlineHeroineEdit(QLineEdit):
             name = it["name"]
             h_data = self._heroine_data.get(name, {})
             is_fav = bool(h_data.get("is_favorite", False)) or bool(it.get("is_favorite", False))
-            display_name = f"★ {name}" if is_fav else name
 
             code = it.get("code") or h_data.get("code")
             sub = f"[{code}]" if code else ""
-            label = f"{display_name}  {sub}" if sub else display_name
+            label = f"{name}  {sub}" if sub else name
 
             entry = QListWidgetItem(label)
+            if is_fav:
+                entry.setIcon(get_icon("star_filled", color_override=active_tokens().ACCENT_WARNING, size=16))
             entry.setData(Qt.ItemDataRole.UserRole, it)
             self._popup.addItem(entry)
 
@@ -277,7 +308,7 @@ class _InlineHeroineEdit(QLineEdit):
 
 
 class HeroineChipsInput(QFrame):
-    """A responsive multi-line wrapping token-chips input with embedded typing and 🔍 browse action."""
+    """A responsive multi-line wrapping token-chips input with embedded typing and a browse action."""
 
     chipsChanged = Signal()
     textChanged = Signal(str)  # Comma-separated string for compatibility with legacy TmdbHeroineEdit

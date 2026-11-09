@@ -8,7 +8,7 @@ Provides:
 
 from __future__ import annotations
 
-from typing import Any, Optional, Protocol, Sequence, runtime_checkable
+from typing import Any, List, Optional, Protocol, Sequence, runtime_checkable
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from design_system.icons import get_icon, register_icon_target
+from design_system.tokens import active_tokens
 
 
 @runtime_checkable
@@ -95,7 +96,7 @@ class BaseWireframePanel(QWidget):
         card_layout.addWidget(sub_label)
 
         # Phase Badge
-        phase_badge = QLabel(f"● {phase_label}")
+        phase_badge = QLabel(phase_label)
         phase_badge.setProperty("class", "hint-label")
         phase_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         card_layout.addWidget(phase_badge)
@@ -113,17 +114,22 @@ class BaseWireframePanel(QWidget):
         caps_title.setProperty("class", "field-label")
         caps_layout.addWidget(caps_title)
 
+        self._bullet_labels: List[QLabel] = []
         for cap in capabilities:
             row = QHBoxLayout()
             row.setSpacing(6)
-            bullet = QLabel("✓")
+            bullet = QLabel()
+            bullet.setFixedSize(14, 14)
             bullet.setProperty("class", "success-label")
+            self._bullet_labels.append(bullet)
             text = QLabel(cap)
             text.setProperty("class", "hint-label")
             text.setWordWrap(True)
             row.addWidget(bullet)
             row.addWidget(text, 1)
             caps_layout.addLayout(row)
+
+        self._update_icon()
 
         layout.addWidget(caps_card)
 
@@ -146,6 +152,9 @@ class BaseWireframePanel(QWidget):
         icon = get_icon(self._icon_name, size=36)
         pix = icon.pixmap(36, 36)
         self.icon_label.setPixmap(pix)
+        bullet_icon = get_icon("check", color_override=active_tokens().ACCENT_SUCCESS, size=14)
+        for bullet in getattr(self, "_bullet_labels", []):
+            bullet.setPixmap(bullet_icon.pixmap(14, 14))
 
     def refresh_vector_icon(self) -> None:
         self._update_icon()

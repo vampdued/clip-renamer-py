@@ -17,6 +17,7 @@ from ui.dialogs.actress_manager_dialog import (
     ManageActressesDialog,
     ManualAddActressDialog,
     EditAliasesDialog,
+    _create_avatar_icon,
 )
 from ui.widgets.tmdb_widgets import TmdbHeroineEdit
 import tmdb
@@ -253,6 +254,29 @@ def test_manage_actresses_manual_dialog():
     assert data["name"] == "Kareena Kapoor"
     assert data["code"] == "HN5"
     assert data["aliases"] == ["kareena", "bebo"]
+
+
+def test_table_avatars_use_the_row_name_initials(dialog_plane):
+    """The deferred portrait pass must keep the row name.
+
+    Regression: the pending-icon payload used to drop it, so every placeholder
+    avatar was rebuilt from an empty name and rendered as a blank glyph.
+    """
+    data = {
+        "Anushka Shetty": {"code": "ANUSHKA", "aliases": []},
+        "Nayanthara": {"code": "NAYANTHARA", "aliases": []},
+    }
+    dlg = ManageActressesDialog(data, plane=dialog_plane)
+    try:
+        dlg._process_icon_batch(dlg._populate_generation)
+        blank = _create_avatar_icon("", 36, 46).pixmap(36, 46).toImage()
+        for row in range(dlg.table.rowCount()):
+            name = dlg.table.item(row, 1).text()
+            shown = dlg.table.item(row, 0).icon().pixmap(36, 46).toImage()
+            assert shown == _create_avatar_icon(name, 36, 46).pixmap(36, 46).toImage()
+            assert shown != blank
+    finally:
+        dlg.close()
 
 
 def test_manage_actresses_edit_aliases_dialog():

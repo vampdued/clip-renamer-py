@@ -599,6 +599,33 @@ def build_stylesheet(
             border: 1px solid {c.BADGE_4K_BORDER};
         }}
 
+        /* === Clip presence pill (Clip Database drawer) === */
+        QFrame#PresenceBadge {{
+            background-color: {c.BG_SUBTLE};
+            border: 1px solid {c.BORDER_DEFAULT};
+            border-radius: 10px;
+        }}
+        QFrame#PresenceBadge QLabel {{
+            background: transparent;
+            border: none;
+            color: {c.TEXT_MUTED};
+            font-size: 10px;
+            font-weight: {t.WEIGHT_BOLD};
+        }}
+        QFrame#PresenceBadge[presence="online"] {{
+            border-color: {c.ACCENT_SUCCESS};
+        }}
+        QFrame#PresenceBadge[presence="online"] QLabel {{
+            color: {c.ACCENT_SUCCESS};
+        }}
+        QFrame#PresenceBadge[presence="offline"] {{
+            background-color: {c.BADGE_DANGER_BG};
+            border-color: {c.BADGE_DANGER_BORDER};
+        }}
+        QFrame#PresenceBadge[presence="offline"] QLabel {{
+            color: {c.ACCENT_DANGER};
+        }}
+
         /* === Menu Bar === */
         QMenuBar {{
             background-color: {c.BG_SURFACE};
@@ -1178,13 +1205,7 @@ def build_stylesheet(
         QFrame#HeroineChip QPushButton#HeroineChipRemoveBtn {{
             border: none;
             background: transparent;
-            color: {c.TEXT_MUTED};
-            font-size: 12px;
-            font-weight: bold;
             padding: 0;
-        }}
-        QFrame#HeroineChip QPushButton#HeroineChipRemoveBtn:hover {{
-            color: {c.ACCENT_DANGER};
         }}
         QLineEdit#InlineHeroineEdit {{
             background: transparent;

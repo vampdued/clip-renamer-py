@@ -254,6 +254,26 @@ def test_clip_database_dialog_staging_bridge(dialog_env):
         pool.waitForDone(2000)
 
 
+def test_presence_badge_is_painted_by_the_stylesheet(dialog_env):
+    """The pill must not carry its own stylesheet (it would leak onto the labels)."""
+    dlg = ClipDatabaseDialog(
+        clip_repo=dialog_env["clip_repo"],
+        history_repo=dialog_env["history_repo"],
+        activity_repo=dialog_env["activity_repo"],
+        thread_pool=dialog_env["thread_pool"],
+        plane=dialog_env["plane"],
+    )
+    try:
+        for state, expected in ((True, "online"), (False, "offline"), (None, "unknown")):
+            dlg._update_presence_badge(state)
+            assert dlg.presence_badge.property("presence") == expected
+            assert dlg.presence_badge.styleSheet() == ""
+            assert dlg.presence_text.styleSheet() == ""
+            assert not dlg.presence_dot.pixmap().isNull()
+    finally:
+        dlg.close()
+
+
 def test_publish_preflight_dialog(dialog_env):
     """Test PublishPreflightDialog displays summary cards, candidates table, and buttons."""
     rec = dialog_env["clips"][0]
