@@ -127,6 +127,31 @@ def test_command_bar_clusters_and_undo_redo_sync(renamer_window):
     assert not renamer_window.redo_btn.isEnabled()
 
 
+def test_command_bar_widgets_do_not_repeat_a_glyph(renamer_window):
+    """Every control in the command bar keeps its own glyph.
+
+    The template settings button reused the preset combo's template glyph while
+    sitting next to the inspector toggle, so the right cluster showed the same
+    outline three times. Comparing icon cache keys catches a name being reused.
+    """
+    controls = (
+        renamer_window.select_files_btn,
+        renamer_window.undo_btn,
+        renamer_window.redo_btn,
+        renamer_window.select_btn,
+        renamer_window.remove_files_btn,
+        renamer_window.preset_combo,
+        renamer_window.template_config_btn,
+        renamer_window.sidebar_toggle_btn,
+    )
+    seen: dict[int, str] = {}
+    for control in controls:
+        label = control.toolTip() or control.text() or type(control).__name__
+        key = control.icon().cacheKey()
+        assert key not in seen, f"{label} repeats the glyph of {seen[key]}"
+        seen[key] = label
+
+
 def test_footer_buttons_modernization_and_selection_reactivity(renamer_window):
     """Verify footer action buttons use DSButton, emerald commit variant, and update labels dynamically."""
     rename_btn = renamer_window.rename_btn

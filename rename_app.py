@@ -950,7 +950,7 @@ class ClipRenamerApp(QMainWindow):
         self.preset_combo.currentTextChanged.connect(self._on_preset_changed)
         t_layout.addWidget(self.preset_combo)
 
-        self.template_config_btn = DSButton("", variant="ghost", size="sm", icon_name="template")
+        self.template_config_btn = DSButton("", variant="ghost", size="sm", icon_name="sliders")
         self.template_config_btn.setToolTip("Customize Naming Templates & Presets")
         self.template_config_btn.setFixedSize(28, 28)
         self.template_config_btn.clicked.connect(self.show_template_dialog)
