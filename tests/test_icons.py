@@ -13,7 +13,9 @@ import re
 import sys
 
 import pytest
-from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtCore import QByteArray, QRectF
+from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -100,6 +102,52 @@ def test_every_registry_file_is_on_the_24_unit_grid():
     for name, svg in icons.SVG_REGISTRY.items():
         assert 'viewBox="0 0 24 24"' in svg, f"{name}.svg is not on the 24-unit grid"
         assert 'width="24"' in svg and 'height="24"' in svg, f"{name}.svg declares a different artboard"
+
+
+def _artboard_overflow(name: str, svg: str) -> float:
+    """How far, in 24-unit art units, the glyph's ink escapes its own artboard.
+
+    The renderer maps the viewBox exactly onto the pixmap, so anything drawn
+    past 24 is cut off at paint time. Rendering into a canvas with a margin
+    makes that lost ink visible instead of clipped.
+    """
+    inner, margin = 240, 24  # 10 device px per art unit
+    canvas = QPixmap(inner + 2 * margin, inner + 2 * margin)
+    canvas.fill(QColor(0, 0, 0, 0))
+    prepared = icons._prepare_svg(name, svg, "#ffffff", 32)
+    renderer = QSvgRenderer(QByteArray(prepared.encode("utf-8")))
+    painter = QPainter(canvas)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.translate(margin, margin)
+    renderer.render(painter, QRectF(0.0, 0.0, float(inner), float(inner)))
+    painter.end()
+
+    image = canvas.toImage()
+    high = margin + inner - 1
+    worst = 0
+    for y in range(image.height()):
+        for x in range(image.width()):
+            if x >= margin and x <= high and y >= margin and y <= high:
+                continue
+            if image.pixelColor(x, y).alpha() <= 16:
+                continue
+            worst = max(worst, max(margin - x, x - high, margin - y, y - high))
+    return worst / (inner / icons._GRID)
+
+
+def test_every_glyph_stays_inside_its_artboard():
+    """Ink past the 24-unit canvas is silently clipped wherever the glyph is used.
+
+    refresh.svg once carried an old orbit that reached x=27, so the arrow head
+    was cut off in every button that asked for it; rename.svg's sheet ran one
+    unit past the bottom edge.
+    """
+    overflow = {}
+    for name, svg in icons.SVG_REGISTRY.items():
+        worst = _artboard_overflow(name, svg)
+        if worst > 0.3:
+            overflow[name] = round(worst, 2)
+    assert overflow == {}
 
 
 def test_aliases_resolve_to_registered_glyphs():
