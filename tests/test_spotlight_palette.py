@@ -39,7 +39,7 @@ SAMPLE_CANDIDATES = [
 
 def test_spotlight_palette_initial_state():
     palette = SpotlightSearchPalette()
-    assert palette.windowTitle() == "Spotlight Search"
+    assert palette.windowTitle() == "Quick search"
     assert palette.root_layout.itemAt(0).widget().objectName() == "SpotlightHeader"
     assert palette.candidate_list.count() == 0
     assert not palette.select_btn.isEnabled()
@@ -345,14 +345,14 @@ def test_spotlight_palette_switch_to_actresses_mode():
     assert palette.palette_mode == "movies"
     assert not palette.movie_mode_container.isHidden()
     assert palette._offline_codebook_pill.isHidden()
-    assert palette.select_btn.text() == "Select Movie"
+    assert palette.select_btn.text() == "Select movie"
 
     palette.set_palette_mode("actresses")
     assert palette.palette_mode == "actresses"
     assert palette.movie_mode_container.isHidden()
     assert not palette._offline_codebook_pill.isHidden()
-    assert palette.select_btn.text() == "Apply Cast (0)"
-    assert "Search codebook" in palette.search_input.placeholderText()
+    assert palette.select_btn.text() == "Apply cast (0)"
+    assert "Search cast" in palette.search_input.placeholderText()
 
 
 def test_spotlight_palette_open_for_actresses_pre_checks():
@@ -361,7 +361,7 @@ def test_spotlight_palette_open_for_actresses_pre_checks():
 
     assert palette.palette_mode == "actresses"
     assert palette._checked_heroines == {"Trisha", "Samantha Ruth Prabhu"}
-    assert palette.select_btn.text() == "Apply Cast (2)"
+    assert palette.select_btn.text() == "Apply cast (2)"
     assert palette.candidate_list.count() == 4
 
     # Checked heroines are ordered at the top
@@ -373,7 +373,7 @@ def test_spotlight_palette_space_key_and_click_toggle_checkbox():
     palette = SpotlightSearchPalette(heroine_data=SAMPLE_HEROINE_DATA)
     palette.open_for_actresses()
     assert len(palette._checked_heroines) == 0
-    assert palette.select_btn.text() == "Apply Cast (0)"
+    assert palette.select_btn.text() == "Apply cast (0)"
 
     first_item = palette.candidate_list.item(0)
     first_name = first_item.data(Qt.ItemDataRole.UserRole)["canonical_name"]
@@ -389,7 +389,7 @@ def test_spotlight_palette_space_key_and_click_toggle_checkbox():
     )
     palette.eventFilter(palette.candidate_list.viewport(), body_click)
     assert first_name not in palette._checked_heroines
-    assert palette.select_btn.text() == "Apply Cast (0)"
+    assert palette.select_btn.text() == "Apply cast (0)"
     assert palette.candidate_list.currentRow() == 0
 
     # 2. Clicking on checkbox area (x <= 36) toggles checkmark
@@ -403,18 +403,18 @@ def test_spotlight_palette_space_key_and_click_toggle_checkbox():
     )
     palette.eventFilter(palette.candidate_list.viewport(), cb_click)
     assert first_name in palette._checked_heroines
-    assert palette.select_btn.text() == "Apply Cast (1)"
+    assert palette.select_btn.text() == "Apply cast (1)"
 
     # Clicking checkbox again unchecks
     palette.eventFilter(palette.candidate_list.viewport(), cb_click)
     assert first_name not in palette._checked_heroines
-    assert palette.select_btn.text() == "Apply Cast (0)"
+    assert palette.select_btn.text() == "Apply cast (0)"
 
     # 3. Space key toggles currently selected item
     space_event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier)
     palette.keyPressEvent(space_event)
     assert first_name in palette._checked_heroines
-    assert palette.select_btn.text() == "Apply Cast (1)"
+    assert palette.select_btn.text() == "Apply cast (1)"
 
 
 def test_spotlight_palette_apply_cast_emits_heroines_chosen():
@@ -449,7 +449,7 @@ def test_spotlight_palette_custom_heroine_addition():
     )
     palette.eventFilter(palette.candidate_list.viewport(), cb_click)
     assert "Brand New Heroine" in palette._checked_heroines
-    assert palette.select_btn.text() == "Apply Cast (1)"
+    assert palette.select_btn.text() == "Apply cast (1)"
 
 
 def test_spotlight_palette_deselect_all_action():
@@ -457,14 +457,14 @@ def test_spotlight_palette_deselect_all_action():
     palette.open_for_actresses(active_heroines=["Trisha", "Nayanthara"])
 
     assert len(palette._checked_heroines) == 2
-    assert palette.select_btn.text() == "Apply Cast (2)"
+    assert palette.select_btn.text() == "Apply cast (2)"
     assert not palette.deselect_all_btn.isHidden()
 
     # Click Deselect All button
     palette.deselect_all_btn.click()
 
     assert len(palette._checked_heroines) == 0
-    assert palette.select_btn.text() == "Apply Cast (0)"
+    assert palette.select_btn.text() == "Apply cast (0)"
     assert palette.deselect_all_btn.isHidden()
     assert "0 checked" in palette.status_label.text()
 

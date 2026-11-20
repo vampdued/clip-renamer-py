@@ -1,4 +1,4 @@
-"""Tests for database.seed — the curated actress fixture replacing heroine_codes.json."""
+"""Tests for database.seed — the curated actress fixture replacing cast_codes.json."""
 
 import os
 import sys

@@ -25,12 +25,12 @@ def test_right_drawer_page_registration_and_switching():
     page1 = QWidget()
     page2 = QWidget()
 
-    drawer.register_page("inspector", "CLIP INSPECTOR", page1)
+    drawer.register_page("inspector", "Clip inspector", page1)
     drawer.register_page("cover_art", "COVER ART & POSTERS", page2)
 
     assert drawer.current_tab_id() == "inspector"
     assert drawer.current_page() is page1
-    assert drawer.title_label.text() == "CLIP INSPECTOR"
+    assert drawer.title_label.text() == "Clip inspector"
 
     page_changes = []
     drawer.pageChanged.connect(page_changes.append)

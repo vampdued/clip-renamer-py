@@ -32,7 +32,6 @@ from design_system import (
     DSLineEdit,
     DSSegmentedTabs,
 )
-from design_system.tokens import active_tokens
 import library_publisher
 from ui.dialogs.actress_manager_dialog import ManageActressesDialog
 from ui.dialogs.clip_database_dialog import ClipDatabaseDialog
@@ -58,10 +57,10 @@ class LibraryConnectionView(QWidget):
 
         # 1. Overview Card
         intro_card = DSCard(
-            title="V.FaP Library Store Integration",
+            title="Library integration",
             subtitle=(
                 "Clip Renamer publishes renamed clips, performer cast assignments, and TMDB links "
-                "directly into your V.FaP SQLite catalogue. Publishing operates in best-effort mode "
+                "directly into your library SQLite database. Publishing operates in best-effort mode "
                 "without requiring a running PHP or web server."
             ),
         )
@@ -71,14 +70,14 @@ class LibraryConnectionView(QWidget):
         self.status_pill = QLabel("Not Configured")
         self.status_pill.setProperty("class", "meta-pill")
         config_card = DSCard(
-            title="Catalogue Database Location",
+            title="Library database location",
             header_action=self.status_pill,
         )
 
         path_row = QHBoxLayout()
         path_row.setSpacing(8)
 
-        self.path_edit = DSLineEdit(placeholder="Choose catalogue.sqlite from your V.FaP directory…")
+        self.path_edit = DSLineEdit(placeholder="Choose catalogue.sqlite from your library folder…")
         self.path_edit.setReadOnly(True)
         path_row.addWidget(self.path_edit, 1)
 
@@ -89,7 +88,7 @@ class LibraryConnectionView(QWidget):
         path_row.addWidget(self.clear_btn)
 
         self.test_btn = DSButton(
-            "Test Connection", variant="ghost", icon_name="refresh", callback=self._on_test_clicked
+            "Test connection", variant="ghost", icon_name="refresh", callback=self._on_test_clicked
         )
         path_row.addWidget(self.test_btn)
 
@@ -97,7 +96,7 @@ class LibraryConnectionView(QWidget):
         layout.addWidget(config_card)
 
         # 3. Database Metrics / Diagnostics Card
-        self.metrics_card = DSCard(title="Database Diagnostics & Metrics")
+        self.metrics_card = DSCard(title="Library diagnostics")
         self.metrics_info_label = QLabel("No database connected.")
         self.metrics_info_label.setWordWrap(True)
         self.metrics_info_label.setProperty("class", "text-muted")
@@ -105,13 +104,18 @@ class LibraryConnectionView(QWidget):
 
         layout.addWidget(self.metrics_card)
         layout.addStretch(1)
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        self.close_btn = DSButton("Close", variant="default")
+        self.close_btn.clicked.connect(lambda: self.window().close() if self.window() else None)
+        footer.addWidget(self.close_btn)
+        layout.addLayout(footer)
 
     def set_library_path(self, path: Optional[str]) -> None:
         self.library_path = (path or "").strip()
         self.refresh_state()
 
     def refresh_state(self) -> None:
-        c = active_tokens()
         if self.library_path and os.path.isfile(self.library_path):
             self.path_edit.setText(self.library_path)
             self.clear_btn.setEnabled(True)
@@ -135,12 +139,11 @@ class LibraryConnectionView(QWidget):
 
                 conn.close()
 
+                self.status_pill.setObjectName("LibraryStatusPill")
                 self.status_pill.setText("Connected")
-                self.status_pill.setStyleSheet(
-                    f"background-color: {c.BG_HOVER}; color: {c.ACCENT_COMMIT}; "
-                    f"border: 1px solid {c.BORDER_DEFAULT}; font-weight: 600; "
-                    "padding: 2px 8px; border-radius: 4px;"
-                )
+                self.status_pill.setProperty("status", "connected")
+                self.status_pill.style().unpolish(self.status_pill)
+                self.status_pill.style().polish(self.status_pill)
 
                 file_size_mb = os.path.getsize(self.library_path) / (1024 * 1024)
                 self.metrics_info_label.setText(
@@ -150,26 +153,24 @@ class LibraryConnectionView(QWidget):
                     f"• Auto-Publishing: Enabled (synchronous verification, async worker projection)"
                 )
             except Exception as e:
-                self.status_pill.setText("Schema Error")
-                self.status_pill.setStyleSheet(
-                    f"background-color: {c.BADGE_DANGER_BG}; color: {c.BADGE_DANGER_FG}; "
-                    f"border: 1px solid {c.BADGE_DANGER_BORDER}; font-weight: 600; "
-                    "padding: 2px 8px; border-radius: 4px;"
-                )
+                self.status_pill.setObjectName("LibraryStatusPill")
+                self.status_pill.setText("Schema error")
+                self.status_pill.setProperty("status", "error")
+                self.status_pill.style().unpolish(self.status_pill)
+                self.status_pill.style().polish(self.status_pill)
                 self.metrics_info_label.setText(f"Unable to read library schema: {e}")
         else:
             self.path_edit.setText("")
             self.clear_btn.setEnabled(False)
             self.test_btn.setEnabled(False)
-            self.status_pill.setText("Not Configured")
-            self.status_pill.setStyleSheet(
-                f"background-color: {c.BADGE_MUTED_BG}; color: {c.BADGE_MUTED_FG}; "
-                f"border: 1px solid {c.BADGE_MUTED_BORDER}; font-weight: 500; "
-                "padding: 2px 8px; border-radius: 4px;"
-            )
+            self.status_pill.setObjectName("LibraryStatusPill")
+            self.status_pill.setText("Not configured")
+            self.status_pill.setProperty("status", "unconfigured")
+            self.status_pill.style().unpolish(self.status_pill)
+            self.status_pill.style().polish(self.status_pill)
             self.metrics_info_label.setText(
-                "Catalogue is not configured. Renamed files will carry their Clip ID and metadata NFOs, "
-                "but will not be projected to the V.FaP SQLite library until catalogue.sqlite is selected."
+                "Library database is not set up. Renamed files still keep their Clip ID and NFO metadata, "
+                "and will sync to your library once you select a database file."
             )
 
     @Slot()
@@ -177,7 +178,7 @@ class LibraryConnectionView(QWidget):
         start_dir = os.path.dirname(self.library_path) if self.library_path else os.path.expanduser("~")
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Choose V.FaP Library Catalogue",
+            "Choose library database",
             start_dir,
             "SQLite databases (*.sqlite *.sqlite3 *.db);;All files (*)",
         )
@@ -256,7 +257,7 @@ class DatabaseManagerDialog(DSDialog):
     ) -> None:
         super().__init__(
             title="Database Manager",
-            subtitle="Clip Records Archive, Performer Codebook & V.FaP Library Store",
+            subtitle="Clip records, cast directory, and library connection",
             icon_name="database",
             parent=parent,
         )
@@ -273,7 +274,7 @@ class DatabaseManagerDialog(DSDialog):
 
         # 1. Segmented tab controller
         tabs_row = QHBoxLayout()
-        self.tabs = DSSegmentedTabs(["Clip Records", "Performer Registry", "Library Store"], parent=self)
+        self.tabs = DSSegmentedTabs(["Clip records", "Cast directory", "Library"], parent=self)
         for index, icon_name in enumerate(("database", "users", "book_open")):
             self.tabs.set_tab_icon(index, icon_name)
 

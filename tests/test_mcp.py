@@ -451,6 +451,9 @@ def test_client_configs_and_shared_skill_are_present():
     assert server["type"] == "local"
     assert server["command"][-2:] == ["-m", "clip_mcp"]
 
+    if not (root / ".agents").is_dir():
+        pytest.skip(".agents/ directory not included in source archive")
+
     antigravity = json.loads((root / ".agents" / "mcp_config.json").read_text(encoding="utf-8"))
     assert antigravity["mcpServers"]["clip-renamer"]["command"] == "uv"
 

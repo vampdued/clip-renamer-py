@@ -34,7 +34,7 @@ def test_db_env(tmp_path):
 
 def test_library_connection_view_unconfigured(tmp_path):
     view = LibraryConnectionView(library_path=None)
-    assert "Not Configured" in view.status_pill.text()
+    assert "Not configured" in view.status_pill.text()
     assert not view.clear_btn.isEnabled()
     assert not view.test_btn.isEnabled()
 

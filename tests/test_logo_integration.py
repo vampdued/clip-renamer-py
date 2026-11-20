@@ -23,10 +23,10 @@ def renamer_app(tmp_path):
 
 
 def test_logo_files_exist():
-    assert os.path.exists("app_icon.png")
-    assert os.path.exists("app.ico")
-    assert os.path.getsize("app_icon.png") > 1000
-    assert os.path.getsize("app.ico") > 1000
+    assert os.path.exists("assets/icons/app_icon.png")
+    assert os.path.exists("assets/icons/app.ico")
+    assert os.path.getsize("assets/icons/app_icon.png") > 1000
+    assert os.path.getsize("assets/icons/app.ico") > 1000
 
 
 def test_get_app_icon_and_pixmap():

@@ -155,7 +155,7 @@ def window(tmp_path):
     video.movie_name = "Stored Title"
     video.year = "2019"
     video.scene_tag = "Scene"
-    video.heroines = ["Pooja Hegde"]
+    video.cast = ["Pooja Hegde"]
     win._add_video_to_table(video)
     win._record_clip(video, current_path=video.filepath)
     yield win, video
@@ -167,7 +167,7 @@ def test_inspector_blank_fields_preserve_stored_values(window, monkeypatch):
     from ui.inspector_panel import ClipEdit
 
     win.file_table.selectRow(0)
-    monkeypatch.setattr(win.inspector_panel, "collect", lambda: ClipEdit(movie="", year="2021", heroines=[]))
+    monkeypatch.setattr(win.inspector_panel, "collect", lambda: ClipEdit(movie="", year="2021", cast=[]))
     win.update_selected_from_form()
 
     record = win.clip_repo.get_by_path(video.filepath)

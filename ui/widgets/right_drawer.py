@@ -87,7 +87,7 @@ class RightDrawerContainer(QWidget):
 
         title, widget = self._pages[tab_id]
         self._stack.setCurrentWidget(widget)
-        self.title_label.setText(title.upper())
+        self.title_label.setText(title)
         self._current_tab_id = tab_id
         self.pageChanged.emit(tab_id)
 

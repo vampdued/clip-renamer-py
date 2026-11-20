@@ -1,6 +1,6 @@
 """actress_resolver.py — the single rulebook for performer name -> Actress Code.
 
-Both the filename path (``rename_engine.match_heroines``) and the Clip
+Both the filename path (``rename_engine.match_cast``) and the Clip
 Record projection (``database.ClipRecorder._resolve_cast``) resolve through
 :class:`ActressResolver`, so one performer name can no longer produce one
 code in the filename and a different code in the Clip Record's cast
@@ -153,7 +153,7 @@ class ActressResolver:
     def codes_for(self, names: Any) -> List[str]:
         """Codes for many names: skips blanks, dedupes, sorts.
 
-        This is ``rename_engine.match_heroines``' contract, including the
+        This is ``rename_engine.match_cast``' contract, including the
         initials fallback when there is no data at all to resolve against.
         """
         codebook, _index = self._ensure_index()

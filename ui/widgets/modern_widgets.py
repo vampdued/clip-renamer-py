@@ -392,7 +392,7 @@ class EmptyDropZoneOverlay(QWidget):
         card_layout.addWidget(self.icon_label)
 
         # Title & Subtitle
-        self.title_label = QLabel("Drop Video Clips Here")
+        self.title_label = QLabel("Drop video clips here")
         self.title_label.setObjectName("DropZoneTitle")
         self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         card_layout.addWidget(self.title_label)
@@ -403,7 +403,7 @@ class EmptyDropZoneOverlay(QWidget):
         card_layout.addWidget(self.sub_label)
 
         # Add Files Button (DSButton keeps the icon state-coherent across themes)
-        self.add_btn = DSButton("Add Files…", variant="primary", icon_name="file_plus")
+        self.add_btn = DSButton("Add files…", variant="primary", icon_name="file_plus")
         self.add_btn.setObjectName("DropZoneAddBtn")
         self.add_btn.setMinimumHeight(34)
         self.add_btn.setFixedWidth(160)
@@ -446,8 +446,10 @@ class EmptyDropZoneOverlay(QWidget):
             return
 
         candidates = [
-            "app_icon.png",
-            os.path.join(getattr(sys, "_MEIPASS", ""), "app_icon.png") if getattr(sys, "_MEIPASS", None) else None,
+            "assets/icons/app_icon.png",
+            os.path.join(getattr(sys, "_MEIPASS", ""), "assets/icons/app_icon.png")
+            if getattr(sys, "_MEIPASS", None)
+            else None,
         ]
         logo_path = next((p for p in candidates if p and os.path.exists(p)), None)
         if logo_path:

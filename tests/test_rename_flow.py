@@ -1,7 +1,7 @@
 """End-to-end tests for the rename flow: plan once, then execute that plan.
 
 The window has two entry points into execution — the Rename button (plan then
-confirm) and the dry run's "Rename Now" (preview then execute the same plan).
+confirm) and the dry run's "Rename files" (preview then execute the same plan).
 These tests pin both onto a single planned object.
 """
 
@@ -181,7 +181,7 @@ def test_gui_rename_keeps_one_enriched_record_with_the_same_id(renamer_app, no_m
     renamer_app.file_table.item(row, renamer_app.COL_MOVIE).setText("My Movie")
     renamer_app.file_table.item(row, renamer_app.COL_YEAR).setText("2024")
     renamer_app.file_table.item(row, renamer_app.COL_SOURCE).setText("SRC")
-    renamer_app.file_table.item(row, renamer_app.COL_HEROINES).setText("Jane Doe")
+    renamer_app.file_table.item(row, renamer_app.COL_CAST).setText("Jane Doe")
     renamer_app.file_table.selectRow(row)
 
     renamer_app.rename_files()

@@ -93,7 +93,7 @@ class TmdbTokenDialog(DSDialog):
     def __init__(self, parent=None):
         super().__init__(
             title="TMDB API & Cloudflare Worker Settings",
-            subtitle="Connect Clip Renamer Pro to TMDB for actress search and portraits.",
+            subtitle="Connect Clip Renamer Pro to TMDB for cast search and portraits.",
             icon_name="link",
             parent=parent,
         )

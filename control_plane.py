@@ -791,7 +791,7 @@ def _make_videos(
     cp: ControlPlane,
     filepaths: Sequence[str],
     probe: bool = False,
-    heroines: Optional[Sequence[str]] = None,
+    cast: Optional[Sequence[str]] = None,
     scene: Optional[str] = None,
     source: Optional[str] = None,
     movie: Optional[str] = None,
@@ -810,8 +810,8 @@ def _make_videos(
             video.movie_name = movie
         if year is not None:
             video.year = year
-        if heroines is not None:
-            video.heroines = list(heroines)
+        if cast is not None:
+            video.cast = list(cast)
         if scene is not None:
             video.scene_tag = scene
         if source is not None:
@@ -851,7 +851,7 @@ def plan_to_dict(
                 "clip_id": video.clip_id or clip_identity.extract_clip_id(item.dst_path),
                 "movie": video.movie_name,
                 "year": video.year,
-                "heroines": list(video.heroines),
+                "cast": list(video.cast),
                 "scene_tag": video.scene_tag,
                 "source": video.source,
                 "resolution": video.media_info.get("resolution", ""),
@@ -943,7 +943,7 @@ def plan_from_dict(d: Dict[str, Any]) -> tuple[RenamePlan, RenameOptions]:
         video.clip_id = clip_id
         video.movie_name = entry.get("movie", "")
         video.year = entry.get("year", "")
-        video.heroines = list(entry.get("heroines", []))
+        video.cast = list(entry.get("cast", []))
         video.scene_tag = entry.get("scene_tag", "")
         video.source = entry.get("source", "")
         video.media_info = {
@@ -1035,7 +1035,7 @@ def op_plan(
     collision: str = "skip",
     generate_nfo: bool = False,
     probe: bool = False,
-    heroines: Optional[Sequence[str]] = None,
+    cast: Optional[Sequence[str]] = None,
     scene: Optional[str] = None,
     source: Optional[str] = None,
     movie: Optional[str] = None,
@@ -1066,7 +1066,7 @@ def op_plan(
         template_name, pattern = _resolve_template(plane, template, template_pattern)
         options = RenameOptions(collision_strategy=collision, generate_nfo=generate_nfo, template_pattern=pattern)
         videos = _make_videos(
-            plane, filepaths, probe=probe, heroines=heroines, scene=scene, source=source, movie=movie, year=year
+            plane, filepaths, probe=probe, cast=cast, scene=scene, source=source, movie=movie, year=year
         )
         plan = plane.engine.plan_batch(videos, options)
         plan_dict = plan_to_dict(

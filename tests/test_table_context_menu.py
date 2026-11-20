@@ -26,7 +26,7 @@ def test_file_table_is_ds_table_widget(renamer_app):
         renamer_app.COL_MOVIE,
         renamer_app.COL_YEAR,
         renamer_app.COL_SOURCE,
-        renamer_app.COL_HEROINES,
+        renamer_app.COL_CAST,
         renamer_app.COL_SCENE,
     }
 

@@ -490,7 +490,7 @@ def test_paths_event_hydrates_clip_record_metadata(gui_window, probe_stub):
     assert video.year == "2017"
     assert video.source == "WEB-DL"
     assert video.scene_tag == "Vachinde"
-    assert video.heroines == ["Sai Pallavi"]
+    assert video.cast == ["Sai Pallavi"]
     assert video.media_info["resolution"] == "1080p"
     assert video.media_info["media_format"] == "SDR"
     assert video.media_info["duration"] == "04:40"

@@ -39,7 +39,7 @@ from design_system.icons import get_icon, register_icon_target
 from source_tags import menu_groups, normalize_source
 from ui.widgets.modern_widgets import ResponsiveThumbnailLabel
 from ui.widgets.tmdb_widgets import CastChipsBar
-from ui.widgets.heroine_chips_input import HeroineChipsInput
+from ui.widgets.cast_chips_input import CastChipsInput
 from ui.dialogs.spotlight_palette import SpotlightSearchPalette
 
 
@@ -114,7 +114,7 @@ class _SourceMenuButton(QToolButton):
         self.setIconSize(QSize(14, 14))
         self.setFixedSize(24, 24)
         self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0px; }")
+        self.setObjectName("InspectorMenuBtn")
         register_icon_target(self)
         self.refresh_vector_icon()
 
@@ -129,7 +129,7 @@ FIELD_ATTRS: Dict[str, str] = {
     "movie": "movie_name",
     "year": "year",
     "source": "source",
-    "heroines": "heroines",
+    "cast": "cast",
     "scene_tag": "scene_tag",
 }
 
@@ -142,7 +142,7 @@ class ClipEdit:
     year: str = ""
     source: str = ""
     scene_tag: str = ""
-    heroines: List[str] = field(default_factory=list)
+    cast: List[str] = field(default_factory=list)
 
     @classmethod
     def from_clip(cls, clip: Any) -> "ClipEdit":
@@ -152,11 +152,11 @@ class ClipEdit:
             year=str(getattr(clip, "year", "") or ""),
             source=str(getattr(clip, "source", "") or ""),
             scene_tag=str(getattr(clip, "scene_tag", "") or ""),
-            heroines=list(getattr(clip, "heroines", []) or []),
+            cast=list(getattr(clip, "cast", []) or []),
         )
 
     def has_values(self) -> bool:
-        return bool(self.movie or self.year or self.source or self.scene_tag or self.heroines)
+        return bool(self.movie or self.year or self.source or self.scene_tag or self.cast)
 
     def apply_to(
         self,
@@ -254,12 +254,13 @@ class ClipInspectorPanel(QWidget):
         header_hlayout.setSpacing(6)
         header_hlayout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
 
-        inspector_title = QLabel("CLIP INSPECTOR")
+        inspector_title = QLabel("Clip inspector")
         inspector_title.setObjectName("InspectorTitle")
         header_hlayout.addWidget(inspector_title)
         header_hlayout.addStretch(1)
 
         self.sidebar_close_btn = QPushButton(self.inspector_header)
+        self.sidebar_close_btn.setAccessibleName("Close clip inspector")
         self.sidebar_close_btn.setObjectName("InspectorCloseBtn")
         self.sidebar_close_btn.setToolTip("Collapse Inspector (Ctrl+B)")
         self.sidebar_close_btn.clicked.connect(self.closeRequested.emit)
@@ -332,12 +333,14 @@ class ClipInspectorPanel(QWidget):
         movie_layout = QHBoxLayout()
         movie_layout.setSpacing(4)
         self.movie_edit = DSLineEdit(placeholder="Movie or series title…", clearable=True)
+        self.movie_edit.setAccessibleName("Movie or series title")
         self.movie_edit.returnPressed.connect(self._on_movie_search_clicked)
         movie_layout.addWidget(self.movie_edit, 1)
 
         self.tmdb_movie_search_btn = DSButton(variant="ghost", size="sm", icon_name="search")
         self.tmdb_movie_search_btn.setObjectName("TmdbMovieSearchBtn")
-        self.tmdb_movie_search_btn.setToolTip("Search TMDB for canonical title, year & cast (Enter)")
+        self.tmdb_movie_search_btn.setToolTip("Search TMDB for title, year, and cast (Enter)")
+        self.tmdb_movie_search_btn.setAccessibleName("Search TMDB for movie")
         self.tmdb_movie_search_btn.setFixedSize(26, 26)
         self.tmdb_movie_search_btn.clicked.connect(self._on_movie_search_clicked)
         movie_layout.addWidget(self.tmdb_movie_search_btn)
@@ -355,13 +358,15 @@ class ClipInspectorPanel(QWidget):
         yr_src_layout = QHBoxLayout()
         yr_src_layout.setSpacing(6)
         self.year_edit = DSLineEdit(placeholder="YYYY")
+        self.year_edit.setAccessibleName("Release year")
         self.year_edit.setFixedWidth(64)
         yr_src_layout.addWidget(self.year_edit)
         src_lbl = QLabel("Source:")
         src_lbl.setProperty("class", "field-label")
         yr_src_layout.addSpacing(4)
         yr_src_layout.addWidget(src_lbl)
-        self.source_edit = DSLineEdit(placeholder="e.g. JHS WEB-DL")
+        self.source_edit = DSLineEdit(placeholder="WEB-DL, JHS…")
+        self.source_edit.setAccessibleName("Release source")
         yr_src_layout.addWidget(self.source_edit, 1)
 
         # Source pick-list: the vocabulary lives in source_tags; picking only fills
@@ -376,26 +381,27 @@ class ClipInspectorPanel(QWidget):
 
         heroines_layout = QHBoxLayout()
         heroines_layout.setSpacing(6)
-        self.heroines_input = HeroineChipsInput(
+        self.cast_input = CastChipsInput(
             heroine_names=heroine_names,
             heroine_data=heroine_data,
             tmdb_cache=tmdb_cache,
             parent=self,
             tmdb_client=self._tmdb_client,
         )
-        self.heroines_input.browseRequested.connect(self._on_browse_heroines_clicked)
-        self.heroines_input.textChanged.connect(self._on_heroines_text_changed)
-        self.heroines_edit = self.heroines_input  # Backwards compatibility alias
-        heroines_layout.addWidget(self.heroines_input, 1)
+        self.cast_input.browseRequested.connect(self._on_browse_heroines_clicked)
+        self.cast_input.textChanged.connect(self._on_heroines_text_changed)
+        self.cast_edit = self.cast_input  # Backwards compatibility alias
+        heroines_layout.addWidget(self.cast_input, 1)
 
         self.browse_heroines_btn = DSButton(variant="ghost", size="sm", icon_name="search")
         self.browse_heroines_btn.setFixedSize(26, 26)
-        self.browse_heroines_btn.setToolTip("Browse Actresses & Cast (Ctrl+Shift+K)")
+        self.browse_heroines_btn.setToolTip("Browse cast directory (Ctrl+Shift+K)")
+        self.browse_heroines_btn.setAccessibleName("Browse cast directory")
         self.browse_heroines_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.browse_heroines_btn.clicked.connect(self._on_browse_heroines_clicked)
         heroines_layout.addWidget(self.browse_heroines_btn, 0, Qt.AlignmentFlag.AlignTop)
 
-        unified_form_layout.addRow("Heroines:", heroines_layout)
+        unified_form_layout.addRow("Cast:", heroines_layout)
 
         self.cast_chips_bar = CastChipsBar(self)
         self.cast_chips_bar.actress_toggled.connect(self.toggle_heroine)
@@ -403,17 +409,17 @@ class ClipInspectorPanel(QWidget):
 
         scene_tag_layout = QHBoxLayout()
         scene_tag_layout.setSpacing(6)
-        self.scene_tag_edit = DSLineEdit(placeholder="e.g. Song, Climax…", clearable=True)
+        self.scene_tag_edit = DSLineEdit(placeholder="Song, Climax…", clearable=True)
         scene_tag_layout.addWidget(self.scene_tag_edit, 1)
 
         self.use_original_filename_as_scene_btn = DSButton(
-            "From Filename", variant="default", size="sm", icon_name="file_text"
+            "Use filename", variant="default", size="sm", icon_name="file_text"
         )
         self.use_original_filename_as_scene_btn.setToolTip("Set scene tag from original video filename")
         self.use_original_filename_as_scene_btn.clicked.connect(self._on_scene_from_original)
         scene_tag_layout.addWidget(self.use_original_filename_as_scene_btn)
 
-        self.bulk_use_original_for_scene_checkbox = QCheckBox("From Filename for all")
+        self.bulk_use_original_for_scene_checkbox = QCheckBox("Use filename for all")
         self.bulk_use_original_for_scene_checkbox.setVisible(False)
         self.bulk_use_original_for_scene_checkbox.stateChanged.connect(self._on_bulk_scene_toggled)
         scene_tag_layout.addWidget(self.bulk_use_original_for_scene_checkbox)
@@ -428,7 +434,7 @@ class ClipInspectorPanel(QWidget):
         preview_card_layout.setSpacing(6)
 
         preview_header = QHBoxLayout()
-        preview_title = QLabel("NEW FILENAME PREVIEW")
+        preview_title = QLabel("Filename preview")
         preview_title.setObjectName("PreviewCardTitle")
         preview_header.addWidget(preview_title)
         preview_header.addStretch(1)
@@ -459,7 +465,7 @@ class ClipInspectorPanel(QWidget):
         unified_form_layout.addRow(preview_card)
 
         # 5. Action Commit Button (Secondary per AGENTS-DESIGN.md)
-        self.action_btn = DSButton("Update Selected Clip", variant="default", size="md", icon_name="check")
+        self.action_btn = DSButton("Update clip", variant="default", size="md", icon_name="check")
         self.action_btn.clicked.connect(self.editsApplied.emit)
         unified_form_layout.addRow(self.action_btn)
 
@@ -481,7 +487,7 @@ class ClipInspectorPanel(QWidget):
         # owns the naming policy that turns a form state into a preview filename,
         # so the panel never needs to know how filenames are assembled.
         for name, editor in self._editors().items():
-            if name != "heroines":
+            if name != "cast":
                 editor.textChanged.connect(self._emit_form_changed)
 
     # ----------------------------------------------------------- Clip Binding ---
@@ -490,7 +496,7 @@ class ClipInspectorPanel(QWidget):
             "movie": self.movie_edit,
             "year": self.year_edit,
             "source": self.source_edit,
-            "heroines": self.heroines_edit,
+            "cast": self.cast_edit,
             "scene_tag": self.scene_tag_edit,
         }
 
@@ -545,7 +551,7 @@ class ClipInspectorPanel(QWidget):
             year=self.year_edit.text().strip(),
             source=self.source_edit.text().strip(),
             scene_tag=self.scene_tag_edit.text().strip(),
-            heroines=self.heroines_input.heroines(),
+            cast=self.cast_input.cast(),
         )
 
     def get_focused_field_name(self) -> Optional[str]:
@@ -563,13 +569,12 @@ class ClipInspectorPanel(QWidget):
                     focus_widget is not None and (widget is focus_widget or widget.isAncestorOf(focus_widget))
                 ):
                     return name
-        heroines_input = getattr(self, "heroines_input", None)
-        if heroines_input is not None:
-            if heroines_input.hasFocus() or (
-                focus_widget is not None
-                and (heroines_input is focus_widget or heroines_input.isAncestorOf(focus_widget))
+        cast_input = getattr(self, "cast_input", None)
+        if cast_input is not None:
+            if cast_input.hasFocus() or (
+                focus_widget is not None and (cast_input is focus_widget or cast_input.isAncestorOf(focus_widget))
             ):
-                return "heroines"
+                return "cast"
         return None
 
     def is_editing_clip(self, clip: Any) -> bool:
@@ -611,7 +616,7 @@ class ClipInspectorPanel(QWidget):
             year=edit.year or own.year,
             source=edit.source or own.source,
             scene_tag=scene,
-            heroines=edit.heroines or own.heroines,
+            cast=edit.cast or own.cast,
         )
 
     # ---------------------------------------------------------- Source pick-list ---
@@ -645,8 +650,8 @@ class ClipInspectorPanel(QWidget):
 
         if empty:
             self.action_btn.setEnabled(False)
-            self.action_btn.setText("Update Details")
-            self.action_btn.set_variant("commit")
+            self.action_btn.setText("Update clip")
+            self.action_btn.set_variant("default")
             self.use_original_filename_as_scene_btn.setEnabled(False)
             self.use_original_filename_as_scene_btn.setVisible(True)
             self.bulk_use_original_for_scene_checkbox.setVisible(False)
@@ -659,15 +664,15 @@ class ClipInspectorPanel(QWidget):
             self.use_original_filename_as_scene_btn.setVisible(True)
             self.use_original_filename_as_scene_btn.setEnabled(True)
             self.bulk_use_original_for_scene_checkbox.setVisible(False)
-            self.action_btn.setText("Update Selected Clip")
-            self.action_btn.set_variant("commit")
+            self.action_btn.setText("Update clip")
+            self.action_btn.set_variant("default")
             self.action_btn.set_vector_icon("check")
             self.set_preview_scope_hint(False)
         else:
             self.use_original_filename_as_scene_btn.setVisible(False)
             self.bulk_use_original_for_scene_checkbox.setVisible(True)
-            self.action_btn.setText(f"Apply to All {len(self._clips)} Selected Clips")
-            self.action_btn.set_variant("primary")
+            self.action_btn.setText(f"Apply to {len(self._clips)} clips")
+            self.action_btn.set_variant("default")
             self.action_btn.set_vector_icon("pencil")
             self.set_preview_scope_hint(True)
             self.scene_tag_edit.setEnabled(not self.use_original_scene)
@@ -692,9 +697,9 @@ class ClipInspectorPanel(QWidget):
         own = ClipEdit.from_clip(clip)
         self._set_field("movie", own.movie, "Movie or series title…")
         self._set_field("year", own.year, "YYYY")
-        self._set_field("source", own.source, "e.g. JHS WEB-DL")
-        self.heroines_input.set_heroines(own.heroines)
-        self._set_field("scene_tag", own.scene_tag, "e.g. Song, Climax…")
+        self._set_field("source", own.source, "WEB-DL, JHS…")
+        self.cast_input.set_cast(own.cast)
+        self._set_field("scene_tag", own.scene_tag, "Song, Climax…")
 
     def _fill_bulk(self, clips: Sequence[Any]) -> None:
         shared = {name: self._shared_value([self._field_text(name, clip) for clip in clips]) for name in FIELD_ATTRS}
@@ -704,11 +709,11 @@ class ClipInspectorPanel(QWidget):
             "Movie or series title…" if shared["movie"] else "(Mixed — leave blank to keep)",
         )
         self._set_field("year", shared["year"], "YYYY" if shared["year"] else "Mixed")
-        self._set_field("source", shared["source"], "e.g. JHS WEB-DL" if shared["source"] else "Mixed")
-        if shared["heroines"]:
-            self.heroines_input.set_heroines([h.strip() for h in shared["heroines"].split(",") if h.strip()])
+        self._set_field("source", shared["source"], "WEB-DL, JHS…" if shared["source"] else "Mixed")
+        if shared["cast"]:
+            self.cast_input.set_cast([h.strip() for h in shared["cast"].split(",") if h.strip()])
         else:
-            self.heroines_input.set_mixed(True)
+            self.cast_input.set_mixed(True)
         self.scene_tag_edit.clear()
         if shared["scene_tag"]:
             self.scene_tag_edit.setText(shared["scene_tag"])
@@ -786,13 +791,13 @@ class ClipInspectorPanel(QWidget):
     def refresh_theme(self, theme_name: str) -> None:
         """Adopt a new theme and re-render the token-coloured preview HTML."""
         self.current_theme = theme_name
-        self.preview_label.setStyleSheet("")
-        self.thumbnail_label.setStyleSheet("")  # style via QSS object name
+        self.preview_label.style().unpolish(self.preview_label)
+        self.preview_label.style().polish(self.preview_label)
         self.sidebar_close_btn.setIcon(get_icon("panel_right_close", size=16))
         if hasattr(self, "browse_heroines_btn"):
             self.browse_heroines_btn.setIcon(get_icon("search", size=14))
-        if hasattr(self, "heroines_input") and hasattr(self.heroines_input, "refresh_theme"):
-            self.heroines_input.refresh_theme(theme_name)
+        if hasattr(self, "cast_input") and hasattr(self.cast_input, "refresh_theme"):
+            self.cast_input.refresh_theme(theme_name)
         if hasattr(self, "cast_chips_bar"):
             self.cast_chips_bar.refresh_theme()
         if self._raw_preview_text:
@@ -831,7 +836,7 @@ class ClipInspectorPanel(QWidget):
         if text and text != "N/A" and "No preview" not in text:
             text = text.replace('\u200b', '').replace('&#8203;', '')
             QApplication.clipboard().setText(text)
-            self.copy_preview_btn.setText("Copied!")
+            self.copy_preview_btn.setText("Copied")
             self.copy_preview_btn.set_vector_icon("check")
             QTimer.singleShot(1500, self._reset_copy_btn)
             self.copyPreviewRequested.emit(text)
@@ -883,7 +888,7 @@ class ClipInspectorPanel(QWidget):
 
     @Slot(str)
     def toggle_heroine(self, actress_name: str) -> None:
-        self.heroines_input.toggle_heroine(actress_name)
+        self.cast_input.toggle_heroine(actress_name)
         self.editsApplied.emit()
 
     def set_movie_link(self, url: Optional[str]) -> None:
@@ -909,7 +914,7 @@ class ClipInspectorPanel(QWidget):
         """Point the heroine autocomplete and palette at a refreshed codebook."""
         self._heroine_data = dict(heroine_data or {})
         self._heroine_names = list(heroine_names or sorted(self._heroine_data.keys()))
-        self.heroines_input.set_heroine_data(heroine_data, heroine_names)
+        self.cast_input.set_heroine_data(heroine_data, heroine_names)
         if self._movie_palette:
             self._movie_palette.set_heroine_data(heroine_data, heroine_names)
 
@@ -917,7 +922,7 @@ class ClipInspectorPanel(QWidget):
         self.movie_edit.setFocus()
 
     def set_movie_cast(self, cast: List[Dict[str, Any]]) -> None:
-        self.cast_chips_bar.set_cast(cast, active_text=self.heroines_input.text())
+        self.cast_chips_bar.set_cast(cast, active_text=self.cast_input.text())
 
     def clear_movie_cast(self) -> None:
         self.cast_chips_bar.clear_cast()
@@ -942,12 +947,12 @@ class ClipInspectorPanel(QWidget):
 
     @Slot(list)
     def _on_heroines_chosen(self, heroines: List[str]) -> None:
-        self.heroines_input.set_heroines(heroines)
+        self.cast_input.set_cast(heroines)
         self.editsApplied.emit()
 
     @Slot()
     def _on_browse_heroines_clicked(self) -> None:
-        active = self.heroines_input.heroines()
+        active = self.cast_input.cast()
         palette = self.movie_palette
         palette.open_for_actresses(active_heroines=active)
         palette.exec()

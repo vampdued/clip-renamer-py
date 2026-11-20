@@ -40,7 +40,7 @@ def _sample_video(tmp_path):
     video.movie_name = "Sample Movie"
     video.year = "2024"
     video.source = "WEB"
-    video.heroines = ["Alice", "Bob"]
+    video.cast = ["Alice", "Bob"]
     video.scene_tag = "scene"
     video.media_info = {
         "resolution": "1080p",
@@ -61,7 +61,7 @@ def test_clip_round_trip_preserves_domain_fields(tmp_path):
 
     assert record["path"] == video.filepath
     assert record["file_size"] == len(b"video-bytes")
-    assert record["heroines"] == ["Alice", "Bob"]
+    assert record["cast"] == ["Alice", "Bob"]
     assert "not-persisted" not in record["media_info"]
 
     restored = clip_from_dict(record)
@@ -72,7 +72,7 @@ def test_clip_round_trip_preserves_domain_fields(tmp_path):
     assert restored.year == "2024"
     assert restored.source == "WEB"
     assert restored.scene_tag == "scene"
-    assert restored.heroines == ["Alice", "Bob"]
+    assert restored.cast == ["Alice", "Bob"]
     assert restored.media_info["resolution"] == "1080p"
     assert restored.media_info["width"] == 1920
     assert restored.missing is False
@@ -188,10 +188,10 @@ def test_clip_from_dict_ignores_non_string_original_basename(tmp_path):
 
 
 def test_clip_from_dict_tolerates_garbage():
-    restored = clip_from_dict({"path": None, "heroines": "nope", "media_info": [1, 2], "year": 2024})
+    restored = clip_from_dict({"path": None, "cast": "nope", "media_info": [1, 2], "year": 2024})
     assert restored.filepath == ""
     assert restored.year == "2024"
-    assert restored.heroines == []
+    assert restored.cast == []
     assert restored.media_info == {}
 
 

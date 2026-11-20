@@ -30,6 +30,7 @@ class DSTableWidget(QTableWidget):
 
         self.setAlternatingRowColors(False)
         self.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.setWordWrap(False)
         self.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         self.verticalHeader().setVisible(False)

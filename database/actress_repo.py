@@ -72,14 +72,16 @@ class ActressRepository:
         aliases = []
         if row["aliases_json"]:
             try:
-                aliases = json.loads(row["aliases_json"])
+                parsed_a = json.loads(row["aliases_json"] or "[]")
+                aliases = [str(a) for a in parsed_a if a is not None] if isinstance(parsed_a, list) else []
             except Exception:
                 aliases = []
 
         tags = []
         if row["tags_json"]:
             try:
-                tags = json.loads(row["tags_json"])
+                parsed_t = json.loads(row["tags_json"] or "[]")
+                tags = [str(t) for t in parsed_t if t is not None] if isinstance(parsed_t, list) else []
             except Exception:
                 tags = []
 
@@ -138,8 +140,10 @@ class ActressRepository:
         clean_lower = clean.lower()
         for r in all_rows:
             try:
-                aliases = json.loads(r["aliases_json"])
-                if any(clean_lower == a.strip().lower() for a in aliases):
+                aliases = json.loads(r["aliases_json"] or "[]")
+                if isinstance(aliases, list) and any(
+                    isinstance(a, str) and clean_lower == a.strip().lower() for a in aliases
+                ):
                     return self._row_to_model(r)
             except Exception:
                 continue
@@ -179,8 +183,10 @@ class ActressRepository:
         prefix_lower = prefix_clean.lower()
         for r in all_rows:
             try:
-                aliases = json.loads(r["aliases_json"])
-                if any(a.lower().startswith(prefix_lower) for a in aliases):
+                aliases = json.loads(r["aliases_json"] or "[]")
+                if isinstance(aliases, list) and any(
+                    isinstance(a, str) and a.lower().startswith(prefix_lower) for a in aliases
+                ):
                     results.append(self._row_to_model(r))
                     if len(results) >= limit:
                         break

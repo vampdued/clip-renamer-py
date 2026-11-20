@@ -149,7 +149,7 @@ def changed_fields(video: VideoFile, record: ClipRecordModel) -> Tuple[str, ...]
         if str(record_value) != str(video_value or ""):
             differences.append(spec.name)
     record_cast = _cast_names(record.cast)
-    video_cast = [str(name) for name in (getattr(video, "heroines", None) or []) if str(name)]
+    video_cast = [str(name) for name in (getattr(video, "cast", None) or []) if str(name)]
     if record_cast and record_cast != video_cast:
         differences.append("cast")
     return tuple(differences)
@@ -242,7 +242,7 @@ class ClipMetadataReconciler:
             if spec.name == "cast":
                 cast_names = _cast_names(record.cast)
                 if cast_names:
-                    video.heroines = cast_names
+                    video.cast = cast_names
             elif spec.name == "tmdb_movie_id":
                 if record.tmdb_movie_id is not None:
                     video.tmdb_movie_id = record.tmdb_movie_id

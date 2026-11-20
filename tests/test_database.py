@@ -539,3 +539,50 @@ def test_clip_repo_query_records_search_and_pagination(temp_db):
     assert total == 3
     assert len(records) == 1
     assert records[0].year == "2020"
+
+
+def test_repositories_tolerate_json_null_columns(tmp_path):
+    """JSON 'null' stored in list/dict columns must deserialize to []/{}, never None."""
+    from database.activity_repo import ActivityRepository
+    from database.actress_repo import ActressRepository
+    from database.clip_repo import ClipRepository
+    from database.connection import AppDatabase
+    from database.history_repo import HistoryRepository
+
+    ts = "2026-01-01T00:00:00Z"
+    db = AppDatabase(str(tmp_path / "null_json.db"))
+    try:
+        db.execute(
+            "INSERT INTO actresses (canonical_name, code, aliases_json, tags_json, created_at, updated_at) "
+            "VALUES ('Null Test', 'HN999', 'null', 'null', ?, ?)",
+            (ts, ts),
+        )
+        actresses = [a for a in ActressRepository(db).get_all() if a.code == "HN999"]
+        assert actresses and actresses[0].aliases == [] and actresses[0].tags == []
+
+        db.execute(
+            "INSERT INTO clip_records (clip_id, path, path_key, original_path, filename, cast_json, last_seen_at, updated_at) "
+            "VALUES ('cr_2222222222', '/tmp/null.mp4', '/tmp/null.mp4', '/tmp/null.mp4', 'null.mp4', 'null', ?, ?)",
+            (ts, ts),
+        )
+        recs, total = ClipRepository(db).query_records()
+        assert total == 1 and recs[0].cast == []
+
+        db.execute(
+            "INSERT INTO activity_events (created_at, actor, instance_id, operation, summary, details_json, affected_json) "
+            "VALUES (?, 'user', 'inst1', 'test', 'null test', 'null', 'null')",
+            (ts,),
+        )
+        events = ActivityRepository(db).since(0)
+        assert events and events[0].details == {} and events[0].affected == {}
+
+        db.execute(
+            "INSERT INTO data_edit_history (batch_uuid, kind, created_at, actor, operation, target, "
+            "revision_type, revision_before, revision_after, inverse_json, forward_json, summary) "
+            "VALUES ('u1', 'clip', ?, 'user', 'clip.edit', 'cr_2222222222', 'int', '1', '2', 'null', 'null', 'null edit')",
+            (ts,),
+        )
+        edits = HistoryRepository(db, ClipRepository(db)).list_data_edits(limit=5)
+        assert edits and edits[0].inverse == {} and edits[0].forward == {}
+    finally:
+        db.close()

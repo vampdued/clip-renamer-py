@@ -3,16 +3,29 @@ __pycache__/
 *.py[cod]
 *$py.class
 *.so
-.pytest_cache/
+*.pyc
 
 # Virtual environments
 .venv/
 env/
 venv/
+ENV/
 
-# Application runtime logs and caches
+# Testing & Linting caches
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Application runtime logs and atomic temp files
 app.log
 app.log.*
+*.bak
+*.tmp
+*.tmp.*
+
+# Application storage & databases (Data Directory)
 .thumbnails/
 .opencode/
 tmdb_photos/
@@ -20,8 +33,35 @@ tmdb_cache.db*
 clip_renamer.db*
 rename_history.json
 settings.json
-*.bak
+allowlist.json
+catalogue.sqlite*
 
-# PyInstaller build output
+# Project files, recovery sidecars & lockfiles
+*.crproj
+*.crproj.recovery
+*.lock
+
+# Portable mode data directory & markers
+clip-renamer.portable
+portable.txt
+ClipRenamerData/
+
+# Packaging, builds & release archives
 build/
 dist/
+/screenshots/
+*.zip
+*.tar.gz
+
+# Cloudflare worker dev dependencies & artifacts
+cloudflare-worker/node_modules/
+cloudflare-worker/.wrangler/
+cloudflare-worker/.mf/
+
+# Editor & OS artifacts
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

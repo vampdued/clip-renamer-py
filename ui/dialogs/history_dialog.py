@@ -68,8 +68,8 @@ class RenameHistoryDialog(DSDialog):
     ) -> None:
         self.data_edits: List[Dict[str, Any]] = list(data_edits or [])
         super().__init__(
-            title="Rename History & Undo",
-            subtitle=f"{len(history_data)} batch(es), {len(self.data_edits)} data edit(s) recorded",
+            title="Rename history",
+            subtitle=f"{len(history_data)} {'batch' if len(history_data) == 1 else 'batches'}, {len(self.data_edits)} {'data edit' if len(self.data_edits) == 1 else 'data edits'} recorded",
             icon_name="history",
             parent=parent,
         )
@@ -120,7 +120,7 @@ class RenameHistoryDialog(DSDialog):
         self.btn_filter_batches.setObjectName("HistoryFilterTab")
         self.btn_filter_batches.setProperty("active", "false")
 
-        self.btn_filter_edits = QPushButton("Data Edits")
+        self.btn_filter_edits = QPushButton("Data edits")
         self.btn_filter_edits.setObjectName("HistoryFilterTab")
         self.btn_filter_edits.setProperty("active", "false")
 
@@ -142,7 +142,7 @@ class RenameHistoryDialog(DSDialog):
         self.summary_table.setObjectName("HistoryTable")
         self.summary_table.context_menu_enabled = False
         self.summary_table.setColumnCount(3)
-        self.summary_table.setHorizontalHeaderLabels(["Date & Time", "Kind", "Summary"])
+        self.summary_table.setHorizontalHeaderLabels(["Date & time", "Kind", "Summary"])
         self.summary_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.summary_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.summary_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -155,7 +155,7 @@ class RenameHistoryDialog(DSDialog):
         # the old 145/95 elided the timestamp ("2026-10-27 ...") and the
         # kind ("Rename ...") — same zero-slack defect as the main table's
         # fixed columns (found 2026-11-06 eyeball).
-        self.summary_table.setColumnWidth(0, self._fit_column_width("Date & Time", ["2026-10-27 12:14:16"]))
+        self.summary_table.setColumnWidth(0, self._fit_column_width("Date & time", ["2026-10-27 12:14:16"]))
         self.summary_table.setColumnWidth(1, self._fit_column_width("Kind", ["Rename batch", "Data edit"]))
         self.summary_table.horizontalHeader().setDefaultAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
@@ -183,7 +183,7 @@ class RenameHistoryDialog(DSDialog):
         d_layout.addStretch(1)
 
         self.copy_details_button = DSButton(
-            "Copy Details",
+            "Copy details",
             variant="ghost",
             size="sm",
             icon_name="copy",
@@ -219,7 +219,7 @@ class RenameHistoryDialog(DSDialog):
         # Footer Action Buttons
         # --------------------------------------------------------------
         self.reapply_button = DSButton(
-            "Re-apply Selected…",
+            "Re-apply selected…",
             variant="default",
             size="md",
             icon_name="redo",
@@ -230,7 +230,7 @@ class RenameHistoryDialog(DSDialog):
         self.footer_layout.insertWidget(0, self.reapply_button)
 
         self.undo_button = DSButton(
-            "Undo Selected",
+            "Undo selected",
             variant="danger",
             size="md",
             icon_name="undo",
@@ -284,7 +284,7 @@ class RenameHistoryDialog(DSDialog):
 
         self.btn_filter_all.setText(f"All ({total})")
         self.btn_filter_batches.setText(f"Batches ({num_batches})")
-        self.btn_filter_edits.setText(f"Data Edits ({num_edits})")
+        self.btn_filter_edits.setText(f"Data edits ({num_edits})")
 
     def _apply_filter(self) -> None:
         query = self.search_input.text().strip().lower()
@@ -462,7 +462,7 @@ class RenameHistoryDialog(DSDialog):
             batch_id = entry.get("id")
             renames = entry.get("renames", [])
             num_files = len(renames)
-            summary = f"{num_files} file(s)"
+            summary = f"{num_files} {'file' if num_files == 1 else 'files'}"
             state = self._state_text(entry)
             if state != "Applied":
                 summary += f" — {state}"
@@ -688,10 +688,12 @@ class RenameHistoryDialog(DSDialog):
             status_msg = "Every file in this batch has been undone."
         elif undone:
             status_pill = f'<span style="background-color: {tokens.BADGE_4K_BG}; color: {tokens.ACCENT_WARNING}; border: 1px solid {tokens.ACCENT_WARNING}; border-radius: 4px; padding: 2px 8px; font-size: 12px; font-weight: 600;">Partial ({undone}/{total})</span>'
-            status_msg = f"{undone} of {total} file(s) are undone; the rest are still renamed."
+            status_msg = (
+                f"{undone} of {total} {'file is' if undone == 1 else 'files are'} undone; the rest are still renamed."
+            )
         else:
             status_pill = f'<span style="background-color: {tokens.BADGE_4K_BG}; color: {tokens.BADGE_4K_FG}; border: 1px solid {tokens.BADGE_4K_BORDER}; border-radius: 4px; padding: 2px 8px; font-size: 12px; font-weight: 600;">Applied</span>'
-            status_msg = f"All {total} file(s) renamed successfully."
+            status_msg = f"All {total} {'file' if total == 1 else 'files'} renamed successfully."
 
         ts_raw = entry.get("timestamp", "N/A")
         formatted_ts = RenameHistoryDialog._format_ts(ts_raw)
@@ -705,7 +707,7 @@ class RenameHistoryDialog(DSDialog):
             f'<table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom: 8px;">'
             f"<tr>"
             f'<td style="font-size: 16px; font-weight: 700; color: {tokens.TEXT_PRIMARY}; vertical-align: middle;">'
-            f"Rename Batch #{batch_id}"
+            f"Rename batch #{batch_id}"
             f"</td>"
             f'<td align="right" style="vertical-align: middle;">{status_pill}</td>'
             f"</tr>"
@@ -893,8 +895,8 @@ class RenameHistoryDialog(DSDialog):
             cb = QApplication.clipboard()
             if cb:
                 cb.setText(text)
-                self.copy_details_button.setText("Copied!")
-                QTimer.singleShot(1500, lambda: self.copy_details_button.setText("Copy Details"))
+                self.copy_details_button.setText("Copied")
+                QTimer.singleShot(1500, lambda: self.copy_details_button.setText("Copy details"))
 
     # ------------------------------------------------------------------
     # Slots
@@ -974,7 +976,7 @@ class RenameHistoryDialog(DSDialog):
         reply = QMessageBox.question(
             self,
             "Confirm Re-apply",
-            f"Re-apply this batch? {undone} file(s) will be renamed again.",
+            f"Re-apply this batch? {undone} {'file' if undone == 1 else 'files'} will be renamed again.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

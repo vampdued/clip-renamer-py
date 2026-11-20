@@ -231,7 +231,7 @@ class TemplateEngine:
         year: Any = "",
         resolution: str = "",
         source: str = "",
-        heroine_codes: Union[List[str], str] = "",
+        cast_codes: Union[List[str], str] = "",
         scene_tag: str = "",
         ext: str = ".mkv",
         media_format: str = "",
@@ -254,10 +254,10 @@ class TemplateEngine:
 
         # Normalize heroine codes. No assignment is empty, not a placeholder:
         # the smart separator cleaner removes the dangling separator.
-        if isinstance(heroine_codes, list):
-            heroine_str = "".join(heroine_codes) if heroine_codes else ""
+        if isinstance(cast_codes, list):
+            cast_str = "".join(cast_codes) if cast_codes else ""
         else:
-            heroine_str = str(heroine_codes) if heroine_codes else ""
+            cast_str = str(cast_codes) if cast_codes else ""
 
         # Normalize extension
         ext_clean = ext if ext.startswith(".") else (f".{ext}" if ext else "")
@@ -272,8 +272,7 @@ class TemplateEngine:
             "resolution": (resolution or "").strip(),
             "res": (resolution or "").strip(),
             "source": (source or "").strip(),
-            "heroines": heroine_str.strip(),
-            "heroine": heroine_str.strip(),
+            "cast": cast_str.strip(),
             "scene": (scene_tag or "").strip(),
             "scene_tag": (scene_tag or "").strip(),
             "media_format": (media_format or "").strip(),

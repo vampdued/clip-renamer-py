@@ -336,7 +336,7 @@ def test_execute_plan_nfo_generation(tmp_path):
     video.movie_name = "Blockbuster"
     video.year = "2025"
     video.source = "AMZN"
-    video.heroines = ["Kareena Kapoor"]
+    video.cast = ["Kareena Kapoor"]
     video.scene_tag = "Intro"
     video.media_info = {"resolution": "2160p"}
 

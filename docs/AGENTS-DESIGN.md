@@ -5,7 +5,7 @@ Read this file fully before you change any UI, color, icon, copy or brand asset 
 ## 1. Project context
 
 - Desktop app built with **Python 3.10+ and PySide6**. Presentation code is in `ui/` and `design_system/`. Business logic (`rename_engine.py`, `template_engine.py`, `control_plane.py`, `database/`) is headless and must not import from `ui/`.
-- Platform target is **Windows first**. Supported themes are **dark (default)** and **light**.
+- Platform target is **Windows first**. Supported themes are **light (default)** and **dark**.
 - Tooling: `uv`, `ruff`, `pytest`. See section 13 for the verification gate.
 - Brand personality: **clean, minimal, calm, precise, trustworthy.** Visual style: minimalist, geometric, flat. **Ship the light theme as the default** and keep dark at equal quality.
 
@@ -56,7 +56,7 @@ DARK = dict(
     line="#34363A",
     text="#F1F3F4",
     text2="#B4B7BC",
-    text3="#8A8D93",
+    text3="#93979E",
     accent="#4C8DFF",
     accent_hover="#6AA0FF",
     accent_press="#4888F8",
@@ -65,6 +65,7 @@ DARK = dict(
     success="#3FB27F",
     warning="#E8B931",
     danger="#FF6A45",
+    danger_fill="#C93B1C",
 )
 LIGHT = dict(
     bg="#F6F7F8",
@@ -74,7 +75,7 @@ LIGHT = dict(
     line="#E6E8EB",
     text="#202124",
     text2="#5F6368",
-    text3="#6B7076",
+    text3="#62676E",
     accent="#4C8DFF",
     accent_hover="#6AA0FF",
     accent_press="#4888F8",
@@ -144,7 +145,7 @@ If you are unsure, use a neutral.
 - **Corner radius:** controls 6 px, panels and cards 10 px, chips and pills fully rounded. Never mix other radii.
 - **Borders:** 1 px, color `line`.
 - **Row height:** 36 px in tables. No zebra striping.
-- **Icons:** 1.5 px outline style, 16 px in toolbars and 20 px in dialogs. Icons inherit `text2`, and turn `text` on hover.
+- **Icons:** Lucide-derived outline vectors from `design_system/icons/lucide`, retrieved through `get_icon()`. Every glyph measures **1.5 px** at the size it is drawn: the renderer derives the SVG stroke from the target size, so never hand-tune `stroke-width` in the artwork. Sizes follow one ladder — **14** inline glyphs (menu chevrons, combo arrows, chip and input affordances), **16** toolbar buttons and menu actions, **20** dialog-scale buttons and avatars, **24** dialog headers and thumbnails. Illustrations (empty state, poster placeholders, wireframe art) use **36 / 48 / 72** and keep the art's own relative stroke. Icons inherit `text2` and turn `text` on hover. Never draw an interface glyph (star, check, dot, chevron, cross) as text or emoji: use `get_icon()`, or `badge_icon()` when the glyph must sit over artwork.
 - **Motion:** 120 to 180 ms, ease-out, for hover, press and panel transitions. Nothing decorative or looping. Respect the OS "reduce animations" setting where available.
 
 ## 8. Components
@@ -280,6 +281,7 @@ def ratio(a, b):
 - [ ] All states (hover, pressed, focus, disabled, selected) work.
 - [ ] Tables elide in the middle and the Clip ID stays visible.
 - [ ] Logo files come from the brand kit, with the compact mark below 32 px.
+- [ ] Icon changes: `docs/design/icon-sheet.png` regenerated with `tools/render_icon_sheet.py`, both themes checked.
 - [ ] `ruff` and `pytest` pass.
 - [ ] Summary lists what changed, what you intentionally did not change, and any open questions.
 
@@ -289,5 +291,6 @@ def ratio(a, b):
 - Do not use blue for hover on neutral controls.
 - Do not restyle widgets individually when a design-system component exists.
 - Do not change filenames, Clip ID generation, template tokens or rename behavior as part of a visual task.
-- Do not add decorative animation, emoji or stock icons that do not match the 1.5 px outline set.
+- Do not add decorative animation, emoji or stock icons that do not match the 1.5 px Lucide outline set.
+- Do not draw interface glyphs (stars, checks, dots, chevrons, crosses) as Unicode text or emoji; use `get_icon()`.
 - Do not ship a change you have only viewed in one theme.

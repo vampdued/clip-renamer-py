@@ -679,8 +679,8 @@ class HistoryRepository:
                     edit.revision_type,
                     edit.revision_before,
                     edit.revision_after,
-                    json.dumps(edit.inverse, ensure_ascii=False),
-                    json.dumps(edit.forward, ensure_ascii=False),
+                    json.dumps(edit.inverse if isinstance(edit.inverse, dict) else {}, ensure_ascii=False),
+                    json.dumps(edit.forward if isinstance(edit.forward, dict) else {}, ensure_ascii=False),
                     edit.summary,
                     1 if edit.is_undone else 0,
                     edit.undone_at,
@@ -692,11 +692,13 @@ class HistoryRepository:
 
     def _data_edit_row_to_model(self, row: Any) -> DataEditModel:
         try:
-            inverse = json.loads(row["inverse_json"] or "{}")
+            parsed_i = json.loads(row["inverse_json"] or "{}")
+            inverse = parsed_i if isinstance(parsed_i, dict) else {}
         except (TypeError, ValueError):
             inverse = {}
         try:
-            forward = json.loads(row["forward_json"] or "{}")
+            parsed_f = json.loads(row["forward_json"] or "{}")
+            forward = parsed_f if isinstance(parsed_f, dict) else {}
         except (TypeError, ValueError):
             forward = {}
         return DataEditModel(

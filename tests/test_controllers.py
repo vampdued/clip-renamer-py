@@ -35,7 +35,7 @@ def test_table_controller_add_and_get(table_controller):
     v1.movie_name = "Kalki"
     v1.year = "2024"
     v1.source = "WEB-DL"
-    v1.heroines = ["Samantha"]
+    v1.cast = ["Samantha"]
 
     table_controller.add_video(v1)
     assert table_controller.row_count() == 1
@@ -100,7 +100,7 @@ def test_table_controller_column_menu(table_controller):
     assert by_text["Original (Locked)"].isChecked()
     assert by_text["Movie/Series"].isCheckable()
     assert by_text["Movie/Series"].isChecked()
-    assert by_text["Reset Column Visibility"].isEnabled()
+    assert by_text["Reset column visibility"].isEnabled()
 
 
 def test_table_controller_remove_selected(table_controller):
@@ -399,13 +399,13 @@ def test_set_field_cells_writes_cells_without_touching_the_widget(table_controll
 
     v1.movie_name = "Pushpa"
     v1.year = "2021"
-    v1.heroines = ["Samantha", "Rashmika"]
-    table_controller.set_field_cells(0, v1, {"movie", "year", "heroines"})
+    v1.cast = ["Samantha", "Rashmika"]
+    table_controller.set_field_cells(0, v1, {"movie", "year", "cast"})
 
     table = table_controller.table
     assert table.item(0, table_controller.COL_MOVIE).text() == "Pushpa"
     assert table.item(0, table_controller.COL_YEAR).text() == "2021"
-    assert table.item(0, table_controller.COL_HEROINES).text() == "Samantha, Rashmika"
+    assert table.item(0, table_controller.COL_CAST).text() == "Samantha, Rashmika"
     # The write is programmatic: the cell-edit handler must not have fired.
     assert v1.new_filename != ""
 

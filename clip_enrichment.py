@@ -225,7 +225,7 @@ def _content_type_current(record: ClipRecordModel) -> Any:
 ENRICHMENT_FIELDS: Tuple[EnrichmentField, ...] = (
     EnrichmentField("title", "movie_title", "movie_name", None, "movie_title", normalize_title, ("movie_title",)),
     EnrichmentField("year", "year", "year", None, "year", validate_year),
-    EnrichmentField("cast", "cast", "heroines", None, "cast_json", None, ("cast_names",), _cast_current),
+    EnrichmentField("cast", "cast", "cast", None, "cast_json", None, ("cast_names",), _cast_current),
     EnrichmentField(
         "tmdb_movie_id", "tmdb_movie_id", "tmdb_movie_id", None, "tmdb_movie_id", validate_tmdb_id, ("tmdb_id",)
     ),

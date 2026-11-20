@@ -1,7 +1,7 @@
 """Backward-compatibility tests for rename_logic (0.9.0 semantics).
 
 The 0.9.0 test file imported a module that does not exist in this tree;
-these tests lock the actual naming behavior instead: match_heroines and
+these tests lock the actual naming behavior instead: match_cast and
 format_filename must behave exactly as 0.9.0 did when no TMDB cache is
 involved.
 """
@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from database.actress_repo import ActressModel, ActressRepository
 from database.connection import AppDatabase
-from rename_engine import match_heroines, format_filename
+from rename_engine import match_cast, format_filename
 
 HEROINES = {
     "Deepika Padukone": {"aliases": ["dp", "deepika", "padukone"], "code": "HN1"},
@@ -50,29 +50,29 @@ def empty_repo():
 
 
 def test_match_exact_name(heroine_repo):
-    assert match_heroines(["Deepika Padukone"], actress_repo=heroine_repo) == ["HN1"]
+    assert match_cast(["Deepika Padukone"], actress_repo=heroine_repo) == ["HN1"]
 
 
 def test_match_alias(heroine_repo):
-    assert match_heroines(["dp"], actress_repo=heroine_repo) == ["HN1"]
-    assert match_heroines(["Alia"], actress_repo=heroine_repo) == ["HN2"]
+    assert match_cast(["dp"], actress_repo=heroine_repo) == ["HN1"]
+    assert match_cast(["Alia"], actress_repo=heroine_repo) == ["HN2"]
 
 
 def test_match_fuzzy_typo(heroine_repo):
-    assert match_heroines(["deepika padukon"], actress_repo=heroine_repo) == ["HN1"]
+    assert match_cast(["deepika padukon"], actress_repo=heroine_repo) == ["HN1"]
 
 
 def test_match_no_match_omitted(heroine_repo):
-    assert match_heroines(["Nobody Xyz"], actress_repo=heroine_repo) == []
+    assert match_cast(["Nobody Xyz"], actress_repo=heroine_repo) == []
 
 
 def test_match_multi_sorted_unique(heroine_repo):
-    assert match_heroines(["Alia Bhatt", "Deepika Padukone", "dp"], actress_repo=heroine_repo) == ["HN1", "HN2"]
+    assert match_cast(["Alia Bhatt", "Deepika Padukone", "dp"], actress_repo=heroine_repo) == ["HN1", "HN2"]
 
 
 def test_match_empty_heroine_data_initials(empty_repo):
     # 0.9.0 fallback when the codebook is empty
-    assert match_heroines(["ab", "cd"], actress_repo=empty_repo) == ["AB", "CD"]
+    assert match_cast(["ab", "cd"], actress_repo=empty_repo) == ["AB", "CD"]
 
 
 def test_format_filename_hn0_fallback():

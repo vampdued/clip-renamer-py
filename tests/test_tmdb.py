@@ -11,7 +11,7 @@ import tmdb
 from tmdb import TmdbCache, TmdbClient, TmdbError, TmdbAuthError, TmdbWorkerConfigError
 from database.actress_repo import ActressModel, ActressRepository
 from database.connection import AppDatabase
-from rename_engine import match_heroines, format_filename
+from rename_engine import match_cast, format_filename
 
 
 def _client(tmp_path, **kwargs):
@@ -107,36 +107,36 @@ def heroine_repo(tmp_path):
     db.close()
 
 
-def test_match_heroines_cache_beats_legacy(tmp_path, heroine_repo):
+def test_match_cast_cache_beats_legacy(tmp_path, heroine_repo):
     # Same name exists in legacy codebook AND cache -> cache (TMDB<id>) wins.
     cache = TmdbCache(str(tmp_path / "c.db"))
     cache.save(_rec(aliases=["zendaya"]))
-    assert match_heroines(["zendaya"], actress_repo=heroine_repo, tmdb_cache=cache) == ["TMDB505710"]
+    assert match_cast(["zendaya"], actress_repo=heroine_repo, tmdb_cache=cache) == ["TMDB505710"]
     cache.close()
 
 
-def test_match_heroines_cache_miss_falls_to_legacy(tmp_path, heroine_repo):
+def test_match_cast_cache_miss_falls_to_legacy(tmp_path, heroine_repo):
     cache = TmdbCache(str(tmp_path / "c.db"))
-    assert match_heroines(["Deepika Padukone"], actress_repo=heroine_repo, tmdb_cache=cache) == ["HN1"]
+    assert match_cast(["Deepika Padukone"], actress_repo=heroine_repo, tmdb_cache=cache) == ["HN1"]
     cache.close()
 
 
-def test_match_heroines_mixed_sorted_concatenated(tmp_path, heroine_repo):
+def test_match_cast_mixed_sorted_concatenated(tmp_path, heroine_repo):
     cache = TmdbCache(str(tmp_path / "c.db"))
     cache.save(_rec())
-    codes = match_heroines(["Zendaya", "Deepika Padukone"], actress_repo=heroine_repo, tmdb_cache=cache)
+    codes = match_cast(["Zendaya", "Deepika Padukone"], actress_repo=heroine_repo, tmdb_cache=cache)
     assert codes == ["HN1", "TMDB505710"]
     name = format_filename("Dune Part Two", 2024, "2160p", "NF", codes, "", ".mkv", "HDR")
     assert name == "Dune.Part.Two.2024.2160p.NF.HDR.HN1TMDB505710.mkv"
     cache.close()
 
 
-def test_match_heroines_broken_cache_never_crashes(tmp_path, heroine_repo):
+def test_match_cast_broken_cache_never_crashes(tmp_path, heroine_repo):
     class BadCache:
         def get_by_name(self, _n):
             raise RuntimeError("db gone")
 
-    assert match_heroines(["Deepika Padukone"], actress_repo=heroine_repo, tmdb_cache=BadCache()) == ["HN1"]
+    assert match_cast(["Deepika Padukone"], actress_repo=heroine_repo, tmdb_cache=BadCache()) == ["HN1"]
 
 
 # ------------------------------------------------------------------- urls ---

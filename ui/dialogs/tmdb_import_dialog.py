@@ -115,7 +115,7 @@ class TmdbActressCard(QFrame):
 
         # Checkbox
         self.checkbox = QCheckBox()
-        self.checkbox.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.checkbox.setAccessibleName("Select search result")
         self.checkbox.toggled.connect(self._on_check_toggled)
         layout.addWidget(self.checkbox, 0, Qt.AlignmentFlag.AlignVCenter)
 

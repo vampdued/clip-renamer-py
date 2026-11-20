@@ -31,7 +31,7 @@ class TemplateBuilderDialog(DSDialog):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(
-            title="Custom Naming Templates & Presets",
+            title="Naming templates & presets",
             subtitle="Compose the filename pattern applied when renaming clips.",
             icon_name="template",
             parent=parent,
@@ -57,7 +57,7 @@ class TemplateBuilderDialog(DSDialog):
         preset_bar = QHBoxLayout()
         preset_bar.setSpacing(8)
 
-        preset_label = QLabel("Preset Profile")
+        preset_label = QLabel("Preset profile")
         preset_label.setProperty("class", "field-label")
         preset_bar.addWidget(preset_label)
 
@@ -80,13 +80,13 @@ class TemplateBuilderDialog(DSDialog):
         pattern_layout.setSpacing(6)
 
         pattern_header = QHBoxLayout()
-        pattern_label = QLabel("Template Pattern")
+        pattern_label = QLabel("Template pattern")
         pattern_label.setProperty("class", "field-label")
         pattern_header.addWidget(pattern_label)
         pattern_header.addStretch(1)
 
         self.folder_helper_btn = DSButton(
-            "Insert Subfolder Directory",
+            "Insert subfolder",
             variant="ghost",
             size="sm",
             icon_name="folder",
@@ -132,7 +132,7 @@ class TemplateBuilderDialog(DSDialog):
         tokens_row2 = QHBoxLayout()
         tokens_row2.setSpacing(6)
         for token, label in [
-            ("{heroines}", "Heroines (Codes)"),
+            ("{cast}", "Cast (codes)"),
             ("{scene:dot}", "Scene (Dot)"),
             ("{scene:space}", "Scene (Space)"),
             ("{media_format}", "Format (HDR)"),
@@ -153,7 +153,7 @@ class TemplateBuilderDialog(DSDialog):
         preview_layout.setContentsMargins(12, 10, 12, 10)
         preview_layout.setSpacing(6)
 
-        preview_title = QLabel("LIVE BEFORE → AFTER PREVIEW")
+        preview_title = QLabel("Live preview")
         preview_title.setObjectName("TemplatePreviewTitle")
         preview_layout.addWidget(preview_title)
 
@@ -171,7 +171,7 @@ class TemplateBuilderDialog(DSDialog):
 
         # 5. Dialog Footer Actions
         self.add_action_button("Cancel", callback=self.reject)
-        self.add_action_button("Use This Pattern", variant="primary", callback=self.accept)
+        self.add_action_button("Use pattern", variant="primary", callback=self.accept)
 
     def _insert_token(self, token: str) -> None:
         """Inserts token string at the current cursor position."""
@@ -244,7 +244,7 @@ class TemplateBuilderDialog(DSDialog):
             year=2025,
             resolution="2160p",
             source="NF",
-            heroine_codes=["HN7"],
+            cast_codes=["HN7"],
             scene_tag="Kiara vs Hrithik fight scene",
             ext=".mkv",
             media_format="DOVI",

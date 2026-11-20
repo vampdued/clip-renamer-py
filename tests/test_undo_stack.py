@@ -121,7 +121,7 @@ def test_clear_and_changed_callback_fire():
 
 def test_clip_fields_command_round_trip():
     video = VideoFile("clip.mkv")
-    attrs = {"movie": "movie_name", "heroines": "heroines"}
+    attrs = {"movie": "movie_name", "cast": "cast"}
 
     def applier(v, fields):
         for name, value in fields.items():
@@ -129,14 +129,14 @@ def test_clip_fields_command_round_trip():
 
     command = ClipFieldsCommand(
         label="Cast edit",
-        before=[ClipFieldState(video, {"movie": "Old", "heroines": ["A"]})],
-        after=[ClipFieldState(video, {"movie": "New", "heroines": ["A", "B"]})],
+        before=[ClipFieldState(video, {"movie": "Old", "cast": ["A"]})],
+        after=[ClipFieldState(video, {"movie": "New", "cast": ["A", "B"]})],
         applier=applier,
     )
     command.redo()
-    assert video.movie_name == "New" and video.heroines == ["A", "B"]
+    assert video.movie_name == "New" and video.cast == ["A", "B"]
     command.undo()
-    assert video.movie_name == "Old" and video.heroines == ["A"]
+    assert video.movie_name == "Old" and video.cast == ["A"]
 
 
 def test_clips_command_round_trips_add_and_remove():

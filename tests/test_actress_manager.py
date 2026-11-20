@@ -663,7 +663,7 @@ def test_actress_manager_dynamic_button_states_and_icons(sample_heroines, dialog
     # Initial state: no selection -> Edit and Delete must be disabled
     assert not dlg.edit_btn.isEnabled()
     assert not dlg.delete_btn.isEnabled()
-    assert "actresses" in dlg.count_badge.text()
+    assert "cast" in dlg.count_badge.text()
 
     # Emojis removed from button texts
     import re

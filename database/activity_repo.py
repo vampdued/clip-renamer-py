@@ -117,9 +117,9 @@ class ActivityRepository:
                     event.actor,
                     event.operation,
                     event.summary,
-                    json.dumps(event.details, ensure_ascii=False),
+                    json.dumps(event.details if isinstance(event.details, dict) else {}, ensure_ascii=False),
                     event.instance_id,
-                    json.dumps(event.affected, ensure_ascii=False),
+                    json.dumps(event.affected if isinstance(event.affected, dict) else {}, ensure_ascii=False),
                 ),
             )
             event.id = cur.lastrowid
@@ -162,11 +162,13 @@ class ActivityRepository:
         events = []
         for row in rows:
             try:
-                details = json.loads(row["details_json"] or "{}")
+                parsed_d = json.loads(row["details_json"] or "{}")
+                details = parsed_d if isinstance(parsed_d, dict) else {}
             except Exception:
                 details = {}
             try:
-                affected = json.loads(row["affected_json"] or "{}")
+                parsed_a = json.loads(row["affected_json"] or "{}")
+                affected = parsed_a if isinstance(parsed_a, dict) else {}
             except Exception:
                 affected = {}
             events.append(

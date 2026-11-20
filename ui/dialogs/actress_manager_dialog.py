@@ -230,7 +230,7 @@ class ManualAddActressDialog(QDialog):
         parent: Optional[QWidget] = None,
     ):
         super().__init__(parent)
-        self.setWindowTitle("Add Actress Manually")
+        self.setWindowTitle("Add cast member")
         self.setFixedWidth(400)
         self.existing_names = [n.casefold() for n in existing_names]
 
@@ -242,12 +242,12 @@ class ManualAddActressDialog(QDialog):
         form_layout.setSpacing(8)
 
         self.name_edit = QLineEdit()
-        self.name_edit.setPlaceholderText("Full actress name (e.g. Scarlett Johansson)")
+        self.name_edit.setPlaceholderText("Full name (e.g. Scarlett Johansson)")
         form_layout.addRow("Name:", self.name_edit)
 
         self.code_edit = QLineEdit()
         self.code_edit.setText(suggested_code)
-        self.code_edit.setPlaceholderText("Codebook identifier (e.g. HN45)")
+        self.code_edit.setPlaceholderText("Performer code (e.g. HN45)")
         form_layout.addRow("Code:", self.code_edit)
 
         self.aliases_edit = QLineEdit()
@@ -261,7 +261,7 @@ class ManualAddActressDialog(QDialog):
         footer.addStretch(1)
         footer.addWidget(DSButton("Cancel", callback=self.reject))
         footer.addWidget(
-            DSButton("Add Actress", variant="primary", icon_name="plus", callback=self._validate_and_accept)
+            DSButton("Add cast member", variant="primary", icon_name="plus", callback=self._validate_and_accept)
         )
         layout.addLayout(footer)
 
@@ -277,7 +277,7 @@ class ManualAddActressDialog(QDialog):
             self.code_edit.setFocus()
             return
         if name.casefold() in self.existing_names:
-            QMessageBox.warning(self, "Duplicate Name", f"An actress named '{name}' already exists.")
+            QMessageBox.warning(self, "Duplicate name", f"'{name}' is already in the cast directory.")
             self.name_edit.setFocus()
             return
 
@@ -303,7 +303,7 @@ class EditAliasesDialog(QDialog):
         parent: Optional[QWidget] = None,
     ):
         super().__init__(parent)
-        self.setWindowTitle(f"Edit Actress — {name}")
+        self.setWindowTitle(f"Edit cast member — {name}")
         self.setFixedWidth(440)
         self.actress_name = name
 
@@ -318,7 +318,7 @@ class EditAliasesDialog(QDialog):
         name_font = name_display.font()
         name_font.setBold(True)
         name_display.setFont(name_font)
-        form_layout.addRow("Actress:", name_display)
+        form_layout.addRow("Name:", name_display)
 
         self.code_edit = QLineEdit()
         self.code_edit.setText(current_code)
@@ -376,7 +376,7 @@ class ManageActressesDialog(QDialog):
         if embedded:
             self.setWindowFlags(Qt.WindowType.Widget)
         else:
-            self.setWindowTitle("Manage Actresses & Identity Hub")
+            self.setWindowTitle("Cast directory")
             self.setMinimumSize(860, 500)
             self.resize(1060, 680)
 
@@ -453,7 +453,7 @@ class ManageActressesDialog(QDialog):
 
         top_bar.addLayout(self.pills_layout)
 
-        self.count_badge = QLabel("0 actresses")
+        self.count_badge = QLabel("0 cast members")
         self.count_badge.setObjectName("SelectionCountPill")
         top_bar.addWidget(self.count_badge)
 
@@ -511,12 +511,12 @@ class ManageActressesDialog(QDialog):
         )
         action_bar.addWidget(self.add_tmdb_btn)
 
-        self.add_manual_btn = DSButton("Add Manually…", icon_name="plus", callback=self.add_manually)
+        self.add_manual_btn = DSButton("Add manually…", icon_name="plus", callback=self.add_manually)
         action_bar.addWidget(self.add_manual_btn)
 
         # Batch TMDB enrichment
         self.enrich_tmdb_btn = DSButton(
-            "Enrich via TMDB…", icon_name="refresh", callback=self.run_batch_tmdb_enrichment
+            "Update from TMDB…", icon_name="refresh", callback=self.run_batch_tmdb_enrichment
         )
         self.enrich_tmdb_btn.setToolTip("Backfill photos, bios, birthdays, and popularity from TMDB")
         action_bar.addWidget(self.enrich_tmdb_btn)
@@ -527,12 +527,12 @@ class ManageActressesDialog(QDialog):
         sep.setFixedWidth(1)
         action_bar.addWidget(sep)
 
-        self.edit_btn = DSButton("Edit Aliases…", icon_name="pencil", callback=self.edit_selected_actress)
+        self.edit_btn = DSButton("Edit aliases…", icon_name="pencil", callback=self.edit_selected_actress)
         self.edit_btn.setEnabled(False)
         action_bar.addWidget(self.edit_btn)
 
         self.delete_btn = DSButton(
-            "Delete Selected",
+            "Delete selected",
             variant="danger",
             icon_name="trash",
             callback=self.delete_selected_actresses,
@@ -555,7 +555,7 @@ class ManageActressesDialog(QDialog):
         self.cancel_btn = DSButton("Cancel", callback=self.reject)
         footer.addWidget(self.cancel_btn)
 
-        self.save_btn = DSButton("Save Changes", variant="commit", icon_name="check", callback=self.accept)
+        self.save_btn = DSButton("Save changes", variant="commit", icon_name="check", callback=self.accept)
         footer.addWidget(self.save_btn)
 
         main_layout.addLayout(footer)
@@ -581,7 +581,7 @@ class ManageActressesDialog(QDialog):
         info_layout = QVBoxLayout()
         info_layout.setSpacing(6)
 
-        self.drawer_name_label = QLabel("Select an Actress")
+        self.drawer_name_label = QLabel("Select a cast member")
         self.drawer_name_label.setObjectName("DrawerName")
         self.drawer_name_label.setWordWrap(True)
         info_layout.addWidget(self.drawer_name_label)
@@ -594,7 +594,7 @@ class ManageActressesDialog(QDialog):
         info_layout.addWidget(self.drawer_code_badge)
 
         self.drawer_fav_btn = DSButton(
-            "Mark Favorite", variant="ghost", size="sm", icon_name="star", callback=self._toggle_current_favorite
+            "Mark favorite", variant="ghost", size="sm", icon_name="star", callback=self._toggle_current_favorite
         )
         self.drawer_fav_btn.setCheckable(True)
         info_layout.addWidget(self.drawer_fav_btn)
@@ -614,7 +614,7 @@ class ManageActressesDialog(QDialog):
         tags_label.setProperty("class", "field-label")
         tags_header_layout.addWidget(tags_label)
         tags_header_layout.addStretch(1)
-        self.drawer_add_tag_btn = DSButton("Add Tag", size="sm", icon_name="tag", callback=self._prompt_add_tag)
+        self.drawer_add_tag_btn = DSButton("Add tag", size="sm", icon_name="tag", callback=self._prompt_add_tag)
         tags_header_layout.addWidget(self.drawer_add_tag_btn)
         layout.addLayout(tags_header_layout)
 
@@ -707,15 +707,18 @@ class ManageActressesDialog(QDialog):
                 self.selected_actress_name = name_item.text()
                 self._populate_drawer_for_actress(self.selected_actress_name)
         else:
-            self.count_badge.setText(f"{total_count} actresses")
+            self.count_badge.setText(f"{total_count} cast members")
             self.selected_actress_name = None
             self._clear_drawer()
 
     def _clear_drawer(self) -> None:
         """Clears inspector drawer when no row is selected."""
         self.drawer_photo_label.setPixmap(QPixmap())
-        self.drawer_name_label.setText("Select an Actress")
+        self.drawer_name_label.setText("Select a cast member")
+        if hasattr(self, "drawer_code_badge"):
+            self.drawer_code_badge.setVisible(False)
         self.drawer_code_badge.setText("")
+        self.drawer_code_badge.setVisible(False)
         self.drawer_fav_btn.setChecked(False)
         self._refresh_fav_button()
         self.drawer_fav_btn.setEnabled(False)
@@ -729,7 +732,7 @@ class ManageActressesDialog(QDialog):
         """Sync the drawer favorite toggle (text + gold star) with its checked state."""
         tokens = active_tokens()
         checked = self.drawer_fav_btn.isChecked()
-        self.drawer_fav_btn.setText("Favorited" if checked else "Mark Favorite")
+        self.drawer_fav_btn.setText("Favorited" if checked else "Mark favorite")
         self.drawer_fav_btn.set_vector_icon("star", color_override=tokens.ACCENT_WARNING if checked else None)
 
     def _populate_drawer_for_actress(self, name: str) -> None:
@@ -745,6 +748,7 @@ class ManageActressesDialog(QDialog):
 
         self.drawer_name_label.setText(name)
         code = data.get("code", "")
+        self.drawer_code_badge.setVisible(bool(code))
         self.drawer_code_badge.setText(code)
 
         is_fav = bool(data.get("is_favorite", False))
@@ -983,7 +987,7 @@ class ManageActressesDialog(QDialog):
             self.count_badge.setText(f"Showing {showing} of {total} ({staged_count} newly added)")
         else:
             self.count_badge.setText(
-                f"{showing} actresses" if showing == total else f"Showing {showing} of {total} actresses"
+                f"{showing} cast members" if showing == total else f"Showing {showing} of {total} cast"
             )
 
         self._update_filter_pills()
@@ -1081,7 +1085,7 @@ class ManageActressesDialog(QDialog):
 
         # Prepare progress modal dialog
         prog_dialog = QDialog(self)
-        prog_dialog.setWindowTitle("Enriching Actresses via TMDB")
+        prog_dialog.setWindowTitle("Updating cast details from TMDB")
         prog_dialog.setFixedWidth(440)
         prog_layout = QVBoxLayout(prog_dialog)
         prog_layout.setContentsMargins(20, 18, 20, 18)

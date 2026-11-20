@@ -264,8 +264,8 @@ def test_unified_adaptive_inspector(renamer_app):
     renamer_app.file_table.selectRow(0)
     renamer_app.on_file_select_table()
     assert panel.mode == "single"
-    assert panel.action_btn.text() == "Update Selected Clip"
-    assert panel.action_btn.property("variant") == "commit"
+    assert panel.action_btn.text() == "Update clip"
+    assert panel.action_btn.property("variant") == "default"
     assert panel.bulk_use_original_for_scene_checkbox.isHidden()
     assert not panel.use_original_filename_as_scene_btn.isHidden()
 
@@ -275,8 +275,8 @@ def test_unified_adaptive_inspector(renamer_app):
     )
     renamer_app.on_file_select_table()
     assert panel.mode == "bulk"
-    assert "Apply to All 2 Selected Clips" in panel.action_btn.text()
-    assert panel.action_btn.property("variant") == "primary"
+    assert "Apply to 2 clips" in panel.action_btn.text()
+    assert panel.action_btn.property("variant") == "default"
     # Shared movie value is shown
     assert panel.movie_edit.text() == "Nannaku Prematho"
     # Differing source value is cleared with placeholder
@@ -383,23 +383,23 @@ def test_movie_enrichment_and_cast_chips_ui(renamer_app):
     assert not panel.cast_chips_bar.isHidden()
     assert len(panel.cast_chips_bar._chips) == 2
 
-    # Click first chip to toggle actress into heroines_edit
+    # Click first chip to toggle actress into cast_edit
     chip1 = panel.cast_chips_bar._chips["samantha ruth prabhu"]
     assert chip1.property("class") == "cast-chip"
     chip1.click()
-    assert "Samantha Ruth Prabhu" in panel.heroines_edit.text()
+    assert "Samantha Ruth Prabhu" in panel.cast_edit.text()
     assert chip1.property("active") == "true"
 
     # Click second chip to add
     chip2 = panel.cast_chips_bar._chips["anupama parameswaran"]
     chip2.click()
-    assert "Anupama Parameswaran" in panel.heroines_edit.text()
+    assert "Anupama Parameswaran" in panel.cast_edit.text()
     assert chip2.property("active") == "true"
 
     # Click first chip again to toggle off
     chip1.click()
-    assert "Samantha Ruth Prabhu" not in panel.heroines_edit.text()
-    assert "Anupama Parameswaran" in panel.heroines_edit.text()
+    assert "Samantha Ruth Prabhu" not in panel.cast_edit.text()
+    assert "Anupama Parameswaran" in panel.cast_edit.text()
     assert chip1.property("active") == "false"
 
     # Clear movie cast
@@ -510,17 +510,13 @@ def test_spotlight_search_selection_updates_inspector_and_clips(renamer_app):
 def test_activity_strip_and_drawer_integration(renamer_app):
     assert hasattr(renamer_app, "activity_strip")
     assert hasattr(renamer_app, "drawer_container")
-    assert renamer_app.activity_strip.width() == 36
+    assert renamer_app.activity_strip.minimumWidth() == 36
     assert renamer_app.drawer_container.current_tab_id() == "inspector"
 
-    # Tab switching via activate_drawer_tab
-    renamer_app.activate_drawer_tab("cover_art")
-    assert renamer_app.drawer_container.current_tab_id() == "cover_art"
-    assert renamer_app.activity_strip.active_tab() == "cover_art"
-
-    renamer_app.activate_drawer_tab("mkv_props")
-    assert renamer_app.drawer_container.current_tab_id() == "mkv_props"
-    assert renamer_app.activity_strip.active_tab() == "mkv_props"
+    # Wireframe tabs are gated off by default unless CLIP_RENAMER_SHOW_WIREFRAMES=1
+    renamer_app.activate_drawer_tab("inspector")
+    assert renamer_app.drawer_container.current_tab_id() == "inspector"
+    assert renamer_app.activity_strip.active_tab() == "inspector"
 
     # Collapse via activity strip
     renamer_app.activity_strip.collapseRequested.emit()

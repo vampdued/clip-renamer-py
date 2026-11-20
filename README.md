@@ -1,165 +1,165 @@
-# Video Clip Renamer Pro
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand-kit/01-logo/svg/clip-renamer-lockup-horizontal-reversed.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand-kit/01-logo/svg/clip-renamer-lockup-horizontal-primary.svg">
+    <img alt="Video Clip Renamer Pro" src="assets/brand-kit/01-logo/svg/clip-renamer-lockup-horizontal-primary.svg" width="420">
+  </picture>
 
-> Modern desktop media clip renamer with TMDB integration, deep ffprobe inspection, customizable naming templates, and a headless agent control plane (CLI & MCP).
+  <p><strong>Desktop media clip organizer, batch renamer, TMDB enricher, and headless CLI/MCP control plane.</strong></p>
 
----
+  <p>
+    <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white">
+    <img alt="PySide6" src="https://img.shields.io/badge/GUI-PySide6-41CD52?logo=qt&logoColor=white">
+    <img alt="Version 0.10.0" src="https://img.shields.io/badge/Version-0.10.0-4C8DFF">
+    <img alt="License MIT" src="https://img.shields.io/badge/License-MIT-202124">
+  </p>
+</div>
 
 ## Overview
 
-**Video Clip Renamer Pro** is a high-performance media asset manager and renaming studio built in Python (PySide6). It organizes, tags, enriches, and renames video clips with canonical metadata from **The Movie Database (TMDB)**, parses technical stream properties (HDR10+, Dolby Vision, codec, resolution) via `ffprobe`, and integrates directly with external media libraries like **V.FaP** and **Jellyfin**.
+**Video Clip Renamer Pro** is a Windows-first Python (PySide6) desktop studio for organizing, enriching, and batch-renaming video clips. It pairs canonical metadata from **The Movie Database (TMDB)** and deep technical stream inspection (`ffprobe` for 4K/1080p/HDR10+/Dolby Vision) with immutable **Crockford Base32 Clip IDs** (`cr_xxxxxxxxxx`), transactional undo/re-apply, and a decoupled headless **Control Plane** exposed via CLI (`python -m cli`) and an official Model Context Protocol server (`python -m clip_mcp`).
 
-In addition to its desktop GUI, Clip Renamer features a fully decoupled, headless **Control Plane** exposed via a comprehensive Command-Line Interface (`cli`) and an official Model Context Protocol (`clip_mcp`) server with 30 tools for AI agent pair-programming and automation.
+## Screenshots
 
----
+| Studio Light (Single Selection & Inspector) | Studio Dark (Bulk Selection) |
+| :---: | :---: |
+| ![Main Window — Studio Light](docs/screenshots/main-light.jpg) | ![Main Window — Studio Dark](docs/screenshots/main-dark.jpg) |
+
+| Cast Directory & Identity Hub | Quick Search Palette |
+| :---: | :---: |
+| ![Cast Directory — Studio Dark](docs/screenshots/cast-directory-dark.jpg) | ![Quick Search — Studio Light](docs/screenshots/quick-search-light.jpg) |
 
 ## Key Features
 
-### 🖥️ Modern Desktop GUI (PySide6)
-- **Ergonomic 3-Zone Command Bar**: Ingress buttons and undo/redo on the left, centered search/filter input, and template selectors with inspector toggle on the right.
-- **Native 6-Menu Hierarchy**: Standard `File`, `Edit`, `View`, `Tools`, `Settings`, and `Help` menus with keyboard shortcuts and dynamic column configuration.
-- **Semantic Natural Sorting**: Multi-column natural sorting that intelligently parses episode numbers, resolutions, and file stems.
-- **Live Clip Inspector**: Dedicated metadata panel featuring syntax-highlighted filename previews, quick-add cast chips, and direct TMDB movie linking.
-- **Explicit Project Lifecycle (`.crproj`)**: Premiere/Resolve-style project model. Launches blank, prompts only when actual working-set clips have unsaved changes, and maintains a crash-recovery sidecar for peace of mind.
+### Desktop Studio (PySide6)
+- **Focused 3-Zone Command Bar:** File ingress, undo/redo, selection menu, instant filter (`Ctrl+F`), template switcher with inline management, and inspector toggle (`Ctrl+B`).
+- **Studio Light & Studio Dark Themes:** LCD-calibrated neutral surfaces (`90/9/1` accent budget) with WCAG AA contrast, single-line middle-elided table rows, and crisp 125%/150% Windows DPI scaling.
+- **Adaptive Clip Inspector:** Single and multi-clip bulk editing, cast chips with TMDB/codebook autocomplete, live syntax-highlighted filename preview, and one-click copy.
+- **Explicit Project Lifecycle (`.crproj`):** Launches clean, tracks unsaved working-set changes, supports crash-recovery sidecars, and relinks moved files on open.
+- **Consolidated Database Manager:** Inspect historical Clip Records, manage the Cast Directory (portraits, aliases, TMDB links, favorites), and connect an external SQLite library database.
 
-### 🏷️ Deterministic Identity & Naming Templates
-- **Crockford Base32 Clip IDs**: Mints collision-resistant, anchored Clip IDs (`cr_xxxxxxxxxx`) embedded directly in filenames for permanent provenance.
-- **Flexible Token Formatting**: Customizable patterns supporting `{movie}`, `{year}`, `{cast}`, `{res}`, `{quality}`, `{source}`, `{format}`, and `{clip_id}`, along with modifiers (`:clean`, `:title`, `:upper`, `:lower`, `:space`, `:dot`).
-- **Conflict & Collision Strategies**: Configurable resolution modes (`skip`, `ask`, `suffix`, `overwrite`) with identity-safe duplicate protection.
+### Deterministic Identity & Naming Templates
+- **Immutable Clip IDs (`cr_xxxxxxxxxx`):** 13-character Crockford Base32 IDs embedded as the terminal filename token so renamed clips never lose provenance across moves, undos, or library syncs.
+- **Flexible Token Templates:** Customize patterns with `{movie}`, `{year}`, `{resolution}` (`{res}`), `{source}`, `{cast}`, `{scene}`, `{media_format}` (`{format}`), `{duration}`, and `{clip_id}` plus modifiers (`:dot`, `:space`, `:clean`, `:upper`, `:lower`, `:title`).
+- **Dry-Run & Transactional History:** Every rename runs through an immutable `RenamePlan` preview with collision strategies (`ask`, `skip`, `suffix`, `overwrite`) and per-item undo / re-apply.
 
-### 🎬 TMDB & Media Probing
-- **Automatic Metadata Enrichment**: Enriches titles, release years, cast, and performer codes via cached TMDB searches and actress codebooks.
-- **Deep Technical Probing**: Auto-detects resolutions (4K/1080p/720p), dynamic range (HDR10, HDR10+, Dolby Vision profiles), audio formats, and generates clean thumbnail previews.
-- **Cloudflare Worker Gateway**: Transparent API and image proxy edge-caching TMDB requests.
+### TMDB Enrichment & Media Inspection
+- **Automatic Stream Probing:** Background `ffprobe` queue detects resolution, duration, and dynamic range (`DoVi`, `HDR10+`, `HDR10`, `HLG`, `SDR`) without blocking the UI.
+- **Typo-Tolerant Search & Cast Bridge:** Quick Search (`Ctrl+K` / `Ctrl+Shift+K`) resolves movies and cast from local SQLite cache or live TMDB, surfacing quick-add cast chips directly in the inspector.
+- **Optional Cloudflare Worker Gateway:** Self-hosted proxy in `cloudflare-worker/` edge-caches TMDB API and poster requests while keeping API tokens server-side.
 
-### 🤖 Headless Control Plane & Agent Integration
-- **CLI Frontend (`python -m cli`)**: JSON-based headless command line for dry-run planning, execution, rollback, inspection, and library publishing.
-- **Model Context Protocol (`clip_mcp`)**: 30 MCP tools over stdio (29 generated specs plus `execute`) supporting planning, execution, live GUI snapshots/screenshots, and transactional undo across AI IDEs (Claude Desktop, OpenCode, Antigravity).
-
----
+### Headless CLI & MCP Control Plane
+- **CLI (`python -m cli`):** JSON-first command-line interface for planning, executing, undoing, probing, and managing clips, cast, and templates.
+- **MCP Server (`python -m clip_mcp`):** 30 stdio tools generated from `registry.py` and gated through `dispatcher.py` for AI coding agents (Claude Desktop, OpenCode, Antigravity), including live read-only GUI snapshots and working-set copilot updates.
 
 ## Quickstart
 
 ### Prerequisites
 - **Python 3.10+**
-- **uv** (recommended package and project manager)
-- **ffmpeg** and **ffprobe** installed and accessible on system `PATH`
+- **[uv](https://docs.astral.sh/uv/)** (recommended package manager)
+- **ffmpeg** and **ffprobe** available on system `PATH`
 
-### Installation & Launch
+### Clone & Run
 
-1. **Clone the repository**:
-   ```bash
-   git clone https://github.com/your-org/clip-renamer.git
-   cd clip-renamer
-   ```
+```bash
+git clone https://github.com/vampdued/clip-renamer-py.git
+cd clip-renamer-py
 
-2. **Sync dependencies and launch the application**:
-   ```bash
-   uv sync
-   uv run rename_app.py
-   ```
+# Sync runtime and dev dependencies
+uv sync --extra dev
 
-3. **Run the Headless CLI**:
-   ```bash
-   uv run python -m cli --help
-   uv run python -m cli plan "D:/Clips" --movie "Inception" --year 2010
-   ```
+# Launch the desktop app
+uv run rename_app.py
 
-4. **Launch the MCP Server**:
-   ```bash
-   uv run python -m clip_mcp
-   ```
+# Run the headless CLI
+uv run python -m cli --help
+uv run python -m cli plan "D:/Clips" --movie "Fighter" --year 2024 --cast "Deepika Padukone"
 
----
+# Launch the MCP stdio server
+uv run python -m clip_mcp
+```
 
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
-|---|---|
-| `Ctrl+O` | Select & add video files |
-| `Ctrl+S` | Save current project (`.crproj`) |
-| `Ctrl+Shift+S` | Save Project As… |
-| `Ctrl+N` | Start a new project |
-| `Ctrl+F` | Focus search / filter bar |
-| `Ctrl+B` | Toggle inspector sidebar visibility |
-| `Ctrl+A` | Select all rows in the grid |
-| `Ctrl+Shift+A`| Clear selection |
-| `Ctrl+I` | Invert row selection |
-| `Ctrl+Z` | Undo last change / rename batch |
-| `Ctrl+Y` / `Ctrl+Shift+Z` | Redo change / rename batch |
-| `Delete` | Remove selected clips from table |
-| `F5` | Refresh live previews |
+| :--- | :--- |
+| `Ctrl+O` | Add video files |
+| `Ctrl+N` / `Ctrl+S` / `Ctrl+Shift+S` | New / Save / Save Project As (`.crproj`) |
+| `Ctrl+F` | Focus clip search bar |
+| `Ctrl+K` / `Ctrl+Shift+K` | Open Quick Search (Movies / Cast directory) |
+| `Ctrl+B` | Toggle Clip Inspector |
+| `Ctrl+A` / `Ctrl+Shift+A` / `Ctrl+I` | Select all / Clear selection / Invert selection |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo edit or rename batch |
+| `Delete` | Remove selected clips from list |
+| `F5` | Refresh live filename previews |
 
----
+## Portable Mode & Data Directory
 
-## Architecture & Codebase Map
+All durable state (`clip_renamer.db`, TMDB cache, settings, thumbnails, logs) lives in one **Data Directory**:
+- **Default:** Per-user OS application data folder.
+- **Portable Mode:** Place an empty `clip-renamer.portable` file beside `ClipRenamer.exe` (or pass `--data-dir <path>` / `CLIP_RENAMER_DATA_DIR`) to store all app data alongside the executable. TMDB credentials remain securely in the OS keyring.
 
-The application strictly separates headless business logic from the PySide6 presentation layer:
+## Packaging & Windows EXE Build
 
+Build a fast-startup Windows portable folder (`dist/ClipRenamer/ClipRenamer.exe`), compressed release archive (`dist/ClipRenamer-0.10.0-win64.zip`), and `dist/SHA256SUMS.txt` with unused Qt modules and translations automatically pruned:
+
+```bash
+# Default: fast-startup onedir folder + compressed release zip + SHA256SUMS.txt
+uv run --extra dev python packaging/build_exe.py
+
+# Portable release zip (includes clip-renamer.portable marker)
+uv run --extra dev python packaging/build_exe.py --portable
+
+# Single standalone executable (dist/ClipRenamer.exe)
+uv run --extra dev python packaging/build_exe.py --onefile
+
+# Optional UPX compression (off by default to avoid Windows Defender false positives)
+uv run --extra dev python packaging/build_exe.py --upx
 ```
+
+See [docs/build-and-smoke.md](docs/build-and-smoke.md) for the release smoke-test checklist.
+
+## Project Structure
+
+```text
 clip-renamer-py/
-├── rename_engine.py       # Canonical VideoFile, filename formatting, and plan execution
-├── template_engine.py     # Pattern tokenization, tag modifiers, and terminal clip_id enforcement
-├── clip_identity.py       # Pure Crockford Base32 Clip ID generation and validation
-├── control_plane.py       # Headless control plane powering CLI and MCP interfaces
-├── registry.py            # Phase 2 op registry: generates CLI parsers + MCP tool specs from 34 op entries
-├── dispatcher.py          # Phase 3 authorize funnel: dispatch() with allowlist, read-only, confirm gates
-├── media_utils.py         # Subprocess ffprobe analysis, HDR detection, and memoized tool checks
-├── tmdb.py                # TMDB API gateway client, SQLite cache, and actress enrichment
-├── library_publisher.py   # Direct SQLite publisher projecting clip records into V.FaP library
-├── data_directory.py      # Resolves and manages the unified per-user Data Directory
-├── database/              # SQLite WAL storage (AppDatabase, ClipRepository, ActressRepository)
-├── clip_mcp/              # Official stdio Model Context Protocol (MCP) server
-├── cli/                   # Argparse headless command-line interface
-├── design_system/         # PySide6 modular design tokens, DSTableWidget, DSButton, vector icons
-├── ui/                    # Application presentation package
-│   ├── controllers/       # Decoupled table, movie enrichment, and project session controllers
-│   ├── dialogs/           # Modal managers (Actress Codebook, Templates, History, Database)
-│   ├── widgets/           # Specialized UI delegates and autocomplete widgets
-│   └── inspector_panel.py # ClipInspectorPanel seam (single/bulk editing, syntax preview)
-└── rename_app.py          # Main PySide6 application window coordinating controllers
+├── assets/                  # App icons (app.ico, app_icon.png) and full brand kit
+├── cli/                     # Headless argparse CLI (python -m cli)
+├── clip_mcp/                # Official stdio MCP server (python -m clip_mcp)
+├── cloudflare-worker/       # Optional TMDB edge proxy & image cache (Node tests)
+├── database/                # SQLite WAL storage (clips, actresses, history, activity)
+├── design_system/           # Tokens, QSS compiler, Lucide icons, DS* components, gallery
+├── docs/                    # ADRs, design specs, glossary, screenshots, MCP guides
+├── packaging/               # PyInstaller spec (clip_renamer.spec) & build_exe.py
+├── tests/                   # 89 test suites (1,440+ headless, DB, CLI, MCP & GUI tests)
+├── tools/                   # Developer utilities (capture_ui_screenshots.py, render_icon_sheet.py)
+├── ui/                      # PySide6 controllers, dialogs, widgets & ClipInspectorPanel
+├── control_plane.py         # Unified headless control plane backing GUI, CLI & MCP
+├── registry.py              # Table-driven op registry generating CLI & MCP schemas
+├── dispatcher.py            # Authorization, read-only & confirm-gating funnel
+├── rename_engine.py         # Canonical VideoFile, match_cast, planning & execution
+├── template_engine.py       # Pattern tokenization, modifiers & Clip ID enforcement
+├── tmdb.py                  # TMDB API client, SQLite cache & typo-tolerant search
+└── rename_app.py            # Main PySide6 application entry point
 ```
 
----
-
-## Development & Testing
-
-Clip Renamer includes a test suite with 60+ test suites and 930+ assertions across headless logic, database transactions, and PySide6 UI controllers.
-
-### Running Tests
+## Development, Testing & UI Screenshots
 
 ```bash
-# Run all tests in parallel with pytest-xdist (auto-detects CPU cores)
-uv run pytest
-
-# Run fast headless unit tests only
-uv run pytest tests/test_rename_engine.py tests/test_template_engine.py tests/test_database.py
-
-# Run UI controller tests
-uv run pytest tests/test_controllers.py tests/test_ui_layout.py
-```
-
-### Pre-Push Verification Gate
-
-Before pushing changes, run the verification gate mirroring CI (`.github/workflows/ci.yml`):
-
-```bash
+# Lint and format check
 uv run ruff check .
 uv run ruff format --check .
+
+# Run full pytest suite (parallel via pytest-xdist)
 uv run pytest
+
+# Run Cloudflare Worker tests
 cd cloudflare-worker && node --test worker.test.js
+
+# Capture Light & Dark JPG screenshots + side-by-side HTML gallery
+uv run python tools/capture_ui_screenshots.py
 ```
-
-### Packaging & Executable Build
-
-To bundle the application into a standalone Windows executable with PyInstaller:
-
-```bash
-uv run --extra dev python scripts/build_exe.py
-```
-*Note: `scripts/build_exe.py` still defaults to onefile (`dist/ClipRenamer.exe`); pass `--onedir` for the folder build (`dist/ClipRenamer/ClipRenamer.exe`). Decided (not yet the script default): folder (onedir) build + portable data (an empty `clip-renamer.portable` file beside the exe makes the exe's folder the Data Directory; `--data-dir`/env override it; the TMDB token stays in the OS keyring; ffmpeg/ffprobe stay PATH-only). See `docs/build-and-smoke.md`.*
-
----
 
 ## License
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+This project is licensed under the MIT License — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for details.

@@ -221,10 +221,12 @@ def configure_logging(log_path: Optional[str] = None):
 def get_app_logo_path() -> Optional[str]:
     """Resolve path to the application icon/logo, checking PyInstaller bundle and local dir."""
     candidates = [
-        os.path.join(getattr(sys, "_MEIPASS", ""), "app.ico") if getattr(sys, "_MEIPASS", None) else None,
-        os.path.join(getattr(sys, "_MEIPASS", ""), "app_icon.png") if getattr(sys, "_MEIPASS", None) else None,
-        "app.ico",
-        "app_icon.png",
+        os.path.join(getattr(sys, "_MEIPASS", ""), "assets/icons/app.ico") if getattr(sys, "_MEIPASS", None) else None,
+        os.path.join(getattr(sys, "_MEIPASS", ""), "assets/icons/app_icon.png")
+        if getattr(sys, "_MEIPASS", None)
+        else None,
+        "assets/icons/app.ico",
+        "assets/icons/app_icon.png",
     ]
     for c in candidates:
         if c and os.path.exists(c):
@@ -302,7 +304,7 @@ class DSTemplateSelectButton(DSButton):
     currentTextChanged = Signal(str)
 
     def __init__(self, parent: Optional[QWidget] = None):
-        super().__init__("Canonical (Default)", variant="default", size="sm", icon_name="template", parent=parent)
+        super().__init__("Canonical (Default)", variant="default", size="sm", parent=parent)
         self.setObjectName("ToolbarPresetCombo")
         self.setFixedWidth(200)
         self.setFixedHeight(28)
@@ -358,7 +360,6 @@ class DSTemplateSelectButton(DSButton):
         elided = fm.elidedText(text, Qt.TextElideMode.ElideRight, 136)
         self.setText(elided)
         self.setToolTip(f"Active naming template preset: {text}")
-        self.set_vector_icon("template")
         for action in self._menu.actions():
             action.setChecked(action.text() == text)
 
@@ -371,7 +372,7 @@ def _create_vsep() -> QFrame:
     sep = QFrame()
     sep.setFrameShape(QFrame.Shape.VLine)
     sep.setFrameShadow(QFrame.Shadow.Plain)
-    sep.setStyleSheet("color: palette(midlight); max-height: 16px; margin: 6px 0px;")
+    sep.setObjectName("CommandBarSeparator")
     return sep
 
 
@@ -390,7 +391,7 @@ class ClipRenamerApp(QMainWindow):
     COL_RESOLUTION = 3
     COL_SOURCE = 4
     COL_MEDIA_FORMAT = 5
-    COL_HEROINES = 6
+    COL_CAST = 6
     COL_SCENE = 7
     COL_DURATION = 8
     COL_NEW_NAME = 9
@@ -401,7 +402,7 @@ class ClipRenamerApp(QMainWindow):
         "movie": "Movie",
         "year": "Year",
         "source": "Source",
-        "heroines": "Cast",
+        "cast": "Cast",
         "scene_tag": "Scene tag",
     }
 
@@ -652,7 +653,9 @@ class ClipRenamerApp(QMainWindow):
                 # We'll keep selection enabled so user can still load and rename manually typed info.
             QMessageBox.warning(self, "Tool Availability", "\n".join(missing_msgs))
             if not self.ffprobe_available:
-                self.statusBar().showMessage("ffprobe missing – media probing disabled.")
+                self.statusBar().showMessage(
+                    "Media inspection unavailable — install ffprobe to read resolution and HDR."
+                )
         else:
             self.statusBar().showMessage("All backend tools detected.")
         self.logger.info('Backend tool detection completed.')
@@ -742,7 +745,7 @@ class ClipRenamerApp(QMainWindow):
             if hasattr(self, 'table_controller'):
                 visible_cols = self.table_controller.get_visible_columns()
         except Exception as e:
-            print(f"Warning: could not persist UI layout: {e}")
+            logger.info("%s", f"Warning: could not persist UI layout: {e}")
 
         # Phase 1d: preset bodies are plane-owned now. This whole-settings
         # save must never write the window's possibly-stale in-memory
@@ -838,12 +841,12 @@ class ClipRenamerApp(QMainWindow):
         if selected > 0:
             self.selection_count_label.setText(f"{selected} of {total} selected")
             if hasattr(self, 'rename_btn'):
-                self.rename_btn.setText(f"Rename Selected ({selected})")
+                self.rename_btn.setText(f"Rename selected ({selected})")
                 self.rename_btn.setEnabled(True)
         else:
             self.selection_count_label.setText(f"{total} files")
             if hasattr(self, 'rename_btn'):
-                self.rename_btn.setText("Rename Selected")
+                self.rename_btn.setText("Rename selected")
                 self.rename_btn.setEnabled(False)
 
     def create_widgets(self):
@@ -860,7 +863,7 @@ class ClipRenamerApp(QMainWindow):
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(6)
 
-        self.select_files_btn = DSButton("Add Files…", variant="default", size="sm", icon_name="plus")
+        self.select_files_btn = DSButton("Add files…", variant="default", size="sm", icon_name="plus")
         self.select_files_btn.setFixedHeight(28)
         self.select_files_btn.clicked.connect(self.select_files)
         left_layout.addWidget(self.select_files_btn)
@@ -870,6 +873,7 @@ class ClipRenamerApp(QMainWindow):
         self.undo_btn = DSButton("", variant="ghost", size="sm", icon_name="undo")
         self.undo_btn.setFixedSize(28, 28)
         self.undo_btn.setToolTip("Undo (Ctrl+Z)")
+        self.undo_btn.setAccessibleName("Undo")
         self.undo_btn.clicked.connect(self.undo_session_command)
         self.undo_btn.setEnabled(False)
         left_layout.addWidget(self.undo_btn)
@@ -877,6 +881,7 @@ class ClipRenamerApp(QMainWindow):
         self.redo_btn = DSButton("", variant="ghost", size="sm", icon_name="redo")
         self.redo_btn.setFixedSize(28, 28)
         self.redo_btn.setToolTip("Redo (Ctrl+Y)")
+        self.redo_btn.setAccessibleName("Redo")
         self.redo_btn.clicked.connect(self.redo_session_command)
         self.redo_btn.setEnabled(False)
         left_layout.addWidget(self.redo_btn)
@@ -884,10 +889,10 @@ class ClipRenamerApp(QMainWindow):
         left_layout.addWidget(_create_vsep())
 
         self.select_menu = DSMenu(self)
-        self.select_all_action = self.select_menu.addAction("Select All", self.select_all_files)
+        self.select_all_action = self.select_menu.addAction("Select all", self.select_all_files)
         self.select_all_action.setShortcut(QKeySequence.StandardKey.SelectAll)
-        self.select_none_action = self.select_menu.addAction("Select None", self.select_no_files)
-        self.invert_action = self.select_menu.addAction("Invert Selection", self.invert_selection)
+        self.select_none_action = self.select_menu.addAction("Select none", self.select_no_files)
+        self.invert_action = self.select_menu.addAction("Invert selection", self.invert_selection)
         self._tag_action(self.select_all_action, "check_square")
         self._tag_action(self.select_none_action, "clear")
         self._tag_action(self.invert_action, "invert")
@@ -903,7 +908,7 @@ class ClipRenamerApp(QMainWindow):
 
         self.remove_files_btn = DSButton("Remove", variant="ghost", size="sm", icon_name="trash")
         self.remove_files_btn.setFixedHeight(28)
-        self.remove_files_btn.setToolTip("Remove selected clips from workspace (Delete)")
+        self.remove_files_btn.setToolTip("Remove selected clips from list (Delete)")
         self.remove_files_btn.clicked.connect(self.remove_selected_files)
         left_layout.addWidget(self.remove_files_btn)
 
@@ -913,6 +918,7 @@ class ClipRenamerApp(QMainWindow):
         # Center zone: Search pill with Ctrl+F shortcut
         self.search_edit = DSSearchInput(placeholder="Search clips… (Ctrl+F)")
         self.search_edit.setObjectName("PillSearch")
+        self.search_edit.setAccessibleName("Search clips")
         self.search_edit.setFixedHeight(28)
         self.search_edit.searchChanged.connect(self.filter_table)
         self.search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
@@ -938,7 +944,7 @@ class ClipRenamerApp(QMainWindow):
         t_layout.setSpacing(4)
 
         template_lbl = QLabel("Template:")
-        template_lbl.setStyleSheet("font-size: 11px; font-weight: 600; color: palette(text);")
+        template_lbl.setObjectName("ToolbarTemplateLabel")
         t_layout.addWidget(template_lbl)
 
         self.preset_combo = DSTemplateSelectButton(self)
@@ -946,14 +952,18 @@ class ClipRenamerApp(QMainWindow):
         self.preset_combo.setFixedWidth(200)
         self.preset_combo.setFixedHeight(28)
         self.preset_combo.setToolTip("Active naming template preset")
+        self.preset_combo.setAccessibleName("Naming template preset")
+        template_lbl.setBuddy(self.preset_combo)
         self._refresh_preset_combo()
         self.preset_combo.currentTextChanged.connect(self._on_preset_changed)
         t_layout.addWidget(self.preset_combo)
 
         self.template_config_btn = DSButton("", variant="ghost", size="sm", icon_name="sliders")
-        self.template_config_btn.setToolTip("Customize Naming Templates & Presets")
+        self.template_config_btn.setToolTip("Customize naming templates and presets")
+        self.template_config_btn.setAccessibleName("Customize naming templates")
         self.template_config_btn.setFixedSize(28, 28)
         self.template_config_btn.clicked.connect(self.show_template_dialog)
+        self.template_config_btn.setVisible(False)
         t_layout.addWidget(self.template_config_btn)
 
         right_layout.addWidget(template_group)
@@ -964,7 +974,8 @@ class ClipRenamerApp(QMainWindow):
         self.sidebar_toggle_btn.setFixedSize(28, 28)
         self.sidebar_toggle_btn.setCheckable(True)
         self.sidebar_toggle_btn.setChecked(True)
-        self.sidebar_toggle_btn.setToolTip("Toggle Right Sidebar Inspector (Ctrl+B)")
+        self.sidebar_toggle_btn.setToolTip("Toggle clip inspector (Ctrl+B)")
+        self.sidebar_toggle_btn.setAccessibleName("Toggle clip inspector")
         self.sidebar_toggle_btn.clicked.connect(self.toggle_sidebar)
         right_layout.addWidget(self.sidebar_toggle_btn)
 
@@ -973,6 +984,7 @@ class ClipRenamerApp(QMainWindow):
         # Main Table & Controller
         self.file_table = DSTableWidget()
         self.file_table.setObjectName("ClipTable")
+        self.file_table.setAccessibleName("Video clips table")
         self.table_controller = ClipTableController(
             table=self.file_table,
             rename_engine=self.rename_engine,
@@ -1031,18 +1043,22 @@ class ClipRenamerApp(QMainWindow):
 
         # 1. Pinned Activity Strip (36 px) flush to right seam
         self.activity_strip = DSActivityStrip(self)
-        self.activity_strip.add_tab("inspector", "Inspector", "sliders", "Alt+1")
-        self.activity_strip.add_tab("cover_art", "Cover Art & Posters", "image", "Alt+2")
-        self.activity_strip.add_tab("mkv_props", "MKV Properties", "layers", "Alt+3")
+        self.activity_strip.add_tab("inspector", "Clip inspector", "sliders", "Alt+1")
 
         # 2. Right Drawer Container (hosting StackedWidget)
-        self.cover_art_panel = CoverArtWireframePanel(self)
-        self.mkv_props_panel = MkvPropertiesWireframePanel(self)
-
         self.drawer_container = RightDrawerContainer(self)
-        self.drawer_container.register_page("inspector", "CLIP INSPECTOR", self.inspector_panel)
-        self.drawer_container.register_page("cover_art", "COVER ART & POSTERS", self.cover_art_panel)
-        self.drawer_container.register_page("mkv_props", "MKV STREAM PROPERTIES", self.mkv_props_panel)
+        self.drawer_container.register_page("inspector", "Clip inspector", self.inspector_panel)
+
+        self.cover_art_panel = None
+        self.mkv_props_panel = None
+        self.activity_strip.setVisible(os.environ.get("CLIP_RENAMER_SHOW_WIREFRAMES") == "1")
+        if os.environ.get("CLIP_RENAMER_SHOW_WIREFRAMES") == "1":
+            self.activity_strip.add_tab("cover_art", "Cover art & posters", "image", "Alt+2")
+            self.activity_strip.add_tab("mkv_props", "MKV properties", "layers", "Alt+3")
+            self.cover_art_panel = CoverArtWireframePanel(self)
+            self.mkv_props_panel = MkvPropertiesWireframePanel(self)
+            self.drawer_container.register_page("cover_art", "Cover art & posters", self.cover_art_panel)
+            self.drawer_container.register_page("mkv_props", "MKV stream properties", self.mkv_props_panel)
 
         self.sidebar_widget = self.drawer_container
 
@@ -1072,7 +1088,7 @@ class ClipRenamerApp(QMainWindow):
 
         # Global action buttons (status bar)
         self.history_btn = DSButton("History", variant="ghost", size="sm", icon_name="history")
-        self.rename_btn = DSButton("Rename Selected", variant="primary", size="sm", icon_name="rename")
+        self.rename_btn = DSButton("Rename selected", variant="primary", size="sm", icon_name="rename")
         self.rename_btn.setEnabled(False)
 
     def restore_ui_state(self):
@@ -1120,7 +1136,7 @@ class ClipRenamerApp(QMainWindow):
             elif hasattr(self, 'table_controller'):
                 self.table_controller.auto_fit_columns()
         except Exception as e:
-            print(f"Warning: could not restore UI layout: {e}")
+            logger.info("%s", f"Warning: could not restore UI layout: {e}")
         finally:
             self._update_empty_state()
 
@@ -1208,15 +1224,15 @@ class ClipRenamerApp(QMainWindow):
         self.history_action = self._make_action("history", "&View Rename History")
         self.history_action.triggered.connect(self.show_history_window)
 
-        self.res_action = QAction("Use Standard Resolutions (e.g., 2160p)", self)
+        self.res_action = QAction("Use standard resolutions (e.g., 2160p)", self)
         self.res_action.setCheckable(True)
         self.res_action.setChecked(True)
 
-        self.media_format_action = QAction("Include Media Format (HDR/DoVi)", self)
+        self.media_format_action = QAction("Include media format (HDR/DoVi)", self)
         self.media_format_action.setCheckable(True)
         self.media_format_action.setChecked(True)
 
-        self.nfo_generation_action = QAction("Generate .NFO Files on Rename", self)
+        self.nfo_generation_action = QAction("Generate .NFO files on rename", self)
         self.nfo_generation_action.setCheckable(True)
         self.nfo_generation_action.setChecked(self.generate_nfo)  # Use loaded setting
         self.nfo_generation_action.triggered.connect(self.toggle_nfo_generation)
@@ -1396,7 +1412,7 @@ class ClipRenamerApp(QMainWindow):
         for act in self.movie_search_mode_actions.values():
             movie_search_menu.addAction(act)
         settings_menu.addSeparator()
-        self.manage_actresses_action = settings_menu.addAction(get_icon("users"), "Manage Actresses…")
+        self.manage_actresses_action = settings_menu.addAction(get_icon("users"), "Manage cast directory…")
         self.manage_actresses_action.setProperty("vectorIcon", "users")
         self.manage_actresses_action.triggered.connect(lambda: self.open_database_manager(initial_tab=1))
         self.templates_action = settings_menu.addAction(get_icon("template"), "Naming Templates && Presets…")
@@ -1946,7 +1962,7 @@ class ClipRenamerApp(QMainWindow):
             "movie": video.movie_name,
             "year": video.year,
             "source": video.source,
-            "heroines": list(video.heroines),
+            "cast": list(video.cast),
             "scene_tag": video.scene_tag,
             "tmdb_movie_id": getattr(video, "tmdb_movie_id", None),
             "media_type": getattr(video, "media_type", None),
@@ -2802,7 +2818,7 @@ class ClipRenamerApp(QMainWindow):
         for clip in panel.bound_clips:
             own = ClipEdit.from_clip(clip)
             diff: Dict[str, Any] = {}
-            for name in ("movie", "year", "source", "heroines", "scene_tag"):
+            for name in ("movie", "year", "source", "cast", "scene_tag"):
                 new_value = getattr(edit, name)
                 if bulk and not new_value:
                     continue
@@ -2926,7 +2942,7 @@ class ClipRenamerApp(QMainWindow):
                     "clip_id": getattr(v, "clip_id", "") or "",
                     "movie": getattr(v, "movie_name", "") or "",
                     "year": getattr(v, "year", "") or "",
-                    "heroines": list(getattr(v, "heroines", []) or []),
+                    "cast": list(getattr(v, "heroines", []) or []),
                     "source": getattr(v, "source", "") or "",
                     "format": media_info.get("media_format", "") or "",
                     "resolution": media_info.get("resolution", "") or "",
@@ -3045,9 +3061,9 @@ class ClipRenamerApp(QMainWindow):
             if "source" in item:
                 matched_video.source = str(item["source"]) if item["source"] is not None else ""
 
-            if "heroines" in item:
-                h = item["heroines"]
-                matched_video.heroines = list(h) if isinstance(h, (list, tuple)) else ([str(h)] if h else [])
+            if "cast" in item:
+                h = item["cast"]
+                matched_video.cast = list(h) if isinstance(h, (list, tuple)) else ([str(h)] if h else [])
 
             if "scene" in item:
                 matched_video.scene_tag = str(item["scene"]) if item["scene"] is not None else ""
@@ -3376,9 +3392,9 @@ class ClipRenamerApp(QMainWindow):
         active_heroines = []
         selected = self.table_controller.selected_videos() if hasattr(self, "table_controller") else []
         if selected and getattr(selected[0], "heroines", None):
-            active_heroines = list(selected[0].heroines)
-        elif hasattr(self, "inspector_panel") and hasattr(self.inspector_panel, "heroines_input"):
-            active_heroines = self.inspector_panel.heroines_input.heroines()
+            active_heroines = list(selected[0].cast)
+        elif hasattr(self, "inspector_panel") and hasattr(self.inspector_panel, "cast_input"):
+            active_heroines = self.inspector_panel.cast_input.cast()
 
         if hasattr(self, "inspector_panel"):
             palette = self.inspector_panel.movie_palette
@@ -3866,13 +3882,13 @@ class ClipRenamerApp(QMainWindow):
             return
 
         edit = self.inspector_panel.effective_edit()
-        heroine_codes = self.rename_engine.match_heroines(edit.heroines)
+        cast_codes = self.rename_engine.match_cast(edit.cast)
         new_filename = self.format_filename(
             edit.movie,
             edit.year,
             video.media_info.get('resolution', ''),
             edit.source,
-            heroine_codes,
+            cast_codes,
             edit.scene_tag,
             video.ext,
             video.media_info.get('media_format', ''),
@@ -3897,7 +3913,7 @@ class ClipRenamerApp(QMainWindow):
         "movie": "title",
         "year": "year",
         "source": "source",
-        "heroines": "cast",
+        "cast": "cast",
         "scene_tag": "scene",
         "tmdb_movie_id": "tmdb_movie_id",
         "media_type": "media_type",
@@ -3937,7 +3953,7 @@ class ClipRenamerApp(QMainWindow):
             "movie": record.movie_title,
             "year": record.year,
             "source": record.source,
-            "heroines": [m.name or m.code for m in record.cast],
+            "cast": [m.name or m.code for m in record.cast],
             "scene_tag": record.scene_tag,
             "tmdb_movie_id": record.tmdb_movie_id,
             "media_type": record.media_type,
@@ -4038,7 +4054,7 @@ class ClipRenamerApp(QMainWindow):
         year: Any,
         resolution: str,
         source: str,
-        heroine_codes: List[str],
+        cast_codes: List[str],
         scene_tag: str,
         ext: str,
         media_format: str = "",
@@ -4051,7 +4067,7 @@ class ClipRenamerApp(QMainWindow):
             year=year,
             resolution=resolution,
             source=source,
-            heroine_codes=heroine_codes,
+            cast_codes=cast_codes,
             scene_tag=scene_tag,
             ext=ext,
             media_format=media_format,
@@ -5368,7 +5384,7 @@ class ClipRenamerApp(QMainWindow):
         path = self.project_session.path
         name = os.path.splitext(os.path.basename(path))[0] if path else "Untitled"
         box = QMessageBox(self)
-        box.setWindowTitle("Unsaved Changes")
+        box.setWindowTitle("Unsaved changes")
         box.setIcon(QMessageBox.Icon.Warning)
         box.setText(f"Save changes to “{name}” before {action}?")
         box.setInformativeText("Your changes will be lost if you don't save them.")
@@ -5518,7 +5534,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if data_dir.mode == "fallback" and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
         box = QMessageBox()
         box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle("Portable Storage Write-Protected")
+        box.setWindowTitle("Portable storage write-protected")
         orig_path = str(data_dir.original_target) if data_dir.original_target else "portable storage"
         box.setText(
             f"Clip Renamer cannot write to your portable data folder:\n"

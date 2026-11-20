@@ -22,7 +22,7 @@ A performer or talent associated with a clip.
 
 ### 3. Naming Template (`TemplateEngine`)
 A structured pattern string defining the destination filename and folder hierarchy.
-- **Tokens:** `{movie}`, `{year}`, `{resolution}` (`{res}`), `{source}`, `{heroines}` (`{heroine}`), `{scene}` (`{scene_tag}`), `{media_format}` (`{format}`), `{duration}`, `{ext}`.
+- **Tokens:** `{movie}`, `{year}`, `{resolution}` (`{res}`), `{source}`, `{cast}`, `{scene}` (`{scene_tag}`), `{media_format}` (`{format}`), `{duration}`, `{ext}`.
 - **Modifiers:** Syntax `:modifier` controlling token formatting:
   - `:dot` — converts spaces/underscores to dots (`"War 2"` ➔ `"War.2"`).
   - `:space` — converts dots/underscores to spaces (`"War.2"` ➔ `"War 2"`).
@@ -127,7 +127,7 @@ Asynchronous technical inspection of video streams via `ffprobe`/`ffmpeg`.
 - **`Design Token`:** A named, theme-aware value (color, spacing, radius, type size) compiled into the application stylesheet; UI code references tokens rather than raw values. _Avoid_: color constant, style variable.
 - **`Studio Theme`:** The application's visual identity, shipped as *Studio Light* (default) and *Studio Dark* — calm LCD-calibrated surfaces with soft tinted selections. _Avoid_: skin, color scheme, day/night mode.
 - **`Media Badge`:** A color-coded chip classifying a clip's technical attributes — `4K`/`1080p`/`720p` resolution and `HDR10`/`DoVi`/`SDR` format. _Avoid_: tag, label.
-- **`Commit Accent`:** The emerald accent reserved exclusively for final commit actions (renaming, applying); all other affirmative affordances use the primary accent. _Avoid_: success color, green.
+- **`Commit Accent`:** Alias of the primary Brand Blue (`#4C8DFF`) accent reserved for the single final commit action per view (renaming, applying); kept as a semantic token alongside `ACCENT_PRIMARY`. _Avoid_: emerald, green.
 - **`Command Bar`:** The main window's top action strip: add/select/remove, search, template selection, and inspector toggle. _Avoid_: toolbar, header bar.
 - **`Clip Inspector Panel`:** The main window's sidebar surface for editing the focused clip — or bulk-editing the selection — with a live output-filename preview. _Avoid_: sidebar, properties pane.
 - **`Style Gallery`:** The standalone visual catalog of tokens, components, and an application-shell mock rendered in both Studio themes; the reference rendering for UI reviews. _Avoid_: showcase, demo app.

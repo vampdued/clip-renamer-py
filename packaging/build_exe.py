@@ -1,0 +1,270 @@
+#!/usr/bin/env python
+"""Build the Windows release package for Video Clip Renamer Pro (PyInstaller).
+
+Run from the repository root::
+
+    uv run --extra dev python packaging/build_exe.py             # onedir + compressed zip + SHA256SUMS (default)
+    uv run --extra dev python packaging/build_exe.py --onefile   # single standalone dist/ClipRenamer.exe
+    uv run --extra dev python packaging/build_exe.py --portable  # include clip-renamer.portable marker
+    uv run --extra dev python packaging/build_exe.py --upx       # enable optional UPX compression (off by default)
+    uv run --extra dev python packaging/build_exe.py --no-zip    # skip creating the release zip archive
+
+The script cleans ``build/``, regenerates ``build/version_info.txt`` from
+``pyproject.toml`` (so Windows file properties show the real version), invokes
+PyInstaller on ``packaging/clip_renamer.spec``, packages a compressed release
+archive, and writes ``dist/SHA256SUMS.txt``.
+
+``ffmpeg`` and ``ffprobe`` are NOT bundled: ``media_utils`` resolves them from
+PATH and shows a tool-availability notice when they are missing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import zipfile
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+SPEC_FILE = REPO_ROOT / "packaging" / "clip_renamer.spec"
+BUILD_DIR = REPO_ROOT / "build"
+DIST_DIR = REPO_ROOT / "dist"
+VERSION_INFO_PATH = BUILD_DIR / "version_info.txt"
+DIST_ONEFILE_EXE = DIST_DIR / "ClipRenamer.exe"
+DIST_ONEDIR_DIR = DIST_DIR / "ClipRenamer"
+DIST_ONEDIR_EXE = DIST_ONEDIR_DIR / "ClipRenamer.exe"
+CHECKSUM_FILE = DIST_DIR / "SHA256SUMS.txt"
+
+VERSION_INFO_TEMPLATE = """\
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=({v0}, {v1}, {v2}, {v3}),
+    prodvers=({v0}, {v1}, {v2}, {v3}),
+    mask=0x3F,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo(
+      [
+        StringTable(
+          "040904B0",
+          [
+            StringStruct("CompanyName", "Clip Renamer"),
+            StringStruct("FileDescription", "Video Clip Renamer Pro"),
+            StringStruct("FileVersion", "{version}"),
+            StringStruct("InternalName", "ClipRenamer"),
+            StringStruct("OriginalFilename", "ClipRenamer.exe"),
+            StringStruct("ProductName", "Video Clip Renamer Pro"),
+            StringStruct("ProductVersion", "{version}"),
+          ],
+        )
+      ]
+    ),
+    VarFileInfo([VarStruct("Translation", [1033, 1200])]),
+  ],
+)
+"""
+
+
+def _project_version() -> str:
+    """Read ``project.version`` from pyproject.toml."""
+    text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    try:
+        import tomllib
+    except ModuleNotFoundError:  # Python 3.10 fallback
+        tomllib = None  # type: ignore[assignment]
+    if tomllib is not None:
+        return str(tomllib.loads(text)["project"]["version"])
+    match = re.search(r'(?m)^version\s*=\s*"([^"]+)"', text)
+    if match is None:
+        raise SystemExit("Could not read project.version from pyproject.toml")
+    return match.group(1)
+
+
+def _version_tuple(version: str) -> tuple[int, int, int, int]:
+    """Turn ``0.10.0`` into the 4-tuple PyInstaller's version resource needs."""
+    parts = [int(p) for p in re.findall(r"\d+", version)][:4]
+    while len(parts) < 4:
+        parts.append(0)
+    return (parts[0], parts[1], parts[2], parts[3])
+
+
+def _write_version_info(version: str) -> None:
+    v0, v1, v2, v3 = _version_tuple(version)
+    VERSION_INFO_PATH.parent.mkdir(parents=True, exist_ok=True)
+    VERSION_INFO_PATH.write_text(
+        VERSION_INFO_TEMPLATE.format(version=version, v0=v0, v1=v1, v2=v2, v3=v3),
+        encoding="utf-8",
+    )
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _create_release_zip(folder: Path, zip_path: Path) -> Path:
+    """Compress the built onedir folder using high-level Deflate compression."""
+    if zip_path.exists():
+        zip_path.unlink()
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        for f in sorted(folder.rglob("*")):
+            if f.is_file():
+                zf.write(f, Path(folder.name) / f.relative_to(folder))
+    return zip_path
+
+
+def _write_checksums(artifacts: list[Path]) -> Path:
+    lines = [f"{_sha256(p)}  {p.name}" for p in artifacts if p.exists()]
+    CHECKSUM_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return CHECKSUM_FILE
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Build the Windows executable and release package for Video Clip Renamer Pro."
+    )
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--onedir",
+        dest="mode",
+        action="store_const",
+        const="onedir",
+        default="onedir",
+        help="Build a fast-startup portable folder (dist/ClipRenamer/ClipRenamer.exe, default).",
+    )
+    group.add_argument(
+        "--onefile",
+        dest="mode",
+        action="store_const",
+        const="onefile",
+        help="Build a single standalone executable (dist/ClipRenamer.exe).",
+    )
+    parser.add_argument(
+        "--upx",
+        action="store_true",
+        help="Enable UPX binary compression (off by default to avoid Windows Defender false positives).",
+    )
+    parser.add_argument(
+        "--portable",
+        action="store_true",
+        help="Include an empty clip-renamer.portable marker beside ClipRenamer.exe (onedir mode).",
+    )
+    parser.add_argument(
+        "--no-zip",
+        action="store_true",
+        help="Skip creating the compressed release .zip archive (onedir mode).",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    build_mode: str = args.mode
+    dist_target = DIST_ONEDIR_EXE if build_mode == "onedir" else DIST_ONEFILE_EXE
+
+    try:
+        from PyInstaller import __version__ as pyinstaller_version
+    except ImportError:
+        print(
+            "PyInstaller is not installed. Run: uv run --extra dev python packaging/build_exe.py",
+            file=sys.stderr,
+        )
+        return 1
+    if not SPEC_FILE.exists():
+        print(f"Spec file not found: {SPEC_FILE}", file=sys.stderr)
+        return 1
+
+    version = _project_version()
+    started = time.monotonic()
+    print(
+        f"Video Clip Renamer Pro {version} (PyInstaller {pyinstaller_version}) "
+        f"[mode={build_mode}, upx={'on' if args.upx else 'off'}]: preparing build..."
+    )
+
+    if BUILD_DIR.exists():
+        shutil.rmtree(BUILD_DIR)
+    if build_mode == "onefile" and DIST_ONEFILE_EXE.exists():
+        DIST_ONEFILE_EXE.unlink()
+    elif build_mode == "onedir" and DIST_ONEDIR_DIR.exists():
+        shutil.rmtree(DIST_ONEDIR_DIR)
+
+    _write_version_info(version)
+
+    command = [
+        sys.executable,
+        "-m",
+        "PyInstaller",
+        str(SPEC_FILE),
+        "--noconfirm",
+        "--clean",
+        "--distpath",
+        str(DIST_DIR),
+        "--workpath",
+        str(BUILD_DIR),
+    ]
+    print("Running:", " ".join(command))
+    env = os.environ.copy()
+    env["CLIP_RENAMER_BUILD_MODE"] = build_mode
+    env["CLIP_RENAMER_UPX"] = "1" if args.upx else "0"
+    result = subprocess.run(command, cwd=REPO_ROOT, env=env)
+    if result.returncode != 0:
+        print("PyInstaller build failed.", file=sys.stderr)
+        return result.returncode
+    if not dist_target.exists():
+        print(f"Build finished but {dist_target} is missing.", file=sys.stderr)
+        return 1
+
+    elapsed = time.monotonic() - started
+    exe_mb = dist_target.stat().st_size / (1024 * 1024)
+    print(f"Build complete in {elapsed:.1f}s: {dist_target} ({exe_mb:.1f} MB)")
+
+    release_artifacts: list[Path] = []
+    if build_mode == "onedir":
+        from data_directory import PORTABLE_TEXT_CONTENT
+
+        portable_txt_path = DIST_ONEDIR_DIR / "portable.txt"
+        portable_txt_path.write_text(PORTABLE_TEXT_CONTENT, encoding="utf-8")
+        if args.portable:
+            (DIST_ONEDIR_DIR / "clip-renamer.portable").write_text("", encoding="utf-8")
+            print(f"Enabled Portable Mode marker: {DIST_ONEDIR_DIR / 'clip-renamer.portable'}")
+
+        folder_size = sum(f.stat().st_size for f in DIST_ONEDIR_DIR.rglob("*") if f.is_file())
+        print(f"Unpacked folder size: {folder_size / (1024 * 1024):.1f} MB")
+
+        if not args.no_zip:
+            suffix = "portable" if args.portable else "win64"
+            zip_path = DIST_DIR / f"ClipRenamer-{version}-{suffix}.zip"
+            _create_release_zip(DIST_ONEDIR_DIR, zip_path)
+            zip_mb = zip_path.stat().st_size / (1024 * 1024)
+            print(f"Release archive: {zip_path} ({zip_mb:.1f} MB)")
+            release_artifacts.append(zip_path)
+    else:
+        release_artifacts.append(DIST_ONEFILE_EXE)
+
+    if release_artifacts:
+        checksums = _write_checksums(release_artifacts)
+        print(f"SHA-256 checksums: {checksums}")
+
+    print("Note: ffmpeg/ffprobe are not bundled; keep them available on system PATH.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

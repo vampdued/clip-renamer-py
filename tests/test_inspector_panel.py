@@ -24,7 +24,7 @@ class FakeClip:
         self.year = ""
         self.source = ""
         self.scene_tag = ""
-        self.heroines: list = []
+        self.cast: list = []
         self.media_info = dict(MEDIA_INFO)
         self.thumbnail_path = None
         self.new_filename = ""
@@ -36,16 +36,16 @@ class FakeClip:
 # --------------------------------------------------------------- ClipEdit ---
 def test_apply_to_writes_every_field_and_reports_changes():
     clip = FakeClip()
-    edit = ClipEdit(movie="Theri", year="2016", source="WEB-DL", scene_tag="fight", heroines=["A", "B"])
+    edit = ClipEdit(movie="Theri", year="2016", source="WEB-DL", scene_tag="fight", cast=["A", "B"])
 
     changed = edit.apply_to(clip)
 
-    assert changed == {"movie", "year", "source", "scene_tag", "heroines"}
+    assert changed == {"movie", "year", "source", "scene_tag", "cast"}
     assert clip.movie_name == "Theri"
     assert clip.year == "2016"
     assert clip.source == "WEB-DL"
     assert clip.scene_tag == "fight"
-    assert clip.heroines == ["A", "B"]
+    assert clip.cast == ["A", "B"]
 
 
 def test_apply_to_reports_only_differing_fields():
@@ -82,17 +82,17 @@ def test_use_original_scene_overrides_the_field():
 
 
 def test_from_clip_round_trips():
-    clip = FakeClip(movie_name="Theri", year="2016", source="WEB-DL", scene_tag="fight", heroines=["A"])
+    clip = FakeClip(movie_name="Theri", year="2016", source="WEB-DL", scene_tag="fight", cast=["A"])
 
     edit = ClipEdit.from_clip(clip)
 
-    assert edit == ClipEdit(movie="Theri", year="2016", source="WEB-DL", scene_tag="fight", heroines=["A"])
+    assert edit == ClipEdit(movie="Theri", year="2016", source="WEB-DL", scene_tag="fight", cast=["A"])
 
 
 def test_display_value_joins_list_fields():
-    clip = FakeClip(heroines=["A", "B"], year="2016")
+    clip = FakeClip(cast=["A", "B"], year="2016")
 
-    assert display_value("heroines", clip) == "A, B"
+    assert display_value("cast", clip) == "A, B"
     assert display_value("year", clip) == "2016"
 
 
@@ -106,22 +106,22 @@ def test_bind_empty_disables_the_form():
     assert panel.focus_clip is None
     assert panel.movie_edit.isEnabled() is False
     assert panel.action_btn.isEnabled() is False
-    assert panel.action_btn.text() == "Update Details"
+    assert panel.action_btn.text() == "Update clip"
 
 
 def test_bind_single_populates_fields_and_metadata():
     panel = ClipInspectorPanel()
-    clip = FakeClip(movie_name="Theri", year="2016", source="WEB-DL", scene_tag="fight", heroines=["A", "B"])
+    clip = FakeClip(movie_name="Theri", year="2016", source="WEB-DL", scene_tag="fight", cast=["A", "B"])
 
     panel.bind([clip])
 
     assert panel.mode == "single"
     assert panel.focus_clip is clip
     assert panel.movie_edit.text() == "Theri"
-    assert panel.heroines_edit.text() == "A, B"
+    assert panel.cast_edit.text() == "A, B"
     assert panel.scene_tag_edit.text() == "fight"
     assert panel.resolution_label.text() == "1080p"
-    assert panel.action_btn.text() == "Update Selected Clip"
+    assert panel.action_btn.text() == "Update clip"
     assert panel.bulk_use_original_for_scene_checkbox.isHidden()
 
 
@@ -139,7 +139,7 @@ def test_bind_bulk_detects_shared_and_mixed_values():
     # Differing value is cleared and flagged instead of silently picked.
     assert panel.source_edit.text() == ""
     assert panel.source_edit.placeholderText() == "Mixed"
-    assert panel.action_btn.text() == "Apply to All 2 Selected Clips"
+    assert panel.action_btn.text() == "Apply to 2 clips"
 
 
 def test_bind_bulk_treats_a_missing_value_as_mixed():
@@ -183,9 +183,9 @@ def test_form_changed_and_edits_applied_signals():
 
 def test_collect_parses_heroines_list():
     panel = ClipInspectorPanel()
-    panel.heroines_edit.setText("A, B ,  C, ")
+    panel.cast_edit.setText("A, B ,  C, ")
 
-    assert panel.collect().heroines == ["A", "B", "C"]
+    assert panel.collect().cast == ["A", "B", "C"]
 
 
 def test_use_original_scene_toggle_disables_scene_field():
@@ -287,7 +287,7 @@ def test_heroines_browse_button_sits_alongside_input():
     assert hasattr(panel, "browse_heroines_btn")
     assert panel.browse_heroines_btn.width() == 26
     assert panel.browse_heroines_btn.height() == 26
-    assert panel.heroines_input.minimumHeight() == 28
+    assert panel.cast_input.minimumHeight() == 28
 
 
 def test_bind_single_shows_start_of_long_movie_title():

@@ -34,7 +34,7 @@ class ClipTableController(QObject):
     COL_RESOLUTION = 3
     COL_SOURCE = 4
     COL_MEDIA_FORMAT = 5
-    COL_HEROINES = 6
+    COL_CAST = 6
     COL_SCENE = 7
     COL_DURATION = 8
     COL_NEW_NAME = 9
@@ -49,7 +49,7 @@ class ClipTableController(QObject):
         (COL_RESOLUTION, "resolution", "Resolution", False),
         (COL_SOURCE, "source", "Source", False),
         (COL_MEDIA_FORMAT, "format", "Format", False),
-        (COL_HEROINES, "heroines", "Heroines", False),
+        (COL_CAST, "cast", "Cast", False),
         (COL_SCENE, "scene", "Scene", False),
         (COL_DURATION, "duration", "Duration", False),
         (COL_NEW_NAME, "new_name", "New Name", False),
@@ -118,7 +118,7 @@ class ClipTableController(QObject):
                 "Res",
                 "Source",
                 "Format",
-                "Heroines",
+                "Cast",
                 "Scene",
                 "Duration",
                 "New Name",
@@ -136,7 +136,7 @@ class ClipTableController(QObject):
             self.COL_MOVIE,
             self.COL_YEAR,
             self.COL_SOURCE,
-            self.COL_HEROINES,
+            self.COL_CAST,
             self.COL_SCENE,
         }
 
@@ -224,7 +224,7 @@ class ClipTableController(QObject):
         "movie": COL_MOVIE,
         "year": COL_YEAR,
         "source": COL_SOURCE,
-        "heroines": COL_HEROINES,
+        "cast": COL_CAST,
         "scene_tag": COL_SCENE,
     }
 
@@ -354,14 +354,14 @@ class ClipTableController(QObject):
         flex_weights = {
             self.COL_ORIGINAL: 0.28,
             self.COL_MOVIE: 0.22,
-            self.COL_HEROINES: 0.18,
+            self.COL_CAST: 0.18,
             self.COL_SCENE: 0.14,
             self.COL_NEW_NAME: 0.18,
         }
         min_flex = {
             self.COL_ORIGINAL: 100,
             self.COL_MOVIE: 90,
-            self.COL_HEROINES: 80,
+            self.COL_CAST: 80,
             self.COL_SCENE: 60,
             self.COL_NEW_NAME: 90,
         }
@@ -436,7 +436,7 @@ class ClipTableController(QObject):
         movie_item = self.table.item(row, self.COL_MOVIE)
         year_item = self.table.item(row, self.COL_YEAR)
         source_item = self.table.item(row, self.COL_SOURCE)
-        heroines_item = self.table.item(row, self.COL_HEROINES)
+        heroines_item = self.table.item(row, self.COL_CAST)
         scene_item = self.table.item(row, self.COL_SCENE)
         if movie_item is not None:
             video.movie_name = movie_item.text()
@@ -449,7 +449,7 @@ class ClipTableController(QObject):
                 source_item.setText(video.source)
                 self.table.blockSignals(blocked)
         if heroines_item is not None:
-            video.heroines = [h.strip() for h in heroines_item.text().split(",") if h.strip()]
+            video.cast = [h.strip() for h in heroines_item.text().split(",") if h.strip()]
         if scene_item is not None:
             video.scene_tag = scene_item.text()
         return video
@@ -532,7 +532,7 @@ class ClipTableController(QObject):
         from ui.widgets.completer_edit import CommaSeparatedCompleterLineEdit
 
         for row in range(self.table.rowCount()):
-            heroine_cell = self.table.cellWidget(row, self.COL_HEROINES)
+            heroine_cell = self.table.cellWidget(row, self.COL_CAST)
             if isinstance(heroine_cell, CommaSeparatedCompleterLineEdit):
                 heroine_cell.autocomplete_list = heroine_names
                 heroine_cell.heroine_data = heroine_data
@@ -581,8 +581,8 @@ class ClipTableController(QObject):
             align_center=True,
         )
         set_or_update(
-            self.COL_HEROINES,
-            ", ".join(video.heroines),
+            self.COL_CAST,
+            ", ".join(video.cast),
             editable=True,
         )
         set_or_update(self.COL_SCENE, video.scene_tag, editable=True)
@@ -753,7 +753,7 @@ class ClipTableController(QObject):
                 or query in video.movie_name.lower()
                 or query in video.year.lower()
                 or query in video.source.lower()
-                or any(query in h.lower() for h in video.heroines)
+                or any(query in h.lower() for h in video.cast)
                 or query in video.scene_tag.lower()
                 or query in video.new_filename.lower()
             )
@@ -837,13 +837,13 @@ class ClipTableController(QObject):
         pattern = template_pattern if template_pattern is not None else self._template_pattern
         inc_fmt = include_media_format if include_media_format is not None else self._include_media_format
 
-        heroine_codes = self.rename_engine.match_heroines(video.heroines)
+        cast_codes = self.rename_engine.match_cast(video.cast)
         new_name = self.rename_engine.format_filename(
             movie=video.movie_name,
             year=video.year,
             resolution=video.media_info.get("resolution", ""),
             source=video.source,
-            heroine_codes=heroine_codes,
+            cast_codes=cast_codes,
             scene_tag=video.scene_tag,
             ext=video.ext,
             media_format=video.media_info.get("media_format", ""),
@@ -873,13 +873,13 @@ class ClipTableController(QObject):
 
         self.table.blockSignals(True)
         for video in self.video_files:
-            heroine_codes = self.rename_engine.match_heroines(video.heroines)
+            cast_codes = self.rename_engine.match_cast(video.cast)
             new_name = self.rename_engine.format_filename(
                 movie=video.movie_name,
                 year=video.year,
                 resolution=video.media_info.get("resolution", ""),
                 source=video.source,
-                heroine_codes=heroine_codes,
+                cast_codes=cast_codes,
                 scene_tag=video.scene_tag,
                 ext=video.ext,
                 media_format=video.media_info.get("media_format", ""),
@@ -972,11 +972,11 @@ class ClipTableController(QObject):
                 blocked = self.table.blockSignals(True)
                 item.setText(video.source)
                 self.table.blockSignals(blocked)
-        elif column == self.COL_HEROINES:
+        elif column == self.COL_CAST:
             new_heroines = [h.strip() for h in new_value.split(",") if h.strip()]
-            if video.heroines != new_heroines:
-                field, old_value = "heroines", list(video.heroines)
-                video.heroines = new_heroines
+            if video.cast != new_heroines:
+                field, old_value = "cast", list(video.cast)
+                video.cast = new_heroines
                 changed = True
         elif column == self.COL_SCENE and video.scene_tag != new_value:
             field, old_value = "scene_tag", video.scene_tag
@@ -1187,8 +1187,8 @@ class ClipTableController(QObject):
             return lambda v: (v.source or "").lower()
         elif col == self.COL_MEDIA_FORMAT:
             return lambda v: (v.media_info.get("media_format", "")).lower()
-        elif col == self.COL_HEROINES:
-            return lambda v: self._natural_key(", ".join(v.heroines))
+        elif col == self.COL_CAST:
+            return lambda v: self._natural_key(", ".join(v.cast))
         elif col == self.COL_SCENE:
             return lambda v: self._natural_key(v.scene_tag)
         elif col == self.COL_DURATION:
@@ -1224,7 +1224,7 @@ class ClipTableController(QObject):
                 action.triggered.connect(lambda checked=False, c=col_id: self.set_column_visible(c, checked))
 
         menu.addSeparator()
-        reset_action = menu.addAction("Reset Column Visibility")
+        reset_action = menu.addAction("Reset column visibility")
         reset_action.triggered.connect(self.reset_column_visibility)
 
     def create_column_menu(self, parent=None):

@@ -167,7 +167,7 @@ def test_footer_buttons_modernization_and_selection_reactivity(renamer_window):
     assert history_btn.property("buttonSize") == "sm"
 
     # Initial state (0 files loaded)
-    assert rename_btn.text() == "Rename Selected"
+    assert rename_btn.text() == "Rename selected"
     assert not rename_btn.isEnabled()
 
     # Add 3 videos
@@ -176,7 +176,7 @@ def test_footer_buttons_modernization_and_selection_reactivity(renamer_window):
         renamer_window._add_video_to_table(v)
 
     renamer_window.update_selection_counter()
-    assert rename_btn.text() == "Rename Selected"
+    assert rename_btn.text() == "Rename selected"
     assert not rename_btn.isEnabled()
 
     # Select 2 rows
@@ -189,13 +189,13 @@ def test_footer_buttons_modernization_and_selection_reactivity(renamer_window):
     table.selectionModel().select(table.model().index(1, 0), flags)
     renamer_window.update_selection_counter()
 
-    assert rename_btn.text() == "Rename Selected (2)"
+    assert rename_btn.text() == "Rename selected (2)"
     assert rename_btn.isEnabled()
 
     # Clear selection
     table.clearSelection()
     renamer_window.update_selection_counter()
-    assert rename_btn.text() == "Rename Selected"
+    assert rename_btn.text() == "Rename selected"
     assert not rename_btn.isEnabled()
 
 
@@ -221,9 +221,9 @@ def test_native_six_menu_hierarchy(renamer_window):
     edit_action_texts = [a.text() for a in edit_menu.actions() if not a.isSeparator()]
     assert any("Undo" in t for t in edit_action_texts)
     assert any("Redo" in t for t in edit_action_texts)
-    assert any("Select All" in t for t in edit_action_texts)
-    assert any("Select None" in t for t in edit_action_texts)
-    assert any("Invert Selection" in t for t in edit_action_texts)
+    assert any("Select all" in t for t in edit_action_texts)
+    assert any("Select none" in t for t in edit_action_texts)
+    assert any("Invert selection" in t for t in edit_action_texts)
     assert any("Remove Selected Clips" in t for t in edit_action_texts)
 
     # 3. View Menu & Columns Submenu
@@ -238,7 +238,7 @@ def test_native_six_menu_hierarchy(renamer_window):
     col_actions = [a.text() for a in renamer_window.columns_menu.actions() if not a.isSeparator()]
     assert "Original (Locked)" in col_actions
     assert "Movie/Series" in col_actions
-    assert "Reset Column Visibility" in col_actions
+    assert "Reset column visibility" in col_actions
 
     # 4. Tools Menu
     tools_menu = actions[3].menu()
@@ -254,7 +254,7 @@ def test_native_six_menu_hierarchy(renamer_window):
     settings_action_texts = [a.text() for a in settings_menu.actions() if not a.isSeparator()]
     assert any("Theme" in t for t in settings_action_texts)
     assert any("Collision" in t for t in settings_action_texts)
-    assert any("Manage Actresses" in t for t in settings_action_texts)
+    assert any("Manage cast directory" in t for t in settings_action_texts)
     assert any("Naming Templates" in t for t in settings_action_texts)
     assert any("TMDB" in t for t in settings_action_texts)
     assert any("Library Catalogue" in t for t in settings_action_texts)

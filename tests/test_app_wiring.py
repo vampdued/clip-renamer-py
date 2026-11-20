@@ -67,8 +67,8 @@ def test_picking_an_actress_writes_to_the_database_not_a_json_file(tmp_path, mon
         assert row.code == "TMDB12345"
         assert row.tmdb_id == 12345
         # No JSON codebook anywhere: not in the data dir, not in the cwd.
-        assert not (tmp_path / "data" / "heroine_codes.json").exists()
-        assert not (working / "heroine_codes.json").exists()
+        assert not (tmp_path / "data" / "cast_codes.json").exists()
+        assert not (working / "cast_codes.json").exists()
     finally:
         window.close()
 
@@ -277,7 +277,7 @@ def test_recording_a_renamed_clip_keeps_source_and_destination(renamer_app, tmp_
     video = VideoFile(str(source))
     video.movie_name = "Pushpa The Rise"
     video.year = "2021"
-    video.heroines = ["Rashmika Mandanna"]
+    video.cast = ["Rashmika Mandanna"]
     video.scene_tag = "Climax"
 
     renamer_app._record_clip(video, current_path=str(destination), original_path=str(source), renamed=True)

@@ -50,6 +50,7 @@ class ColorTokens:
     ACCENT_COMMIT: str  # reserved strictly for final rename/apply actions
     ACCENT_COMMIT_HOVER: str
     ACCENT_DANGER: str
+    ACCENT_DANGER_FILL: str  # AA-compliant solid fill for destructive confirmations
     ACCENT_DANGER_HOVER: str
     ACCENT_WARNING: str  # no _HOVER variant: warning states are static (F-134)
     ACCENT_SUCCESS: str  # kit status green, never blue, for success states
@@ -101,22 +102,23 @@ LIGHT_TOKENS = ColorTokens(
     BG_INSET="#e9ecef",
     BORDER_SUBTLE="#edeff1",
     BORDER_DEFAULT="#e6e8eb",
-    BORDER_STRONG="#c8ccd0",
+    BORDER_STRONG="#8a8f96",
     BORDER_FOCUS="#4c8dff",
     TEXT_PRIMARY="#202124",
     TEXT_SECONDARY="#5f6368",
-    TEXT_MUTED="#6b7076",
+    TEXT_MUTED="#62676e",
     TEXT_DISABLED="#a0a5aa",
     TEXT_ON_ACCENT="#202124",  # charcoal on #4c8dff ≈ 5.03:1 (WCAG AA)
     TEXT_ON_COMMIT="#202124",
-    TEXT_ON_DANGER="#ffffff",  # white on danger hover #b03318 ≈ 6.3:1
+    TEXT_ON_DANGER="#ffffff",  # white on #c2381a = 5.42:1, on #a82e14 = 6.85:1
     ACCENT_PRIMARY="#4c8dff",
     ACCENT_PRIMARY_HOVER="#6aa0ff",
     ACCENT_PRESS="#4888f8",
     ACCENT_COMMIT="#4c8dff",
     ACCENT_COMMIT_HOVER="#6aa0ff",
     ACCENT_DANGER="#c2381a",
-    ACCENT_DANGER_HOVER="#b03318",  # darker(110) of #c2381a
+    ACCENT_DANGER_FILL="#c2381a",
+    ACCENT_DANGER_HOVER="#a82e14",
     ACCENT_WARNING="#8a6500",
     ACCENT_SUCCESS="#1e7a45",
     ACCENT_TEXT="#2b5fd9",  # 5.61:1 on white; raw #4c8dff is only 3.2:1
@@ -161,22 +163,23 @@ DARK_TOKENS = ColorTokens(
     BG_INSET="#1b1c1f",
     BORDER_SUBTLE="#26272b",
     BORDER_DEFAULT="#34363a",
-    BORDER_STRONG="#4f525a",
+    BORDER_STRONG="#676b73",
     BORDER_FOCUS="#4c8dff",
     TEXT_PRIMARY="#f1f3f4",
     TEXT_SECONDARY="#b4b7bc",
-    TEXT_MUTED="#8a8d93",
+    TEXT_MUTED="#93979e",
     TEXT_DISABLED="#5f6368",
     TEXT_ON_ACCENT="#202124",  # charcoal on #4c8dff ≈ 5.03:1 (WCAG AA)
     TEXT_ON_COMMIT="#202124",
-    TEXT_ON_DANGER="#ffffff",  # white on danger hover #c45235 ≈ 4.56:1
+    TEXT_ON_DANGER="#ffffff",  # white on #c93b1c = 5.09:1, on #b23216 = 6.25:1
     ACCENT_PRIMARY="#4c8dff",
     ACCENT_PRIMARY_HOVER="#6aa0ff",
     ACCENT_PRESS="#4888f8",
     ACCENT_COMMIT="#4c8dff",
     ACCENT_COMMIT_HOVER="#6aa0ff",
     ACCENT_DANGER="#ff6a45",
-    ACCENT_DANGER_HOVER="#c45235",  # darker(130) of #ff6a45: white text needs 4.5:1
+    ACCENT_DANGER_FILL="#c93b1c",
+    ACCENT_DANGER_HOVER="#b23216",
     ACCENT_WARNING="#e8b931",
     ACCENT_SUCCESS="#3fb27f",
     ACCENT_TEXT="#4c8dff",  # 5.03:1 on charcoal
@@ -215,7 +218,7 @@ class TypographyTokens:
     FONT_FAMILY_SANS: str = (
         '"Inter", "Segoe UI Variable", "Segoe UI", "Nirmala UI", -apple-system, "SF Pro Text", Roboto, sans-serif'
     )
-    FONT_FAMILY_MONO: str = '"Consolas", "Cascadia Code", "JetBrains Mono", "Courier New", monospace'
+    FONT_FAMILY_MONO: str = '"JetBrains Mono", "Cascadia Code", "Consolas", "Courier New", monospace'
 
     SIZE_DISPLAY: int = 18
     SIZE_SECTION: int = 15

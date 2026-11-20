@@ -1,22 +1,25 @@
 # Building and smoke-testing the Windows executable
 
-Personal-use packaging: a lean, single-file PyInstaller build (`onefile`) by default, or an optional `onedir` folder — no signing, no installer. `ffmpeg` / `ffprobe` are **never bundled**; they must be on `PATH` for probing to work. Unused Qt subsystems and translations are pruned for minimum file footprint (~52 MB standalone executable).
+Personal-use packaging: a fast-startup PyInstaller folder build (`--onedir`, default) plus a compressed release `.zip` and `SHA256SUMS.txt`, or an optional single-file build (`--onefile`) — no signing, no installer. `ffmpeg` / `ffprobe` are **never bundled**; they must be on `PATH` for probing to work. Unused Qt subsystems, plugins, and `.qm` translations are pruned for a smaller footprint.
 
-> **Decided, not yet the script default (E1 + E3):** the release build is the onedir folder plus portable data — build with `uv run --extra dev python scripts/build_exe.py --onedir`, which automatically generates `dist/ClipRenamer/portable.txt`. When present, all application state (databases, settings, caches, logs) is kept in the dedicated `ClipRenamerData/` subfolder beside the executable (`--data-dir` / `CLIP_RENAMER_DATA_DIR` override it; the TMDB token stays in the OS keyring; ffmpeg/ffprobe stay PATH-only). Do not change the onefile-default lines above until `scripts/build_exe.py` itself changes its default; they describe the script as it stands.
+When `portable.txt` (generated automatically in `--onedir` builds) or legacy `clip-renamer.portable` sits beside `ClipRenamer.exe`, all application state (databases, settings, caches, logs, projects) is kept in the `ClipRenamerData/` subfolder beside the executable (`--data-dir` / `CLIP_RENAMER_DATA_DIR` override it; the TMDB token stays in the OS keyring; `ffmpeg`/`ffprobe` stay PATH-only).
 
 ## Build
 
 ```powershell
-uv run --extra dev python scripts/build_exe.py          # onefile (default)
-uv run --extra dev python scripts/build_exe.py --onedir # onedir folder (optional)
+uv run --extra dev python packaging/build_exe.py             # onedir + compressed .zip + SHA256SUMS.txt (default)
+uv run --extra dev python packaging/build_exe.py --onefile   # single standalone dist/ClipRenamer.exe
+uv run --extra dev python packaging/build_exe.py --portable  # also include legacy clip-renamer.portable marker
+uv run --extra dev python packaging/build_exe.py --upx       # optional UPX compression (off by default to avoid AV false positives)
+uv run --extra dev python packaging/build_exe.py --no-zip    # skip creating the release .zip archive
 ```
 
-- Runs PyInstaller against `clip_renamer.spec`; cleans `build/` first.
-- Writes the version resource from `pyproject.toml`, so packaged metadata follows the project version.
-- Output: `dist/ClipRenamer.exe` (single standalone executable by default) or `dist/ClipRenamer/ClipRenamer.exe` (with `--onedir`).
-- `build/` and `dist/` are gitignored: the exe is a build artefact, not source.
+- Runs PyInstaller against `packaging/clip_renamer.spec`; cleans `build/` first.
+- Writes `build/version_info.txt` from `pyproject.toml`, so Windows file properties follow the project version (`0.10.0`).
+- Default output: `dist/ClipRenamer/ClipRenamer.exe` (with `portable.txt`), `dist/ClipRenamer-<version>-win64.zip`, and `dist/SHA256SUMS.txt`. With `--onefile`: `dist/ClipRenamer.exe` and `dist/SHA256SUMS.txt`.
+- `build/` and `dist/` are gitignored: the exe and release archives are build artefacts, not source.
 
-Expect the script to end with `Build complete: ...\dist\ClipRenamer.exe (52.2 MB)` and the ffmpeg reminder. A cold build takes a couple of minutes.
+A cold build takes a couple of minutes.
 
 ## Automated checks (before every build)
 
@@ -35,10 +38,12 @@ Run the exe against a throwaway Data Directory — never your real one:
 $smoke = Join-Path $env:TEMP "clip-renamer-exe-smoke"
 Remove-Item -Recurse -Force $smoke -ErrorAction SilentlyContinue
 $env:QT_QPA_PLATFORM = "offscreen"   # omit to watch the real window
-dist\ClipRenamer.exe --data-dir $smoke
+dist\ClipRenamer\ClipRenamer.exe --data-dir $smoke
 ```
 
-The first frozen launch takes ~15–30 s (unpack + SQLite init); later launches are fast. Checklist:
+*(For an `--onefile` build, substitute `dist\ClipRenamer.exe` for `dist\ClipRenamer\ClipRenamer.exe` in the launch and version-check commands.)*
+
+The `--onedir` build starts in ~1 second (no temp-folder extraction). Checklist:
 
 1. The process stays alive, and `<smoke>\app.log` shows `Tool detect: ffmpeg_available=True ffprobe_available=True` with no `ERROR` / `Traceback` lines.
 2. The Data Directory layout appears: `app.log`, `clip_renamer.db` (+ `-wal` / `-shm`), `tmdb_cache.db` (+ `-wal` / `-shm`), `thumbnails\`, and `projects\` (`settings.json` appears after the first clean close — this smoke kills the process). While a session has unsaved changes, `recovery.crproj` sits in the Data Directory root; it disappears on a clean close.
@@ -49,7 +54,7 @@ The first frozen launch takes ~15–30 s (unpack + SQLite init); later launches 
    # [(1,), (2,), (3,), (4,), (5,), (6,), (7,), (8,), (9,), (10,)]
    ```
 
-4. Windows shows the packaged version: `(Get-Item dist\ClipRenamer.exe).VersionInfo.FileVersion` matches `pyproject.toml`. For an `--onedir` build, substitute `dist\ClipRenamer\ClipRenamer.exe` for `dist\ClipRenamer.exe` in this step and in the launch command above.
+4. Windows shows the packaged version: `(Get-Item dist\ClipRenamer\ClipRenamer.exe).VersionInfo.FileVersion` matches `pyproject.toml`.
 5. Manual pass in the real window (no `QT_QPA_PLATFORM` override):
    - Launch is blank (`Untitled`); nothing auto-reopens.
    - Add clips → probe completes; rename a batch → **Ctrl+Z** restores the originals → **Ctrl+Y** re-applies them.
@@ -62,5 +67,5 @@ The first frozen launch takes ~15–30 s (unpack + SQLite init); later launches 
 
 ## Notes
 
-- Existing databases migrate in place on first launch (the `rename_item_undo_state` migration adds `rename_items.undo_state` and backfills sealed batches; additive and safe). The ledger is tracked by migration **name**: a database shared with other feature branches — whose ledgers carry versions 4-6 under different names — still receives every migration it is missing.
+- Existing databases migrate in place on first launch (the `rename_item_undo_state` migration adds `rename_items.undo_state` and backfills sealed batches; additive and safe). The ledger is tracked by migration **name**: a database shared with other feature branches — whose ledgers carry versions 4–6 under different names — still receives every migration it is missing.
 - The legacy-migration pass is skipped when the Data Directory is under `%TEMP%`, so smoke tests never touch real data.

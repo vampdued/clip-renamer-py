@@ -16,7 +16,7 @@ from actress_resolver import ActressResolver, ResolvedActress
 from database.actress_repo import ActressModel, ActressRepository
 from database.clip_repo import CastMember, ClipRecorder, ClipRepository
 from database.connection import AppDatabase
-from rename_engine import RenameEngine, match_heroines
+from rename_engine import RenameEngine, match_cast
 
 
 @pytest.fixture
@@ -128,7 +128,7 @@ def test_alias_collision_first_wins(temp_db):
     assert ActressResolver(actress_repo=repo).code_for("sam") == "HN1"
 
 
-# --- codes_for: the match_heroines contract ---------------------------------
+# --- codes_for: the match_cast contract ---------------------------------
 
 
 def test_codes_for_dedupes_sorts_and_skips_blanks(repo):
@@ -141,22 +141,22 @@ def test_codes_for_no_data_initials_fallback(temp_db):
     assert r.codes_for(["ab", "cd"]) == ["AB", "CD"]
 
 
-def test_module_match_heroines_unchanged(repo, tmp_path):
+def test_module_match_cast_unchanged(repo, tmp_path):
     # The public function keeps its semantics, now repo-backed.
-    assert match_heroines(["Deepika Padukone"], actress_repo=repo) == ["HN1"]
-    assert match_heroines(["dp"], actress_repo=repo) == ["HN1"]
-    assert match_heroines(["deepika padukon"], actress_repo=repo) == ["HN1"]
-    assert match_heroines(["Nobody Xyz"], actress_repo=repo) == []
+    assert match_cast(["Deepika Padukone"], actress_repo=repo) == ["HN1"]
+    assert match_cast(["dp"], actress_repo=repo) == ["HN1"]
+    assert match_cast(["deepika padukon"], actress_repo=repo) == ["HN1"]
+    assert match_cast(["Nobody Xyz"], actress_repo=repo) == []
     empty_db = AppDatabase(os.path.join(str(tmp_path), "empty.db"))
     try:
-        assert match_heroines(["ab", "cd"], actress_repo=ActressRepository(empty_db)) == ["AB", "CD"]
+        assert match_cast(["ab", "cd"], actress_repo=ActressRepository(empty_db)) == ["AB", "CD"]
     finally:
         empty_db.close()
 
 
-def test_engine_match_heroines_uses_owned_resolver(repo):
+def test_engine_match_cast_uses_owned_resolver(repo):
     engine = RenameEngine(actress_repo=repo)
-    assert engine.match_heroines(["Alia Bhatt", "dp"]) == ["HN1", "HN2"]
+    assert engine.match_cast(["Alia Bhatt", "dp"]) == ["HN1", "HN2"]
     assert isinstance(engine.resolver, ActressResolver)
 
 
@@ -195,10 +195,10 @@ def test_repo_row_changes_are_picked_up_on_count_change(repo):
 
 def test_engine_sees_repo_changes_after_invalidate(repo):
     engine = RenameEngine(actress_repo=repo)
-    assert engine.match_heroines(["dp"]) == ["HN1"]
+    assert engine.match_cast(["dp"]) == ["HN1"]
     repo.upsert(ActressModel(canonical_name="Deepika Padukone", code="TMDB123", aliases=["dp"]))
     engine.resolver.invalidate()
-    assert engine.match_heroines(["dp"]) == ["TMDB123"]
+    assert engine.match_cast(["dp"]) == ["TMDB123"]
 
 
 def test_repo_derived_codebook_cached_by_count(codebook):
@@ -222,7 +222,7 @@ class FakeClip:
         self.movie_name = "Some Movie"
         self.year = "2024"
         self.source = "WEB-DL"
-        self.heroines = heroines
+        self.cast = heroines
         self.scene_tag = ""
         self.media_info = {}
 

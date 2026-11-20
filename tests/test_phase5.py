@@ -313,7 +313,7 @@ def test_templates_detail_revision_changes_with_content(cp):
 
     store = SettingsStore(cp.settings_path)
     cfg = store.load()
-    cfg.custom_naming_presets = {"P5 Preset": "{movie} - {heroines}{ext}"}
+    cfg.custom_naming_presets = {"P5 Preset": "{movie} - {cast}{ext}"}
     assert store.save(cfg) is True
 
     after = op_templates_detail(cp)

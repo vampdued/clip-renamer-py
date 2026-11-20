@@ -170,9 +170,7 @@ class ClipDatabaseDialog(DSDialog):
 
         self.page_label = QLabel("Page 1 of 1 (0 total)")
         self.page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.page_label.setStyleSheet(
-            f"color: {tokens.TEXT_SECONDARY}; font-size: 11px; font-weight: 500; padding: 0 4px;"
-        )
+        self.page_label.setObjectName("PaginationLabel")
 
         self.next_btn = DSButton("", variant="ghost", icon_name="chevron_right", callback=self.next_page)
         self.next_btn.setFixedSize(30, 30)
@@ -186,7 +184,7 @@ class ClipDatabaseDialog(DSDialog):
         master_layout.addLayout(toolbar_layout)
 
         # 2. Filter Pill Bar
-        self.filter_tabs = DSSegmentedTabs(["All Clips", "Online Only", "Offline", "Unpublished", "Conflicts"])
+        self.filter_tabs = DSSegmentedTabs(["All clips", "Online only", "Offline", "Unpublished", "Conflicts"])
         self.filter_tabs.currentChanged.connect(self._on_filter_tab_changed)
         master_layout.addWidget(self.filter_tabs)
 
@@ -194,7 +192,7 @@ class ClipDatabaseDialog(DSDialog):
         self.table = DSTableWidget()
         self.table.setColumnCount(9)
         self.table.setHorizontalHeaderLabels(
-            ["Status", "Clip ID", "Movie Title", "Year", "Scene Tag", "Cast", "Resolution", "Format", "V.FaP"]
+            ["Status", "Clip ID", "Movie title", "Year", "Scene tag", "Cast", "Resolution", "Format", "Library"]
         )
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -209,7 +207,7 @@ class ClipDatabaseDialog(DSDialog):
 
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(0, 46)
+        self.table.setColumnWidth(0, 64)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         self.table.setColumnWidth(1, 122)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
@@ -220,7 +218,7 @@ class ClipDatabaseDialog(DSDialog):
         header.setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)
         self.table.setColumnWidth(5, 120)
         header.setSectionResizeMode(6, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(6, 75)
+        self.table.setColumnWidth(6, 88)
         header.setSectionResizeMode(7, QHeaderView.ResizeMode.Fixed)
         self.table.setColumnWidth(7, 60)
         header.setSectionResizeMode(8, QHeaderView.ResizeMode.Fixed)
@@ -255,7 +253,7 @@ class ClipDatabaseDialog(DSDialog):
         # Empty Mode Widget
         self.empty_view = QLabel("Select a clip to inspect and edit details.")
         self.empty_view.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_view.setStyleSheet(f"color: {tokens.TEXT_MUTED}; font-size: 13px; padding: 40px 10px;")
+        self.empty_view.setObjectName("DrawerEmptyView")
         self.drawer_layout.addWidget(self.empty_view)
 
         # ------------------------------------------------------------------
@@ -272,9 +270,7 @@ class ClipDatabaseDialog(DSDialog):
         id_row.setAlignment(Qt.AlignmentFlag.AlignVCenter)
 
         self.clip_id_display = QLabel("—")
-        self.clip_id_display.setStyleSheet(
-            f"font-family: Consolas, monospace; font-size: 14px; font-weight: 700; color: {tokens.TEXT_PRIMARY};"
-        )
+        self.clip_id_display.setObjectName("ClipIdDisplay")
         id_row.addWidget(self.clip_id_display)
 
         self.copy_id_btn = DSButton("", variant="ghost", icon_name="copy", callback=self._copy_clip_id)
@@ -345,7 +341,7 @@ class ClipDatabaseDialog(DSDialog):
         form_layout.setSpacing(4)
 
         form_layout.addWidget(self._create_field_label("MOVIE TITLE"))
-        self.title_input = DSLineEdit(placeholder="Movie Title")
+        self.title_input = DSLineEdit(placeholder="Movie title")
         self.title_input.textChanged.connect(self._on_field_changed)
         form_layout.addWidget(self.title_input)
 
@@ -360,7 +356,7 @@ class ClipDatabaseDialog(DSDialog):
         form_layout.addWidget(self.cast_input)
 
         form_layout.addWidget(self._create_field_label("SCENE TAG"))
-        self.scene_input = DSLineEdit(placeholder="Scene Tag")
+        self.scene_input = DSLineEdit(placeholder="Scene tag")
         self.scene_input.textChanged.connect(self._on_field_changed)
         form_layout.addWidget(self.scene_input)
 
@@ -374,7 +370,7 @@ class ClipDatabaseDialog(DSDialog):
         # 5. Form Actions (Save / Discard)
         single_btn_layout = QHBoxLayout()
         single_btn_layout.setSpacing(6)
-        self.save_btn = DSButton("Save Changes", variant="primary", icon_name="check", callback=self.save_single_edit)
+        self.save_btn = DSButton("Save changes", variant="primary", icon_name="check", callback=self.save_single_edit)
         self.save_btn.setEnabled(False)
         self.discard_btn = DSButton("Discard", variant="ghost", icon_name="undo", callback=self.discard_edits)
         self.discard_btn.setEnabled(False)
@@ -385,12 +381,12 @@ class ClipDatabaseDialog(DSDialog):
         # 6. Hairline Divider
         divider = QFrame()
         divider.setFixedHeight(1)
-        divider.setStyleSheet(f"background-color: {tokens.BORDER_SUBTLE}; border: none; margin: 6px 0;")
+        divider.setObjectName("DrawerDivider")
         single_layout.addWidget(divider)
 
         # 7. Bridge Actions
         single_layout.addWidget(self._create_field_label("RECORD BRIDGES"))
-        self.single_stage_btn = DSButton("Stage into Rename Table", icon_name="stage", callback=self.stage_selected)
+        self.single_stage_btn = DSButton("Add to rename list", icon_name="stage", callback=self.stage_selected)
         self.single_publish_btn = DSButton(
             "Publish to V.FaP...", variant="default", icon_name="database", callback=self.publish_selected
         )
@@ -411,31 +407,27 @@ class ClipDatabaseDialog(DSDialog):
         multi_layout.addWidget(self._create_field_label("BATCH SELECTION"))
 
         self.multi_summary_label = QLabel("0 clips selected")
-        self.multi_summary_label.setStyleSheet(f"font-size: 15px; font-weight: 700; color: {tokens.TEXT_PRIMARY};")
+        self.multi_summary_label.setObjectName("MultiSummaryLabel")
         multi_layout.addWidget(self.multi_summary_label)
 
         # Batch Stats Box
         stats_card = QFrame()
         stats_card.setObjectName("StatsCard")
-        stats_card.setStyleSheet(
-            f"#StatsCard {{ background-color: {tokens.BG_SUBTLE}; border: 1px solid {tokens.BORDER_DEFAULT}; "
-            f"border-radius: 6px; padding: 6px 10px; }} "
-            f"#StatsCard QLabel {{ border: none; background: transparent; }}"
-        )
+        # Styled via #StatsCard in design_system/styles.py
         stats_layout = QVBoxLayout(stats_card)
         stats_layout.setContentsMargins(4, 4, 4, 4)
         stats_layout.setSpacing(4)
 
         self.multi_details_label = QLabel("Aggregate file size: —")
-        self.multi_details_label.setStyleSheet(f"color: {tokens.TEXT_SECONDARY}; font-size: 12px; font-weight: 600;")
+        self.multi_details_label.setObjectName("MultiDetailsLabel")
         stats_layout.addWidget(self.multi_details_label)
 
-        self.multi_presence_label = QLabel("Disk Presence: —")
-        self.multi_presence_label.setStyleSheet(f"color: {tokens.TEXT_MUTED}; font-size: 11px;")
+        self.multi_presence_label = QLabel("File presence: —")
+        self.multi_presence_label.setObjectName("MultiSubLabel")
         stats_layout.addWidget(self.multi_presence_label)
 
-        self.multi_vfap_label = QLabel("V.FaP Status: —")
-        self.multi_vfap_label.setStyleSheet(f"color: {tokens.TEXT_MUTED}; font-size: 11px;")
+        self.multi_vfap_label = QLabel("Library status: —")
+        self.multi_vfap_label.setObjectName("MultiSubLabel")
         stats_layout.addWidget(self.multi_vfap_label)
 
         multi_layout.addWidget(stats_card)
@@ -446,14 +438,14 @@ class ClipDatabaseDialog(DSDialog):
             "Publish reviews conflicts before writing to V.FaP catalogue."
         )
         callout.setWordWrap(True)
-        callout.setStyleSheet(f"color: {tokens.TEXT_MUTED}; font-size: 11px; line-height: 1.4;")
+        callout.setObjectName("DrawerCalloutLabel")
         multi_layout.addWidget(callout)
 
         multi_layout.addStretch(1)
 
         multi_divider = QFrame()
         multi_divider.setFixedHeight(1)
-        multi_divider.setStyleSheet(f"background-color: {tokens.BORDER_SUBTLE}; border: none; margin: 6px 0;")
+        multi_divider.setObjectName("DrawerDivider")
         multi_layout.addWidget(multi_divider)
 
         multi_layout.addWidget(self._create_field_label("BATCH BRIDGES"))
@@ -479,33 +471,21 @@ class ClipDatabaseDialog(DSDialog):
         self.add_action_button("Close", callback=self.close)
 
     def _create_field_label(self, text: str) -> QLabel:
-        tokens = active_tokens()
         lbl = QLabel(text)
-        lbl.setStyleSheet(
-            f"font-size: 10px; font-weight: 700; color: {tokens.TEXT_MUTED}; letter-spacing: 0.5px; margin-top: 2px;"
-        )
+        lbl.setObjectName("DrawerSectionLabel")
         return lbl
 
     def _create_spec_pill(self, tag: str, val: str, tokens: Any) -> tuple[QFrame, QLabel]:
         pill = QFrame()
-        pill.setStyleSheet(
-            f"background-color: {tokens.BG_SUBTLE}; "
-            f"border: 1px solid {tokens.BORDER_DEFAULT}; "
-            f"border-radius: 4px; "
-            f"padding: 2px 6px;"
-        )
+        pill.setObjectName("SpecPill")
         p_layout = QHBoxLayout(pill)
         p_layout.setContentsMargins(0, 0, 0, 0)
         p_layout.setSpacing(4)
 
         t_lbl = QLabel(tag)
-        t_lbl.setStyleSheet(
-            f"color: {tokens.TEXT_MUTED}; font-size: 9px; font-weight: 700; border: none; background: transparent;"
-        )
+        t_lbl.setObjectName("SpecPillTag")
         v_lbl = QLabel(val)
-        v_lbl.setStyleSheet(
-            f"color: {tokens.TEXT_PRIMARY}; font-size: 10px; font-weight: 600; border: none; background: transparent;"
-        )
+        v_lbl.setObjectName("SpecPillVal")
         p_layout.addWidget(t_lbl)
         p_layout.addWidget(v_lbl)
         return pill, v_lbl
@@ -513,7 +493,7 @@ class ClipDatabaseDialog(DSDialog):
     def _copy_clip_id(self) -> None:
         if self.selected_record and self.selected_record.clip_id:
             QApplication.clipboard().setText(self.selected_record.clip_id)
-            self.copy_id_btn.setToolTip("Copied!")
+            self.copy_id_btn.setToolTip("Copied")
             QTimer.singleShot(1500, lambda: self.copy_id_btn.setToolTip("Copy Clip ID to clipboard"))
 
     @staticmethod
@@ -1058,15 +1038,15 @@ class ClipDatabaseDialog(DSDialog):
         if not self.library_path or not os.path.exists(str(self.library_path)):
             QMessageBox.warning(
                 self,
-                "V.FaP Catalogue Not Configured",
-                "Please configure a valid V.FaP catalogue.sqlite path in Settings before publishing.",
+                "Library database not set up",
+                "Select a valid library database file in Settings before publishing.",
             )
             return
 
         try:
             report = inspect_publish_conflicts(selected, self.library_path)
         except Exception as exc:
-            QMessageBox.critical(self, "Preflight Check Failed", f"Could not inspect library catalogue: {exc}")
+            QMessageBox.critical(self, "Publish check failed", f"Could not inspect library catalogue: {exc}")
             return
 
         dlg = PublishPreflightDialog(report, self)

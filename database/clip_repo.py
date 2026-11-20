@@ -191,7 +191,8 @@ class ClipRepository:
 
     def _row_to_model(self, row: Any) -> ClipRecordModel:
         try:
-            cast_data = json.loads(row["cast_json"] or "[]")
+            parsed_cast = json.loads(row["cast_json"] or "[]")
+            cast_data = parsed_cast if isinstance(parsed_cast, list) else []
         except (TypeError, ValueError):
             cast_data = []
         # record_id is selected as `rowid AS record_id` by this repo's own
@@ -226,7 +227,11 @@ class ClipRepository:
             duration=row["duration"],
             source=row["source"],
             scene_tag=row["scene_tag"],
-            cast=[CastMember.from_dict(entry) for entry in cast_data if isinstance(entry, dict)],
+            cast=[
+                CastMember.from_dict(entry)
+                for entry in (cast_data if isinstance(cast_data, list) else [])
+                if isinstance(entry, dict)
+            ],
             size_bytes=row["size_bytes"],
             mtime=row["mtime"],
             renamed_at=row["renamed_at"],
@@ -891,7 +896,7 @@ class ClipRecorder:
             preferred_content_type,
         )
 
-        incoming_names = getattr(clip, "heroines", None)
+        incoming_names = getattr(clip, "cast", None)
         incoming_cast = self._resolve_cast(incoming_names or [])
         cast = incoming_cast or (existing.cast if existing else [])
 

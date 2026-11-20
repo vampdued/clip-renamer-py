@@ -1,4 +1,4 @@
-"""heroine_chips_input.py — Interactive multi-line wrapping token-chips input with codebook autocompletion."""
+"""cast_chips_input.py — Interactive multi-line wrapping token-chips input with codebook autocompletion."""
 
 from __future__ import annotations
 
@@ -53,8 +53,6 @@ class _HeroineChip(QFrame):
         layout.setContentsMargins(6, 2, 4, 2)
         layout.setSpacing(4)
 
-        tokens = active_tokens()
-
         # Optional favourite star
         self._star_label: Optional[QLabel] = None
         if is_favorite:
@@ -70,7 +68,7 @@ class _HeroineChip(QFrame):
         font.setStyleStrategy(QFont.StyleStrategy.PreferQuality | QFont.StyleStrategy.PreferAntialias)
         font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
         name_lbl.setFont(font)
-        name_lbl.setStyleSheet(f"color: {tokens.TEXT_PRIMARY};")
+        name_lbl.setObjectName("CastChipName")
         layout.addWidget(name_lbl)
 
         # Tooltip with codebook details
@@ -122,7 +120,7 @@ class _HeroineChip(QFrame):
         return super().eventFilter(watched, event)
 
 
-class _InlineHeroineEdit(QLineEdit):
+class _InlineCastEdit(QLineEdit):
     """Minimal borderless line edit positioned inside the flow layout for fast typing."""
 
     commitRequested = Signal(str)
@@ -277,9 +275,9 @@ class _InlineHeroineEdit(QLineEdit):
             self._popup.addItem(entry)
 
         self._popup.setCurrentRow(0)
-        # Anchor popup across the full width of the parent HeroineChipsInput container
+        # Anchor popup across the full width of the parent CastChipsInput container
         container: Optional[QWidget] = self.parentWidget()
-        while container and not isinstance(container, HeroineChipsInput):
+        while container and not isinstance(container, CastChipsInput):
             container = container.parentWidget()
 
         if container is not None:
@@ -307,7 +305,7 @@ class _InlineHeroineEdit(QLineEdit):
             self.itemChosen.emit(data)
 
 
-class HeroineChipsInput(QFrame):
+class CastChipsInput(QFrame):
     """A responsive multi-line wrapping token-chips input with embedded typing and a browse action."""
 
     chipsChanged = Signal()
@@ -324,7 +322,7 @@ class HeroineChipsInput(QFrame):
         tmdb_client: Any = None,
     ):
         super().__init__(parent)
-        self.setObjectName("HeroineChipsInput")
+        self.setObjectName("CastChipsInput")
         self.setCursor(QCursor(Qt.CursorShape.IBeamCursor))
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.setMinimumHeight(28)
@@ -353,14 +351,14 @@ class HeroineChipsInput(QFrame):
 
         # Mixed state indicator
         self._mixed_lbl = QLabel("(Mixed — click to edit or browse)")
-        self._mixed_lbl.setStyleSheet("color: palette(mid); font-style: italic; font-size: 12px;")
+        self._mixed_lbl.setObjectName("CastMixedLabel")
         self._mixed_lbl.hide()
         self._flow_layout.addWidget(self._mixed_lbl)
 
         # Inline line edit
-        self.inline_edit = _InlineHeroineEdit(self._flow_container)
+        self.inline_edit = _InlineCastEdit(self._flow_container)
         self.inline_edit.set_data(self._heroine_data, self._heroine_names, self._tmdb_cache)
-        self.inline_edit.commitRequested.connect(self.add_heroine)
+        self.inline_edit.commitRequested.connect(self.add_cast_member)
         self.inline_edit.backspaceOnEmpty.connect(self._remove_last_chip)
         self.inline_edit.itemChosen.connect(self.person_chosen.emit)
         self.inline_edit.installEventFilter(self)
@@ -403,15 +401,15 @@ class HeroineChipsInput(QFrame):
     # Chip Management
     # --------------------------------------------------------------------------
 
-    def heroines(self) -> List[str]:
+    def cast(self) -> List[str]:
         """Returns the list of currently assigned heroine names, committing any pending text."""
         pending = self.inline_edit.text().strip().rstrip(",")
         if pending:
-            self.add_heroine(pending)
+            self.add_cast_member(pending)
             self.inline_edit.clear()
         return list(self._heroines)
 
-    def set_heroines(self, names: List[str]) -> None:
+    def set_cast(self, names: List[str]) -> None:
         """Replaces the active chips with the provided heroine names."""
         self._is_mixed = False
         self._mixed_lbl.hide()
@@ -419,7 +417,7 @@ class HeroineChipsInput(QFrame):
         self._rebuild_chips()
         self._notify_changed()
 
-    def add_heroine(self, name: str) -> None:
+    def add_cast_member(self, name: str) -> None:
         """Appends a new heroine chip if not already present."""
         clean = name.strip()
         if not clean:
@@ -436,7 +434,7 @@ class HeroineChipsInput(QFrame):
             self._rebuild_chips()
             self._notify_changed()
 
-    def remove_heroine(self, name: str) -> None:
+    def remove_cast_member(self, name: str) -> None:
         """Removes a heroine chip by name."""
         clean = name.strip().lower()
         self._heroines = [h for h in self._heroines if h.strip().lower() != clean]
@@ -450,9 +448,9 @@ class HeroineChipsInput(QFrame):
             return
         lower_names = {h.lower() for h in self._heroines}
         if clean.lower() in lower_names:
-            self.remove_heroine(clean)
+            self.remove_cast_member(clean)
         else:
-            self.add_heroine(clean)
+            self.add_cast_member(clean)
 
     def set_mixed(self, mixed: bool) -> None:
         """Puts the input into a mixed multi-clip state."""
@@ -473,7 +471,7 @@ class HeroineChipsInput(QFrame):
         self._is_mixed = False
         self._mixed_lbl.hide()
         self.inline_edit.clear()
-        self.set_heroines([])
+        self.set_cast([])
 
     def setPlaceholderText(self, placeholder: str) -> None:
         """Sets placeholder text on the embedded inline edit."""
@@ -488,6 +486,8 @@ class HeroineChipsInput(QFrame):
     def _clear_chip_widgets(self) -> None:
         for chip in self._heroine_chips:
             self._flow_layout.removeWidget(chip)
+            chip.hide()
+            chip.setParent(None)
             chip.deleteLater()
         self._heroine_chips.clear()
 
@@ -503,7 +503,7 @@ class HeroineChipsInput(QFrame):
             code = data.get("code")
             aliases = data.get("aliases")
             chip = _HeroineChip(name, is_favorite=is_fav, code=code, aliases=aliases, parent=self._flow_container)
-            chip.removeClicked.connect(self.remove_heroine)
+            chip.removeClicked.connect(self.remove_cast_member)
             self._flow_layout.addWidget(chip)
             self._heroine_chips.append(chip)
 
@@ -512,9 +512,9 @@ class HeroineChipsInput(QFrame):
 
         # Update placeholder
         if not self._heroines:
-            self.inline_edit.setPlaceholderText("Type a name — TMDB search with photos…")
+            self.inline_edit.setPlaceholderText("Search cast…")
         else:
-            self.inline_edit.setPlaceholderText("Add heroine…")
+            self.inline_edit.setPlaceholderText("Add cast…")
 
         self._flow_container.updateGeometry()
 
@@ -534,7 +534,7 @@ class HeroineChipsInput(QFrame):
     def setText(self, val: str) -> None:
         """Accepts a comma-separated string of heroines."""
         names = [n.strip() for n in (val or "").split(",") if n.strip()]
-        self.set_heroines(names)
+        self.set_cast(names)
 
     def set_heroine_data(
         self,

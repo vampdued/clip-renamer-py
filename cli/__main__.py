@@ -231,7 +231,7 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
         op_id="",
     )
     if args.command == "plan":
-        heroines = [h.strip() for h in args.heroines.split(",") if h.strip()] if args.heroines else None
+        cast = [h.strip() for h in args.cast.split(",") if h.strip()] if args.cast else None
         return dispatch(
             cp,
             op_plan,
@@ -242,7 +242,7 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
             collision=args.collision,
             generate_nfo=args.nfo,
             probe=args.probe,
-            heroines=heroines,
+            cast=cast,
             scene=args.scene,
             source=args.source,
             movie=args.movie,

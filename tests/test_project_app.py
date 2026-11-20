@@ -39,7 +39,7 @@ def _add_clip(window, path, *, movie="Round Trip", heroines=None):
     video = VideoFile(str(path))
     video.movie_name = movie
     if heroines:
-        video.heroines = list(heroines)
+        video.cast = list(heroines)
     video.media_info = {
         "resolution": "1080p",
         "duration": "00:01:00",
@@ -99,7 +99,7 @@ def test_launch_is_blank_and_save_as_then_reopen_restores_the_snapshot(app_facto
     assert stored.recipe["generate_nfo"] is False
     assert stored.view["filter_text"] == "round"
     assert stored.clips[0]["movie_name"] == "Round Trip"
-    assert stored.clips[0]["heroines"] == ["Alice"]
+    assert stored.clips[0]["cast"] == ["Alice"]
     assert stored.clips[0]["file_size"] == 10
     assert stored.clips[0]["media_info"]["resolution"] == "1080p"
 
@@ -124,7 +124,7 @@ def test_launch_is_blank_and_save_as_then_reopen_restores_the_snapshot(app_facto
     assert len(clips) == 1
     assert clips[0].filepath == str(clip)
     assert clips[0].movie_name == "Round Trip"
-    assert clips[0].heroines == ["Alice"]
+    assert clips[0].cast == ["Alice"]
     assert clips[0].missing is False
     assert clips[0].media_info["resolution"] == "1080p"  # displayed exactly as saved
     assert probes == []  # stored data is authoritative on open

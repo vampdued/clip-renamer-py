@@ -1360,8 +1360,9 @@ class TmdbCache:
     def _row_to_record(self, row: sqlite3.Row) -> Dict[str, Any]:
         rec = dict(row)
         try:
-            rec["aliases"] = json.loads(rec.get("aliases") or "[]")
-        except ValueError:
+            parsed_aliases = json.loads(rec.get("aliases") or "[]")
+            rec["aliases"] = parsed_aliases if isinstance(parsed_aliases, list) else []
+        except (TypeError, ValueError):
             rec["aliases"] = []
         return rec
 
@@ -1469,8 +1470,9 @@ class TmdbCache:
         rec = dict(row)
         _with_identity_keys(rec)
         try:
-            rec["cast"] = json.loads(rec.get("cast_json") or "[]")
-        except ValueError:
+            parsed_cast = json.loads(rec.get("cast_json") or "[]")
+            rec["cast"] = parsed_cast if isinstance(parsed_cast, list) else []
+        except (TypeError, ValueError):
             rec["cast"] = []
         return rec
 
@@ -1493,7 +1495,7 @@ class TmdbCache:
                     str(movie.get("year", "")),
                     movie.get("poster_path"),
                     movie.get("overview", ""),
-                    json.dumps(movie.get("cast", [])),
+                    json.dumps(movie.get("cast") if isinstance(movie.get("cast"), list) else []),
                     movie.get("fetched_at") or time.strftime("%Y-%m-%dT%H:%M:%S"),
                 ),
             )

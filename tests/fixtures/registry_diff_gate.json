@@ -107,7 +107,7 @@
     "prog": "clip-renamer-cli plan",
     "description": null,
     "epilog": null,
-    "help": "usage: clip-renamer-cli plan [-h] [--data-dir DATA_DIR] [--read-only]\n                             [--pretty] [--yes] [--instance-id INSTANCE_ID]\n                             [--template TEMPLATE]\n                             [--template-pattern TEMPLATE_PATTERN]\n                             [--collision {skip,suffix,overwrite}] [--nfo]\n                             [--probe] [--heroines HEROINES] [--scene SCENE]\n                             [--source SOURCE] [--movie MOVIE] [--year YEAR]\n                             [--recursive]\n                             files [files ...]\n\npositional arguments:\n  files                 Video files and/or directories.\n\noptions:\n  -h, --help            show this help message and exit\n  --data-dir DATA_DIR   Data Directory (default: the app's real one).\n  --read-only           Disable all state-changing operations, even with\n                        --yes.\n  --pretty              Pretty-print JSON output.\n  --yes                 Confirm state-changing operations (execute, undo,\n                        redo, codebook add/edit, clip edit/enrich/publish,\n                        backfill --apply, template add/edit/delete).\n  --instance-id INSTANCE_ID\n                        Target a live GUI instance's data dir for this\n                        invocation (from 'list-instances'; default: this\n                        process's data dir).\n  --template TEMPLATE   Naming preset name (default: the active preset).\n  --template-pattern TEMPLATE_PATTERN\n                        Ad-hoc template pattern (overrides --template).\n  --collision {skip,suffix,overwrite}\n                        Collision strategy (default: skip).\n  --nfo                 Plan Kodi .nfo generation on execute.\n  --probe               Fill media info via ffprobe before planning.\n  --heroines HEROINES   Comma-separated performer names, applied to all files.\n  --scene SCENE         Scene tag, applied to all files.\n  --source SOURCE       Source tag applied to all files — an alias-normalised\n                        vocabulary (e.g. WEB-DL, JHS, BDREMUX); the GUI offers\n                        the same list in its picker. Free text is accepted.\n  --movie MOVIE         Movie title override (e.g. from a TMDB pick).\n  --year YEAR           Release year override.\n  --recursive           Recurse into directories.\n",
+    "help": "usage: clip-renamer-cli plan [-h] [--data-dir DATA_DIR] [--read-only]\n                             [--pretty] [--yes] [--instance-id INSTANCE_ID]\n                             [--template TEMPLATE]\n                             [--template-pattern TEMPLATE_PATTERN]\n                             [--collision {skip,suffix,overwrite}] [--nfo]\n                             [--probe] [--cast CAST] [--scene SCENE]\n                             [--source SOURCE] [--movie MOVIE] [--year YEAR]\n                             [--recursive]\n                             files [files ...]\n\npositional arguments:\n  files                 Video files and/or directories.\n\noptions:\n  -h, --help            show this help message and exit\n  --data-dir DATA_DIR   Data Directory (default: the app's real one).\n  --read-only           Disable all state-changing operations, even with\n                        --yes.\n  --pretty              Pretty-print JSON output.\n  --yes                 Confirm state-changing operations (execute, undo,\n                        redo, codebook add/edit, clip edit/enrich/publish,\n                        backfill --apply, template add/edit/delete).\n  --instance-id INSTANCE_ID\n                        Target a live GUI instance's data dir for this\n                        invocation (from 'list-instances'; default: this\n                        process's data dir).\n  --template TEMPLATE   Naming preset name (default: the active preset).\n  --template-pattern TEMPLATE_PATTERN\n                        Ad-hoc template pattern (overrides --template).\n  --collision {skip,suffix,overwrite}\n                        Collision strategy (default: skip).\n  --nfo                 Plan Kodi .nfo generation on execute.\n  --probe               Fill media info via ffprobe before planning.\n  --cast CAST   Comma-separated cast names, applied to all files.\n  --scene SCENE         Scene tag, applied to all files.\n  --source SOURCE       Source tag applied to all files — an alias-normalised\n                        vocabulary (e.g. WEB-DL, JHS, BDREMUX); the GUI offers\n                        the same list in its picker. Free text is accepted.\n  --movie MOVIE         Movie title override (e.g. from a TMDB pick).\n  --year YEAR           Release year override.\n  --recursive           Recurse into directories.\n",
     "actions": [
      {
       "option_strings": [
@@ -282,16 +282,16 @@
      },
      {
       "option_strings": [
-       "--heroines"
+       "--cast"
       ],
-      "dest": "heroines",
+      "dest": "cast",
       "nargs": null,
       "const": null,
       "default": "None",
       "type": null,
       "choices": null,
       "required": false,
-      "help": "Comma-separated performer names, applied to all files.",
+      "help": "Comma-separated cast names, applied to all files.",
       "metavar": null
      },
      {
@@ -4940,7 +4940,7 @@
     "suffix",
     "--nfo",
     "--probe",
-    "--heroines",
+    "--cast",
     "A,B",
     "--scene",
     "S",
@@ -4956,7 +4956,7 @@
     "collision": "'suffix'",
     "command": "'plan'",
     "files": "['a.mp4']",
-    "heroines": "'A,B'",
+    "cast": "'A,B'",
     "movie": "'M'",
     "nfo": "True",
     "probe": "True",
@@ -5920,7 +5920,7 @@
    }
   },
   "tool_plan": {
-   "signature": "(cp: 'ControlPlane', files: 'List[str]', template: 'Optional[str]' = None, template_pattern: 'Optional[str]' = None, collision: 'str' = 'skip', probe: 'bool' = False, heroines: 'Optional[List[str]]' = None, scene: 'Optional[str]' = None, source: 'Optional[str]' = None, movie: 'Optional[str]' = None, year: 'Optional[str]' = None, recursive: 'bool' = False, generate_nfo: 'bool' = False, instance_id: 'Optional[str]' = None) -> 'str'",
+   "signature": "(cp: 'ControlPlane', files: 'List[str]', template: 'Optional[str]' = None, template_pattern: 'Optional[str]' = None, collision: 'str' = 'skip', probe: 'bool' = False, cast: 'Optional[List[str]]' = None, scene: 'Optional[str]' = None, source: 'Optional[str]' = None, movie: 'Optional[str]' = None, year: 'Optional[str]' = None, recursive: 'bool' = False, generate_nfo: 'bool' = False, instance_id: 'Optional[str]' = None) -> 'str'",
    "doc": "Dry-run: build a Rename Plan as JSON. Saves the plan; never changes media files.\n\n    ``instance_id`` targets another live instance's data dir (default: this\n    process's startup data dir).\n    ",
    "annotations": {
     "cp": "cp: 'ControlPlane'",
@@ -5929,7 +5929,7 @@
     "template_pattern": "template_pattern: 'Optional[str]' = None",
     "collision": "collision: 'str' = 'skip'",
     "probe": "probe: 'bool' = False",
-    "heroines": "heroines: 'Optional[List[str]]' = None",
+    "cast": "cast: 'Optional[List[str]]' = None",
     "scene": "scene: 'Optional[str]' = None",
     "source": "source: 'Optional[str]' = None",
     "movie": "movie: 'Optional[str]' = None",
@@ -6122,7 +6122,7 @@
       "title": "Probe",
       "type": "boolean"
      },
-     "heroines": {
+     "cast": {
       "anyOf": [
        {
         "items": {
@@ -6135,7 +6135,7 @@
        }
       ],
       "default": null,
-      "title": "Heroines"
+      "title": "Cast"
      },
      "scene": {
       "anyOf": [

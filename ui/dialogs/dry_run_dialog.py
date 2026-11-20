@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import os
 from typing import Optional
 
 from PySide6.QtGui import QColor
@@ -15,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from design_system import DSButton, DSDialog
+from design_system import DSButton, DSDialog, get_icon
 from design_system.tokens import active_tokens
 from rename_engine import RenamePlan
 
@@ -25,7 +26,7 @@ class RenamePlanDialog(DSDialog):
 
     def __init__(self, plan: RenamePlan, parent: Optional[QWidget] = None) -> None:
         super().__init__(
-            title="Dry-Run Rename Plan",
+            title="Dry-run rename plan",
             subtitle=self._build_summary_text(plan),
             icon_name="preview",
             parent=parent,
@@ -37,7 +38,7 @@ class RenamePlanDialog(DSDialog):
 
         self.table = QTableWidget()
         self.table.setColumnCount(4)
-        self.table.setHorizontalHeaderLabels(["Original", "Proposed", "Status", "Destination Path"])
+        self.table.setHorizontalHeaderLabels(["Original", "Proposed", "Status", "Destination path"])
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -50,11 +51,14 @@ class RenamePlanDialog(DSDialog):
         self.populate_table()
 
         # Footer: export on the left, commit action on the far right
-        self.export_btn = DSButton("Export Plan", variant="ghost", icon_name="folder", callback=self.export_plan)
+        self.export_btn = DSButton("Export plan", variant="ghost", icon_name="folder", callback=self.export_plan)
         self.footer_layout.insertWidget(0, self.export_btn)
         self.add_action_button("Close", callback=self.reject)
-        self.rename_now_btn = self.add_action_button("Rename Now", variant="commit", callback=self._accept_and_execute)
+        self.rename_now_btn = self.add_action_button(
+            "Rename files", variant="commit", callback=self._accept_and_execute
+        )
         self.rename_now_btn.set_vector_icon("rename")
+        self.rename_now_btn.setFocus()
 
     @staticmethod
     def _build_summary_text(plan: RenamePlan) -> str:
@@ -76,6 +80,9 @@ class RenamePlanDialog(DSDialog):
             self.table.setItem(row, 0, QTableWidgetItem(entry.original_name))
             self.table.setItem(row, 1, QTableWidgetItem(entry.proposed_name))
             status_item = QTableWidgetItem(entry.status)
+            icon_map = {"will-rename": "check_circle", "missing": "close", "exists": "info", "unchanged": "dot"}
+            if entry.status in icon_map:
+                status_item.setIcon(get_icon(icon_map[entry.status], size=14))
             if entry.status == "unchanged":
                 status_item.setForeground(muted)
             elif "missing" in entry.status:
@@ -85,7 +92,7 @@ class RenamePlanDialog(DSDialog):
             else:
                 status_item.setForeground(commit)
             self.table.setItem(row, 2, status_item)
-            self.table.setItem(row, 3, QTableWidgetItem(entry.dst_path))
+            self.table.setItem(row, 3, QTableWidgetItem(os.path.normpath(entry.dst_path)))
 
     def export_plan(self) -> None:
         path, _ = QFileDialog.getSaveFileName(

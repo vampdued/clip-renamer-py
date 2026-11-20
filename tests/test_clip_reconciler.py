@@ -141,7 +141,7 @@ def test_changed_fields_lists_every_durable_difference(repo, tmp_path):
     video.source = "JHS"
     video.scene_tag = ""
     video.media_info = {"resolution": "720p", "media_format": "", "duration": ""}
-    video.heroines = ["Bob"]
+    video.cast = ["Bob"]
 
     differences = changed_fields(video, record)
 
@@ -171,7 +171,7 @@ def test_empty_record_values_do_not_count_as_differences(repo, tmp_path):
     video.source = "JHS"
     video.scene_tag = "Manual Scene"
     video.media_info = {"resolution": "720p"}
-    video.heroines = ["Manual"]
+    video.cast = ["Manual"]
 
     assert changed_fields(video, record) == ()
 
@@ -208,7 +208,7 @@ def test_hydrate_copies_every_durable_field_and_keeps_extra_media(repo, tmp_path
     assert video.content_type == "movie"
     assert video.source == "WEB-DL"
     assert video.scene_tag == "Scene"
-    assert video.heroines == ["Alice"]
+    assert video.cast == ["Alice"]
     assert video.media_info["width"] == 1920
     assert video.media_info["resolution"] == "1080p"
     assert video.media_info["media_format"] == "HDR"
@@ -223,7 +223,7 @@ def test_hydrate_never_wipes_a_working_set_value_with_an_empty_record_value(repo
     video.source = "JHS"
     video.scene_tag = "Manual Scene"
     video.media_info = {"resolution": "720p"}
-    video.heroines = ["Manual"]
+    video.cast = ["Manual"]
 
     ClipMetadataReconciler(repo).hydrate(video, record)
 
@@ -231,7 +231,7 @@ def test_hydrate_never_wipes_a_working_set_value_with_an_empty_record_value(repo
     assert video.source == "JHS"
     assert video.scene_tag == "Manual Scene"
     assert video.media_info["resolution"] == "720p"
-    assert video.heroines == ["Manual"]
+    assert video.cast == ["Manual"]
     assert video.record_revision == record.revision
 
 

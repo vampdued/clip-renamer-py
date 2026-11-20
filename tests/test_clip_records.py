@@ -29,7 +29,7 @@ class FakeClip:
         self.movie_name = "Pushpa The Rise"
         self.year = "2021"
         self.source = "WEB-DL"
-        self.heroines = ["Rashmika Mandanna"]
+        self.cast = ["Rashmika Mandanna"]
         self.scene_tag = "Climax"
         self.media_info = {"resolution": "1080p", "media_format": "SDR", "duration": "412"}
         for key, value in overrides.items():
@@ -485,7 +485,7 @@ def test_recorder_projects_clip_fields(clip_repo):
 
 def test_recorder_resolves_cast_codes_and_tmdb_ids(clip_repo, actress_repo):
     recorder = ClipRecorder(clip_repo, actress_repo)
-    clip = FakeClip(os.path.abspath("movies/clip.mp4"), heroines=["Rashmika Mandanna", "Sam"])
+    clip = FakeClip(os.path.abspath("movies/clip.mp4"), cast=["Rashmika Mandanna", "Sam"])
 
     record = recorder.record(clip)
 
@@ -497,7 +497,7 @@ def test_recorder_resolves_cast_codes_and_tmdb_ids(clip_repo, actress_repo):
 
 def test_recorder_keeps_unresolved_performer_visible(clip_repo, actress_repo):
     recorder = ClipRecorder(clip_repo, actress_repo)
-    clip = FakeClip(os.path.abspath("movies/clip.mp4"), heroines=["Nobody Known"])
+    clip = FakeClip(os.path.abspath("movies/clip.mp4"), cast=["Nobody Known"])
 
     record = recorder.record(clip)
 
@@ -641,15 +641,13 @@ def test_recorder_without_an_actress_repository_keeps_names(clip_repo):
 
 
 def test_recorder_ignores_blank_performer_names(clip_repo):
-    record = ClipRecorder(clip_repo).record(
-        FakeClip(os.path.abspath("clip.mp4"), heroines=["  ", "", "Rashmika Mandanna"])
-    )
+    record = ClipRecorder(clip_repo).record(FakeClip(os.path.abspath("clip.mp4"), cast=["  ", "", "Rashmika Mandanna"]))
 
     assert [member.name for member in record.cast] == ["Rashmika Mandanna"]
 
 
 def test_recorder_tolerates_a_clip_that_was_never_probed(clip_repo):
-    record = ClipRecorder(clip_repo).record(FakeClip(os.path.abspath("clip.mp4"), media_info={}, heroines=[]))
+    record = ClipRecorder(clip_repo).record(FakeClip(os.path.abspath("clip.mp4"), media_info={}, cast=[]))
 
     assert record.resolution == ""
     assert record.duration == ""
@@ -675,7 +673,7 @@ def test_recorder_merges_a_poorer_observation_without_losing_identity_or_metadat
         movie={"id": 693134, "title": "Pushpa: The Rise", "year": "2021", "media_type": "movie"},
     )
 
-    poorer = FakeClip(path, heroines=[], media_info={}, movie_name="", year="", source="", scene_tag="")
+    poorer = FakeClip(path, cast=[], media_info={}, movie_name="", year="", source="", scene_tag="")
     second = ClipRecorder(clip_repo, actress_repo, clock=lambda: "2026-10-18T10:00:00").record(poorer)
 
     assert second.clip_id == first.clip_id
@@ -755,3 +753,13 @@ def test_recorder_records_file_stats(clip_repo, tmp_path):
 
     assert record.size_bytes == 5
     assert record.mtime == int(os.stat(media).st_mtime)
+
+
+def test_row_to_model_tolerates_null_cast_json(temp_db):
+    repo = ClipRepository(temp_db)
+    temp_db.execute(
+        "INSERT INTO clip_records (clip_id, path, path_key, original_path, filename, cast_json, last_seen_at, updated_at) "
+        "VALUES ('cr_1111111111', '/tmp/a.mp4', '/tmp/a.mp4', '/tmp/a.mp4', 'a.mp4', 'null', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+    )
+    rec = repo.get_by_clip_id('cr_1111111111')
+    assert rec is not None and rec.cast == []

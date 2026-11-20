@@ -65,7 +65,7 @@ def test_history_dialog_structure_and_components():
         # Check filter segment pill counts
         assert "All (2)" in dialog.btn_filter_all.text()
         assert "Batches (1)" in dialog.btn_filter_batches.text()
-        assert "Data Edits (1)" in dialog.btn_filter_edits.text()
+        assert "Data edits (1)" in dialog.btn_filter_edits.text()
 
         # Check icons on action buttons
         assert dialog.reapply_button._icon_name == "redo"
@@ -162,7 +162,7 @@ def test_history_dialog_copy_and_formatting():
         dialog.summary_table.selectRow(0)
         dialog._on_copy_details()
         clipboard_text = QApplication.clipboard().text()
-        assert "Rename Batch #101" in clipboard_text
+        assert "Rename batch #101" in clipboard_text
         assert "Target.Movie.2024.cr_yg0112f9mn.mkv" in clipboard_text
 
         # Verify consistent timestamp formatting (2026-10-27 19:22:06 in both list and details)

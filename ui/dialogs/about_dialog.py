@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
 
 from design_system import (
     DSDialog,
-    active_tokens,
     get_brand_lockup_pixmap,
 )
 from version import __version__
@@ -53,17 +52,17 @@ class AboutDialog(DSDialog):
         # Version & Tagline
         sub_box = QVBoxLayout()
         sub_box.setSpacing(4)
-        sub_box.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         ver_lbl = QLabel(f"Version {__version__}")
         ver_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        ver_lbl.setStyleSheet(f"font-weight: 700; font-size: 14px; color: {active_tokens().ACCENT_TEXT};")
+        ver_lbl.setObjectName("AboutVersionLabel")
         sub_box.addWidget(ver_lbl)
 
-        desc_lbl = QLabel("Modern, high-performance media organization and batch clapper toolkit.")
+        desc_lbl = QLabel("Desktop video clip organizer and batch renamer.")
         desc_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         desc_lbl.setProperty("class", "hint-label")
         desc_lbl.setWordWrap(True)
+        desc_lbl.setMinimumWidth(360)
         sub_box.addWidget(desc_lbl)
         self.content_layout.addLayout(sub_box)
 
@@ -134,7 +133,7 @@ class AboutDialog(DSDialog):
         self.content_layout.addWidget(paths_card)
 
         # Close action
-        self.add_action_button("Close", variant="primary", callback=self.accept)
+        self.add_action_button("Close", variant="default", callback=self.accept)
 
     def _refresh_lockup(self):
         pixmap = get_brand_lockup_pixmap(width=240, height=75)

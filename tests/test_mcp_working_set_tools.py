@@ -60,7 +60,7 @@ def test_working_set_list_success(cp, isolated_registry):
                 "clip_id": "cr_test000001",
                 "movie": "Test Movie",
                 "year": "2024",
-                "heroines": ["Heroine A"],
+                "cast": ["Heroine A"],
                 "source": "WEB-DL",
                 "format": "AVC",
                 "resolution": "1080p",

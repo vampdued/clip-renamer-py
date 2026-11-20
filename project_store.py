@@ -399,7 +399,7 @@ def clip_to_dict(video: VideoFile) -> Dict[str, Any]:
         "content_type": _as_str(getattr(video, "content_type", "")),
         "source": _as_str(getattr(video, "source", "")),
         "scene_tag": _as_str(getattr(video, "scene_tag", "")),
-        "heroines": [_as_str(h) for h in (getattr(video, "heroines", None) or [])],
+        "cast": [_as_str(h) for h in (getattr(video, "cast", None) or [])],
         "media_info": {key: media[key] for key in PROBE_KEYS if key in media},
         "thumbnail_path": thumbnail,
     }
@@ -426,9 +426,9 @@ def clip_from_dict(data: Mapping[str, Any]) -> VideoFile:
     video.content_type = _as_str(data.get("content_type"))
     video.source = _as_str(data.get("source"))
     video.scene_tag = _as_str(data.get("scene_tag"))
-    heroines = data.get("heroines")
-    if isinstance(heroines, (list, tuple)):
-        video.heroines = [text for text in (_as_str(h) for h in heroines) if text]
+    cast_list = data.get("cast")
+    if isinstance(cast_list, (list, tuple)):
+        video.cast = [text for text in (_as_str(h) for h in cast_list) if text]
     media = data.get("media_info")
     if isinstance(media, dict):
         video.media_info = {key: media[key] for key in PROBE_KEYS if key in media}

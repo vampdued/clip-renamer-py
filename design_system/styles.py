@@ -609,7 +609,7 @@ def build_stylesheet(
             background: transparent;
             border: none;
             color: {c.TEXT_MUTED};
-            font-size: 10px;
+            font-size: 12px;
             font-weight: {t.WEIGHT_BOLD};
         }}
         QFrame#PresenceBadge[presence="online"] {{
@@ -1178,16 +1178,16 @@ def build_stylesheet(
         }}
 
         /* === Heroine Chips Input Component === */
-        QFrame#HeroineChipsInput {{
+        QFrame#CastChipsInput {{
             background-color: {c.BG_SURFACE};
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_MD}px;
             min-height: 28px;
         }}
-        QFrame#HeroineChipsInput:hover {{
+        QFrame#CastChipsInput:hover {{
             border-color: {c.BORDER_STRONG};
         }}
-        QFrame#HeroineChipsInput[focused="true"] {{
+        QFrame#CastChipsInput[focused="true"] {{
             border: 1px solid {c.BORDER_FOCUS};
             background-color: {c.BG_SURFACE};
         }}
@@ -1349,5 +1349,172 @@ def build_stylesheet(
         QAbstractScrollArea::corner {{
             background: transparent;
             border: none;
+        }}
+
+        /* === Audited Semantic Rules (replaces inline setStyleSheet calls) === */
+        QFrame#CommandBarSeparator {{
+            color: {c.BORDER_DEFAULT};
+            max-height: 16px;
+            margin: 6px 0px;
+        }}
+        QLabel#ToolbarTemplateLabel {{
+            font-size: {t.SIZE_CAPTION}px;
+            font-weight: {t.WEIGHT_SEMIBOLD};
+            color: {c.TEXT_SECONDARY};
+        }}
+        QLabel#AboutVersionLabel {{
+            font-weight: {t.WEIGHT_BOLD};
+            font-size: 14px;
+            color: {c.ACCENT_TEXT};
+        }}
+        QLabel#PaginationLabel {{
+            color: {c.TEXT_SECONDARY};
+            font-size: {t.SIZE_CAPTION}px;
+            font-weight: {t.WEIGHT_MEDIUM};
+            padding: 0 4px;
+        }}
+        QLabel#DrawerEmptyView {{
+            color: {c.TEXT_MUTED};
+            font-size: {t.SIZE_BODY}px;
+            padding: 40px 10px;
+        }}
+        QLabel#ClipIdDisplay {{
+            font-family: {t.FONT_FAMILY_MONO};
+            font-size: 14px;
+            font-weight: {t.WEIGHT_BOLD};
+            color: {c.ACCENT_TEXT};
+        }}
+        QFrame#DrawerDivider {{
+            background-color: {c.BORDER_SUBTLE};
+            border: none;
+            margin: 6px 0;
+        }}
+        QLabel#MultiSummaryLabel {{
+            font-size: {t.SIZE_SECTION}px;
+            font-weight: {t.WEIGHT_BOLD};
+            color: {c.TEXT_PRIMARY};
+        }}
+        QFrame#StatsCard {{
+            background-color: {c.BG_SUBTLE};
+            border: 1px solid {c.BORDER_DEFAULT};
+            border-radius: {s.RADIUS_MD}px;
+            padding: 6px 10px;
+        }}
+        QLabel#MultiDetailsLabel {{
+            color: {c.TEXT_SECONDARY};
+            font-size: {t.SIZE_CAPTION}px;
+            font-weight: {t.WEIGHT_SEMIBOLD};
+        }}
+        QLabel#MultiSubLabel {{
+            color: {c.TEXT_MUTED};
+            font-size: {t.SIZE_CAPTION}px;
+        }}
+        QLabel#DrawerCalloutLabel {{
+            color: {c.TEXT_MUTED};
+            font-size: {t.SIZE_CAPTION}px;
+        }}
+        QLabel#DrawerSectionLabel {{
+            font-size: {t.SIZE_CAPTION}px;
+            font-weight: {t.WEIGHT_SEMIBOLD};
+            color: {c.TEXT_SECONDARY};
+            margin-top: 2px;
+        }}
+        QFrame#SpecPill {{
+            background-color: {c.BG_SUBTLE};
+            border: 1px solid {c.BORDER_DEFAULT};
+            border-radius: {s.RADIUS_MD}px;
+            padding: 2px 6px;
+        }}
+        QLabel#SpecPillTag {{
+            color: {c.TEXT_MUTED};
+            font-size: {t.SIZE_CAPTION}px;
+            font-weight: {t.WEIGHT_SEMIBOLD};
+            border: none;
+            background: transparent;
+        }}
+        QLabel#SpecPillVal {{
+            color: {c.TEXT_PRIMARY};
+            font-size: {t.SIZE_CAPTION}px;
+            font-weight: {t.WEIGHT_SEMIBOLD};
+            border: none;
+            background: transparent;
+        }}
+        QLabel#LibraryStatusPill {{
+            font-weight: {t.WEIGHT_SEMIBOLD};
+            padding: 2px 8px;
+            border-radius: {s.RADIUS_SM}px;
+        }}
+        QLabel#LibraryStatusPill[status="connected"] {{
+            background-color: {c.BG_HOVER};
+            color: {c.ACCENT_SUCCESS};
+            border: 1px solid {c.BORDER_DEFAULT};
+        }}
+        QLabel#LibraryStatusPill[status="error"] {{
+            background-color: {c.BADGE_DANGER_BG};
+            color: {c.BADGE_DANGER_FG};
+            border: 1px solid {c.BADGE_DANGER_BORDER};
+        }}
+        QLabel#LibraryStatusPill[status="unconfigured"] {{
+            background-color: {c.BADGE_MUTED_BG};
+            color: {c.BADGE_MUTED_FG};
+            border: 1px solid {c.BADGE_MUTED_BORDER};
+            font-weight: {t.WEIGHT_MEDIUM};
+        }}
+        QLabel#PreflightMetricValue {{
+            font-size: 20px;
+            font-weight: {t.WEIGHT_BOLD};
+            color: {c.TEXT_PRIMARY};
+        }}
+        QLabel#PreflightMetricValue[tone="success"] {{ color: {c.ACCENT_SUCCESS}; }}
+        QLabel#PreflightMetricValue[tone="warning"] {{ color: {c.ACCENT_WARNING}; }}
+        QLabel#PreflightMetricValue[tone="danger"]  {{ color: {c.ACCENT_DANGER}; }}
+        QLabel#PreflightMetricValue[tone="accent"]  {{ color: {c.ACCENT_TEXT}; }}
+        QLabel#PreflightMetricTitle {{
+            font-size: {t.SIZE_CAPTION}px;
+            font-weight: {t.WEIGHT_SEMIBOLD};
+            color: {c.TEXT_MUTED};
+        }}
+        QLabel#SpotlightMutedLabel {{
+            color: {c.TEXT_MUTED};
+            font-size: {t.SIZE_CAPTION}px;
+        }}
+        QLabel#SpotlightPreviewTitle {{
+            font-weight: {t.WEIGHT_BOLD};
+            font-size: {t.SIZE_DISPLAY}px;
+            color: {c.TEXT_PRIMARY};
+        }}
+        QLabel#SpotlightPreviewSub {{
+            font-size: {t.SIZE_BODY}px;
+            color: {c.TEXT_SECONDARY};
+        }}
+        QLabel#SpotlightOverviewHeader {{
+            font-weight: {t.WEIGHT_SEMIBOLD};
+            font-size: {t.SIZE_CAPTION}px;
+            color: {c.TEXT_SECONDARY};
+        }}
+        QLabel#SpotlightOverviewBody {{
+            font-size: {t.SIZE_BODY}px;
+            color: {c.TEXT_PRIMARY};
+        }}
+        QLabel#CastChipName {{
+            color: {c.TEXT_PRIMARY};
+        }}
+        QLabel#CastMixedLabel {{
+            color: {c.TEXT_MUTED};
+            font-style: italic;
+            font-size: {t.SIZE_CAPTION}px;
+        }}
+        QToolButton#InspectorMenuBtn::menu-indicator {{
+            image: none;
+            width: 0px;
+        }}
+        QPushButton[variant="danger-solid"] {{
+            background-color: {c.ACCENT_DANGER_FILL};
+            color: {c.TEXT_ON_DANGER};
+            border: 1px solid {c.ACCENT_DANGER_FILL};
+        }}
+        QPushButton[variant="danger-solid"]:hover {{
+            background-color: {c.ACCENT_DANGER_HOVER};
+            border-color: {c.ACCENT_DANGER_HOVER};
         }}
     """

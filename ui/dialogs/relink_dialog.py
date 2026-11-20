@@ -67,12 +67,12 @@ class RelinkDialog(DSDialog):
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.content_layout.addWidget(self.table, 1)
 
-        self.locate_button = DSButton("Locate Selected…", icon_name="folder", callback=self.locate_selected)
-        self.search_button = DSButton("Search Folder…", icon_name="search", callback=self.search_folder)
+        self.locate_button = DSButton("Locate selected…", icon_name="folder", callback=self.locate_selected)
+        self.search_button = DSButton("Search folder…", icon_name="search", callback=self.search_folder)
         self.remove_button = DSButton(
             "Remove Selected", variant="danger", icon_name="trash", callback=self.remove_selected
         )
-        self.keep_button = DSButton("Keep Missing", icon_name="check", callback=self.keep_selected)
+        self.keep_button = DSButton("Keep missing", icon_name="check", callback=self.keep_selected)
         self.footer_layout.insertWidget(0, self.locate_button)
         self.footer_layout.insertWidget(1, self.search_button)
         self.footer_layout.insertWidget(2, self.remove_button)

@@ -257,7 +257,7 @@ def test_shadow_rename_plan_comparison_without_execution(tmp_path):
             video.movie_name = "My Movie"
             video.year = "2020"
             video.source = "WEB-DL"
-            video.heroines = []
+            video.cast = []
             video.media_info = {"resolution": "1080p"}
             video.clip_id = FIXED_CLIP_ID
             plans.append((src, cp.engine.plan_batch([video], RenameOptions())))

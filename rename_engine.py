@@ -87,7 +87,7 @@ class VideoFile:
         self.media_type: str = ""
         self.content_type: str = ""
         self._source: str = ""
-        self.heroines: List[str] = []
+        self.cast: List[str] = []
         self.scene_tag: str = ""
         self.new_filename: str = ""
         # File is not present at filepath (kept for relink); planning flags it.
@@ -242,7 +242,7 @@ class UndoResult:
 # ---------------------------------------------------------------- Logic Helpers ---
 
 
-def match_heroines(input_names: List[str], actress_repo: Any = None, tmdb_cache: Any = None) -> List[str]:
+def match_cast(input_names: List[str], actress_repo: Any = None, tmdb_cache: Any = None) -> List[str]:
     """Matches a list of names to heroine codes, with fuzzy matching.
 
     Resolution order per name:
@@ -289,7 +289,7 @@ def format_filename(
     year: Any,
     resolution: str,
     source: str,
-    heroine_codes: List[str],
+    cast_codes: List[str],
     scene_tag: str,
     ext: str,
     media_format: str = "",
@@ -307,7 +307,7 @@ def format_filename(
     res_clean = sanitize_token(resolution if resolution and resolution.strip() else "Res", "Res", max_len=10)
     source_clean = sanitize_token(source.upper() if source and source.strip() else "SRC", "SRC", max_len=10)
 
-    heroine_part = "".join(sorted(list(set(h.strip().upper() for h in heroine_codes if h.strip()))))
+    heroine_part = "".join(sorted(list(set(h.strip().upper() for h in cast_codes if h.strip()))))
     if not heroine_part:
         heroine_part = "HN0"
 
@@ -433,7 +433,7 @@ class RenameEngine:
         year: Any,
         resolution: str,
         source: str,
-        heroine_codes: List[str],
+        cast_codes: List[str],
         scene_tag: str,
         ext: str,
         media_format: str = "",
@@ -452,7 +452,7 @@ class RenameEngine:
                 year=year,
                 resolution=resolution,
                 source=source,
-                heroine_codes=heroine_codes,
+                cast_codes=cast_codes,
                 scene_tag=scene_tag,
                 ext=ext,
                 media_format=media_format if include_media_format else "",
@@ -463,7 +463,7 @@ class RenameEngine:
             year=year,
             resolution=resolution,
             source=source,
-            heroine_codes=heroine_codes,
+            cast_codes=cast_codes,
             scene_tag=scene_tag,
             ext=ext,
             media_format=media_format,
@@ -471,7 +471,7 @@ class RenameEngine:
             clip_id=effective_clip_id,
         )
 
-    def match_heroines(self, input_names: List[str]) -> List[str]:
+    def match_cast(self, input_names: List[str]) -> List[str]:
         """Matches heroine names using configured codebook and TMDB cache."""
         return self.resolver.codes_for(input_names)
 
@@ -482,14 +482,14 @@ class RenameEngine:
         plan_items: List[RenamePlanItem] = []
 
         for video in files:
-            heroine_codes = self.match_heroines(video.heroines)
+            cast_codes = self.match_cast(video.cast)
             clip_id = self.resolve_clip_id(video)
             proposed = self.format_filename(
                 movie=video.movie_name,
                 year=video.year,
                 resolution=video.media_info.get('resolution', ''),
                 source=video.source,
-                heroine_codes=heroine_codes,
+                cast_codes=cast_codes,
                 scene_tag=video.scene_tag,
                 ext=video.ext,
                 media_format=video.media_info.get('media_format', ''),
@@ -827,13 +827,13 @@ class RenameEngine:
                         nfo_data = {
                             "title": f"{video.movie_name} - {video.scene_tag}" if video.scene_tag else video.movie_name,
                             "year": video.year,
-                            "plot": f"{video.scene_tag} scene featuring {', '.join(video.heroines)}"
-                            if video.heroines
+                            "plot": f"{video.scene_tag} scene featuring {', '.join(video.cast)}"
+                            if video.cast
                             else video.scene_tag,
                             "tags": [
                                 t for t in [video.scene_tag, video.source, video.media_info.get('resolution', '')] if t
                             ],
-                            "actresses": video.heroines,
+                            "actresses": video.cast,
                         }
                         save_nfo(nfo_data, final_dst_path)
                         # Record the written path so undo/re-apply can move the

@@ -98,7 +98,7 @@ class PublishPreflightDialog(DSDialog):
         # Action Buttons in Footer
         self.add_action_button("Cancel", callback=self.reject)
         self.confirm_btn = self.add_action_button(
-            "Proceed with Publication",
+            "Publish to library",
             variant="commit",
             callback=self.accept,
         )
@@ -111,12 +111,18 @@ class PublishPreflightDialog(DSDialog):
         card.body_layout.setSpacing(2)
 
         val_label = QLabel(value_text)
-        val_label.setStyleSheet(f"font-size: 20px; font-weight: 700; color: {color_hex};")
-        title_label = QLabel(label_text)
+        val_label.setObjectName("PreflightMetricValue")
         tokens = active_tokens()
-        title_label.setStyleSheet(
-            f"font-size: 11px; font-weight: 600; color: {tokens.TEXT_MUTED}; text-transform: uppercase;"
-        )
+        tone_map = {
+            tokens.ACCENT_SUCCESS: "success",
+            tokens.ACCENT_WARNING: "warning",
+            tokens.ACCENT_DANGER: "danger",
+            tokens.ACCENT_TEXT: "accent",
+            tokens.ACCENT_PRIMARY: "accent",
+        }
+        val_label.setProperty("tone", tone_map.get(color_hex, "neutral"))
+        title_label = QLabel(label_text)
+        title_label.setObjectName("PreflightMetricTitle")
 
         card.body_layout.addWidget(val_label)
         card.body_layout.addWidget(title_label)

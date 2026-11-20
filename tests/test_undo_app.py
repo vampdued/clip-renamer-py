@@ -75,14 +75,14 @@ def test_cast_cell_edit_round_trips_lists(window, tmp_path):
     clip.write_text("x")
     video = _add_clip(window, clip)
 
-    window.file_table.item(0, window.COL_HEROINES).setText("Alice, Bea")
-    assert video.heroines == ["Alice", "Bea"]
+    window.file_table.item(0, window.COL_CAST).setText("Alice, Bea")
+    assert video.cast == ["Alice", "Bea"]
 
     window.undo_session_command()
-    assert video.heroines == []
+    assert video.cast == []
 
     window.redo_session_command()
-    assert video.heroines == ["Alice", "Bea"]
+    assert video.cast == ["Alice", "Bea"]
 
 
 def test_inspector_apply_undoes_all_changed_fields(window, tmp_path, monkeypatch):
@@ -94,20 +94,20 @@ def test_inspector_apply_undoes_all_changed_fields(window, tmp_path, monkeypatch
     monkeypatch.setattr(
         window.inspector_panel,
         "collect",
-        lambda: ClipEdit(movie="Refined", year="2020", heroines=["Ann"]),
+        lambda: ClipEdit(movie="Refined", year="2020", cast=["Ann"]),
     )
     window.update_selected_from_form()
 
-    assert (video.movie_name, video.year, video.heroines) == ("Refined", "2020", ["Anna Ben"])
+    assert (video.movie_name, video.year, video.cast) == ("Refined", "2020", ["Anna Ben"])
     assert window.undo_stack.undo_label == "Inspector edit"
 
     window.undo_session_command()
     assert video.movie_name == "insp"
-    assert (video.year, video.heroines) == ("", [])
+    assert (video.year, video.cast) == ("", [])
     assert window.file_table.item(0, window.COL_MOVIE).text() == "insp"
 
     window.redo_session_command()
-    assert (video.movie_name, video.year, video.heroines) == ("Refined", "2020", ["Anna Ben"])
+    assert (video.movie_name, video.year, video.cast) == ("Refined", "2020", ["Anna Ben"])
 
 
 def test_bulk_edit_records_one_command_for_all_clips(window, tmp_path, monkeypatch):

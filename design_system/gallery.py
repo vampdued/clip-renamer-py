@@ -51,7 +51,7 @@ from design_system.tokens import SpatialTokens
 
 
 # === Application shell mock data =============================================
-COLUMNS = ["Original Filename", "Movie", "Year", "Heroines", "Scene", "Resolution", "Format", "New Filename"]
+COLUMNS = ["Original Filename", "Movie", "Year", "Cast", "Scene", "Resolution", "Format", "New Filename"]
 STRETCH_COLUMNS = (0, 1, 3, 4, 7)
 FIXED_COLUMNS = {2: 58, 5: 80, 6: 74}
 
@@ -313,7 +313,7 @@ class StyleGallery(QMainWindow):
         row = QHBoxLayout()
         titles = QVBoxLayout()
         titles.setSpacing(2)
-        title = QLabel("Clip Renamer Pro — Studio 2.0")
+        title = QLabel("Clip Renamer Pro — Design System")
         title.setStyleSheet("font-size: 20px; font-weight: 700;")
         sub = QLabel("Style gallery sign-off — tokens, components, and the application shell in both Studio themes.")
         sub.setStyleSheet("font-size: 13px; color: palette(mid);")
@@ -345,7 +345,7 @@ class StyleGallery(QMainWindow):
         brand.setStyleSheet("font-size: 14px; font-weight: 700;")
         cmd_layout.addWidget(brand)
 
-        add_btn = DSButton("Add Files…", variant="primary", size="sm", icon_name="plus")
+        add_btn = DSButton("Add files…", variant="primary", size="sm", icon_name="plus")
         select_btn = DSButton("Select", variant="default", size="sm", icon_name="check_square")
         remove_btn = DSButton("Remove", variant="danger", size="sm", icon_name="trash")
         for btn, icon in ((add_btn, "plus"), (select_btn, "check_square"), (remove_btn, "trash")):
@@ -447,7 +447,7 @@ class StyleGallery(QMainWindow):
 
         header_row = QHBoxLayout()
         header_row.setSpacing(6)
-        header_label = QLabel("CLIP INSPECTOR")
+        header_label = QLabel("Clip inspector")
         header_label.setObjectName("InspectorTitle")
         header_row.addWidget(header_label)
         header_row.addStretch(1)
@@ -495,10 +495,10 @@ class StyleGallery(QMainWindow):
         year_source.addLayout(source_col, 1)
         layout.addLayout(year_source)
 
-        layout.addWidget(self._field_label("HEROINES"))
-        heroines_edit = DSLineEdit(placeholder="Type or pick from cast…")
-        heroines_edit.setText("Mrunal Thakur")
-        layout.addWidget(heroines_edit)
+        layout.addWidget(self._field_label("CAST"))
+        cast_edit = DSLineEdit(placeholder="Type or pick from cast…")
+        cast_edit.setText("Mrunal Thakur")
+        layout.addWidget(cast_edit)
         chips = QHBoxLayout()
         chips.setSpacing(6)
         chip_active = self._pill("Mrunal Thakur", "cast-chip")
@@ -533,7 +533,7 @@ class StyleGallery(QMainWindow):
         layout.addWidget(preview_card)
 
         layout.addStretch(1)
-        commit_btn = DSButton("Update Selected Clip", variant="commit", size="md", icon_name="check")
+        commit_btn = DSButton("Update clip", variant="commit", size="md", icon_name="check")
         commit_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._register_button(commit_btn, "check")
         layout.addWidget(commit_btn)

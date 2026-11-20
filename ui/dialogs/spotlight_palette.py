@@ -538,7 +538,7 @@ class SpotlightSearchPalette(DSDialog):
         # Pass empty title to suppress default DSDialog title label and divider line
         super().__init__(title="", parent=parent)
         self.setObjectName("SpotlightSearchPalette")
-        self.setWindowTitle("Spotlight Search")
+        self.setWindowTitle("Quick search")
         if parent is not None and not parent.windowIcon().isNull():
             self.setWindowIcon(parent.windowIcon())
         else:
@@ -618,16 +618,16 @@ class SpotlightSearchPalette(DSDialog):
         self._btn_mode_movies = DSButton("Movies", variant="ghost", size="sm", icon_name="film")
         self._btn_mode_movies.setCheckable(True)
         self._btn_mode_movies.setChecked(True)
-        self._btn_mode_movies.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_mode_movies.setAccessibleName("Search movies")
         self._btn_mode_movies.setToolTip("Movies & Series Search (Ctrl+K)")
         self._btn_mode_movies.clicked.connect(lambda: self.set_palette_mode("movies"))
         mode_switcher_layout.addWidget(self._btn_mode_movies)
         self._palette_mode_group.addButton(self._btn_mode_movies)
 
-        self._btn_mode_actresses = DSButton("Actresses", variant="ghost", size="sm", icon_name="users")
+        self._btn_mode_actresses = DSButton("Cast", variant="ghost", size="sm", icon_name="users")
         self._btn_mode_actresses.setCheckable(True)
-        self._btn_mode_actresses.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._btn_mode_actresses.setToolTip("Performer Codebook (Ctrl+Shift+K)")
+        self._btn_mode_actresses.setAccessibleName("Search cast directory")
+        self._btn_mode_actresses.setToolTip("Cast directory (Ctrl+Shift+K)")
         self._btn_mode_actresses.clicked.connect(lambda: self.set_palette_mode("actresses"))
         mode_switcher_layout.addWidget(self._btn_mode_actresses)
         self._palette_mode_group.addButton(self._btn_mode_actresses)
@@ -654,7 +654,7 @@ class SpotlightSearchPalette(DSDialog):
 
         self._btn_hybrid = DSButton("Hybrid", variant="ghost", size="sm")
         self._btn_hybrid.setCheckable(True)
-        self._btn_hybrid.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_hybrid.setAccessibleName("Hybrid search mode")
         self._btn_hybrid.setToolTip("Hybrid Search (Alt+1) — Local cache + live TMDB")
         self._btn_hybrid.clicked.connect(lambda: self.set_search_mode("hybrid"))
         mode_layout.addWidget(self._btn_hybrid)
@@ -662,15 +662,15 @@ class SpotlightSearchPalette(DSDialog):
 
         self._btn_cache = DSButton("Cache", variant="ghost", size="sm")
         self._btn_cache.setCheckable(True)
-        self._btn_cache.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._btn_cache.setToolTip("Cache Only (Alt+2) — Offline, instant local SQLite")
+        self._btn_cache.setAccessibleName("Offline library search mode")
+        self._btn_cache.setToolTip("Saved library (Alt+2) — offline")
         self._btn_cache.clicked.connect(lambda: self.set_search_mode("cache_only"))
         mode_layout.addWidget(self._btn_cache)
         self._mode_group.addButton(self._btn_cache)
 
         self._btn_live = DSButton("Live", variant="ghost", size="sm")
         self._btn_live.setCheckable(True)
-        self._btn_live.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_live.setAccessibleName("Live TMDB search mode")
         self._btn_live.setToolTip("Live Only (Alt+3) — Direct TMDB, bypass cache")
         self._btn_live.clicked.connect(lambda: self.set_search_mode("live_only"))
         mode_layout.addWidget(self._btn_live)
@@ -679,15 +679,15 @@ class SpotlightSearchPalette(DSDialog):
         self.set_search_mode(self._search_mode, persist=False, retrigger=False)
         header_layout.addWidget(self.movie_mode_container)
 
-        self._offline_codebook_pill = QLabel("Local Codebook")
+        self._offline_codebook_pill = QLabel("Local cast directory")
         self._offline_codebook_pill.setProperty("class", "metadata-pill")
-        self._offline_codebook_pill.setStyleSheet("font-size: 12px; color: palette(mid);")
+        self._offline_codebook_pill.setObjectName("SpotlightMutedLabel")
         self._offline_codebook_pill.setVisible(False)
         header_layout.addWidget(self._offline_codebook_pill)
 
         self.status_label = QLabel("")
         self.status_label.setProperty("class", "field-label")
-        self.status_label.setStyleSheet("color: palette(mid); font-size: 12px;")
+        self.status_label.setObjectName("SpotlightMutedLabel")
         header_layout.addWidget(self.status_label)
 
         self.root_layout.addWidget(header_widget)
@@ -757,12 +757,12 @@ class SpotlightSearchPalette(DSDialog):
         meta_col.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         self.preview_title_lbl = QLabel("No movie selected")
-        self.preview_title_lbl.setStyleSheet("font-weight: 700; font-size: 18px;")
+        self.preview_title_lbl.setObjectName("SpotlightPreviewTitle")
         self.preview_title_lbl.setWordWrap(True)
         meta_col.addWidget(self.preview_title_lbl)
 
         self.preview_sub_lbl = QLabel("")
-        self.preview_sub_lbl.setStyleSheet("font-size: 13px; color: palette(mid);")
+        self.preview_sub_lbl.setObjectName("SpotlightPreviewSub")
         meta_col.addWidget(self.preview_sub_lbl)
 
         # Badges layout
@@ -782,10 +782,8 @@ class SpotlightSearchPalette(DSDialog):
         preview_layout.addLayout(header_row)
 
         # Plot Overview / Performer Details Section
-        self.overview_header = QLabel("OVERVIEW")
-        self.overview_header.setStyleSheet(
-            "font-weight: 700; font-size: 12px; color: palette(mid); letter-spacing: 0.5px;"
-        )
+        self.overview_header = QLabel("Overview")
+        self.overview_header.setObjectName("SpotlightOverviewHeader")
         preview_layout.addWidget(self.overview_header)
 
         overview_scroll = QScrollArea()
@@ -800,7 +798,7 @@ class SpotlightSearchPalette(DSDialog):
 
         self.preview_overview_lbl = QLabel("Type a title to search TMDB movies and series.")
         self.preview_overview_lbl.setWordWrap(True)
-        self.preview_overview_lbl.setStyleSheet("font-size: 13px; line-height: 1.4;")
+        self.preview_overview_lbl.setObjectName("SpotlightOverviewBody")
         overview_content_layout.addWidget(self.preview_overview_lbl)
         overview_content_layout.addStretch(1)
 
@@ -833,7 +831,7 @@ class SpotlightSearchPalette(DSDialog):
         m_layout.setSpacing(12)
         for shortcut, desc in [("↑↓", "Navigate"), ("↵", "Select"), ("Alt+1/2/3", "Mode"), ("Esc", "Close")]:
             pill = QLabel(f"<b>{shortcut}</b> {desc}")
-            pill.setStyleSheet("color: palette(mid); font-size: 12px;")
+            pill.setObjectName("SpotlightMutedLabel")
             m_layout.addWidget(pill)
         self.legend_layout.addWidget(self._legend_movies_widget)
 
@@ -841,9 +839,9 @@ class SpotlightSearchPalette(DSDialog):
         a_layout = QHBoxLayout(self._legend_actresses_widget)
         a_layout.setContentsMargins(0, 0, 0, 0)
         a_layout.setSpacing(12)
-        for shortcut, desc in [("↑↓", "Navigate"), ("Space", "Toggle"), ("↵", "Apply Cast"), ("Esc", "Close")]:
+        for shortcut, desc in [("↑↓", "Navigate"), ("Space", "Toggle"), ("↵", "Apply cast"), ("Esc", "Close")]:
             pill = QLabel(f"<b>{shortcut}</b> {desc}")
-            pill.setStyleSheet("color: palette(mid); font-size: 12px;")
+            pill.setObjectName("SpotlightMutedLabel")
             a_layout.addWidget(pill)
         self.legend_layout.addWidget(self._legend_actresses_widget)
 
@@ -858,7 +856,7 @@ class SpotlightSearchPalette(DSDialog):
         self.tmdb_btn.setEnabled(False)
         footer_layout.addWidget(self.tmdb_btn)
 
-        self.deselect_all_btn = DSButton("Deselect All", variant="ghost", size="sm", icon_name="clear")
+        self.deselect_all_btn = DSButton("Deselect all", variant="ghost", size="sm", icon_name="clear")
         self.deselect_all_btn.clicked.connect(self._on_deselect_all)
         self.deselect_all_btn.setVisible(False)
         footer_layout.addWidget(self.deselect_all_btn)
@@ -867,7 +865,7 @@ class SpotlightSearchPalette(DSDialog):
         self.cancel_btn.clicked.connect(self.reject)
         footer_layout.addWidget(self.cancel_btn)
 
-        self.select_btn = DSButton("Select Movie", variant="primary", size="sm", icon_name="check")
+        self.select_btn = DSButton("Select movie", variant="primary", size="sm", icon_name="check")
         self.select_btn.clicked.connect(self._on_commit_selection)
         self.select_btn.setEnabled(False)
         footer_layout.addWidget(self.select_btn)
@@ -902,8 +900,8 @@ class SpotlightSearchPalette(DSDialog):
             if hasattr(self, "deselect_all_btn"):
                 self.deselect_all_btn.setVisible(False)
             self.search_input.setPlaceholderText("Search TMDB movies, series, or enter title… (Esc to close)")
-            self.overview_header.setText("OVERVIEW")
-            self.select_btn.setText("Select Movie")
+            self.overview_header.setText("Overview")
+            self.select_btn.setText("Select movie")
             self.select_btn.set_vector_icon("check")
             self._update_shortcuts_legend(mode="movies")
             if len(curr_q) >= 2:
@@ -914,8 +912,8 @@ class SpotlightSearchPalette(DSDialog):
         else:
             self.movie_mode_container.setVisible(False)
             self._offline_codebook_pill.setVisible(True)
-            self.search_input.setPlaceholderText("Search codebook actresses, codes, aliases… (Esc to close)")
-            self.overview_header.setText("PERFORMER DETAILS")
+            self.search_input.setPlaceholderText("Search cast, codes, or aliases… (Esc to close)")
+            self.overview_header.setText("Details")
             self._update_actress_status_and_button()
             self._update_shortcuts_legend(mode="actresses")
             candidates = self._search_actresses(curr_q)
@@ -1244,7 +1242,7 @@ class SpotlightSearchPalette(DSDialog):
             self.status_label.setText(f"{cnt} actress{'es' if cnt != 1 else ''} • {chk} checked")
         else:
             self.status_label.setText("No actresses found")
-        self.select_btn.setText(f"Apply Cast ({chk})")
+        self.select_btn.setText(f"Apply cast ({chk})")
         self.select_btn.setEnabled(True)
         if hasattr(self, "deselect_all_btn"):
             self.deselect_all_btn.setVisible(self._palette_mode == "actresses" and chk > 0)
@@ -1563,10 +1561,10 @@ class SpotlightSearchPalette(DSDialog):
         notes = data.get("notes") or ""
 
         self.preview_title_lbl.setText(name)
-        self.preview_sub_lbl.setText(f"Codebook Code: [{code}]" if code else ("Custom Performer" if is_custom else ""))
+        self.preview_sub_lbl.setText(f"Code: [{code}]" if code else ("Custom Performer" if is_custom else ""))
 
         if is_fav:
-            self.preview_year_badge.setText("FAVORITE")
+            self.preview_year_badge.setText("Favorite")
             self.preview_year_badge.setVisible(True)
         else:
             self.preview_year_badge.setVisible(False)

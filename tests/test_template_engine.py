@@ -102,7 +102,7 @@ def test_render_canonical_matches_default():
         year=2025,
         resolution="2160p",
         source="NF",
-        heroine_codes=["HN7"],
+        cast_codes=["HN7"],
         scene_tag="Climax",
         ext=".mkv",
         media_format="DOVI",
@@ -118,7 +118,7 @@ def test_render_canonical_with_empty_scene_and_format():
         year=2025,
         resolution="2160p",
         source="NF",
-        heroine_codes=["HN7"],
+        cast_codes=["HN7"],
         scene_tag="",
         ext=".mkv",
         media_format="",
@@ -134,7 +134,7 @@ def test_render_plex_movie_library():
         year=2025,
         resolution="2160p",
         source="NF",
-        heroine_codes=["HN7"],
+        cast_codes=["HN7"],
         scene_tag="Kiara Intro",
         ext=".mkv",
         clip_id=CLIP_ID,
@@ -150,7 +150,7 @@ def test_render_jellyfin_scene_collection():
         year=2010,
         resolution="1080p",
         source="AMZN",
-        heroine_codes=["HN12"],
+        cast_codes=["HN12"],
         scene_tag="Hallway Fight",
         ext=".mp4",
         clip_id=CLIP_ID,
@@ -166,7 +166,7 @@ def test_render_scene_first():
         year=2010,
         resolution="1080p",
         source="AMZN",
-        heroine_codes=["HN12"],
+        cast_codes=["HN12"],
         scene_tag="Dream sequence",
         ext=".mkv",
         clip_id=CLIP_ID,
@@ -181,7 +181,7 @@ def test_render_clean_space():
         year=2010,
         resolution="1080p",
         source="AMZN",
-        heroine_codes=["HN12"],
+        cast_codes=["HN12"],
         scene_tag="Dream",
         ext=".mkv",
         clip_id=CLIP_ID,
@@ -212,14 +212,14 @@ def test_canonical_preview_without_id_mints_a_valid_terminal_id():
 def test_every_factory_preset_places_the_id_last_and_drops_heroines():
     for name, pattern in FACTORY_PRESETS.items():
         assert "{clip_id}" in pattern, name
-        assert "{heroines}" not in pattern, name
+        assert "{cast}" not in pattern, name
         rendered = TemplateEngine.render(
             pattern=pattern,
             movie="War 2",
             year=2025,
             resolution="2160p",
             source="NF",
-            heroine_codes=["HN7"],
+            cast_codes=["HN7"],
             scene_tag="Climax",
             ext=".mkv",
             media_format="DOVI",
@@ -284,9 +284,9 @@ def test_clip_id_casing_modifier_never_uppercases_identity():
 
 def test_heroines_token_still_works_but_renders_empty_without_cast():
     rendered = TemplateEngine.render(
-        pattern="{movie}.{heroines}.{scene}{ext}",
+        pattern="{movie}.{cast}.{scene}{ext}",
         movie="Movie",
-        heroine_codes=[],
+        cast_codes=[],
         scene_tag="Scene",
         ext=".mkv",
         clip_id=CLIP_ID,
@@ -294,9 +294,9 @@ def test_heroines_token_still_works_but_renders_empty_without_cast():
     assert rendered == f"Movie.Scene.{CLIP_ID}.mkv"
 
     with_cast = TemplateEngine.render(
-        pattern="{movie}.{heroines}.{scene}{ext}",
+        pattern="{movie}.{cast}.{scene}{ext}",
         movie="Movie",
-        heroine_codes=["HN7"],
+        cast_codes=["HN7"],
         scene_tag="Scene",
         ext=".mkv",
         clip_id=CLIP_ID,

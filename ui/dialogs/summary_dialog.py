@@ -99,7 +99,7 @@ class RenameSummaryDialog(DSDialog):
     def _copy_summary(self, summary: Dict[str, Any]) -> None:
         cb = QApplication.clipboard()
         cb.setText(self.details_text.toPlainText())
-        self.copy_btn.setText("Copied!")
+        self.copy_btn.setText("Copied")
         QTimer.singleShot(1500, lambda: self.copy_btn.setText("Copy Summary"))
 
     def _export_csv(self, summary: Dict[str, Any]) -> None:

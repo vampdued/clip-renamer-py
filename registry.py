@@ -492,7 +492,7 @@ ENTRIES: Tuple[Entry, ...] = (
             ),
             A("--nfo", action="store_true", help="Plan Kodi .nfo generation on execute."),
             A("--probe", action="store_true", help="Fill media info via ffprobe before planning."),
-            A("--heroines", default=None, help="Comma-separated performer names, applied to all files."),
+            A("--cast", default=None, help="Comma-separated cast names, applied to all files."),
             A("--scene", default=None, help="Scene tag, applied to all files."),
             A(
                 "--source",
@@ -512,7 +512,7 @@ ENTRIES: Tuple[Entry, ...] = (
             P("template_pattern", "Optional[str]", None),
             P("collision", "str", "skip"),
             P("probe", "bool", False),
-            P("heroines", "Optional[List[str]]", None),
+            P("cast", "Optional[List[str]]", None),
             P("scene", "Optional[str]", None),
             P("source", "Optional[str]", None),
             P("movie", "Optional[str]", None),

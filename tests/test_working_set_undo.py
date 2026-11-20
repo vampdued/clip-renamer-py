@@ -31,7 +31,7 @@ def _add_clip(win, path: str, clip_id: str = "cr_testclip01", movie: str = "Orig
     video.movie_name = movie
     video.year = year
     video.source = "WEB-DL"
-    video.heroines = ["Original Actress"]
+    video.cast = ["Original Actress"]
     video.scene_tag = "Scene 1"
     video.media_info = {"resolution": "1080p", "media_format": "AVC"}
     win._add_video_to_table(video)
@@ -48,7 +48,7 @@ def test_apply_working_set_update_success_and_undo(window):
             "movie": "New Copilot Movie",
             "year": "2024",
             "source": "BDREMUX",
-            "heroines": ["Heroine One", "Heroine Two"],
+            "cast": ["Heroine One", "Heroine Two"],
             "scene": "Climax",
             "tmdb_movie_id": 99999,
         }
@@ -64,7 +64,7 @@ def test_apply_working_set_update_success_and_undo(window):
     assert v1.movie_name == "New Copilot Movie"
     assert v1.year == "2024"
     assert v1.source == "BDREMUX"
-    assert v1.heroines == ["Heroine One", "Heroine Two"]
+    assert v1.cast == ["Heroine One", "Heroine Two"]
     assert v1.scene_tag == "Climax"
     assert v1.tmdb_movie_id == 99999
     assert window.undo_stack.can_undo is True
@@ -74,7 +74,7 @@ def test_apply_working_set_update_success_and_undo(window):
     assert v1.movie_name == "Old Movie"
     assert v1.year == "2021"
     assert v1.source == "WEB-DL"
-    assert v1.heroines == ["Original Actress"]
+    assert v1.cast == ["Original Actress"]
     assert v1.scene_tag == "Scene 1"
 
     # Redo

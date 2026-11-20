@@ -12,11 +12,11 @@ The application uses the **Studio** visual language implemented in `design_syste
 - All widget visual styles must be declared centrally in `design_system/styles.py` inside `build_stylesheet(tokens)`.
 - Use **object names** and widget selectors to target custom components:
   ```python
-  self.setObjectName("HeroineChipsInput")
+  self.setObjectName("CastChipsInput")
   ```
   ```css
   /* In design_system/styles.py */
-  QFrame#HeroineChipsInput {
+  QFrame#CastChipsInput {
       background: ${tokens.BG_SURFACE};
       border: 1px solid ${tokens.BORDER_DEFAULT};
       border-radius: 6px;
@@ -42,7 +42,7 @@ To update widget styles based on state (e.g. focus, hover, error, active):
    ```
 3. Style the property in `design_system/styles.py`:
    ```css
-   QFrame#HeroineChipsInput[focused="true"] {
+   QFrame#CastChipsInput[focused="true"] {
        border-color: ${tokens.BORDER_FOCUS};
    }
    ```
@@ -72,7 +72,7 @@ To update widget styles based on state (e.g. focus, hover, error, active):
 ### 2.2 Fast Targeted Execution
 - During local iteration on specific components, bypass xdist worker spawning by overriding `addopts`:
   ```bash
-  uv run pytest tests/test_heroine_chips_input.py -o addopts=""
+  uv run pytest tests/test_cast_chips_input.py -o addopts=""
   ```
 
 ### 2.3 Widget Lifecycle & Cleanup
