@@ -2,7 +2,7 @@
 ; Built via: uv run --extra dev python packaging/build_exe.py --installer
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.11.1"
+  #define MyAppVersion "2.0.0"
 #endif
 
 #define MyAppName "Video Clip Renamer Pro"

@@ -1,6 +1,17 @@
 # Changelog
 
-All notable changes to **Video Clip Renamer Pro** are documented in this file.
+All notable changes to **Clip Renamer** are documented in this file.
+
+## [2.0.0] — 2026-11-30
+
+### Architecture
+- **Clean-Slate Deep-Module Architecture (`clip_renamer/`):** Replaced the v1 multi-module layout with clean `domain/`, `storage/`, `core/`, `adapters/`, `design_system/`, and `ui/` layers (`ClipRenamerCore` facade with `@command`-driven auto-bound CLI and MCP tools).
+- **SQLite Workspaces & Operation Journal (`clip_renamer/storage/`):** Replaced `projects.json` / `.instance_lock` / shadow migrations with WAL-mode SQLite workspaces, FTS5 clip search, durable undo/redo operation journaling, and non-destructive `.v1.bak` backup of legacy pre-v2 databases.
+- **Standalone PyInstaller v2 Bundle (`packaging/`):** Updated `ClipRenamer.exe` (`clip_renamer/ui/app.py`), `clip-renamer.exe` (`clip_renamer/adapters/cli.py`), and `clip-renamer-mcp.exe` (`clip_renamer/adapters/mcp_server.py`) with bundled `seed_actresses.json` and design-system assets.
+
+### UI & Design System
+- **QAbstractTableModel Main Workspace & Inspector (`clip_renamer/ui/`):** Added drag-and-drop empty state, `DSSearchInput` filter bar, selection-count badge chip, Junction Hairline splitter geometry, color-coded media badges (`1080p`/`2160p`/`HDR10`/`HDR10+`/`DOVI`/`SDR`), bordered monospace `#FilenamePreviewCard`, and zero instance-level `setStyleSheet()` calls outside `clip_renamer/design_system/styles.py`.
+- **Unified Studio Light & Studio Dark Dialogs:** Updated `LibraryDialog`, `DryRunDialog`, `HistoryDialog`, `TemplateDialog`, `McpSetupDialog`, `TmdbTokenDialog`, and `AboutDialog`.
 
 ## [0.11.1] — 2026-11-29
 

@@ -78,7 +78,9 @@ jobs:
         run: |
           $smoke = Join-Path $env:RUNNER_TEMP "clip-smoke"
           New-Item -ItemType Directory -Path $smoke -Force | Out-Null
-          .\dist\ClipRenamer\clip-renamer.exe --data-dir $smoke list-instances --pretty
+          .\dist\ClipRenamer\clip-renamer.exe --data-dir $smoke workspace-list
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\dist\ClipRenamer\clip-renamer.exe --data-dir $smoke mcp-setup --print-only
 
       - name: Merge wheel checksum into SHA256SUMS.txt
         shell: pwsh
@@ -124,6 +126,6 @@ jobs:
             "dist/ClipRenamer-$v-setup.exe" `
             "dist/clip_renamer-$v-py3-none-any.whl" `
             "dist/SHA256SUMS.txt" `
-            --title "Video Clip Renamer Pro v$v" `
+            --title "Clip Renamer v$v" `
             --verify-tag `
             @notesArgs
