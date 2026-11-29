@@ -5,7 +5,8 @@ Run from the repository root::
 
     uv run --extra dev python packaging/build_exe.py             # onedir + compressed zip + SHA256SUMS (default)
     uv run --extra dev python packaging/build_exe.py --onefile   # single standalone dist/ClipRenamer.exe
-    uv run --extra dev python packaging/build_exe.py --portable  # include clip-renamer.portable marker
+    uv run --extra dev python packaging/build_exe.py --portable  # include portable.txt marker
+    uv run --extra dev python packaging/build_exe.py --installer # also build Windows Inno Setup installer (.exe)
     uv run --extra dev python packaging/build_exe.py --upx       # enable optional UPX compression (off by default)
     uv run --extra dev python packaging/build_exe.py --no-zip    # skip creating the release zip archive
 
@@ -36,6 +37,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 SPEC_FILE = REPO_ROOT / "packaging" / "clip_renamer.spec"
+INSTALLER_SPEC = REPO_ROOT / "packaging" / "installer.iss"
 BUILD_DIR = REPO_ROOT / "build"
 DIST_DIR = REPO_ROOT / "dist"
 VERSION_INFO_PATH = BUILD_DIR / "version_info.txt"
@@ -130,10 +132,81 @@ def _create_release_zip(folder: Path, zip_path: Path) -> Path:
     return zip_path
 
 
-def _write_checksums(artifacts: list[Path]) -> Path:
-    lines = [f"{_sha256(p)}  {p.name}" for p in artifacts if p.exists()]
-    CHECKSUM_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return CHECKSUM_FILE
+def _write_checksums(artifacts: list[Path], checksum_file: Path | None = None) -> Path:
+    """Merge SHA-256 digests for ``artifacts`` into ``SHA256SUMS.txt`` without clobbering existing entries."""
+    target = checksum_file or CHECKSUM_FILE
+    dist_dir = target.parent
+    entries: dict[str, str] = {}
+
+    if target.is_file():
+        for raw_line in target.read_text(encoding="utf-8-sig").splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            parts = line.split(None, 1)
+            if len(parts) != 2:
+                continue
+            digest, filename = parts[0].lower(), parts[1].lstrip("*").strip()
+            if filename and (dist_dir / filename).is_file():
+                entries[filename] = digest
+
+    for path in artifacts:
+        if path.is_file():
+            entries[path.name] = _sha256(path)
+
+    if entries:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        lines = [f"{digest}  {name}" for name, digest in entries.items()]
+        target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return target
+
+
+def _find_iscc() -> Path | None:
+    """Locate the Inno Setup 6 command-line compiler (ISCC.exe)."""
+    for exe_name in ("iscc", "ISCC.exe"):
+        found = shutil.which(exe_name)
+        if found:
+            return Path(found)
+
+    candidates: list[Path] = []
+    for env_var, default_base in (
+        ("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+        ("ProgramFiles", r"C:\Program Files"),
+    ):
+        base = os.environ.get(env_var) or default_base
+        candidates.append(Path(base) / "Inno Setup 6" / "ISCC.exe")
+
+    local_appdata = os.environ.get("LOCALAPPDATA")
+    if local_appdata:
+        candidates.append(Path(local_appdata) / "Programs" / "Inno Setup 6" / "ISCC.exe")
+
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _build_installer(version: str, iscc_path: Path) -> Path:
+    """Compile ``packaging/installer.iss`` against the non-portable onedir bundle."""
+    for marker_name in ("portable.txt", "clip-renamer.portable"):
+        marker = DIST_ONEDIR_DIR / marker_name
+        if marker.exists():
+            raise RuntimeError(f"Refusing to build standard installer while Portable Mode marker exists: {marker}")
+
+    cmd = [
+        str(iscc_path),
+        f"/DMyAppVersion={version}",
+        str(INSTALLER_SPEC),
+    ]
+    print("Running Inno Setup:", " ".join(cmd))
+    res = subprocess.run(cmd, cwd=REPO_ROOT)
+    if res.returncode != 0:
+        raise RuntimeError(f"Inno Setup compiler failed with exit code {res.returncode}.")
+
+    setup_exe = DIST_DIR / f"ClipRenamer-{version}-setup.exe"
+    if not setup_exe.is_file():
+        raise RuntimeError(f"Installer build finished but {setup_exe} is missing.")
+    return setup_exe
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -167,6 +240,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Write portable.txt beside ClipRenamer.exe to enable Portable Mode (onedir mode).",
     )
     parser.add_argument(
+        "--installer",
+        action="store_true",
+        help="Build the Windows Inno Setup installer (dist/ClipRenamer-<version>-setup.exe; non-portable onedir only).",
+    )
+    parser.add_argument(
         "--no-zip",
         action="store_true",
         help="Skip creating the compressed release .zip archive (onedir mode).",
@@ -178,6 +256,29 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     build_mode: str = args.mode
     dist_target = DIST_ONEDIR_EXE if build_mode == "onedir" else DIST_ONEFILE_EXE
+
+    if args.installer and build_mode != "onedir":
+        print("Error: --installer requires --onedir mode.", file=sys.stderr)
+        return 1
+    if args.installer and args.portable:
+        print(
+            "Error: --installer cannot be combined with --portable (installer targets standard %APPDATA% installs).",
+            file=sys.stderr,
+        )
+        return 1
+
+    iscc_path: Path | None = None
+    if args.installer:
+        if not INSTALLER_SPEC.exists():
+            print(f"Installer script not found: {INSTALLER_SPEC}", file=sys.stderr)
+            return 1
+        iscc_path = _find_iscc()
+        if iscc_path is None:
+            print(
+                "Inno Setup 6 (ISCC.exe) not found. Install via: winget install JRSoftware.InnoSetup",
+                file=sys.stderr,
+            )
+            return 1
 
     try:
         from PyInstaller import __version__ as pyinstaller_version
@@ -261,6 +362,17 @@ def main(argv: list[str] | None = None) -> int:
             zip_mb = zip_path.stat().st_size / (1024 * 1024)
             print(f"Release archive: {zip_path} ({zip_mb:.1f} MB)")
             release_artifacts.append(zip_path)
+
+        if args.installer:
+            assert iscc_path is not None
+            try:
+                setup_exe = _build_installer(version, iscc_path)
+            except RuntimeError as exc:
+                print(f"Installer error: {exc}", file=sys.stderr)
+                return 1
+            setup_mb = setup_exe.stat().st_size / (1024 * 1024)
+            print(f"Windows installer: {setup_exe} ({setup_mb:.1f} MB)")
+            release_artifacts.append(setup_exe)
     else:
         release_artifacts.append(DIST_ONEFILE_EXE)
 

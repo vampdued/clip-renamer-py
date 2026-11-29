@@ -55,11 +55,20 @@ jobs:
       - name: Run unit tests (pytest)
         run: uv run pytest
 
+      - name: Ensure Inno Setup 6 is available
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          $defaultIscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not $iscc -and -not (Test-Path $defaultIscc)) {
+            choco install innosetup -y --no-progress
+          }
+
       - name: Build Python wheel
         run: uv build --wheel
 
-      - name: Build Windows standard onedir archive
-        run: uv run --extra dev python packaging/build_exe.py
+      - name: Build Windows standard onedir archive and installer
+        run: uv run --extra dev python packaging/build_exe.py --installer
 
       - name: Build Windows portable onedir archive
         run: uv run --extra dev python packaging/build_exe.py --portable
@@ -71,10 +80,10 @@ jobs:
           New-Item -ItemType Directory -Path $smoke -Force | Out-Null
           .\dist\ClipRenamer\clip-renamer.exe --data-dir $smoke list-instances --pretty
 
-      - name: Regenerate SHA256SUMS.txt across all release artifacts
+      - name: Merge wheel checksum into SHA256SUMS.txt
         shell: pwsh
         run: |
-          uv run python -c "import hashlib, os; from pathlib import Path; v = os.environ['VERSION']; d = Path('dist'); names = [f'ClipRenamer-{v}-win64.zip', f'ClipRenamer-{v}-portable.zip', f'clip_renamer-{v}-py3-none-any.whl']; lines = [f'{hashlib.sha256((d / n).read_bytes()).hexdigest()}  {n}' for n in names]; (d / 'SHA256SUMS.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')"
+          uv run python -c "import os, runpy; from pathlib import Path; ns = runpy.run_path('packaging/build_exe.py'); v = os.environ['VERSION']; ns['_write_checksums']([Path('dist') / f'clip_renamer-{v}-py3-none-any.whl'])"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Content dist\SHA256SUMS.txt
 
@@ -85,6 +94,7 @@ jobs:
           path: |
             dist/ClipRenamer-${{ env.VERSION }}-win64.zip
             dist/ClipRenamer-${{ env.VERSION }}-portable.zip
+            dist/ClipRenamer-${{ env.VERSION }}-setup.exe
             dist/clip_renamer-${{ env.VERSION }}-py3-none-any.whl
             dist/SHA256SUMS.txt
 
@@ -111,6 +121,7 @@ jobs:
           gh release create "${{ github.ref_name }}" `
             "dist/ClipRenamer-$v-win64.zip" `
             "dist/ClipRenamer-$v-portable.zip" `
+            "dist/ClipRenamer-$v-setup.exe" `
             "dist/clip_renamer-$v-py3-none-any.whl" `
             "dist/SHA256SUMS.txt" `
             --title "Video Clip Renamer Pro v$v" `

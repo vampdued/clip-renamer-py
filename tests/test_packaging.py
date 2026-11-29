@@ -11,6 +11,7 @@ Verifies:
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
 from pathlib import Path
@@ -102,3 +103,87 @@ def test_clip_renamer_cli_routes_mcp_and_cli(monkeypatch):
 
     assert clip_renamer_cli.main(["list-instances", "--pretty"]) == 0
     assert seen["cli"] == ["list-instances", "--pretty"]
+
+
+def _load_build_exe():
+    path = REPO_ROOT / "packaging" / "build_exe.py"
+    spec = importlib.util.spec_from_file_location("clip_renamer_build_exe", path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_write_checksums_merges_and_updates_without_clobbering(tmp_path, monkeypatch):
+    build_exe = _load_build_exe()
+
+    checksum_file = tmp_path / "SHA256SUMS.txt"
+    win64 = tmp_path / "ClipRenamer-0.11.0-win64.zip"
+    portable = tmp_path / "ClipRenamer-0.11.0-portable.zip"
+    setup = tmp_path / "ClipRenamer-0.11.0-setup.exe"
+    win64.write_bytes(b"win64-v1")
+    portable.write_bytes(b"portable-v1")
+    setup.write_bytes(b"setup-v1")
+
+    monkeypatch.setattr(build_exe, "CHECKSUM_FILE", checksum_file)
+    build_exe._write_checksums([win64, setup])
+    build_exe._write_checksums([portable])
+
+    # Updating an existing file refreshes only its hash while preserving siblings
+    win64.write_bytes(b"win64-v2")
+    build_exe._write_checksums([win64])
+
+    lines = checksum_file.read_text(encoding="utf-8").splitlines()
+    parsed = {name: digest for digest, name in (line.split("  ", 1) for line in lines)}
+    assert set(parsed.keys()) == {win64.name, setup.name, portable.name}
+    assert parsed[win64.name] == build_exe._sha256(win64)
+    assert parsed[setup.name] == build_exe._sha256(setup)
+    assert parsed[portable.name] == build_exe._sha256(portable)
+
+
+def test_build_exe_installer_refuses_portable_flag_and_marker(tmp_path, monkeypatch, capsys):
+    build_exe = _load_build_exe()
+
+    assert build_exe.main(["--installer", "--portable"]) == 1
+    assert "cannot be combined with --portable" in capsys.readouterr().err
+
+    assert build_exe.main(["--onefile", "--installer"]) == 1
+    assert "--onedir" in capsys.readouterr().err
+
+    onedir = tmp_path / "ClipRenamer"
+    onedir.mkdir()
+    (onedir / "portable.txt").write_text("marker", encoding="utf-8")
+    monkeypatch.setattr(build_exe, "DIST_ONEDIR_DIR", onedir)
+
+    called = False
+
+    def fake_run(*args, **kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("iscc must not be invoked when portable.txt exists")
+
+    monkeypatch.setattr(build_exe.subprocess, "run", fake_run)
+    try:
+        build_exe._build_installer("0.11.0", Path("iscc.exe"))
+        raise AssertionError("Expected RuntimeError when portable.txt exists")
+    except RuntimeError as exc:
+        assert "portable.txt" in str(exc)
+    assert not called
+
+
+def test_installer_iss_and_release_workflow_contract():
+    iss = (REPO_ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8")
+    assert "DefaultDirName={autopf}\\ClipRenamer" in iss
+    assert "PrivilegesRequired=lowest" in iss
+    assert "PrivilegesRequiredOverridesAllowed=dialog" in iss
+    assert "ChangesEnvironment=yes" in iss
+    assert "CloseApplications=yes" in iss
+    assert 'Excludes: "portable.txt,*.portable"' in iss
+    assert "AddAppToUserPath" in iss
+    assert "RemoveAppFromUserPath" in iss
+    assert "[UninstallDelete]" not in iss
+
+    workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "packaging/build_exe.py --installer" in workflow
+    assert "ClipRenamer-${{ env.VERSION }}-setup.exe" in workflow
+    assert "dist/ClipRenamer-$v-setup.exe" in workflow
