@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "clip-renamer"
-version = "0.11.0"
+version = "0.11.1"
 description = "Modern media clip renamer with TMDB integration, media inspection, and custom naming templates."
 readme = "README.md"
 license = { file = "LICENSE" }

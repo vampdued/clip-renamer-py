@@ -2,6 +2,15 @@
 
 All notable changes to **Video Clip Renamer Pro** are documented in this file.
 
+## [0.11.1] — 2026-11-29
+
+### Added
+- **Windows Inno Setup 6 Installer (`packaging/installer.iss`, `packaging/build_exe.py --installer`):** Builds `ClipRenamer-<version>-setup.exe` over the standard non-portable `--onedir` bundle with per-user `%LOCALAPPDATA%\Programs\ClipRenamer` default (`PrivilegesRequired=lowest` with elevation dialog override), opt-out User `PATH` registration (exact `;`-delimited segment checks), Start Menu / optional Desktop shortcuts, `CloseApplications=yes` in-place upgrades, and full preservation of `%APPDATA%\ClipRenamer` on uninstall.
+- **Automated Release Installer Asset (`.github/workflows/release.yml`):** Tag-triggered `v*` releases now compile and publish `ClipRenamer-<version>-setup.exe` alongside both zips, the Python wheel, and a complete `SHA256SUMS.txt`.
+
+### Fixed
+- **Installer Portable Mode Guardrail & Checksum Merging (`packaging/build_exe.py`):** Refuses `--installer` when combined with `--portable` or when `portable.txt` is present in `dist/ClipRenamer/`, and updates `_write_checksums()` to merge/refresh entries in `dist/SHA256SUMS.txt` without clobbering earlier artifacts.
+
 ## [0.11.0] — 2026-11-29
 
 ### Added
