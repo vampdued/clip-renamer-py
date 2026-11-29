@@ -1,0 +1,118 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & Publish Release
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    env:
+      QT_QPA_PLATFORM: offscreen
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          version: "latest"
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install project dependencies
+        run: uv sync --all-extras --dev
+
+      - name: Read version and verify tag
+        shell: pwsh
+        run: |
+          $version = uv run python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])"
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          if ("${{ github.ref }}".StartsWith("refs/tags/v")) {
+            $tagVer = "${{ github.ref_name }}".TrimStart("v")
+            if ($tagVer -ne $version) {
+              throw "Tag version '$tagVer' does not match pyproject.toml version '$version'."
+            }
+          }
+
+      - name: Run linter (ruff check)
+        run: uv run ruff check .
+
+      - name: Check code formatting (ruff format)
+        run: uv run ruff format --check .
+
+      - name: Run unit tests (pytest)
+        run: uv run pytest
+
+      - name: Build Python wheel
+        run: uv build --wheel
+
+      - name: Build Windows standard onedir archive
+        run: uv run --extra dev python packaging/build_exe.py
+
+      - name: Build Windows portable onedir archive
+        run: uv run --extra dev python packaging/build_exe.py --portable
+
+      - name: Smoke-test frozen CLI
+        shell: pwsh
+        run: |
+          $smoke = Join-Path $env:RUNNER_TEMP "clip-smoke"
+          New-Item -ItemType Directory -Path $smoke -Force | Out-Null
+          .\dist\ClipRenamer\clip-renamer.exe --data-dir $smoke list-instances --pretty
+
+      - name: Regenerate SHA256SUMS.txt across all release artifacts
+        shell: pwsh
+        run: |
+          uv run python -c "import hashlib, os; from pathlib import Path; v = os.environ['VERSION']; d = Path('dist'); names = [f'ClipRenamer-{v}-win64.zip', f'ClipRenamer-{v}-portable.zip', f'clip_renamer-{v}-py3-none-any.whl']; lines = [f'{hashlib.sha256((d / n).read_bytes()).hexdigest()}  {n}' for n in names]; (d / 'SHA256SUMS.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content dist\SHA256SUMS.txt
+
+      - name: Upload workflow build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts-${{ env.VERSION }}
+          path: |
+            dist/ClipRenamer-${{ env.VERSION }}-win64.zip
+            dist/ClipRenamer-${{ env.VERSION }}-portable.zip
+            dist/clip_renamer-${{ env.VERSION }}-py3-none-any.whl
+            dist/SHA256SUMS.txt
+
+      - name: Extract changelog notes for tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          uv run python -c "import os, re; from pathlib import Path; v = os.environ['VERSION']; text = Path('CHANGELOG.md').read_text(encoding='utf-8'); m = re.search(rf'(?ms)^## \[{re.escape(v)}\].*?(?=^## \[|\Z)', text); Path(os.environ['RUNNER_TEMP'], 'release_notes.md').write_text(m.group(0).strip() if m else '', encoding='utf-8')"
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = $env:VERSION
+          $notesFile = Join-Path $env:RUNNER_TEMP "release_notes.md"
+          $notesArgs = @()
+          if ((Test-Path $notesFile) -and ((Get-Item $notesFile).Length -gt 0)) {
+            $notesArgs = @("--notes-file", $notesFile)
+          } else {
+            $notesArgs = @("--generate-notes")
+          }
+          gh release create "${{ github.ref_name }}" `
+            "dist/ClipRenamer-$v-win64.zip" `
+            "dist/ClipRenamer-$v-portable.zip" `
+            "dist/clip_renamer-$v-py3-none-any.whl" `
+            "dist/SHA256SUMS.txt" `
+            --title "Video Clip Renamer Pro v$v" `
+            --verify-tag `
+            @notesArgs
