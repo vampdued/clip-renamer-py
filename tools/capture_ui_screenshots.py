@@ -1,37 +1,35 @@
 #!/usr/bin/env python3
-"""Capture comprehensive Light and Dark UI screenshots of Video Clip Renamer Pro.
+"""Capture Studio Light and Studio Dark UI screenshots of Clip Renamer v2.0.
 
-Renders all major screens, dialogs, open menus/dropdowns, and interactive states
-using an isolated temporary Data Directory (never touches your real database or
-media files), saves compressed high-quality JPGs into `<output>/light/` and
-`<output>/dark/`, and writes `<output>/index.html` for side-by-side inspection.
+Boots ClipRenamerCore + MainWindow inside an isolated temporary Data Directory
+(never touching real user databases or media files), captures MainWindow,
+LibraryDialog (both tabs), HistoryDialog, TemplateDialog, McpSetupDialog,
+DryRunDialog, TmdbTokenDialog, AboutDialog, and StyleGallery in both themes,
+and writes `<output>/index.html`.
 
 Usage:
     uv run python tools/capture_ui_screenshots.py
-    uv run python tools/capture_ui_screenshots.py --output screenshots --quality 88
-    uv run python tools/capture_ui_screenshots.py --themes light dark --only main menus dialogs
+    uv run python tools/capture_ui_screenshots.py --themes light dark --only main dialogs gallery
 """
 
 from __future__ import annotations
 
 import argparse
+import gc
 import html
 import os
 import sys
-import gc
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Literal
 
-# Allow running either from repo root (`uv run python tools/capture_ui_screenshots.py`)
-# or as a standalone script copied into the repo root.
 _SCRIPT_DIR = Path(__file__).resolve().parent
 _REPO_ROOT = _SCRIPT_DIR.parent if _SCRIPT_DIR.name == "tools" else _SCRIPT_DIR
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 
-def _ensure_qt_app():
+def _ensure_qt_app() -> Any:
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
@@ -42,13 +40,12 @@ def _ensure_qt_app():
     return app
 
 
-def _pump(app, rounds: int = 4) -> None:
+def _pump(app: Any, rounds: int = 4) -> None:
     for _ in range(rounds):
         app.processEvents()
 
 
-def _save_jpg(pixmap, out_path: Path, quality: int) -> Tuple[int, int, int]:
-    """Save a QPixmap as a compressed JPG and return (width, height, bytes)."""
+def _save_jpg(pixmap: Any, out_path: Path, quality: int) -> tuple[int, int, int]:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     ok = pixmap.save(str(out_path), "JPG", quality)
     if not ok:
@@ -56,123 +53,115 @@ def _save_jpg(pixmap, out_path: Path, quality: int) -> Tuple[int, int, int]:
     return pixmap.width(), pixmap.height(), out_path.stat().st_size
 
 
-def _composite_popup_over_window(window, popup, anchor_pos) -> Any:
-    """Grab `window` and paint `popup` onto it at `anchor_pos` (window-local QPoint).
+def _seed_sample_workspace(core: Any, media_dir: Path) -> None:
+    from clip_renamer.core.media import MediaProbeResult
+    from clip_renamer.domain.clip import ClipEdit
 
-    Produces deterministic screenshots of open menus and dropdowns without
-    relying on OS desktop screen capture.
-    """
-    from PySide6.QtGui import QPainter
-
-    base = window.grab()
-    popup.adjustSize()
-    pop_pm = popup.grab()
-
-    x = max(4, min(anchor_pos.x(), max(4, base.width() - pop_pm.width() - 4)))
-    y = max(4, min(anchor_pos.y(), max(4, base.height() - pop_pm.height() - 4)))
-
-    painter = QPainter(base)
-    painter.drawPixmap(x, y, pop_pm)
-    painter.end()
-    return base
-
-
-def _build_sample_videos() -> List[Any]:
-    from rename_engine import VideoFile
-
-    specs = [
+    samples = [
         (
             "Fighter_2024_4K_HDR10Plus_clip01.mp4",
             "Fighter",
-            "2024",
+            2024,
             "WEB-DL",
-            ["Deepika Padukone"],
+            ("Deepika Padukone",),
             "rooftop",
-            {"resolution": "2160p", "media_format": "HDR10+", "duration": 252},
-            "cr_1a2b3c4d5e",
+            "2160p",
+            "HDR10+",
+            252.0,
         ),
         (
             "Gehraiyaan_1080p_SDR_scene.mp4",
             "Gehraiyaan",
-            "2022",
-            "BLURAY",
-            ["Ananya Panday", "Deepika Padukone"],
+            2022,
+            "BluRay",
+            ("Ananya Panday", "Deepika Padukone"),
             "beach",
-            {"resolution": "1080p", "media_format": "SDR", "duration": 107},
-            "cr_2b3c4d5e6f",
+            "1080p",
+            "SDR",
+            107.0,
         ),
         (
             "Animal_2023_DoVi_scene03.mkv",
             "Animal",
-            "2023",
+            2023,
             "AMZN",
-            ["Rashmika Mandanna"],
+            ("Rashmika Mandanna",),
             "rain",
-            {"resolution": "2160p", "media_format": "DoVi", "duration": 194},
-            "cr_3c4d5e6f7g",
-        ),
-        (
-            "Gangubai_720p_HDTV_clip.mp4",
-            "Gangubai Kathiawadi",
-            "2022",
-            "HDTV",
-            ["Alia Bhatt"],
-            "monologue",
-            {"resolution": "720p", "media_format": "SDR", "duration": 79},
-            "cr_4d5e6f7g8h",
+            "2160p",
+            "DOVI",
+            194.0,
         ),
         (
             "Kushi_2023_HDR10_clip.mp4",
             "Kushi",
-            "2023",
+            2023,
             "JHS",
-            ["Samantha Ruth Prabhu"],
+            ("Samantha Ruth Prabhu",),
             "dance",
-            {"resolution": "1080p", "media_format": "HDR10", "duration": 213},
-            "cr_5e6f7g8h9j",
+            "1080p",
+            "HDR10",
+            213.0,
         ),
     ]
-    videos = []
-    for fname, movie, year, source, cast, scene, media_info, clip_id in specs:
-        v = VideoFile(f"/samples/{fname}")
-        v.movie_name = movie
-        v.year = year
-        v.source = source
-        v.cast = list(cast)
-        v.scene_tag = scene
-        v.media_info = dict(media_info)
-        v.clip_id = clip_id
-        videos.append(v)
-    return videos
+
+    media_dir.mkdir(parents=True, exist_ok=True)
+    paths: list[str] = []
+    for fname, *_rest in samples:
+        p = media_dir / fname
+        p.write_bytes(b"demo-video-bytes")
+        paths.append(str(p))
+
+    staged = core.store.stage_files(paths, actor="gui")
+    edits: dict[str, ClipEdit] = {}
+    probes: list[MediaProbeResult] = []
+    for clip, (fname, movie, year, source, cast, scene, res, fmt, dur) in zip(staged, samples, strict=True):
+        edits[clip.clip_id] = ClipEdit(
+            movie_title=movie,
+            year=year,
+            source=source,
+            cast=cast,
+            scene_tag=scene,
+        )
+        probes.append(
+            MediaProbeResult(
+                filepath=str(media_dir / fname),
+                resolution=res,
+                media_format=fmt,
+                duration_sec=dur,
+            )
+        )
+    core.store.edit_clips(edits, actor="gui", summary="Seed sample metadata")
+    core.store.apply_probe_results(probes)
 
 
 def _capture_theme(
-    app,
-    theme: str,
+    app: Any,
+    theme: Literal["light", "dark"],
     out_dir: Path,
     quality: int,
     sections: set[str],
-    window_size: Tuple[int, int],
-) -> List[Dict[str, Any]]:
-    from PySide6.QtCore import QPoint
+    window_size: tuple[int, int],
+) -> list[dict[str, Any]]:
+    from clip_renamer.core.facade import ClipRenamerCore
+    from clip_renamer.design_system import ThemeManager
+    from clip_renamer.storage.data_dir import DataDirectory
+    from clip_renamer.ui.dialogs import (
+        AboutDialog,
+        DryRunDialog,
+        HistoryDialog,
+        LibraryDialog,
+        McpSetupDialog,
+        TemplateDialog,
+        TmdbTokenDialog,
+    )
+    from clip_renamer.ui.main_window import MainWindow
+    from tools.style_gallery import StyleGallery
 
-    from design_system import ThemeManager
-    from design_system.gallery import StyleGallery
-    from rename_app import ClipRenamerApp
-    from rename_engine import RenameOptions
-    from ui.dialogs.about_dialog import AboutDialog
-    from ui.dialogs.database_dialog import DatabaseManagerDialog
-    from ui.dialogs.dry_run_dialog import RenamePlanDialog
-    from ui.dialogs.history_dialog import RenameHistoryDialog
-    from ui.dialogs.spotlight_palette import SpotlightSearchPalette
-    from ui.dialogs.template_dialog import TemplateBuilderDialog
-    from ui.dialogs.tmdb_token_dialog import TmdbTokenDialog
-
-    records: List[Dict[str, Any]] = []
+    records: list[dict[str, Any]] = []
     theme_dir = out_dir / theme
     theme_dir.mkdir(parents=True, exist_ok=True)
 
-    def record(slug: str, title: str, group: str, pixmap) -> None:
+    def record(slug: str, title: str, group: str, pixmap: Any) -> None:
         out_path = theme_dir / f"{slug}.jpg"
         w, h, nbytes = _save_jpg(pixmap, out_path, quality)
         records.append(
@@ -189,254 +178,110 @@ def _capture_theme(
         )
         print(f"  [{theme:5s}] {slug:34s} {w}x{h}  ({nbytes / 1024:6.1f} KB)")
 
-    with tempfile.TemporaryDirectory(prefix=f"cr_shots_{theme}_", ignore_cleanup_errors=True) as tmp_dir:
-        os.environ["CLIP_RENAMER_DATA_DIR"] = tmp_dir
-        ThemeManager().apply(app, theme)
+    with tempfile.TemporaryDirectory(prefix=f"cr_v2_shots_{theme}_", ignore_cleanup_errors=True) as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        data_root = tmp_path / "data"
+        os.environ["CLIP_RENAMER_DATA_DIR"] = str(data_root)
 
-        win = ClipRenamerApp()
-        win.set_theme(theme)
+        ThemeManager().apply(app, theme)
+        core = ClipRenamerCore(data_dir=DataDirectory(data_root), seed_if_empty=True)
+        core.config.theme = theme
+        win = MainWindow(core)
         win.resize(*window_size)
         win.show()
         _pump(app, 6)
 
         try:
-            # --- 1. Main Window states ---
             if "main" in sections:
                 record("01-main-empty", "Main window — Empty state", "main", win.grab())
 
-            videos = _build_sample_videos()
-            win.table_controller.add_videos(videos)
-            win.refresh_all_previews()
+            _seed_sample_workspace(core, tmp_path / "samples")
             _pump(app, 6)
 
             if "main" in sections:
-                win.select_no_files()
+                win.table_view.clearSelection()
                 _pump(app, 4)
                 record("02-main-loaded", "Main window — Loaded clips", "main", win.grab())
 
-                win.file_table.selectRow(0)
+                win.table_view.selectRow(0)
                 _pump(app, 5)
                 record("03-main-single-select", "Main window — Single selection & inspector", "main", win.grab())
 
-                win.select_all_files()
+                win.table_view.selectAll()
                 _pump(app, 5)
                 record("04-main-bulk-select", "Main window — Bulk selection & inspector", "main", win.grab())
 
-            # --- 2. Open menus, dropdowns & context menus ---
-            if "menus" in sections:
-                win.file_table.selectRow(0)
-                _pump(app, 4)
-
-                # Select dropdown menu
-                select_menu = win.select_btn.menu()
-                if select_menu is not None:
-                    pos = win.select_btn.mapTo(win, QPoint(0, win.select_btn.height()))
-                    record(
-                        "05-menu-select-dropdown",
-                        "Open dropdown — Select menu",
-                        "menus",
-                        _composite_popup_over_window(win, select_menu, pos),
-                    )
-
-                # Template preset dropdown menu
-                preset_menu = win.preset_combo.menu()
-                if preset_menu is not None:
-                    pos = win.preset_combo.mapTo(win, QPoint(0, win.preset_combo.height()))
-                    record(
-                        "06-menu-template-dropdown",
-                        "Open dropdown — Template presets",
-                        "menus",
-                        _composite_popup_over_window(win, preset_menu, pos),
-                    )
-
-                # Settings menu from native menubar
-                settings_act = next(
-                    (a for a in win.menuBar().actions() if a.text().replace("&", "") == "Settings"),
-                    None,
-                )
-                if settings_act and settings_act.menu():
-                    rect = win.menuBar().actionGeometry(settings_act)
-                    pos = win.menuBar().mapTo(win, QPoint(rect.left(), rect.bottom()))
-                    record(
-                        "07-menu-settings",
-                        "Open menu — Settings",
-                        "menus",
-                        _composite_popup_over_window(win, settings_act.menu(), pos),
-                    )
-
-                # Table column visibility menu
-                if hasattr(win.table_controller, "_build_column_menu"):
-                    col_menu = win.table_controller._build_column_menu()
-                    pos = win.file_table.mapTo(win, QPoint(180, 28))
-                    record(
-                        "08-menu-table-columns",
-                        "Open menu — Table column visibility",
-                        "menus",
-                        _composite_popup_over_window(win, col_menu, pos),
-                    )
-
-            # --- 3. Major Dialogs & Interactive Palettes ---
             if "dialogs" in sections:
-                # Template Builder
-                tpl_dlg = TemplateBuilderDialog(parent=win)
-                tpl_dlg.resize(760, 520)
-                tpl_dlg.show()
+                lib_dlg = LibraryDialog(core, win)
+                lib_dlg.resize(980, 620)
+                lib_dlg.show()
+                lib_dlg.tabs.setCurrentIndex(0)
                 _pump(app, 5)
-                record("09-dialog-templates", "Dialog — Naming templates & presets", "dialogs", tpl_dlg.grab())
-                tpl_dlg.close()
-
-                # Dry-Run Rename Plan
-                plan = win.rename_engine.plan_batch(videos, RenameOptions())
-                plan_dlg = RenamePlanDialog(plan, parent=win)
-                plan_dlg.resize(860, 520)
-                plan_dlg.show()
+                record("05-dialog-library-clips", "LibraryDialog — Clips tab", "dialogs", lib_dlg.grab())
+                lib_dlg.tabs.setCurrentIndex(1)
                 _pump(app, 5)
-                record("10-dialog-dry-run", "Dialog — Dry-run rename plan", "dialogs", plan_dlg.grab())
-                plan_dlg.close()
+                record("06-dialog-library-cast", "LibraryDialog — Cast & TMDB tab", "dialogs", lib_dlg.grab())
+                lib_dlg.close()
 
-                # Rename History
-                sample_history = [
-                    {
-                        "id": 1,
-                        "timestamp": "2026-11-20 07:45:00",
-                        "total_files": 5,
-                        "is_undone": False,
-                        "items": [
-                            {
-                                "id": 1,
-                                "original_path": "/samples/Fighter_2024.mp4",
-                                "new_path": "/samples/Fighter.2024.2160p.WEB-DL.HN1.rooftop.HDR10+.cr_1a2b3c4d5e.mp4",
-                                "status": "applied",
-                                "undo_state": "applied",
-                            }
-                        ],
-                    }
-                ]
-                hist_dlg = RenameHistoryDialog(
-                    history_data=sample_history,
-                    undo_callback=lambda *_a: None,
-                    reapply_callback=lambda *_a: None,
-                    parent=win,
-                )
-                hist_dlg.resize(880, 560)
+                hist_dlg = HistoryDialog(core, win)
+                hist_dlg.resize(840, 480)
                 hist_dlg.show()
                 _pump(app, 5)
-                record("11-dialog-history", "Dialog — Rename history", "dialogs", hist_dlg.grab())
+                record("07-dialog-history", "HistoryDialog — CommandJournal", "dialogs", hist_dlg.grab())
                 hist_dlg.close()
 
-                # Database Manager (Clip Records, Cast Directory, Library Store)
-                db_dlg = DatabaseManagerDialog(
-                    clip_repo=win.clip_repo,
-                    history_repo=win.history_repo,
-                    activity_repo=win.activity_repo,
-                    heroine_data=win.heroine_data,
-                    library_path=getattr(win, "library_catalogue_path", None),
-                    tmdb_cache=getattr(win, "tmdb_cache", None),
-                    actress_repo=getattr(win, "actress_repo", None),
-                    thread_pool=win.thread_pool,
-                    rescan_callback=win._rescan_clip_paths,
-                    instance_id=getattr(win, "gui_instance_id", None),
-                    initial_tab=0,
-                    parent=win,
-                    plane=win._build_plane(),
-                )
-                db_dlg.resize(1120, 680)
-                db_dlg.show()
-                _pump(app, 5)
-                for tab_idx, slug, title in [
-                    (0, "12-dialog-db-clips", "Database Manager — Clip records"),
-                    (1, "13-dialog-db-cast", "Database Manager — Cast directory"),
-                    (2, "14-dialog-db-library", "Database Manager — Library connection"),
-                ]:
-                    if hasattr(db_dlg, "tabs"):
-                        db_dlg.tabs.set_current_index(tab_idx)
-                        _pump(app, 5)
-                    record(slug, title, "dialogs", db_dlg.grab())
-                db_dlg.close()
+                tpl_dlg = TemplateDialog(core, win)
+                tpl_dlg.show()
+                _pump(app, 4)
+                record("08-dialog-template", "TemplateDialog — Naming template", "dialogs", tpl_dlg.grab())
+                tpl_dlg.close()
 
-                # Spotlight / Quick Search Palette (Movies & Cast modes)
-                sample_cast_data = {
-                    "Deepika Padukone": {"code": "HN1", "aliases": ["dp"], "tmdb_id": 53975, "is_favorite": True},
-                    "Alia Bhatt": {"code": "HN2", "aliases": ["ab"], "tmdb_id": 1108120, "is_favorite": True},
-                    "Rashmika Mandanna": {"code": "HN3", "aliases": ["rm"], "tmdb_id": 1752056, "is_favorite": False},
-                }
-                spot = SpotlightSearchPalette(
-                    parent=win,
-                    heroine_data=sample_cast_data,
-                    tmdb_cache=win.tmdb_cache,
-                )
-                spot.set_candidates(
-                    [
-                        {
-                            "id": 784651,
-                            "title": "Fighter",
-                            "release_date": "2024-01-25",
-                            "media_type": "movie",
-                            "overview": "Top IAF aviators come together in the face of imminent danger.",
-                            "vote_average": 7.1,
-                        },
-                        {
-                            "id": 782838,
-                            "title": "Animal",
-                            "release_date": "2023-12-01",
-                            "media_type": "movie",
-                            "overview": "A hardened son's devotion to his father spirals into obsession.",
-                            "vote_average": 6.8,
-                        },
-                    ]
-                )
-                spot.resize(780, 540)
-                spot.show()
-                _pump(app, 5)
-                record("15-dialog-spotlight-movies", "Quick search — Movies mode", "dialogs", spot.grab())
-                spot.set_palette_mode("actresses")
-                _pump(app, 5)
-                record("16-dialog-spotlight-cast", "Quick search — Cast directory mode", "dialogs", spot.grab())
-                spot.close()
+                plan = core.store.plan_rename(check_disk=True)
+                dry_dlg = DryRunDialog(plan, win)
+                dry_dlg.show()
+                _pump(app, 4)
+                record("09-dialog-dry-run", "DryRunDialog — Rename plan", "dialogs", dry_dlg.grab())
+                dry_dlg.close()
 
-                # TMDB Token & About Dialogs
-                tok_dlg = TmdbTokenDialog(parent=win)
+                mcp_dlg = McpSetupDialog(core, win)
+                mcp_dlg.show()
+                _pump(app, 4)
+                record("10-dialog-mcp-setup", "McpSetupDialog — Local AI / MCP setup", "dialogs", mcp_dlg.grab())
+                mcp_dlg.close()
+
+                tok_dlg = TmdbTokenDialog(core, win)
                 tok_dlg.show()
                 _pump(app, 4)
-                record("17-dialog-tmdb-settings", "Dialog — TMDB connection settings", "dialogs", tok_dlg.grab())
+                record("11-dialog-tmdb-token", "TmdbTokenDialog — Credentials", "dialogs", tok_dlg.grab())
                 tok_dlg.close()
 
-                about_dlg = AboutDialog(parent=win, ffmpeg_available=True, ffprobe_available=True)
+                about_dlg = AboutDialog(win)
                 about_dlg.show()
                 _pump(app, 4)
-                record("18-dialog-about", "Dialog — About Video Clip Renamer Pro", "dialogs", about_dlg.grab())
+                record("12-dialog-about", "AboutDialog — Clip Renamer v2", "dialogs", about_dlg.grab())
                 about_dlg.close()
 
-            # --- 4. Design System Style Gallery ---
             if "gallery" in sections:
                 gal = StyleGallery()
                 gal.apply_theme(theme)
                 gal.resize(1160, 780)
                 gal.show()
                 _pump(app, 6)
-                record("19-design-system-gallery", "Design System — Style gallery", "gallery", gal.grab())
+                record("13-design-system-gallery", "StyleGallery — Design system tokens", "gallery", gal.grab())
                 gal.close()
-
         finally:
             win.shutdown()
-            for handle_attr in ("tmdb_client", "tmdb_cache", "db"):
-                handle = getattr(win, handle_attr, None)
-                if handle is not None and hasattr(handle, "close"):
-                    try:
-                        handle.close()
-                    except Exception:
-                        pass
             win.close()
+            core.close()
             _pump(app, 4)
             gc.collect()
 
     return records
 
 
-def _write_contact_sheet(out_dir: Path, all_records: List[Dict[str, Any]], quality: int) -> Path:
-    """Generate a lightweight static HTML contact sheet for side-by-side Light/Dark review."""
-    by_slug: Dict[str, Dict[str, Dict[str, Any]]] = {}
-    order: List[str] = []
+def _write_contact_sheet(out_dir: Path, all_records: list[dict[str, Any]], quality: int) -> Path:
+    by_slug: dict[str, dict[str, dict[str, Any]]] = {}
+    order: list[str] = []
     for rec in all_records:
         slug = rec["slug"]
         if slug not in by_slug:
@@ -444,11 +289,11 @@ def _write_contact_sheet(out_dir: Path, all_records: List[Dict[str, Any]], quali
             order.append(slug)
         by_slug[slug][rec["theme"]] = rec
 
-    rows_html = []
+    rows_html: list[str] = []
     for slug in order:
         pair = by_slug[slug]
         first = next(iter(pair.values()))
-        cards = []
+        cards: list[str] = []
         for theme in ("light", "dark"):
             if theme in pair:
                 r = pair[theme]
@@ -472,7 +317,7 @@ def _write_contact_sheet(out_dir: Path, all_records: List[Dict[str, Any]], quali
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Video Clip Renamer Pro — UI Screenshot Gallery</title>
+<title>Clip Renamer v2.0 — UI Screenshot Gallery</title>
 <style>
   body {{ font-family: Inter, "Segoe UI", system-ui, sans-serif; margin: 24px; background: #f6f7f8; color: #202124; }}
   header {{ display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid #e6e8eb; padding-bottom: 12px; margin-bottom: 24px; }}
@@ -490,7 +335,7 @@ def _write_contact_sheet(out_dir: Path, all_records: List[Dict[str, Any]], quali
 </head>
 <body>
 <header>
-  <h1>Video Clip Renamer Pro — UI Screenshots</h1>
+  <h1>Clip Renamer v2.0 — UI Screenshots</h1>
   <p>{len(all_records)} JPGs &middot; Quality {quality} &middot; Total {total_kb} KB</p>
 </header>
 {"".join(rows_html)}
@@ -502,50 +347,29 @@ def _write_contact_sheet(out_dir: Path, all_records: List[Dict[str, Any]], quali
     return index_path
 
 
-def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Capture Light & Dark JPG screenshots of all major Video Clip Renamer Pro UI states."
-    )
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Capture Light & Dark JPG screenshots of Clip Renamer v2.0.")
+    parser.add_argument("--output", type=Path, default=_REPO_ROOT / "screenshots", help="Destination folder.")
+    parser.add_argument("--themes", nargs="+", choices=("light", "dark"), default=["light", "dark"])
+    parser.add_argument("--quality", type=int, default=88)
     parser.add_argument(
-        "--output",
-        type=Path,
-        default=_REPO_ROOT / "screenshots",
-        help="Destination folder for captured JPGs and index.html (default: ./screenshots).",
+        "--only", nargs="+", choices=("main", "dialogs", "gallery"), default=["main", "dialogs", "gallery"]
     )
-    parser.add_argument(
-        "--themes",
-        nargs="+",
-        choices=("light", "dark"),
-        default=["light", "dark"],
-        help="Themes to capture (default: light dark).",
-    )
-    parser.add_argument(
-        "--quality",
-        type=int,
-        default=88,
-        help="JPG compression quality 1-100 (default: 88 — crisp UI text, small file size).",
-    )
-    parser.add_argument(
-        "--only",
-        nargs="+",
-        choices=("main", "menus", "dialogs", "gallery"),
-        default=["main", "menus", "dialogs", "gallery"],
-        help="Capture only selected UI groups (default: all).",
-    )
-    parser.add_argument("--width", type=int, default=1440, help="Main window width (default: 1440).")
-    parser.add_argument("--height", type=int, default=900, help="Main window height (default: 900).")
+    parser.add_argument("--width", type=int, default=1380)
+    parser.add_argument("--height", type=int, default=840)
     args = parser.parse_args(argv)
 
     quality = max(40, min(100, args.quality))
     app = _ensure_qt_app()
 
-    all_records: List[Dict[str, Any]] = []
+    all_records: list[dict[str, Any]] = []
     for theme in args.themes:
-        print(f"\nCapturing {theme} theme...")
+        theme_lit: Literal["light", "dark"] = "dark" if theme == "dark" else "light"
+        print(f"\nCapturing {theme_lit} theme...")
         all_records.extend(
             _capture_theme(
                 app=app,
-                theme=theme,
+                theme=theme_lit,
                 out_dir=args.output,
                 quality=quality,
                 sections=set(args.only),

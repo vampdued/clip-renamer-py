@@ -17,15 +17,15 @@ import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPixmap  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPixmap
+from PySide6.QtWidgets import QApplication
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from design_system.icons import SVG_REGISTRY, _render_pixmap  # noqa: E402
-from design_system.tokens import get_tokens  # noqa: E402
-from design_system import apply_application_font, configure_font_engine  # noqa: E402
+from clip_renamer.design_system import apply_application_font, configure_font_engine  # noqa: E402
+from clip_renamer.design_system.icons import SVG_REGISTRY, _render_pixmap  # noqa: E402
+from clip_renamer.design_system.tokens import get_tokens  # noqa: E402
 
 LADDER = (14, 16, 20, 24)
 COLUMNS = 14
@@ -80,7 +80,7 @@ def _draw_theme_section(painter: QPainter, theme: str, top: int, width: int) -> 
 
 def render_sheet(out_path: str) -> str:
     """Writes the two-theme contact sheet and returns the absolute path."""
-    app = QApplication.instance() or QApplication([])  # noqa: F841
+    app = QApplication.instance() or QApplication([])
     configure_font_engine()
     apply_application_font(app)
 

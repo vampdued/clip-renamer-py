@@ -1,9 +1,0 @@
-{
-  "mcpServers": {
-    "clip-renamer": {
-      "command": "uv",
-      "args": ["run", "--frozen", "python", "-m", "clip_mcp"],
-      "cwd": "."
-    }
-  }
-}

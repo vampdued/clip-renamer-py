@@ -1,22 +1,18 @@
 #!/usr/bin/env python
-"""Build the Windows release package for Video Clip Renamer Pro (PyInstaller).
+"""Build the Windows onedir release bundle for Clip Renamer v2.0 (PyInstaller).
 
 Run from the repository root::
 
-    uv run --extra dev python packaging/build_exe.py             # onedir + compressed zip + SHA256SUMS (default)
-    uv run --extra dev python packaging/build_exe.py --onefile   # single standalone dist/ClipRenamer.exe
+    uv run --extra dev python packaging/build_exe.py             # onedir + zip + SHA256SUMS (default)
     uv run --extra dev python packaging/build_exe.py --portable  # include portable.txt marker
     uv run --extra dev python packaging/build_exe.py --installer # also build Windows Inno Setup installer (.exe)
     uv run --extra dev python packaging/build_exe.py --upx       # enable optional UPX compression (off by default)
     uv run --extra dev python packaging/build_exe.py --no-zip    # skip creating the release zip archive
 
-The script cleans ``build/``, regenerates ``build/version_info.txt`` from
-``pyproject.toml`` (so Windows file properties show the real version), invokes
-PyInstaller on ``packaging/clip_renamer.spec``, packages a compressed release
-archive, and writes ``dist/SHA256SUMS.txt``.
-
-``ffmpeg`` and ``ffprobe`` are NOT bundled: ``media_utils`` resolves them from
-PATH and shows a tool-availability notice when they are missing.
+Produces ``dist/ClipRenamer/`` containing three sibling executables sharing ``_internal/``:
+  - ``ClipRenamer.exe`` (PySide6 desktop GUI)
+  - ``clip-renamer.exe`` (headless CLI)
+  - ``clip-renamer-mcp.exe`` (stdio MCP server)
 """
 
 from __future__ import annotations
@@ -41,10 +37,15 @@ INSTALLER_SPEC = REPO_ROOT / "packaging" / "installer.iss"
 BUILD_DIR = REPO_ROOT / "build"
 DIST_DIR = REPO_ROOT / "dist"
 VERSION_INFO_PATH = BUILD_DIR / "version_info.txt"
-DIST_ONEFILE_EXE = DIST_DIR / "ClipRenamer.exe"
 DIST_ONEDIR_DIR = DIST_DIR / "ClipRenamer"
 DIST_ONEDIR_EXE = DIST_ONEDIR_DIR / "ClipRenamer.exe"
 CHECKSUM_FILE = DIST_DIR / "SHA256SUMS.txt"
+
+PORTABLE_TEXT_CONTENT = (
+    "# Clip Renamer Portable Mode marker.\n"
+    "# When this file sits beside ClipRenamer.exe, all settings, SQLite data,\n"
+    "# thumbnails, and TMDB photos are stored inside ./data/.\n"
+)
 
 VERSION_INFO_TEMPLATE = """\
 VSVersionInfo(
@@ -65,11 +66,11 @@ VSVersionInfo(
           "040904B0",
           [
             StringStruct("CompanyName", "Clip Renamer"),
-            StringStruct("FileDescription", "Video Clip Renamer Pro"),
+            StringStruct("FileDescription", "Clip Renamer"),
             StringStruct("FileVersion", "{version}"),
             StringStruct("InternalName", "ClipRenamer"),
             StringStruct("OriginalFilename", "ClipRenamer.exe"),
-            StringStruct("ProductName", "Video Clip Renamer Pro"),
+            StringStruct("ProductName", "Clip Renamer"),
             StringStruct("ProductVersion", "{version}"),
           ],
         )
@@ -97,7 +98,7 @@ def _project_version() -> str:
 
 
 def _version_tuple(version: str) -> tuple[int, int, int, int]:
-    """Turn ``0.10.0`` into the 4-tuple PyInstaller's version resource needs."""
+    """Turn ``2.0.0`` into the 4-tuple PyInstaller's version resource needs."""
     parts = [int(p) for p in re.findall(r"\d+", version)][:4]
     while len(parts) < 4:
         parts.append(0)
@@ -210,25 +211,7 @@ def _build_installer(version: str, iscc_path: Path) -> Path:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Build the Windows executable and release package for Video Clip Renamer Pro."
-    )
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument(
-        "--onedir",
-        dest="mode",
-        action="store_const",
-        const="onedir",
-        default="onedir",
-        help="Build a fast-startup portable folder (dist/ClipRenamer/ClipRenamer.exe, default).",
-    )
-    group.add_argument(
-        "--onefile",
-        dest="mode",
-        action="store_const",
-        const="onefile",
-        help="Build a single standalone executable (dist/ClipRenamer.exe).",
-    )
+    parser = argparse.ArgumentParser(description="Build the Windows onedir release bundle for Clip Renamer v2.0.")
     parser.add_argument(
         "--upx",
         action="store_true",
@@ -237,29 +220,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--portable",
         action="store_true",
-        help="Write portable.txt beside ClipRenamer.exe to enable Portable Mode (onedir mode).",
+        help="Write portable.txt beside ClipRenamer.exe to enable Portable Mode.",
     )
     parser.add_argument(
         "--installer",
         action="store_true",
-        help="Build the Windows Inno Setup installer (dist/ClipRenamer-<version>-setup.exe; non-portable onedir only).",
+        help="Build the Windows Inno Setup installer (dist/ClipRenamer-<version>-setup.exe; non-portable only).",
     )
     parser.add_argument(
         "--no-zip",
         action="store_true",
-        help="Skip creating the compressed release .zip archive (onedir mode).",
+        help="Skip creating the compressed release .zip archive.",
     )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    build_mode: str = args.mode
-    dist_target = DIST_ONEDIR_EXE if build_mode == "onedir" else DIST_ONEFILE_EXE
 
-    if args.installer and build_mode != "onedir":
-        print("Error: --installer requires --onedir mode.", file=sys.stderr)
-        return 1
     if args.installer and args.portable:
         print(
             "Error: --installer cannot be combined with --portable (installer targets standard %APPDATA% installs).",
@@ -295,15 +273,13 @@ def main(argv: list[str] | None = None) -> int:
     version = _project_version()
     started = time.monotonic()
     print(
-        f"Video Clip Renamer Pro {version} (PyInstaller {pyinstaller_version}) "
-        f"[mode={build_mode}, upx={'on' if args.upx else 'off'}]: preparing build..."
+        f"Clip Renamer {version} (PyInstaller {pyinstaller_version}) "
+        f"[mode=onedir, upx={'on' if args.upx else 'off'}]: preparing build..."
     )
 
     if BUILD_DIR.exists():
         shutil.rmtree(BUILD_DIR)
-    if build_mode == "onefile" and DIST_ONEFILE_EXE.exists():
-        DIST_ONEFILE_EXE.unlink()
-    elif build_mode == "onedir" and DIST_ONEDIR_DIR.exists():
+    if DIST_ONEDIR_DIR.exists():
         shutil.rmtree(DIST_ONEDIR_DIR)
 
     _write_version_info(version)
@@ -322,59 +298,54 @@ def main(argv: list[str] | None = None) -> int:
     ]
     print("Running:", " ".join(command))
     env = os.environ.copy()
-    env["CLIP_RENAMER_BUILD_MODE"] = build_mode
     env["CLIP_RENAMER_UPX"] = "1" if args.upx else "0"
     result = subprocess.run(command, cwd=REPO_ROOT, env=env)
     if result.returncode != 0:
         print("PyInstaller build failed.", file=sys.stderr)
         return result.returncode
-    if not dist_target.exists():
-        print(f"Build finished but {dist_target} is missing.", file=sys.stderr)
+    if not DIST_ONEDIR_EXE.exists():
+        print(f"Build finished but {DIST_ONEDIR_EXE} is missing.", file=sys.stderr)
         return 1
 
     elapsed = time.monotonic() - started
-    exe_mb = dist_target.stat().st_size / (1024 * 1024)
-    print(f"Build complete in {elapsed:.1f}s: {dist_target} ({exe_mb:.1f} MB)")
+    exe_mb = DIST_ONEDIR_EXE.stat().st_size / (1024 * 1024)
+    print(f"Build complete in {elapsed:.1f}s: {DIST_ONEDIR_EXE} ({exe_mb:.1f} MB)")
+
+    for sibling_name in ("clip-renamer.exe", "clip-renamer-mcp.exe"):
+        sibling = DIST_ONEDIR_DIR / sibling_name
+        if sibling.exists():
+            mb = sibling.stat().st_size / (1024 * 1024)
+            print(f"Console sibling: {sibling} ({mb:.1f} MB)")
+        else:
+            print(f"Warning: expected console sibling {sibling} is missing.", file=sys.stderr)
+
+    if args.portable:
+        portable_txt_path = DIST_ONEDIR_DIR / "portable.txt"
+        portable_txt_path.write_text(PORTABLE_TEXT_CONTENT, encoding="utf-8")
+        print(f"Enabled Portable Mode marker: {portable_txt_path}")
+
+    folder_size = sum(f.stat().st_size for f in DIST_ONEDIR_DIR.rglob("*") if f.is_file())
+    print(f"Unpacked folder size: {folder_size / (1024 * 1024):.1f} MB")
 
     release_artifacts: list[Path] = []
-    if build_mode == "onedir":
-        cli_exe = DIST_ONEDIR_DIR / "clip-renamer.exe"
-        if cli_exe.exists():
-            cli_mb = cli_exe.stat().st_size / (1024 * 1024)
-            print(f"Console CLI/MCP sibling: {cli_exe} ({cli_mb:.1f} MB)")
-        else:
-            print(f"Warning: expected console sibling {cli_exe} is missing.", file=sys.stderr)
+    if not args.no_zip:
+        suffix = "portable" if args.portable else "win64"
+        zip_path = DIST_DIR / f"ClipRenamer-{version}-{suffix}.zip"
+        _create_release_zip(DIST_ONEDIR_DIR, zip_path)
+        zip_mb = zip_path.stat().st_size / (1024 * 1024)
+        print(f"Release archive: {zip_path} ({zip_mb:.1f} MB)")
+        release_artifacts.append(zip_path)
 
-        if args.portable:
-            from data_directory import PORTABLE_TEXT_CONTENT
-
-            portable_txt_path = DIST_ONEDIR_DIR / "portable.txt"
-            portable_txt_path.write_text(PORTABLE_TEXT_CONTENT, encoding="utf-8")
-            print(f"Enabled Portable Mode marker: {portable_txt_path}")
-
-        folder_size = sum(f.stat().st_size for f in DIST_ONEDIR_DIR.rglob("*") if f.is_file())
-        print(f"Unpacked folder size: {folder_size / (1024 * 1024):.1f} MB")
-
-        if not args.no_zip:
-            suffix = "portable" if args.portable else "win64"
-            zip_path = DIST_DIR / f"ClipRenamer-{version}-{suffix}.zip"
-            _create_release_zip(DIST_ONEDIR_DIR, zip_path)
-            zip_mb = zip_path.stat().st_size / (1024 * 1024)
-            print(f"Release archive: {zip_path} ({zip_mb:.1f} MB)")
-            release_artifacts.append(zip_path)
-
-        if args.installer:
-            assert iscc_path is not None
-            try:
-                setup_exe = _build_installer(version, iscc_path)
-            except RuntimeError as exc:
-                print(f"Installer error: {exc}", file=sys.stderr)
-                return 1
-            setup_mb = setup_exe.stat().st_size / (1024 * 1024)
-            print(f"Windows installer: {setup_exe} ({setup_mb:.1f} MB)")
-            release_artifacts.append(setup_exe)
-    else:
-        release_artifacts.append(DIST_ONEFILE_EXE)
+    if args.installer:
+        assert iscc_path is not None
+        try:
+            setup_exe = _build_installer(version, iscc_path)
+        except RuntimeError as exc:
+            print(f"Installer error: {exc}", file=sys.stderr)
+            return 1
+        setup_mb = setup_exe.stat().st_size / (1024 * 1024)
+        print(f"Windows installer: {setup_exe} ({setup_mb:.1f} MB)")
+        release_artifacts.append(setup_exe)
 
     if release_artifacts:
         checksums = _write_checksums(release_artifacts)

@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "clip-renamer"
-version = "0.11.1"
-description = "Modern media clip renamer with TMDB integration, media inspection, and custom naming templates."
+version = "2.0.0"
+description = "Clean-slate media clip renamer with SQLite-backed workspaces, TMDB enrichment, and local MCP copilot."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
@@ -16,62 +16,29 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-gui = [
-    "PySide6",
-]
-mcp = [
-    "mcp>=2.3.0",
-]
-all = [
-    "PySide6",
-    "mcp>=2.3.0",
-]
+gui = ["PySide6"]
+mcp = ["mcp>=2.3.0"]
+all = ["PySide6", "mcp>=2.3.0"]
 dev = [
     "PySide6",
     "mcp>=2.3.0",
     "pytest",
     "pytest-xdist>=3.8.0",
+    "pytest-cov>=5.0.0",
     "ruff>=0.17.0",
+    "basedpyright>=1.22.0",
     "pyinstaller",
 ]
 
 [project.scripts]
-clip-renamer = "clip_renamer_cli:main"
-clip-renamer-cli = "cli.__main__:main"
-clip-renamer-mcp = "clip_mcp.__main__:main"
-clip-renamer-gui = "rename_app:main"
+clip-renamer = "clip_renamer.adapters.cli:main"
+clip-renamer-cli = "clip_renamer.adapters.cli:main"
+clip-renamer-mcp = "clip_renamer.adapters.mcp_server:main"
+clip-renamer-gui = "clip_renamer.ui.app:main"
 
 [tool.hatch.build.targets.wheel]
-only-include = [
-    "cli",
-    "clip_mcp",
-    "database",
-    "design_system",
-    "ui",
-    "assets",
-    "actress_resolver.py",
-    "clip_enrichment.py",
-    "clip_identity.py",
-    "clip_metadata_reconciler.py",
-    "clip_renamer_cli.py",
-    "control_plane.py",
-    "data_directory.py",
-    "dispatcher.py",
-    "instance_registry.py",
-    "library_publisher.py",
-    "media_utils.py",
-    "project_store.py",
-    "registry.py",
-    "rename_app.py",
-    "rename_engine.py",
-    "settings_store.py",
-    "snapshot_transport.py",
-    "source_tags.py",
-    "template_engine.py",
-    "tmdb.py",
-    "undo_stack.py",
-    "version.py",
-]
+packages = ["clip_renamer"]
+include = ["clip_renamer/storage/assets/*.json", "assets/*"]
 
 [tool.ruff]
 line-length = 120
@@ -88,16 +55,19 @@ exclude = [
 ]
 
 [tool.ruff.lint]
-select = ["E", "F", "W"]
-ignore = [
-    "E501",  # Line too long (managed by formatter and long HTML/regex literals)
-    "E402",  # Module level import not at top of file (used in tests with sys.path/QApplication setup)
-]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["E501"]
 
 [tool.ruff.format]
 indent-style = "space"
 quote-style = "preserve"
 line-ending = "auto"
+
+[tool.basedpyright]
+pythonVersion = "3.10"
+typeCheckingMode = "standard"
+strict = ["clip_renamer/domain", "clip_renamer/storage", "clip_renamer/core"]
+exclude = ["tools", "packaging", "cloudflare-worker"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
@@ -106,5 +76,12 @@ addopts = "-n auto --dist=loadfile"
 
 [dependency-groups]
 dev = [
+    "PySide6",
+    "mcp>=2.3.0",
+    "pytest",
     "pytest-xdist>=3.8.0",
+    "pytest-cov>=5.0.0",
+    "ruff>=0.17.0",
+    "basedpyright>=1.22.0",
+    "pyinstaller",
 ]

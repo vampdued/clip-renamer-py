@@ -1,0 +1,372 @@
+"""ClipRenamerCore facade + lightweight @command metadata (replaces control_plane.py, registry.py, dispatcher.py)."""
+
+from __future__ import annotations
+
+import inspect
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Any, TypeVar
+
+from clip_renamer.core.catalog import ActressCatalog
+from clip_renamer.core.enrichment import ClipEnrichment, TmdbClient, TmdbTransport
+from clip_renamer.core.errors import ConfirmationRequiredError, ValidationError
+from clip_renamer.core.media import FfprobeInspector, MediaProber
+from clip_renamer.core.renamer import RenameExecutor, RenamePlanner
+from clip_renamer.core.workspace import WorkspaceStore
+from clip_renamer.domain.clip import Actress, ClipEdit, RenameOptions
+from clip_renamer.domain.template import FACTORY_PRESETS
+from clip_renamer.storage.data_dir import DataDirectory, resolve_data_directory
+from clip_renamer.storage.db import AppDatabase, ensure_seed_actresses
+from clip_renamer.storage.repositories import (
+    ActressRepository,
+    ClipRepository,
+    JournalRepository,
+    TmdbCacheRepository,
+    WorkspaceRepository,
+)
+from clip_renamer.storage.settings import AppConfig, SettingsStore
+
+F = TypeVar("F", bound=Callable[..., Any])
+
+
+@dataclass(frozen=True, slots=True)
+class CommandSpec:
+    """Co-located metadata driving both CLI subcommands and MCP tools without exec() or registry tables."""
+
+    name: str
+    method_name: str
+    description: str
+    mutates: bool = False
+    confirm: bool = False
+
+
+def command(name: str, *, mutates: bool = False, confirm: bool = False) -> Callable[[F], F]:
+    """Attach command metadata directly to a ClipRenamerCore method."""
+
+    def _decorator(fn: F) -> F:
+        doc = (inspect.getdoc(fn) or name).splitlines()[0]
+        fn._command_spec = CommandSpec(  # type: ignore[attr-defined]
+            name=name, method_name=fn.__name__, description=doc, mutates=mutates, confirm=confirm
+        )
+        return fn
+
+    return _decorator
+
+
+class NullTmdbTransport:
+    """Offline fallback transport when no TMDB credentials or HTTP adapter are injected."""
+
+    def has_credentials(self) -> bool:
+        return False
+
+    def get_json(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        return {"results": []}
+
+    def download_image(self, image_path: str, size: str = "w185") -> bytes | None:
+        return None
+
+
+class ClipRenamerCore:
+    """Single deep application facade shared identically by GUI, CLI, and MCP."""
+
+    def __init__(
+        self,
+        *,
+        data_dir: DataDirectory | None = None,
+        db: AppDatabase | None = None,
+        settings_store: SettingsStore | None = None,
+        tmdb_transport: TmdbTransport | None = None,
+        media_prober: MediaProber | None = None,
+        seed_if_empty: bool = True,
+    ) -> None:
+        self.data_dir = (data_dir or resolve_data_directory()).ensure_exists()
+        self.settings_store = settings_store or SettingsStore(self.data_dir.settings_path)
+        self.config: AppConfig = self.settings_store.load()
+        self.db = db or AppDatabase(self.data_dir.db_path)
+        if seed_if_empty and not self.db.read_only:
+            ensure_seed_actresses(self.db)
+
+        self.clip_repo = ClipRepository(self.db)
+        self.workspace_repo = WorkspaceRepository(self.db)
+        self.actress_repo = ActressRepository(self.db)
+        self.tmdb_cache = TmdbCacheRepository(self.db)
+        self.journal_repo = JournalRepository(self.db)
+
+        self.catalog = ActressCatalog(self.actress_repo)
+        self.prober: MediaProber = media_prober or FfprobeInspector(self.data_dir.thumbnails_dir)
+        self.tmdb = TmdbClient(
+            tmdb_transport or NullTmdbTransport(),
+            self.tmdb_cache,
+            catalog=self.catalog,
+            photos_dir=self.data_dir.tmdb_photos_dir,
+        )
+        self.enrichment = ClipEnrichment(self.tmdb)
+        self.planner = RenamePlanner(self.catalog)
+        self.executor = RenameExecutor(self.clip_repo, self.journal_repo)
+        self.store = WorkspaceStore(
+            self.db,
+            self.clip_repo,
+            self.workspace_repo,
+            self.journal_repo,
+            self.catalog,
+            self.planner,
+            self.executor,
+        )
+
+    def close(self) -> None:
+        self.db.close()
+
+    @classmethod
+    def command_specs(cls) -> list[CommandSpec]:
+        specs: list[CommandSpec] = []
+        for attr in dir(cls):
+            member = getattr(cls, attr, None)
+            spec = getattr(member, "_command_spec", None)
+            if isinstance(spec, CommandSpec):
+                specs.append(spec)
+        specs.sort(key=lambda s: s.name)
+        return specs
+
+    def invoke_command(self, command_name: str, /, *, confirm: bool = False, **kwargs: Any) -> dict[str, Any]:
+        """Single dispatch funnel enforcing confirm gates for CLI/MCP."""
+        spec = next((s for s in self.command_specs() if s.name == command_name), None)
+        if spec is None:
+            raise ValidationError(f"Unknown command: {command_name}")
+        if spec.confirm and not confirm:
+            raise ConfirmationRequiredError(
+                f"Command '{command_name}' requires explicit confirmation (--yes / confirm=true)."
+            )
+        method = getattr(self, spec.method_name)
+        return method(**kwargs)
+
+    # --- Workspaces ---
+
+    @command("workspace.list")
+    def cmd_workspace_list(self) -> dict[str, Any]:
+        """List all SQLite-backed workspaces and identify the active workspace."""
+        workspaces = self.store.list_workspaces()
+        return {
+            "active_id": self.store.workspace.id,
+            "workspaces": [
+                {
+                    "id": w.id,
+                    "name": w.name,
+                    "is_active": w.is_active,
+                    "recipe": w.recipe.to_dict(),
+                    "updated_at": w.updated_at,
+                }
+                for w in workspaces
+            ],
+        }
+
+    @command("workspace.create", mutates=True)
+    def cmd_workspace_create(self, name: str, activate: bool = True) -> dict[str, Any]:
+        """Create a new workspace and optionally make it active."""
+        ws = self.store.create_workspace(name, activate=activate)
+        return {"id": ws.id, "name": ws.name, "is_active": ws.is_active}
+
+    @command("workspace.switch", mutates=True)
+    def cmd_workspace_switch(self, workspace_id: int) -> dict[str, Any]:
+        """Switch the active workspace by ID."""
+        ws = self.store.switch_workspace(workspace_id)
+        return {"id": ws.id, "name": ws.name, "clip_count": len(self.store.clip_ids)}
+
+    @command("workspace.recipe", mutates=True)
+    def cmd_workspace_recipe(
+        self,
+        template_pattern: str = "",
+        template_preset: str = "",
+        collision_strategy: str = "",
+        generate_nfo: bool | None = None,
+        include_media_format: bool | None = None,
+    ) -> dict[str, Any]:
+        """Update the active workspace's naming recipe."""
+        cur = self.store.workspace.recipe
+        pat = template_pattern or (
+            FACTORY_PRESETS.get(template_preset, cur.template_pattern) if template_preset else cur.template_pattern
+        )
+        strat = collision_strategy or cur.collision_strategy
+        if strat not in ("ask", "skip", "suffix", "overwrite"):
+            raise ValidationError(f"Invalid collision_strategy: {strat}")
+        updated = RenameOptions(
+            template_pattern=pat,
+            template_preset=template_preset or cur.template_preset,
+            collision_strategy=strat,  # type: ignore[arg-type]
+            generate_nfo=cur.generate_nfo if generate_nfo is None else generate_nfo,
+            include_media_format=cur.include_media_format if include_media_format is None else include_media_format,
+        )
+        ws = self.store.update_recipe(updated)
+        return {"workspace_id": ws.id, "recipe": ws.recipe.to_dict()}
+
+    # --- Clips ---
+
+    @command("clips.list")
+    def cmd_clips_list(self) -> dict[str, Any]:
+        """List all clips staged in the active workspace with their pure derived previews."""
+        items: list[dict[str, Any]] = []
+        for clip in self.store.ordered_clips():
+            row = clip.to_dict()
+            prev = self.store.get_preview(clip.clip_id)
+            row["preview_name"] = prev.proposed_name if prev else ""
+            row["preview_status"] = prev.status if prev else ""
+            items.append(row)
+        return {"workspace_id": self.store.workspace.id, "count": len(items), "clips": items}
+
+    @command("clips.stage", mutates=True)
+    def cmd_clips_stage(self, paths: Sequence[str], actor: str = "cli") -> dict[str, Any]:
+        """Stage file paths or folders into the active workspace."""
+        staged = self.store.stage_files(paths, actor=actor)
+        return {"staged": len(staged), "clip_ids": [c.clip_id for c in staged]}
+
+    @command("clips.remove", mutates=True)
+    def cmd_clips_remove(self, clip_ids: Sequence[str], actor: str = "cli") -> dict[str, Any]:
+        """Remove clips from the active workspace without deleting their Clip Records."""
+        removed = self.store.remove_clips(clip_ids, actor=actor)
+        return {"removed": removed}
+
+    @command("clips.edit", mutates=True)
+    def cmd_clips_edit(
+        self,
+        clip_ids: Sequence[str],
+        movie_title: str | None = None,
+        year: int | None = None,
+        source: str | None = None,
+        scene_tag: str | None = None,
+        cast: Sequence[str] | None = None,
+        actor: str = "cli",
+    ) -> dict[str, Any]:
+        """Apply validated metadata edits to one or more clips and record one CommandJournal entry."""
+        patch: dict[str, Any] = {}
+        if movie_title is not None:
+            patch["movie_title"] = movie_title
+        if year is not None:
+            patch["year"] = year
+        if source is not None:
+            patch["source"] = source
+        if scene_tag is not None:
+            patch["scene_tag"] = list(cast) if False else scene_tag
+        if cast is not None:
+            patch["cast"] = list(cast)
+        edit = ClipEdit.from_patch_dict(patch)
+        updated = self.store.edit_clips({cid: edit for cid in clip_ids}, actor=actor)
+        return {"updated": len(updated), "clips": [c.to_dict() for c in updated]}
+
+    @command("clips.search")
+    def cmd_clips_search(self, query: str = "", limit: int = 100, offset: int = 0) -> dict[str, Any]:
+        """Search the full SQLite clip library using FTS5."""
+        clips, total = self.clip_repo.search(query, limit=limit, offset=offset)
+        return {"total": total, "clips": [c.to_dict() for c in clips]}
+
+    # --- Rename ---
+
+    @command("rename.plan")
+    def cmd_rename_plan(self, check_disk: bool = True) -> dict[str, Any]:
+        """Compute a dry-run RenamePlan for the active workspace."""
+        plan = self.store.plan_rename(check_disk=check_disk)
+        return {
+            "workspace_id": plan.workspace_id,
+            "counts": plan.counts,
+            "items": [
+                {
+                    "clip_id": it.clip_id,
+                    "src_path": it.src_path,
+                    "dst_path": it.dst_path,
+                    "proposed_name": it.proposed_name,
+                    "status": it.status,
+                    "reason": it.reason,
+                }
+                for it in plan.items
+            ],
+        }
+
+    @command("rename.execute", mutates=True, confirm=True)
+    def cmd_rename_execute(self, actor: str = "cli") -> dict[str, Any]:
+        """Execute pending renames in the active workspace and record a CommandJournal batch."""
+        res = self.store.execute_rename(actor=actor)
+        return {
+            "journal_id": res.journal_id,
+            "renamed": res.renamed,
+            "skipped": res.skipped,
+            "errors": list(res.errors),
+        }
+
+    # --- Journal (Unified Undo / Redo / History) ---
+
+    @command("journal.list")
+    def cmd_journal_list(self, limit: int = 50) -> dict[str, Any]:
+        """List recent CommandJournal entries for the active workspace."""
+        entries = self.store.recent_journal(limit=limit)
+        return {
+            "entries": [
+                {
+                    "id": e.id,
+                    "kind": e.kind,
+                    "actor": e.actor,
+                    "summary": e.summary,
+                    "state": e.state,
+                    "created_at": e.created_at,
+                    "item_count": len(e.rename_items),
+                }
+                for e in entries
+            ]
+        }
+
+    @command("journal.undo", mutates=True, confirm=True)
+    def cmd_journal_undo(self, journal_id: int | None = None) -> dict[str, Any]:
+        """Undo the latest or specified CommandJournal entry."""
+        res = self.store.undo(journal_id)
+        return {
+            "journal_id": res.journal_id,
+            "reverted": res.reverted,
+            "skipped": res.skipped,
+            "errors": list(res.errors),
+        }
+
+    @command("journal.redo", mutates=True, confirm=True)
+    def cmd_journal_redo(self, journal_id: int | None = None) -> dict[str, Any]:
+        """Redo / re-apply the latest or specified undone CommandJournal entry."""
+        res = self.store.redo(journal_id)
+        return {
+            "journal_id": res.journal_id,
+            "reverted": res.reverted,
+            "skipped": res.skipped,
+            "errors": list(res.errors),
+        }
+
+    # --- Catalog & Templates ---
+
+    @command("catalog.list")
+    def cmd_catalog_list(self, query: str = "", limit: int = 50) -> dict[str, Any]:
+        """Search or list actresses in the codebook."""
+        items = self.catalog.search(query, limit=limit) if query else self.catalog.list_all()[:limit]
+        return {"count": len(items), "actresses": [a.to_dict() for a in items]}
+
+    @command("catalog.upsert", mutates=True)
+    def cmd_catalog_upsert(
+        self,
+        canonical_name: str,
+        code: str,
+        aliases: Sequence[str] = (),
+        tmdb_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Create or update an actress entry in the codebook."""
+        saved = self.catalog.upsert(
+            Actress(
+                id=None,
+                canonical_name=canonical_name.strip(),
+                code=code.strip(),
+                aliases=tuple(aliases),
+                tmdb_id=tmdb_id,
+            )
+        )
+        return saved.to_dict()
+
+    @command("templates.list")
+    def cmd_templates_list(self) -> dict[str, Any]:
+        """List built-in and custom naming template presets."""
+        return {
+            "active_preset": self.store.workspace.recipe.template_preset,
+            "active_pattern": self.store.workspace.recipe.template_pattern,
+            "factory_presets": dict(FACTORY_PRESETS),
+            "custom_presets": dict(self.config.custom_templates),
+        }
