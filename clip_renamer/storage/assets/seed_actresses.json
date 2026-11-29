@@ -324,8 +324,14 @@
   },
   {
     "canonical_name": "Gayatri Rao",
-    "code": "HN105",
-    "aliases": []
+    "code": "TMDB1340581",
+    "aliases": [
+      "Gayathri Rao",
+      "hn105"
+    ],
+    "tmdb_id": 1340581,
+    "profile_path": "/hwmla6d19F0SMekhbZRlT7M859J.jpg",
+    "known_for": "Happy Days, Orange, Gabbar Singh"
   },
   {
     "canonical_name": "Hansika Motwani",
@@ -522,11 +528,12 @@
   },
   {
     "canonical_name": "Kriti Sanon",
-    "code": "HN8",
+    "code": "TMDB1285028",
     "aliases": [
       "kriti",
       "sanon",
-      "ks"
+      "ks",
+      "hn8"
     ],
     "tmdb_id": 1285028,
     "profile_path": "/go8GUz7poytTvm9P9HNHQ3T84N1.jpg",
@@ -535,11 +542,12 @@
   },
   {
     "canonical_name": "Malavika Mohanan",
-    "code": "HN44",
+    "code": "TMDB1289455",
     "aliases": [
       "malavika",
       "mohanan",
-      "mm"
+      "mm",
+      "hn44"
     ],
     "tmdb_id": 1289455,
     "profile_path": "/ukA3kk56Eqhn8g42an73CgdpXC5.jpg",
@@ -557,11 +565,12 @@
   },
   {
     "canonical_name": "Manju Warrier",
-    "code": "HN33",
+    "code": "TMDB1178639",
     "aliases": [
       "manju",
       "warrier",
-      "mw"
+      "mw",
+      "hn33"
     ],
     "tmdb_id": 1178639,
     "profile_path": "/7u1WgUHnwIW9mtL6aTdo1cRXmCM.jpg",
@@ -570,19 +579,25 @@
   },
   {
     "canonical_name": "Mansi Parekh",
-    "code": "HN64",
+    "code": "TMDB1125099",
     "aliases": [
       "mansi",
       "parekh",
-      "mp"
-    ]
+      "mp",
+      "Manasi Parekh",
+      "hn64"
+    ],
+    "tmdb_id": 1125099,
+    "profile_path": "/hehENX9xvxs97OCHZTYuceRPQ0q.jpg",
+    "known_for": "Uri: The Surgical Strike, Leelai, Dear Father"
   },
   {
     "canonical_name": "Meenakshi Chaudhary",
-    "code": "HN91",
+    "code": "TMDB2504878",
     "aliases": [
       "Meenakshi",
-      "Chaudhary"
+      "Chaudhary",
+      "hn91"
     ],
     "tmdb_id": 2504878,
     "profile_path": "/hfqnuuaLyz4BM7zc5UXKMhf4lJV.jpg",
@@ -591,8 +606,10 @@
   },
   {
     "canonical_name": "Meenal Sahu",
-    "code": "HN69",
-    "aliases": [],
+    "code": "TMDB2936154",
+    "aliases": [
+      "hn69"
+    ],
     "tmdb_id": 2936154,
     "profile_path": "/twKE7uMLMWOv3KR4bRZgv7WsNKc.jpg",
     "local_photo": "",
@@ -600,11 +617,12 @@
   },
   {
     "canonical_name": "Mithila Palkar",
-    "code": "HN56",
+    "code": "TMDB1955922",
     "aliases": [
       "mithila",
       "palkar",
-      "mp"
+      "mp",
+      "hn56"
     ],
     "tmdb_id": 1955922,
     "profile_path": "/ggqPRbqWEayrM6SCj490gIwQK6t.jpg",
@@ -613,10 +631,11 @@
   },
   {
     "canonical_name": "Mouni Roy",
-    "code": "HN84",
+    "code": "TMDB1251224",
     "aliases": [
       "Mouni",
-      "Roy"
+      "Roy",
+      "hn84"
     ],
     "tmdb_id": 1251224,
     "profile_path": "/bopoygerwuqnt1WaTPULn5izxRQ.jpg",
@@ -625,11 +644,12 @@
   },
   {
     "canonical_name": "Mrunal Thakur",
-    "code": "HN49",
+    "code": "TMDB1766034",
     "aliases": [
       "mrunal",
       "thakur",
-      "mt"
+      "mt",
+      "hn49"
     ],
     "tmdb_id": 1766034,
     "profile_path": "/4ITqe6SrpQgwUFU52rkmZNffyrM.jpg",
@@ -638,13 +658,14 @@
   },
   {
     "canonical_name": "Nabha Natesh",
-    "code": "HN98",
+    "code": "TMDB1559686",
     "aliases": [
       "Nabha",
       "Natesh",
       "Naba Natesh",
       "Nabha Nadesh",
-      "Naba Nadesh"
+      "Naba Nadesh",
+      "hn98"
     ],
     "tmdb_id": 1559686,
     "profile_path": "/3aIzQiJlV9CQDINd6PxXCexShca.jpg",
@@ -653,12 +674,13 @@
   },
   {
     "canonical_name": "Nayanthara",
-    "code": "HN20",
+    "code": "TMDB91548",
     "aliases": [
       "nayanthara",
       "nayan",
       "n",
-      "Diana Mariam Kurian"
+      "Diana Mariam Kurian",
+      "hn20"
     ],
     "tmdb_id": 91548,
     "profile_path": "/sYUzvjsSsqeOgBblSzda6ZwwbEa.jpg",
@@ -667,11 +689,12 @@
   },
   {
     "canonical_name": "Nazriya Nazim",
-    "code": "HN36",
+    "code": "TMDB1171339",
     "aliases": [
       "nazriya",
       "nazim",
-      "nn"
+      "nn",
+      "hn36"
     ],
     "tmdb_id": 1171339,
     "profile_path": "/eXTaWA5jp7kW7gupWt6bGCKE4DI.jpg",
@@ -680,11 +703,12 @@
   },
   {
     "canonical_name": "Neha Sharma",
-    "code": "HN59",
+    "code": "TMDB144435",
     "aliases": [
       "neha",
       "sharma",
-      "ns"
+      "ns",
+      "hn59"
     ],
     "tmdb_id": 144435,
     "profile_path": "/b6Zdva6mDqDLjQxA2uAZH8OlWL5.jpg",
@@ -693,10 +717,11 @@
   },
   {
     "canonical_name": "Neha Shetty",
-    "code": "HN100",
+    "code": "TMDB1744060",
     "aliases": [
       "Neha Hariraj Shetty",
-      "Neha Sshetty"
+      "Neha Sshetty",
+      "hn100"
     ],
     "tmdb_id": 1744060,
     "profile_path": "/ssnhVKI76uzArwuZv8F9XMO9NGO.jpg",
@@ -705,14 +730,15 @@
   },
   {
     "canonical_name": "Nidhhi Agerwal",
-    "code": "HN97",
+    "code": "TMDB1830991",
     "aliases": [
       "Nidhhi",
       "Agerwal",
       "Nidhi Agarwal",
       "Nidhhi Agarwal",
       "Nidhi Agerwal",
-      "Nithi Agarwal"
+      "Nithi Agarwal",
+      "hn97"
     ],
     "tmdb_id": 1830991,
     "profile_path": "/ptGhRQJPWdQhVVGMrSZvLXHWKlO.jpg",
@@ -721,14 +747,15 @@
   },
   {
     "canonical_name": "Nithya Menen",
-    "code": "HN48",
+    "code": "TMDB225388",
     "aliases": [
       "nithya",
       "menen",
       "nm",
       "Nithya Menon",
       "Nithiya Menen",
-      "Nithiya Menon"
+      "Nithiya Menon",
+      "hn48"
     ],
     "tmdb_id": 225388,
     "profile_path": "/cVHQMaKwUEzcxlHC54fgbEG66KT.jpg",
@@ -746,13 +773,14 @@
   },
   {
     "canonical_name": "Nivetha Thomas",
-    "code": "HN31",
+    "code": "TMDB1142829",
     "aliases": [
       "nivetha",
       "thomas",
       "nt",
       "Nivedha Thomas",
-      "Niveda Thomas"
+      "Niveda Thomas",
+      "hn31"
     ],
     "tmdb_id": 1142829,
     "profile_path": "/vpharRnH1sDmlyVTwWYQxy8sQpC.jpg",
@@ -761,29 +789,41 @@
   },
   {
     "canonical_name": "Nora Fatehi",
-    "code": "HN78",
+    "code": "TMDB1488785",
     "aliases": [
       "Nora",
-      "Fatehi"
-    ]
+      "Fatehi",
+      "hn78"
+    ],
+    "tmdb_id": 1488785,
+    "profile_path": "/jKvLkySOJFUUnUdE7Zo4oPb9ZzM.jpg",
+    "known_for": "Bāhubali: The Beginning, Street Dancer 3D, Madgaon Express"
   },
   {
     "canonical_name": "Parineeti Chopra",
-    "code": "HN12",
+    "code": "TMDB1034471",
     "aliases": [
       "parineeti",
       "chopra",
-      "pc"
-    ]
+      "pc",
+      "hn12"
+    ],
+    "tmdb_id": 1034471,
+    "profile_path": "/DDBuGxqPZOcb2o9bk3ihPQdBn8.jpg",
+    "known_for": "The Girl on the Train, Kesari, Hasee Toh Phasee"
   },
   {
     "canonical_name": "Parvathy Thiruvothu",
-    "code": "HN32",
+    "code": "TMDB1053894",
     "aliases": [
       "parvathy",
       "thiruvothu",
-      "pt"
-    ]
+      "pt",
+      "hn32"
+    ],
+    "tmdb_id": 1053894,
+    "profile_path": "/8PD546DV51Rwc2YkBsQw8iUCWTk.jpg",
+    "known_for": "Uyare, Charlie, Qarib Qarib Singlle"
   },
   {
     "canonical_name": "Pooja Hegde",
@@ -809,13 +849,14 @@
   },
   {
     "canonical_name": "Pragya Nagra",
-    "code": "HN88",
+    "code": "TMDB3379721",
     "aliases": [
       "Pragya",
       "Nagra",
       "Pragya Naghara",
       "Pragya Nahara",
-      "Pragya Nagara"
+      "Pragya Nagara",
+      "hn88"
     ],
     "tmdb_id": 3379721,
     "profile_path": "/lHWGZRc4iMALJGCuPW0M4f8hC25.jpg",
@@ -824,12 +865,13 @@
   },
   {
     "canonical_name": "Pranitha Subhash",
-    "code": "HN40",
+    "code": "TMDB1065002",
     "aliases": [
       "pranitha",
       "subhash",
       "ps",
-      "Praneetha"
+      "Praneetha",
+      "hn40"
     ],
     "tmdb_id": 1065002,
     "profile_path": "/nYTdnt5wHIYHa0hK95ZNwsx2mdd.jpg",
@@ -838,11 +880,12 @@
   },
   {
     "canonical_name": "Priya Banerjee",
-    "code": "HN67",
+    "code": "TMDB1291762",
     "aliases": [
       "priya",
       "banerjee",
-      "pb"
+      "pb",
+      "hn67"
     ],
     "tmdb_id": 1291762,
     "profile_path": "/u87CdINej7Wi2wbXlYBugKuI9i6.jpg",
@@ -851,7 +894,7 @@
   },
   {
     "canonical_name": "Priya Bhavani Shankar",
-    "code": "HN85",
+    "code": "TMDB1900674",
     "aliases": [
       "Priya",
       "Bhavani",
@@ -860,7 +903,8 @@
       "Priya Bhavani",
       "Priya Shankar",
       "Sathyapriya Bhavani Shankar",
-      "PBS"
+      "PBS",
+      "hn85"
     ],
     "tmdb_id": 1900674,
     "profile_path": "/sX5Ue02f5kzOzVCa0R3dV2yPRmO.jpg",
@@ -869,12 +913,13 @@
   },
   {
     "canonical_name": "Priya Prakash Varrier",
-    "code": "HN71",
+    "code": "TMDB1979435",
     "aliases": [
       "priya",
       "prakash",
       "varrier",
-      "ppv"
+      "ppv",
+      "hn71"
     ],
     "tmdb_id": 1979435,
     "profile_path": "/kJRhp5IBdsBZBdxnZrz3gOqDoJO.jpg",
@@ -883,11 +928,12 @@
   },
   {
     "canonical_name": "Priyanka Chopra Jonas",
-    "code": "HN11",
+    "code": "TMDB77234",
     "aliases": [
       "priyanka",
       "chopra",
-      "pc"
+      "pc",
+      "hn11"
     ],
     "tmdb_id": 77234,
     "profile_path": "/hh48u9scic0nITGtzi9b6rJeAtT.jpg",
@@ -896,8 +942,10 @@
   },
   {
     "canonical_name": "Priyanka Jawalkar",
-    "code": "HN72",
-    "aliases": [],
+    "code": "TMDB2045458",
+    "aliases": [
+      "hn72"
+    ],
     "tmdb_id": 2045458,
     "profile_path": "/r9pbbdsaR3BGjdmJ4b9hITb1Jpd.jpg",
     "local_photo": "",
@@ -905,14 +953,15 @@
   },
   {
     "canonical_name": "Priyanka Mohan",
-    "code": "HN99",
+    "code": "TMDB2243286",
     "aliases": [
       "Priyanka Arul Mohan",
       "Priyanka ArulMohan",
       "Priyanga Arul Mohan",
       "Priyanka",
       "Priyanka Mohan",
-      "Priyankaa Mohan"
+      "Priyankaa Mohan",
+      "hn99"
     ],
     "tmdb_id": 2243286,
     "profile_path": "/rvEEKFnjJqJQuEvfPPeDkLkaAna.jpg",
@@ -921,11 +970,12 @@
   },
   {
     "canonical_name": "Raai Laxmi",
-    "code": "HN101",
+    "code": "TMDB111671",
     "aliases": [
       "Raai",
       "Laxmi",
-      "Lakshmi Rai"
+      "Lakshmi Rai",
+      "hn101"
     ],
     "tmdb_id": 111671,
     "profile_path": "/jG7odCdpPhZy2FO9P61Ex7Lzr9B.jpg",
@@ -934,12 +984,13 @@
   },
   {
     "canonical_name": "Raashi Khanna",
-    "code": "HN28",
+    "code": "TMDB1210037",
     "aliases": [
       "raashi",
       "khanna",
       "rk",
-      "Raashii Khanna"
+      "Raashii Khanna",
+      "hn28"
     ],
     "tmdb_id": 1210037,
     "profile_path": "/8nx3hzFdge51Cb5BcocIe4ShumU.jpg",
@@ -948,7 +999,7 @@
   },
   {
     "canonical_name": "Rachita Ram",
-    "code": "HN46",
+    "code": "TMDB1840670",
     "aliases": [
       "rachita",
       "ram",
@@ -956,7 +1007,8 @@
       "Rachitha",
       "Rachitha Ram",
       "Bindhiya Ram",
-      "Bindhiya"
+      "Bindhiya",
+      "hn46"
     ],
     "tmdb_id": 1840670,
     "profile_path": "/yYMsCColotfKj0pC4p1U9hjLOdv.jpg",
@@ -965,11 +1017,12 @@
   },
   {
     "canonical_name": "Radhika Apte",
-    "code": "HN17",
+    "code": "TMDB223167",
     "aliases": [
       "radhika",
       "apte",
-      "ra"
+      "ra",
+      "hn17"
     ],
     "tmdb_id": 223167,
     "profile_path": "/wKPybRcSYcbgDiJZwELudrRNf0r.jpg",
@@ -978,14 +1031,15 @@
   },
   {
     "canonical_name": "Radhika Madan",
-    "code": "HN57",
+    "code": "TMDB2103447",
     "aliases": [
       "radhika",
       "madan",
       "rm",
       "Radhikka Madan",
       "Radhika Madan",
-      "Raadhikka Madan"
+      "Raadhikka Madan",
+      "hn57"
     ],
     "tmdb_id": 2103447,
     "profile_path": "/xX6h0GMgJ1jLJdA5lHrFwZcjEIz.jpg",
@@ -994,11 +1048,12 @@
   },
   {
     "canonical_name": "Radhika Pandit",
-    "code": "HN45",
+    "code": "TMDB1343155",
     "aliases": [
       "radhika",
       "pandit",
-      "rp"
+      "rp",
+      "hn45"
     ],
     "tmdb_id": 1343155,
     "profile_path": "/9ul3gm60kOnGyXPiO4ZIG9wVnK9.jpg",
@@ -1007,11 +1062,12 @@
   },
   {
     "canonical_name": "Rakul Preet Singh",
-    "code": "HN27",
+    "code": "TMDB1143308",
     "aliases": [
       "rakul",
       "preet",
-      "rps"
+      "rps",
+      "hn27"
     ],
     "tmdb_id": 1143308,
     "profile_path": "/4n4MmOFNyxKc4qMfzyapglvDDlF.jpg",
@@ -1020,11 +1076,12 @@
   },
   {
     "canonical_name": "Rashmika Mandanna",
-    "code": "HN21",
+    "code": "TMDB1752056",
     "aliases": [
       "rashmika",
       "mandanna",
-      "rm"
+      "rm",
+      "hn21"
     ],
     "tmdb_id": 1752056,
     "profile_path": "/lj16BGfdqygHF8PZVt2KO8GUXn1.jpg",
@@ -1033,9 +1090,10 @@
   },
   {
     "canonical_name": "Reba Monica John",
-    "code": "HN73",
+    "code": "TMDB1591960",
     "aliases": [
-      "Reba John"
+      "Reba John",
+      "hn73"
     ],
     "tmdb_id": 1591960,
     "profile_path": "/dYW3cCnwzEIzKaeZjSopXYd2a50.jpg",
@@ -1044,12 +1102,13 @@
   },
   {
     "canonical_name": "Regina Cassandra",
-    "code": "HN80",
+    "code": "TMDB1166967",
     "aliases": [
       "Regina",
       "Cassandra",
       "Regena Cassandrra",
-      "Regina Cassandrra"
+      "Regina Cassandrra",
+      "hn80"
     ],
     "tmdb_id": 1166967,
     "profile_path": "/ypUo0oOCjY2FMhjrNBeCR9esmpS.jpg",
@@ -1058,7 +1117,7 @@
   },
   {
     "canonical_name": "Remya Nambeesan",
-    "code": "HN47",
+    "code": "TMDB1118116",
     "aliases": [
       "remya",
       "nambeesan",
@@ -1066,7 +1125,8 @@
       "Remya Nambeeshan",
       "Ramya Nambeesan",
       "Ramya Nambeeshan",
-      "Ramya Nambessan"
+      "Ramya Nambessan",
+      "hn47"
     ],
     "tmdb_id": 1118116,
     "profile_path": "/7Gl4iXi8oFFk9wniWPxo3MAhiBo.jpg",
@@ -1075,7 +1135,7 @@
   },
   {
     "canonical_name": "Sadha",
-    "code": "HN106",
+    "code": "TMDB237692",
     "aliases": [
       "Sadha Mohammed Syed",
       "sada",
@@ -1083,7 +1143,8 @@
       "Sadaa",
       "Sadhaa",
       "Sathaa",
-      "Satha"
+      "Satha",
+      "hn106"
     ],
     "tmdb_id": 237692,
     "profile_path": "/odbgKzeByn3Zq5LysHkiXPezElx.jpg",
@@ -1092,12 +1153,13 @@
   },
   {
     "canonical_name": "Sai Pallavi",
-    "code": "HN29",
+    "code": "TMDB1473119",
     "aliases": [
       "sai",
       "pallavi",
       "sp",
-      "Sai Pallavi Senthamarai Kannan"
+      "Sai Pallavi Senthamarai Kannan",
+      "hn29"
     ],
     "tmdb_id": 1473119,
     "profile_path": "/qAPdGKUIUEzLibdgVCey7oKvvME.jpg",
@@ -1106,7 +1168,7 @@
   },
   {
     "canonical_name": "Saiee Manjrekar",
-    "code": "HN77",
+    "code": "TMDB2453951",
     "aliases": [
       "Saiee",
       "Manjrekar",
@@ -1114,7 +1176,8 @@
       "Saiee M Manjrekar",
       "Sayee Manjrekar",
       "Saiyee M Manjrekar",
-      "Sayiee M Manjrekar"
+      "Sayiee M Manjrekar",
+      "hn77"
     ],
     "tmdb_id": 2453951,
     "profile_path": "/yYZr9uwGoD5cGZHsYf4Ra9Cumvo.jpg",
@@ -1123,12 +1186,13 @@
   },
   {
     "canonical_name": "Sakshi Tanwar",
-    "code": "HN55",
+    "code": "TMDB1238200",
     "aliases": [
       "sakshi",
       "tanwar",
       "st",
-      "Saakshi Tanwar"
+      "Saakshi Tanwar",
+      "hn55"
     ],
     "tmdb_id": 1238200,
     "profile_path": "/96VTOdbfrJWrrsdIgNM6W2woxJ.jpg",
@@ -1137,11 +1201,12 @@
   },
   {
     "canonical_name": "Samantha Ruth Prabhu",
-    "code": "HN19",
+    "code": "TMDB225312",
     "aliases": [
       "samantha",
       "ruth",
-      "srp"
+      "srp",
+      "hn19"
     ],
     "tmdb_id": 225312,
     "profile_path": "/FFGYlhLQK7FWzPLtmOb1QHTDAh.jpg",
@@ -1150,11 +1215,12 @@
   },
   {
     "canonical_name": "Sanya Malhotra",
-    "code": "HN51",
+    "code": "TMDB1756851",
     "aliases": [
       "sanya",
       "malhotra",
-      "sm"
+      "sm",
+      "hn51"
     ],
     "tmdb_id": 1756851,
     "profile_path": "/sQ0VIqGLecfpwYayO05Z7NC32yN.jpg",
@@ -1163,11 +1229,12 @@
   },
   {
     "canonical_name": "Sara Ali Khan",
-    "code": "HN15",
+    "code": "TMDB1848952",
     "aliases": [
       "sara",
       "ali",
-      "sak"
+      "sak",
+      "hn15"
     ],
     "tmdb_id": 1848952,
     "profile_path": "/nRtF9kNgIt9q52jy89cyZBimUPs.jpg",
@@ -1187,12 +1254,13 @@
   },
   {
     "canonical_name": "Sayyeshaa",
-    "code": "HN86",
+    "code": "TMDB1544306",
     "aliases": [
       "Sayesha Saigal",
       "Sayyeshaa Saigal",
       "Sayyeshaa",
-      "Sayesha Arya Saigal"
+      "Sayesha Arya Saigal",
+      "hn86"
     ],
     "tmdb_id": 1544306,
     "profile_path": "/tljdnHl3nN61rlvTDESAJcY1wtT.jpg",
@@ -1201,12 +1269,13 @@
   },
   {
     "canonical_name": "Sharvari",
-    "code": "HN61",
+    "code": "TMDB2518564",
     "aliases": [
       "sharvari",
       "wagh",
       "sw",
-      "Sharvari Wagh"
+      "Sharvari Wagh",
+      "hn61"
     ],
     "tmdb_id": 2518564,
     "profile_path": "/zAkx24qd7eH1Ck3ouBnPOysAOaJ.jpg",
@@ -1215,12 +1284,13 @@
   },
   {
     "canonical_name": "Shraddha Kapoor",
-    "code": "HN18",
+    "code": "TMDB130991",
     "aliases": [
       "shraddha",
       "kapoor",
       "sk",
-      "Shraddha Shakti Kapoor"
+      "Shraddha Shakti Kapoor",
+      "hn18"
     ],
     "tmdb_id": 130991,
     "profile_path": "/dYLAJJjY7ViPlvXimkKjq64abE1.jpg",
@@ -1229,12 +1299,13 @@
   },
   {
     "canonical_name": "Shriya Saran",
-    "code": "HN53",
+    "code": "TMDB145628",
     "aliases": [
       "shriya",
       "saran",
       "ss",
-      "Shriya Saran Bhatnagar"
+      "Shriya Saran Bhatnagar",
+      "hn53"
     ],
     "tmdb_id": 145628,
     "profile_path": "/ioOgKBSCJhOdKoZpg86ld7zANbf.jpg",
@@ -1243,12 +1314,13 @@
   },
   {
     "canonical_name": "Shruti Haasan",
-    "code": "HN39",
+    "code": "TMDB85883",
     "aliases": [
       "shruti",
       "haasan",
       "sh",
-      "Shruti Rajalakshmi Haasan"
+      "Shruti Rajalakshmi Haasan",
+      "hn39"
     ],
     "tmdb_id": 85883,
     "profile_path": "/1zYJuSccSA45VVBdgozpRcL99Rd.jpg",
@@ -1257,11 +1329,12 @@
   },
   {
     "canonical_name": "Sobhita Dhulipala",
-    "code": "HN60",
+    "code": "TMDB1643582",
     "aliases": [
       "sobitha",
       "dhulipala",
-      "sd"
+      "sd",
+      "hn60"
     ],
     "tmdb_id": 1643582,
     "profile_path": "/cV5JtQKtkOyv3SVMhsv0Db7zYGI.jpg",
@@ -1270,10 +1343,11 @@
   },
   {
     "canonical_name": "Sonal Chauhan",
-    "code": "HN81",
+    "code": "TMDB130679",
     "aliases": [
       "Sonal",
-      "Chauhan"
+      "Chauhan",
+      "hn81"
     ],
     "tmdb_id": 130679,
     "profile_path": "/6kZGegjH3UNDYEEKJ4OTEZcuKeA.jpg",
@@ -1295,11 +1369,12 @@
   },
   {
     "canonical_name": "Srinidhi Shetty",
-    "code": "HN83",
+    "code": "TMDB2182257",
     "aliases": [
       "Srinidhi",
       "Shetty",
-      "Srinidhi Ramesh Shetty"
+      "Srinidhi Ramesh Shetty",
+      "hn83"
     ],
     "tmdb_id": 2182257,
     "profile_path": "/pTsixKDFS3n2xsvR6wDZ9J6jjfQ.jpg",
@@ -1308,12 +1383,13 @@
   },
   {
     "canonical_name": "Taapsee Pannu",
-    "code": "HN6",
+    "code": "TMDB550167",
     "aliases": [
       "taapsee",
       "pannu",
       "tp",
-      "Tapsee Pannu"
+      "Tapsee Pannu",
+      "hn6"
     ],
     "tmdb_id": 550167,
     "profile_path": "/43e24aeOC8AZITo6ShaKKG9aV0Y.jpg",
@@ -1322,10 +1398,11 @@
   },
   {
     "canonical_name": "Tabu",
-    "code": "HN93",
+    "code": "TMDB55062",
     "aliases": [
       "Tabu Hashmi",
-      "Tabassum Fatima Hashmi"
+      "Tabassum Fatima Hashmi",
+      "hn93"
     ],
     "tmdb_id": 55062,
     "profile_path": "/cvt5nvCHr1ICf5u8A2mlzLQ8LsV.jpg",
@@ -1334,12 +1411,13 @@
   },
   {
     "canonical_name": "Tamannaah Bhatia",
-    "code": "HN24",
+    "code": "TMDB85721",
     "aliases": [
       "tamannaah",
       "bhatia",
       "tb",
-      "Tamanna Santosh Bhatia"
+      "Tamanna Santosh Bhatia",
+      "hn24"
     ],
     "tmdb_id": 85721,
     "profile_path": "/t4WYoKiFAyO1Rhjv7O03EKmJHp4.jpg",
@@ -1348,11 +1426,12 @@
   },
   {
     "canonical_name": "Tanya Hope",
-    "code": "HN89",
+    "code": "TMDB1751755",
     "aliases": [
       "Tanya",
       "Hope",
-      "Thanya Hope"
+      "Thanya Hope",
+      "hn89"
     ],
     "tmdb_id": 1751755,
     "profile_path": "/qvx9or28heA8vY3hd85rBifQKfW.jpg",
@@ -1373,11 +1452,12 @@
   },
   {
     "canonical_name": "Tara Sutaria",
-    "code": "HN38",
+    "code": "TMDB2030881",
     "aliases": [
       "tara",
       "sutaria",
-      "ts"
+      "ts",
+      "hn38"
     ],
     "tmdb_id": 2030881,
     "profile_path": "/tF2OxFzOaDOMX1Sn4k17qZxhvFL.jpg",
@@ -1386,12 +1466,13 @@
   },
   {
     "canonical_name": "Tripti Dimri",
-    "code": "HN16",
+    "code": "TMDB2100209",
     "aliases": [
       "tripti",
       "dimri",
       "td",
-      "Triptii Dimri"
+      "Triptii Dimri",
+      "hn16"
     ],
     "tmdb_id": 2100209,
     "profile_path": "/d4eKm8PqGPHdInHB6zzFDclJbxc.jpg",
@@ -1400,11 +1481,12 @@
   },
   {
     "canonical_name": "Trisha Krishnan",
-    "code": "HN30",
+    "code": "TMDB116925",
     "aliases": [
       "trisha",
       "krishnan",
-      "tk"
+      "tk",
+      "hn30"
     ],
     "tmdb_id": 116925,
     "profile_path": "/8YkgaUlTshiDWHymBOEXZ948Yyn.jpg",
@@ -1413,10 +1495,11 @@
   },
   {
     "canonical_name": "Urvashi Rautela",
-    "code": "HN76",
+    "code": "TMDB1607316",
     "aliases": [
       "Urvashi",
-      "Rautela"
+      "Rautela",
+      "hn76"
     ],
     "tmdb_id": 1607316,
     "profile_path": "/50ZbnHN1KvibebYCTtQ6IkBTJLq.jpg",
@@ -1434,10 +1517,11 @@
   },
   {
     "canonical_name": "Varalaxmi Sarathkumar",
-    "code": "HN103",
+    "code": "TMDB1118770",
     "aliases": [
       "Varalaxmi",
-      "Varalakshmi Sarathkumar"
+      "Varalakshmi Sarathkumar",
+      "hn103"
     ],
     "tmdb_id": 1118770,
     "profile_path": "/vudH16iDpzft1uWIMMgcCRxBTXa.jpg",
@@ -1446,11 +1530,12 @@
   },
   {
     "canonical_name": "Vedhika",
-    "code": "HN82",
+    "code": "TMDB544994",
     "aliases": [
       "Vedhika Pooja Kumar",
       "Vedika",
-      "vedhicka"
+      "vedhicka",
+      "hn82"
     ],
     "tmdb_id": 544994,
     "profile_path": "/aVCfGUDKsycQErKwqenRWpHbbdd.jpg",
@@ -1459,13 +1544,14 @@
   },
   {
     "canonical_name": "Vidya Balan",
-    "code": "HN9",
+    "code": "TMDB35068",
     "aliases": [
       "vidya",
       "balan",
       "vb",
       "Vidya P. Balan",
-      "Vidya Balan Roy Kapur"
+      "Vidya Balan Roy Kapur",
+      "hn9"
     ],
     "tmdb_id": 35068,
     "profile_path": "/m4bnX5VQs2DfvQsLmfbKbBxUkC9.jpg",
