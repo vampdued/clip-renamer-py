@@ -1,21 +1,76 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
 [project]
 name = "clip-renamer"
-version = "0.10.0"
+version = "0.11.0"
 description = "Modern media clip renamer with TMDB integration, media inspection, and custom naming templates."
+readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.10"
 dependencies = [
-    "PySide6",
     "requests",
     "keyring",
     "pywin32; sys_platform == 'win32'",
-    "mcp>=2.3.0",
 ]
 
 [project.optional-dependencies]
+gui = [
+    "PySide6",
+]
+mcp = [
+    "mcp>=2.3.0",
+]
+all = [
+    "PySide6",
+    "mcp>=2.3.0",
+]
 dev = [
+    "PySide6",
+    "mcp>=2.3.0",
     "pytest",
+    "pytest-xdist>=3.8.0",
     "ruff>=0.17.0",
     "pyinstaller",
+]
+
+[project.scripts]
+clip-renamer = "clip_renamer_cli:main"
+clip-renamer-cli = "cli.__main__:main"
+clip-renamer-mcp = "clip_mcp.__main__:main"
+clip-renamer-gui = "rename_app:main"
+
+[tool.hatch.build.targets.wheel]
+only-include = [
+    "cli",
+    "clip_mcp",
+    "database",
+    "design_system",
+    "ui",
+    "assets",
+    "actress_resolver.py",
+    "clip_enrichment.py",
+    "clip_identity.py",
+    "clip_metadata_reconciler.py",
+    "clip_renamer_cli.py",
+    "control_plane.py",
+    "data_directory.py",
+    "dispatcher.py",
+    "instance_registry.py",
+    "library_publisher.py",
+    "media_utils.py",
+    "project_store.py",
+    "registry.py",
+    "rename_app.py",
+    "rename_engine.py",
+    "settings_store.py",
+    "snapshot_transport.py",
+    "source_tags.py",
+    "template_engine.py",
+    "tmdb.py",
+    "undo_stack.py",
+    "version.py",
 ]
 
 [tool.ruff]

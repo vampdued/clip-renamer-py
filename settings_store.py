@@ -37,6 +37,8 @@ class AppConfig:
     collision_strategy: str = DEFAULT_COLLISION_STRATEGY
     generate_nfo: bool = True
     tmdb_proxy_url: Optional[str] = None
+    ffmpeg_path: Optional[str] = None
+    ffprobe_path: Optional[str] = None
     #: Path to V.FaP's catalogue.sqlite for library publishing (#23). None or
     #: blank means the library is not configured and publishing is a no-op.
     library_catalogue_path: Optional[str] = None

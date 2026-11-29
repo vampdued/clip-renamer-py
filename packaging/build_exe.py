@@ -164,7 +164,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--portable",
         action="store_true",
-        help="Include an empty clip-renamer.portable marker beside ClipRenamer.exe (onedir mode).",
+        help="Write portable.txt beside ClipRenamer.exe to enable Portable Mode (onedir mode).",
     )
     parser.add_argument(
         "--no-zip",
@@ -237,13 +237,19 @@ def main(argv: list[str] | None = None) -> int:
 
     release_artifacts: list[Path] = []
     if build_mode == "onedir":
-        from data_directory import PORTABLE_TEXT_CONTENT
+        cli_exe = DIST_ONEDIR_DIR / "clip-renamer.exe"
+        if cli_exe.exists():
+            cli_mb = cli_exe.stat().st_size / (1024 * 1024)
+            print(f"Console CLI/MCP sibling: {cli_exe} ({cli_mb:.1f} MB)")
+        else:
+            print(f"Warning: expected console sibling {cli_exe} is missing.", file=sys.stderr)
 
-        portable_txt_path = DIST_ONEDIR_DIR / "portable.txt"
-        portable_txt_path.write_text(PORTABLE_TEXT_CONTENT, encoding="utf-8")
         if args.portable:
-            (DIST_ONEDIR_DIR / "clip-renamer.portable").write_text("", encoding="utf-8")
-            print(f"Enabled Portable Mode marker: {DIST_ONEDIR_DIR / 'clip-renamer.portable'}")
+            from data_directory import PORTABLE_TEXT_CONTENT
+
+            portable_txt_path = DIST_ONEDIR_DIR / "portable.txt"
+            portable_txt_path.write_text(PORTABLE_TEXT_CONTENT, encoding="utf-8")
+            print(f"Enabled Portable Mode marker: {portable_txt_path}")
 
         folder_size = sum(f.stat().st_size for f in DIST_ONEDIR_DIR.rglob("*") if f.is_file())
         print(f"Unpacked folder size: {folder_size / (1024 * 1024):.1f} MB")

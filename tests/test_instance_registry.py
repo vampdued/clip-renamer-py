@@ -413,3 +413,24 @@ def test_register_gui_instance_wiring(registry_home, monkeypatch):
         assert (instances_dir() / f"{instance_id}.json").is_file()
     finally:
         unregister_instance(instance_id)
+
+
+def test_portable_gui_discovered_by_default_mode_mcp(tmp_path, registry_home):
+    """A GUI running in Portable Mode writes its beacon to the shared registry
+    so a default-mode MCP/CLI process discovers it via list_instances()."""
+    from data_directory import PORTABLE_DATA_DIRNAME, reset_data_directory, set_data_directory
+
+    portable_root = tmp_path / "usb" / PORTABLE_DATA_DIRNAME
+    portable_root.mkdir(parents=True)
+    set_data_directory(DataDirectory(portable_root, mode="portable"))
+    iid = register_instance(data_dir=portable_root, argv_label="ClipRenamer.exe")
+    try:
+        # Simulate default-mode MCP process (no portable marker)
+        reset_data_directory()
+        set_data_directory(DataDirectory(registry_home / "default_data", mode="default"))
+        found = [e for e in list_instances() if e["instance_id"] == iid]
+        assert len(found) == 1
+        assert os.path.abspath(found[0]["data_dir"]) == os.path.abspath(str(portable_root))
+    finally:
+        unregister_instance(iid)
+        reset_data_directory()

@@ -2,6 +2,21 @@
 
 All notable changes to **Video Clip Renamer Pro** are documented in this file.
 
+## [0.11.0] — 2026-11-29
+
+### Added
+- **Unified Dual-EXE Windows Bundle & Hatchling Wheel (`clip_renamer_cli.py`, `packaging/`):** Added a unified `clip-renamer` CLI/MCP entrypoint (`clip-renamer mcp`, `clip-renamer <verb>`) and bundled both `ClipRenamer.exe` (GUI) and `clip-renamer.exe` (console CLI/MCP) in the shared PyInstaller `--onedir` `COLLECT`, with optional `[gui]` and `[mcp]` wheel extras so headless installs never pull `PySide6`.
+- **AI / MCP Setup Dialog & Tools Actions (`ui/dialogs/mcp_setup_dialog.py`, `rename_app.py`):** Added **Tools > AI / MCP Setup…** with one-click client configuration and stdio handshake verification, **Tools > Recheck FFmpeg / FFprobe**, **Tools > Open Data Folder**, and **Open Data Folder** plus full Data Directory display in `AboutDialog`.
+- **Configurable FFmpeg/FFprobe Paths (`settings_store.py`, `rename_app.py`):** Added optional `ffmpeg_path` / `ffprobe_path` settings support for custom media tool locations.
+
+### Changed
+- **Standardized Library Terminology (`ui/dialogs/clip_database_dialog.py`, `ui/dialogs/database_dialog.py`, `rename_app.py`):** Replaced `"V.FaP"` UI copy with `"Publish to Library..."`, `"Library Status"`, and `"external library catalogue"` labels across the Database Manager and Library Catalogue menus.
+- **Portable Marker Gating (`packaging/build_exe.py`):** Standard `--onedir` builds now default to `%APPDATA%` (no `portable.txt`); `portable.txt` is emitted only when `--portable` is passed.
+
+### Fixed
+- **Frozen `mcp-setup` Root & Cold-Start Timeout (`cli/mcp_setup.py`):** Fixed `get_repo_root()` resolving inside `_internal` when frozen, prioritized installed global/workspace targets cleanly, and raised default `verify_stdio_connection` timeout to support cold frozen Windows startup.
+- **CLI JSON Error Contract & Windows Process/Data Robustness (`cli/__main__.py`, `data_directory.py`, `instance_registry.py`, `dispatcher.py`, `media_utils.py`):** Enforced JSON `usage` error emission + exit code `2` on invalid CLI flags/JSON, ensured `generate_thumbnail` captures subprocess output cleanly, and hardened Windows instance-liveness, portable fallback, and dispatcher error reporting.
+
 ## [0.10.0] — 2026-11-20
 
 ### Added

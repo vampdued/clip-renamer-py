@@ -281,15 +281,36 @@ def test_canary_write_probe_real_filesystem(tmp_path):
     assert not any(p.name.startswith(".write_test_") for p in target.iterdir())
 
 
-def test_instances_dir_scoped_in_portable_mode(tmp_path):
+def test_instances_dir_uses_shared_default_root_in_portable_mode(tmp_path, monkeypatch):
     import instance_registry
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("XDG_DATA_HOME", str(home))
+    monkeypatch.setenv("APPDATA", str(home))
 
     portable_root = tmp_path / "app" / PORTABLE_DATA_DIRNAME
     portable_dir = DataDirectory(portable_root, mode="portable")
     set_data_directory(portable_dir)
 
     scoped_dir = instance_registry.instances_dir()
-    assert scoped_dir == portable_root / "instances"
+    assert scoped_dir == default_root() / "instances"
+
+
+def test_application_dir_unfrozen_module_entrypoint(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    (repo / "cli").mkdir(parents=True)
+    (repo / "clip_mcp").mkdir(parents=True)
+    cli_main = repo / "cli" / "__main__.py"
+    mcp_main = repo / "clip_mcp" / "__main__.py"
+    cli_main.write_text("", encoding="utf-8")
+    mcp_main.write_text("", encoding="utf-8")
+
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    monkeypatch.setattr(sys, "argv", [str(cli_main)])
+    assert data_directory.application_dir() == repo
+    monkeypatch.setattr(sys, "argv", [str(mcp_main)])
+    assert data_directory.application_dir() == repo
 
 
 # --- Process-wide accessor -------------------------------------------------

@@ -194,7 +194,7 @@ class LibraryConnectionView(QWidget):
             QMessageBox.warning(
                 self,
                 "Invalid Library Catalogue",
-                f"The selected database file does not match the expected V.FaP schema:\n\n{e}",
+                f"The selected database file does not match the expected external library schema:\n\n{e}",
             )
             return
 
@@ -224,7 +224,7 @@ class LibraryConnectionView(QWidget):
             QMessageBox.information(
                 self,
                 "Connection Successful",
-                f"Successfully connected to V.FaP catalogue:\n\nPath: {self.library_path}\nScenes Indexed: {count:,}",
+                f"Successfully connected to external library catalogue:\n\nPath: {self.library_path}\nScenes Indexed: {count:,}",
             )
         except Exception as e:
             QMessageBox.critical(

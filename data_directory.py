@@ -149,7 +149,14 @@ def application_dir() -> Path:
         return Path(os.path.abspath(sys.executable)).parent
     argv0 = sys.argv[0] if sys.argv else ""
     if argv0:
-        return Path(os.path.abspath(argv0)).parent
+        resolved = Path(os.path.abspath(argv0))
+        parent = resolved.parent
+        # When invoked via `python -m cli` or `python -m clip_mcp`, argv[0] is
+        # `<repo>/cli/__main__.py` or `<repo>/clip_mcp/__main__.py`. Resolve to
+        # the application root so GUI, CLI, and MCP agree on Portable Mode.
+        if resolved.name == "__main__.py" and parent.name in ("cli", "clip_mcp"):
+            return parent.parent
+        return parent
     return Path(os.getcwd())
 
 

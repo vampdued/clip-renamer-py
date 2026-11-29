@@ -97,11 +97,11 @@ uv run python -m clip_mcp
 
 All durable state (`clip_renamer.db`, TMDB cache, settings, thumbnails, logs) lives in one **Data Directory**:
 - **Default:** Per-user OS application data folder.
-- **Portable Mode:** Place an empty `clip-renamer.portable` file beside `ClipRenamer.exe` (or pass `--data-dir <path>` / `CLIP_RENAMER_DATA_DIR`) to store all app data alongside the executable. TMDB credentials remain securely in the OS keyring.
+- **Portable Mode:** Use the `--portable` release zip (which places `portable.txt` beside `ClipRenamer.exe`) (or pass `--data-dir <path>` / `CLIP_RENAMER_DATA_DIR`) to store all app data alongside the executable. TMDB credentials remain securely in the OS keyring.
 
 ## Packaging & Windows EXE Build
 
-Build a fast-startup Windows portable folder (`dist/ClipRenamer/ClipRenamer.exe`), compressed release archive (`dist/ClipRenamer-0.10.0-win64.zip`), and `dist/SHA256SUMS.txt` with unused Qt modules and translations automatically pruned:
+Build a fast-startup Windows folder (`dist/ClipRenamer/ClipRenamer.exe` + console sibling `clip-renamer.exe` for CLI/MCP), compressed release archive (`dist/ClipRenamer-0.10.0-win64.zip`), and `dist/SHA256SUMS.txt` with unused Qt modules and translations automatically pruned:
 
 ```bash
 # Default: fast-startup onedir folder + compressed release zip + SHA256SUMS.txt

@@ -335,7 +335,9 @@ class MediaInspector:
                 thumbnail_filepath,
             ]
 
-            subprocess.run(cmd, check=True, startupinfo=self._get_startupinfo(), timeout=self.thumb_timeout)
+            subprocess.run(
+                cmd, check=True, capture_output=True, startupinfo=self._get_startupinfo(), timeout=self.thumb_timeout
+            )
 
             return thumbnail_filepath if os.path.exists(thumbnail_filepath) else None
 

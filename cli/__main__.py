@@ -130,8 +130,10 @@ def emit(result: Dict[str, Any], pretty: bool) -> None:
     print(json.dumps(result, indent=2 if pretty else None, ensure_ascii=False))
 
 
-def emit_error(exc: ControlPlaneError, pretty: bool) -> int:
-    payload = {"error": exc.to_dict()}
+def emit_error(exc: ControlPlaneError, pretty: bool, *, data_dir: Optional[str] = None) -> int:
+    payload: Dict[str, Any] = {"error": exc.to_dict()}
+    if data_dir:
+        payload["data_dir"] = data_dir
     print(json.dumps(payload, indent=2 if pretty else None, ensure_ascii=False), file=sys.stderr)
     return 2 if exc.code in REFUSAL_CODES else 1
 
@@ -166,6 +168,13 @@ def _add_mcp_setup_parser(sub, globals_p) -> None:
     ms.add_argument("--print-only", action="store_true", help="Print server JSON configuration snippet.")
 
 
+class _JsonArgumentParser(argparse.ArgumentParser):
+    """ArgumentParser that raises ControlPlaneError(code='usage') instead of plain-text stderr."""
+
+    def error(self, message: str) -> None:  # type: ignore[override]
+        raise ControlPlaneError(message, code="usage")
+
+
 def build_parser() -> argparse.ArgumentParser:
     # Global flags live on a parent parser so they work both before and
     # after the subcommand: `cli --yes execute ...` and `cli execute ... --yes`.
@@ -194,7 +203,7 @@ def build_parser() -> argparse.ArgumentParser:
         "(from 'list-instances'; default: this process's data dir).",
     )
 
-    p = argparse.ArgumentParser(
+    p = _JsonArgumentParser(
         prog="clip-renamer-cli",
         parents=[globals_p],
         description="Headless control plane for Clip Renamer: plan, execute, undo, redo, "
@@ -285,9 +294,12 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
         )
     if args.command == "working-set-update":
         raw = args.json.strip()
-        if os.path.exists(raw):
-            raw = Path(raw).read_text(encoding="utf-8")
-        updates = json.loads(raw)
+        try:
+            if os.path.exists(raw):
+                raw = Path(raw).read_text(encoding="utf-8")
+            updates = json.loads(raw)
+        except (OSError, ValueError) as exc:
+            raise ControlPlaneError(f"working-set-update: invalid JSON payload: {exc}", code="usage") from None
         return dispatch(
             cp,
             op_working_set_update,
@@ -296,15 +308,6 @@ def run_command(cp: ControlPlane, args: argparse.Namespace) -> Dict[str, Any]:
             preserve_focused=not getattr(args, "no_preserve_focused", False),
             confirmed=args.yes,
             instance_id=getattr(args, "instance_id", None),
-        )
-    if args.command == "mcp-setup":
-        from cli.mcp_setup import run_mcp_setup
-
-        return run_mcp_setup(
-            client=getattr(args, "client", None),
-            dry_run=getattr(args, "dry_run", False),
-            verify=getattr(args, "verify", False),
-            print_only=getattr(args, "print_only", False),
         )
     if args.command == "templates":
         return dispatch(cp, op_templates, ctx=ctx)
@@ -434,7 +437,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             file=sys.stderr,
         )
         return 2
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except ControlPlaneError as exc:
+        return emit_error(exc, pretty="--pretty" in (argv if argv is not None else sys.argv[1:]))
     # Global flags use SUPPRESS defaults (see build_parser), so read defensively.
     data_dir = getattr(args, "data_dir", None)
     read_only = getattr(args, "read_only", False)
@@ -452,14 +458,18 @@ def main(argv: Optional[List[str]] = None) -> int:
                 dry_run=getattr(args, "dry_run", False),
                 verify=getattr(args, "verify", False),
                 print_only=getattr(args, "print_only", False),
+                read_only=read_only,
+                data_dir=data_dir,
             )
             emit(result, pretty=pretty)
             return 0
         except Exception as exc:
             return emit_error(ControlPlaneError(f"mcp-setup failed: {exc}"), pretty=pretty)
 
+    effective_dir: Optional[str] = data_dir
     try:
         cp = build_control_plane(data_dir=data_dir, read_only=read_only, actor=ACTOR_CLI)
+        effective_dir = str(cp.data_dir.root)
         # Resolve once per invocation: every command runs against the target
         # instance's data dir, and any re-rooted plane is closed afterwards.
         # gui-snapshot / gui-screenshot are exempt: the ops resolve the
@@ -467,15 +477,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         # access, so wrapping them in targeted_plane would open (and
         # first-run-seed) the target GUI's live SQLite file — lock contention
         # plus a write on a read-only path.
-        if args.command in ("gui-snapshot", "gui-screenshot", "mcp-setup"):
+        if args.command in ("gui-snapshot", "gui-screenshot"):
             result = run_command(cp, args)
         else:
             with targeted_plane(cp, instance_id) as plane:
+                effective_dir = str(plane.data_dir.root)
                 result = run_command(plane, args)
     except ControlPlaneError as exc:
-        return emit_error(exc, pretty=pretty)
+        return emit_error(exc, pretty=pretty, data_dir=effective_dir)
     except Exception as exc:  # never leak a traceback to an AI consumer; JSON instead
-        return emit_error(ControlPlaneError(f"Unexpected failure: {exc}"), pretty=pretty)
+        return emit_error(ControlPlaneError(f"Unexpected failure: {exc}"), pretty=pretty, data_dir=effective_dir)
     emit(result, pretty=pretty)
     return 0
 

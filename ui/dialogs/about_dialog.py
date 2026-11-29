@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import os
 from typing import Optional
-from PySide6.QtCore import Qt, qVersion
+from PySide6.QtCore import Qt, QUrl, qVersion
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -36,6 +37,7 @@ class AboutDialog(DSDialog):
         storage_mode: str = "Default",
         batch_count: int = 0,
         thread_count: int = 1,
+        instance_id: Optional[str] = None,
     ):
         super().__init__(title="About Clip Renamer", parent=parent)
         self.set_preferred_size(460, 510)
@@ -106,6 +108,8 @@ class AboutDialog(DSDialog):
         )
         add_row(4, "History Batches:", f"{batch_count} recorded")
         add_row(5, "Storage Mode:", storage_mode.capitalize())
+        if instance_id:
+            add_row(6, "Instance ID:", instance_id)
 
         self.content_layout.addWidget(stats_card)
 
@@ -116,23 +120,30 @@ class AboutDialog(DSDialog):
         paths_grid.setContentsMargins(14, 10, 14, 10)
         paths_grid.setSpacing(6)
 
-        def add_path_row(row: int, key: str, path: str):
+        def add_path_row(row: int, key: str, path: str, full: bool = False):
             k_lbl = QLabel(key)
             k_lbl.setProperty("class", "field-label")
-            display_path = os.path.basename(path) if path else "N/A"
+            display_path = (path if full else os.path.basename(path)) if path else "N/A"
             v_lbl = QLabel(display_path)
+            v_lbl.setWordWrap(full)
             v_lbl.setToolTip(path)
             v_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             paths_grid.addWidget(k_lbl, row, 0)
             paths_grid.addWidget(v_lbl, row, 1)
 
-        add_path_row(0, "Data Directory:", os.path.abspath(data_dir_path) if data_dir_path else "")
+        add_path_row(0, "Data Directory:", os.path.abspath(data_dir_path) if data_dir_path else "", full=True)
         add_path_row(1, "Settings:", os.path.abspath(settings_path) if settings_path else "")
         add_path_row(2, "Log File:", os.path.abspath(log_path) if log_path else "")
 
         self.content_layout.addWidget(paths_card)
 
-        # Close action
+        # Actions
+        if data_dir_path and os.path.isdir(data_dir_path):
+            self.add_action_button(
+                "Open Data Folder",
+                variant="default",
+                callback=lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.abspath(data_dir_path))),
+            )
         self.add_action_button("Close", variant="default", callback=self.accept)
 
     def _refresh_lockup(self):

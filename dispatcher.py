@@ -178,7 +178,7 @@ class ambient_context:
 
 def allowlist_path(data_dir: Any) -> Path:
     """The allowlist file for a data directory (a DataDirectory or path)."""
-    root = data_dir.root if hasattr(data_dir, "root") else Path(data_dir)
+    root = data_dir if isinstance(data_dir, Path) else (data_dir.root if hasattr(data_dir, "root") else Path(data_dir))
     return Path(root) / ALLOWLIST_FILENAME
 
 
@@ -226,11 +226,7 @@ def write_default_allowlist(data_dir: Any) -> Path:
     """
     entries: List[Dict[str, Any]] = []
     all_ids = [entry.id for entry in registry.ENTRIES]
-    mcp_ids = [
-        entry.id
-        for entry in registry.ENTRIES
-        if entry.mcp_visible and entry.mcp_generated and entry.mcp_name is not None
-    ]
+    mcp_ids = [entry.id for entry in registry.ENTRIES if entry.mcp_visible and entry.mcp_name is not None]
     # undo_data_edit is reachable via undo + kind, not as its own tool.
     if "undo" in mcp_ids and "undo_data_edit" not in mcp_ids:
         mcp_ids.append("undo_data_edit")
