@@ -86,8 +86,7 @@ The table above is the introductory subset (original + working-set tools). The f
   table. A running GUI polls it once a second, shows a toast (`[mcp] Renamed 12 file(s)`), and
   refreshes the History view and Actress Manager if open. It does not replace the GUI's
   working set with the agent's files.
-- **Folders, not projects.** MCP plans folders on disk. It cannot open or save a `.crproj`
-  project, and it does not see unsaved GUI edits. A project-aware `--project` flag is a
+- **Folders + Live Working Set.** `plan`/`execute` operate on folders on disk (not `.crproj` files), while `working_set.list` and `working_set.update` inspect and edit a live GUI's in-memory table with session undo (`Ctrl+Z`). A project-aware `--project` flag is a
   separate feature (ADR-0007).
 
 ## OpenCode

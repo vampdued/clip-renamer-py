@@ -79,7 +79,7 @@ class ClipDatabaseDialog(DSDialog):
         plane: Any,
     ) -> None:
         title = "" if embedded else "Clip Database Manager"
-        subtitle = None if embedded else "Operational Archive & V.FaP Library Projection"
+        subtitle = None if embedded else "Operational Archive & External Library Projection"
         icon_name = None if embedded else "database"
         super().__init__(
             title=title,
@@ -388,7 +388,7 @@ class ClipDatabaseDialog(DSDialog):
         single_layout.addWidget(self._create_field_label("RECORD BRIDGES"))
         self.single_stage_btn = DSButton("Add to rename list", icon_name="stage", callback=self.stage_selected)
         self.single_publish_btn = DSButton(
-            "Publish to V.FaP...", variant="default", icon_name="database", callback=self.publish_selected
+            "Publish to Library...", variant="default", icon_name="database", callback=self.publish_selected
         )
         single_layout.addWidget(self.single_stage_btn)
         single_layout.addWidget(self.single_publish_btn)
@@ -435,7 +435,7 @@ class ClipDatabaseDialog(DSDialog):
         # Explanatory Callout
         callout = QLabel(
             "Batch operations apply to all selected records. Staging loads them into the rename table. "
-            "Publish reviews conflicts before writing to V.FaP catalogue."
+            "Publish reviews conflicts before writing to the external library catalogue."
         )
         callout.setWordWrap(True)
         callout.setObjectName("DrawerCalloutLabel")
@@ -453,7 +453,7 @@ class ClipDatabaseDialog(DSDialog):
             "Stage Selected into Rename Table", icon_name="stage", callback=self.stage_selected
         )
         self.multi_publish_btn = DSButton(
-            "Publish Selected to V.FaP...", variant="default", icon_name="database", callback=self.publish_selected
+            "Publish Selected to Library...", variant="default", icon_name="database", callback=self.publish_selected
         )
         multi_layout.addWidget(self.multi_stage_btn)
         multi_layout.addWidget(self.multi_publish_btn)
@@ -870,7 +870,7 @@ class ClipDatabaseDialog(DSDialog):
             vfap_parts.append(f"{unpub_count} unpublished")
         if conflict_count:
             vfap_parts.append(f"{conflict_count} conflict(s)")
-        self.multi_vfap_label.setText(f"V.FaP Status: {', '.join(vfap_parts) if vfap_parts else '—'}")
+        self.multi_vfap_label.setText(f"Library Status: {', '.join(vfap_parts) if vfap_parts else '—'}")
 
     def _block_form_signals(self, block: bool) -> None:
         self.title_input.blockSignals(block)
@@ -1076,7 +1076,7 @@ class ClipDatabaseDialog(DSDialog):
             QMessageBox.information(
                 self,
                 "Publish Complete",
-                f"Successfully published {published_count} clip(s) to V.FaP library catalogue.",
+                f"Successfully published {published_count} clip(s) to the external library catalogue.",
             )
 
     # ----------------------------------------------------------------------

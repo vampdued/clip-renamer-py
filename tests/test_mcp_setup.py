@@ -47,11 +47,25 @@ def test_generate_server_definition():
     uv_mock = "C:/bin/uv.exe"
     repo_mock = Path("C:/repo/clip-renamer-py")
 
-    # Standard clients (Claude, Cursor, Antigravity, VS Code)
+    # Claude Desktop uses `uv run --directory` (Windows Claude Desktop ignores cwd)
     claude_def = generate_server_definition("claude", uv_path=uv_mock, repo_root=repo_mock)
     assert claude_def["command"] == uv_mock
-    assert claude_def["args"] == ["run", "--frozen", "python", "-m", "clip_mcp"]
-    assert claude_def["cwd"] == "C:/repo/clip-renamer-py"
+    assert claude_def["args"] == [
+        "run",
+        "--directory",
+        "C:/repo/clip-renamer-py",
+        "--frozen",
+        "python",
+        "-m",
+        "clip_mcp",
+    ]
+    assert "cwd" not in claude_def
+
+    # Cursor / Antigravity / VS Code keep cwd
+    cursor_def = generate_server_definition("cursor", uv_path=uv_mock, repo_root=repo_mock)
+    assert cursor_def["command"] == uv_mock
+    assert cursor_def["args"] == ["run", "--frozen", "python", "-m", "clip_mcp"]
+    assert cursor_def["cwd"] == "C:/repo/clip-renamer-py"
 
     # OpenCode (command as array of strings)
     opencode_def = generate_server_definition("opencode", uv_path=uv_mock, repo_root=repo_mock)
@@ -194,3 +208,73 @@ def test_run_mcp_setup_print_only():
     assert "command" in res["standard_definition"]
     assert "command" in res["opencode_definition"]
     assert isinstance(res["opencode_definition"]["command"], list)
+
+
+def test_cursor_windows_path_ignores_roo_code_folder(tmp_path, monkeypatch):
+    """Cursor on Windows must always resolve to ~/.cursor/mcp.json, never Roo Code's globalStorage."""
+    import sys
+    from cli.mcp_setup import _resolve_client_path
+
+    fake_home = tmp_path / "home"
+    fake_appdata = tmp_path / "appdata"
+    roo_dir = fake_appdata / "Cursor" / "User" / "globalStorage" / "rooveterinaryinc.cursor"
+    roo_dir.mkdir(parents=True)
+    fake_home.mkdir()
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setenv("APPDATA", str(fake_appdata))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+
+    resolved = _resolve_client_path("cursor", tmp_path / "repo")
+    assert resolved == fake_home / ".cursor" / "mcp.json"
+
+
+def test_frozen_cli_definition_and_flags():
+    """Frozen sibling clip-renamer.exe emits direct command + forwards --read-only/--data-dir."""
+    d = generate_server_definition(
+        "claude",
+        frozen_cli_path="C:/Apps/ClipRenamer/clip-renamer.exe",
+        read_only=True,
+        data_dir="D:/MyData",
+    )
+    assert d == {
+        "command": "C:/Apps/ClipRenamer/clip-renamer.exe",
+        "args": ["mcp", "--data-dir", "D:/MyData", "--read-only"],
+    }
+
+
+def test_opencode_preserves_startup_timeout(tmp_path):
+    cfg = tmp_path / "opencode.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "mcp": {
+                    "servers": {
+                        "clip-renamer": {
+                            "type": "local",
+                            "command": ["old"],
+                            "timeout": {"startup": 90000},
+                        }
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    merge_config("opencode", repo_root=tmp_path, config_path_override=cfg, uv_path_override="C:/bin/uv.exe")
+    updated = json.loads(cfg.read_text(encoding="utf-8"))
+    assert updated["mcp"]["servers"]["clip-renamer"]["timeout"] == {"startup": 90000}
+
+
+def test_verify_stdio_connection_enforces_timeout(tmp_path):
+    """verify_stdio_connection must return failed on timeout instead of hanging indefinitely."""
+    import sys
+    from cli.mcp_setup import verify_stdio_connection
+
+    res = verify_stdio_connection(
+        repo_root=tmp_path,
+        timeout_s=0.25,
+        cmd_override=[sys.executable, "-c", "import time; time.sleep(10)"],
+    )
+    assert res["status"] == "failed"
+    assert "timed out" in res["error"].lower()

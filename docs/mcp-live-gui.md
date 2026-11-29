@@ -8,9 +8,7 @@ Built in 7 phases on a divergent base (`4b64d19`), then landed on the main
 lineage by replaying the phase commits onto it (branch `land/mcp-live-gui`):
 the essentials (.crproj projects, session undo stack, by-name migrations)
 and this integration now coexist, and the duplicate Windows PID-liveness
-probe was deduplicated onto `project_store._pid_alive` (see below). This
-doc grows phase by phase; the build plan lives at
-`~/workspace/handoffs/mcp-live-gui-build-plan.md`.
+probe was deduplicated onto `project_store._pid_alive` (see below). This doc summarizes the live-GUI integration phases and safety model.
 
 ## Tool inventory
 
@@ -505,8 +503,7 @@ confirmed). Missing confirmation is `ConfirmationRequiredError`.
 
 ### No-delete rule (op layer, structural)
 
-There is deliberately no `clip.delete` / `codebook.delete` / `template.delete`
-tool, and the edit tools cannot be bent into one:
+There is deliberately no `clip.delete` or `codebook.delete` MCP tool (`template.delete` removes only custom presets with SHA-256 revision checks), and the edit tools cannot be bent into one:
 
 - `clip.edit`: no delete flag exists; the path identity is not editable; a call
   that would leave the record with no title, year, cast, or manual name at all

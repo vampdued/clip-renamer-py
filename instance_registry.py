@@ -60,25 +60,14 @@ _INSTANCE_ID_RE = re.compile(r"^[0-9]+-[0-9]+$")
 
 
 def instances_dir(data_dir: Optional[Union[str, Path]] = None) -> Path:
-    """The registry directory: <data_dir>/instances/ for portable data dirs, else <default_root>/instances/."""
-    if data_dir is not None:
-        p = Path(data_dir)
-        from data_directory import LEGACY_PORTABLE_MARKER, PORTABLE_DATA_DIRNAME, PORTABLE_MARKER_TXT
+    """The shared registry directory: always ``<default_root>/instances/``.
 
-        if (
-            p.name == PORTABLE_DATA_DIRNAME
-            or (p.parent / PORTABLE_MARKER_TXT).is_file()
-            or (p.parent / LEGACY_PORTABLE_MARKER).is_file()
-        ):
-            return p / INSTANCES_DIRNAME
-    try:
-        from data_directory import get_data_directory
-
-        dd = get_data_directory()
-        if dd.mode == "portable":
-            return dd.file(INSTANCES_DIRNAME)
-    except Exception:
-        pass
+    Even when a GUI runs in Portable Mode (keeping its durable databases inside
+    ``ClipRenamerData/``), its ephemeral live-instance beacon (PID, loopback
+    port, token, and portable ``data_dir`` path) is written here so any CLI or
+    MCP process—bundled or Python-launched—can discover it.
+    """
+    _ = data_dir  # Accepted for backward-compatible callers; beacons share one root.
     return default_root() / INSTANCES_DIRNAME
 
 

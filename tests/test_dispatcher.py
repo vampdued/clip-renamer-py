@@ -394,3 +394,13 @@ def test_no_unmarked_direct_op_calls():
                         continue
                     hits.append(f"{path.relative_to(repo)}:{node.lineno}: {node.func.id}")
     assert hits == []
+
+
+def test_write_default_allowlist_includes_mcp_execute(tmp_path):
+    """Hand-written MCP `execute` (mcp_generated=False) must be included in
+    the permissive default allowlist so adopting allowlist.json does not break
+    MCP renames."""
+    path = write_default_allowlist(tmp_path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    mcp_ops = {e["op_id"] for e in data["entries"] if e["actor"] == "mcp" and "mcp" in e["surfaces"]}
+    assert "execute" in mcp_ops

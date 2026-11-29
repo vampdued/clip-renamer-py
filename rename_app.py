@@ -642,7 +642,8 @@ class ClipRenamerApp(QMainWindow):
             missing_msgs.append(f"{FFPROBE_PATH} not found: media metadata probing disabled.")
         if missing_msgs:
             missing_msgs.append(
-                "Install ffmpeg (it includes ffprobe) and add its folder to PATH, then restart the app."
+                "Install ffmpeg (e.g. `winget install Gyan.FFmpeg` on Windows) and add it to PATH, "
+                "then use Tools > Recheck FFmpeg / FFprobe."
             )
             # Flag so later background handlers don't re-alert
             if not self.ffmpeg_available:
@@ -689,6 +690,13 @@ class ClipRenamerApp(QMainWindow):
             self.movie_search_mode = DEFAULT_MOVIE_SEARCH_MODE
         self.generate_nfo = cfg.generate_nfo
         self.library_catalogue_path = getattr(cfg, "library_catalogue_path", None) or None
+        ffmpeg_cfg = getattr(cfg, "ffmpeg_path", None)
+        ffprobe_cfg = getattr(cfg, "ffprobe_path", None)
+        if ffmpeg_cfg or ffprobe_cfg:
+            self._media_inspector = MediaInspector(
+                ffmpeg_path=ffmpeg_cfg or FFMPEG_PATH,
+                ffprobe_path=ffprobe_cfg or FFPROBE_PATH,
+            )
         self.active_template_preset = getattr(cfg, "active_template_preset", "Canonical (Default)")
         self.custom_naming_presets = dict(getattr(cfg, "custom_naming_presets", {}) or {})
         self.recent_projects = [str(p) for p in (getattr(cfg, "recent_projects", None) or [])]
@@ -1388,6 +1396,16 @@ class ClipRenamerApp(QMainWindow):
         self.clip_database_action.triggered.connect(lambda: self.open_database_manager(initial_tab=0))
         tools_menu.addAction(self.history_action)
         tools_menu.addSeparator()
+        self.mcp_setup_action = tools_menu.addAction(get_icon("sparkles"), "AI / MCP Setup…")
+        self.mcp_setup_action.setProperty("vectorIcon", "sparkles")
+        self.mcp_setup_action.triggered.connect(self.show_mcp_setup_dialog)
+        self.recheck_tools_action = tools_menu.addAction(get_icon("refresh"), "Recheck FFmpeg / FFprobe")
+        self.recheck_tools_action.setProperty("vectorIcon", "refresh")
+        self.recheck_tools_action.triggered.connect(self.recheck_backend_tools)
+        self.open_data_dir_action = tools_menu.addAction(get_icon("folder"), "Open Data Folder")
+        self.open_data_dir_action.setProperty("vectorIcon", "folder")
+        self.open_data_dir_action.triggered.connect(self.open_data_directory)
+        tools_menu.addSeparator()
         tools_menu.addAction(self.open_log_action)
 
     def _create_settings_menu(self, menubar) -> None:
@@ -1471,8 +1489,29 @@ class ClipRenamerApp(QMainWindow):
             storage_mode=self.data_dir.mode,
             batch_count=batch_count,
             thread_count=thread_count,
+            instance_id=self.gui_instance_id,
         )
         dlg.exec()
+
+    def open_data_directory(self):
+        from PySide6.QtGui import QDesktopServices
+
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.data_dir.root)))
+
+    def show_mcp_setup_dialog(self):
+        from ui.dialogs.mcp_setup_dialog import McpSetupDialog
+
+        dlg = McpSetupDialog(
+            self,
+            data_dir_path=str(self.data_dir.root),
+            instance_id=self.gui_instance_id,
+        )
+        dlg.exec()
+
+    def recheck_backend_tools(self):
+        MediaInspector.reset_tool_cache()
+        self._tools_detected = False
+        self.detect_backend_tools_once()
 
     def create_status_bar(self):
         status_bar = self.statusBar()
@@ -3415,7 +3454,7 @@ class ClipRenamerApp(QMainWindow):
                 self.library_menu.setTitle(f"Library Catalogue: Connected ({basename})")
         else:
             action.setText("Library Catalogue: Not configured")
-            action.setStatusTip("Choose V.FaP's catalogue.sqlite to publish Clip Records after each rename")
+            action.setStatusTip("Choose an external SQLite library catalogue to publish Clip Records after each rename")
             if hasattr(self, "library_menu"):
                 self.library_menu.setTitle("Library Catalogue: Not configured")
         clear_action = getattr(self, "clear_library_catalogue_action", None)
