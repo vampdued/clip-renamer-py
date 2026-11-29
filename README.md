@@ -10,7 +10,7 @@
   <p>
     <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white">
     <img alt="PySide6" src="https://img.shields.io/badge/GUI-PySide6-41CD52?logo=qt&logoColor=white">
-    <img alt="Version 0.10.0" src="https://img.shields.io/badge/Version-0.10.0-4C8DFF">
+    <img alt="Version 0.11.0" src="https://img.shields.io/badge/Version-0.11.0-4C8DFF">
     <img alt="License MIT" src="https://img.shields.io/badge/License-MIT-202124">
   </p>
 </div>
@@ -101,13 +101,13 @@ All durable state (`clip_renamer.db`, TMDB cache, settings, thumbnails, logs) li
 
 ## Packaging & Windows EXE Build
 
-Build a fast-startup Windows folder (`dist/ClipRenamer/ClipRenamer.exe` + console sibling `clip-renamer.exe` for CLI/MCP), compressed release archive (`dist/ClipRenamer-0.10.0-win64.zip`), and `dist/SHA256SUMS.txt` with unused Qt modules and translations automatically pruned:
+Build a fast-startup Windows folder (`dist/ClipRenamer/ClipRenamer.exe` + console sibling `clip-renamer.exe` for CLI/MCP), compressed release archive (`dist/ClipRenamer-0.11.0-win64.zip`), and `dist/SHA256SUMS.txt` with unused Qt modules and translations automatically pruned:
 
 ```bash
 # Default: fast-startup onedir folder + compressed release zip + SHA256SUMS.txt
 uv run --extra dev python packaging/build_exe.py
 
-# Portable release zip (includes clip-renamer.portable marker)
+# Portable release zip (includes portable.txt marker)
 uv run --extra dev python packaging/build_exe.py --portable
 
 # Single standalone executable (dist/ClipRenamer.exe)

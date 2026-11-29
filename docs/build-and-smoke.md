@@ -2,21 +2,21 @@
 
 Personal-use packaging: a fast-startup PyInstaller folder build (`--onedir`, default) plus a compressed release `.zip` and `SHA256SUMS.txt`, or an optional single-file build (`--onefile`) — no signing, no installer. `ffmpeg` / `ffprobe` are **never bundled**; they must be on `PATH` for probing to work. Unused Qt subsystems, plugins, and `.qm` translations are pruned for a smaller footprint.
 
-When `portable.txt` (generated automatically in `--onedir` builds) or legacy `clip-renamer.portable` sits beside `ClipRenamer.exe`, all application state (databases, settings, caches, logs, projects) is kept in the `ClipRenamerData/` subfolder beside the executable (`--data-dir` / `CLIP_RENAMER_DATA_DIR` override it; the TMDB token stays in the OS keyring; `ffmpeg`/`ffprobe` stay PATH-only).
+When `portable.txt` (written when `--portable` is passed) or legacy `clip-renamer.portable` sits beside `ClipRenamer.exe`, all application state (databases, settings, caches, logs, projects) is kept in the `ClipRenamerData/` subfolder beside the executable (`--data-dir` / `CLIP_RENAMER_DATA_DIR` override it; the TMDB token stays in the OS keyring; `ffmpeg`/`ffprobe` stay PATH-only).
 
 ## Build
 
 ```powershell
 uv run --extra dev python packaging/build_exe.py             # onedir + compressed .zip + SHA256SUMS.txt (default)
 uv run --extra dev python packaging/build_exe.py --onefile   # single standalone dist/ClipRenamer.exe
-uv run --extra dev python packaging/build_exe.py --portable  # also include legacy clip-renamer.portable marker
+uv run --extra dev python packaging/build_exe.py --portable  # write portable.txt beside ClipRenamer.exe for Portable Mode
 uv run --extra dev python packaging/build_exe.py --upx       # optional UPX compression (off by default to avoid AV false positives)
 uv run --extra dev python packaging/build_exe.py --no-zip    # skip creating the release .zip archive
 ```
 
 - Runs PyInstaller against `packaging/clip_renamer.spec`; cleans `build/` first.
-- Writes `build/version_info.txt` from `pyproject.toml`, so Windows file properties follow the project version (`0.10.0`).
-- Default output: `dist/ClipRenamer/ClipRenamer.exe` (with `portable.txt`), `dist/ClipRenamer-<version>-win64.zip`, and `dist/SHA256SUMS.txt`. With `--onefile`: `dist/ClipRenamer.exe` and `dist/SHA256SUMS.txt`.
+- Writes `build/version_info.txt` from `pyproject.toml`, so Windows file properties follow the project version (`0.11.0`).
+- Default output: `dist/ClipRenamer/ClipRenamer.exe` + `dist/ClipRenamer/clip-renamer.exe`, `dist/ClipRenamer-<version>-win64.zip`, and `dist/SHA256SUMS.txt`. With `--portable`: adds `portable.txt` and outputs `dist/ClipRenamer-<version>-portable.zip`. With `--onefile`: `dist/ClipRenamer.exe` and `dist/SHA256SUMS.txt`.
 - `build/` and `dist/` are gitignored: the exe and release archives are build artefacts, not source.
 
 A cold build takes a couple of minutes.
