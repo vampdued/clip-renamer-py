@@ -13,7 +13,7 @@ from clip_renamer.core.errors import ConfirmationRequiredError, ValidationError
 from clip_renamer.core.media import FfprobeInspector, MediaProber
 from clip_renamer.core.renamer import RenameExecutor, RenamePlanner
 from clip_renamer.core.workspace import WorkspaceStore
-from clip_renamer.domain.clip import Actress, ClipEdit, RenameOptions
+from clip_renamer.domain.clip import Actress, ClipEdit, DomainValidationError, RenameOptions
 from clip_renamer.domain.template import FACTORY_PRESETS
 from clip_renamer.storage.data_dir import DataDirectory, resolve_data_directory
 from clip_renamer.storage.db import AppDatabase, ensure_seed_actresses
@@ -137,7 +137,10 @@ class ClipRenamerCore:
                 f"Command '{command_name}' requires explicit confirmation (--yes / confirm=true)."
             )
         method = getattr(self, spec.method_name)
-        return method(**kwargs)
+        try:
+            return method(**kwargs)
+        except DomainValidationError as exc:
+            raise ValidationError(str(exc), details={"field": exc.field_name}) from exc
 
     # --- Workspaces ---
 
@@ -244,7 +247,7 @@ class ClipRenamerCore:
         if source is not None:
             patch["source"] = source
         if scene_tag is not None:
-            patch["scene_tag"] = list(cast) if False else scene_tag
+            patch["scene_tag"] = scene_tag
         if cast is not None:
             patch["cast"] = list(cast)
         edit = ClipEdit.from_patch_dict(patch)

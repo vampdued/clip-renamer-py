@@ -41,6 +41,8 @@ class MediaProber(Protocol):
 
 
 def standard_resolution(width: int, height: int) -> str:
+    if width >= 7600 or height >= 4200:
+        return "4320p"
     if width >= 3800 or height >= 2100:
         return "2160p"
     if width >= 2500 or height >= 1400:

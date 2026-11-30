@@ -56,6 +56,13 @@ class HttpTmdbTransport:
             self._local.session = sess
         return sess
 
+    def _reset_session(self) -> None:
+        sess = getattr(self._local, "session", None)
+        if sess is not None:
+            with contextlib.suppress(Exception):
+                sess.close()
+            self._local.session = None
+
     def set_proxy_url(self, url: str) -> None:
         with self._lock:
             self._proxy_url = url.strip().rstrip("/")
@@ -107,16 +114,17 @@ class HttpTmdbTransport:
         base, headers, via_worker = self._target()
         clean_path = path if path.startswith("/") else f"/{path}"
         url = f"{base}{clean_path}"
-        sess = self._session()
         last_err: Exception | None = None
 
-        for attempt in range(2):
+        for attempt in range(3):
+            sess = self._session()
             try:
                 resp = sess.get(url, headers=headers, params=params, timeout=self._timeout_s)
             except Exception as exc:
                 last_err = exc
-                if attempt == 0:
-                    time.sleep(0.5)
+                self._reset_session()
+                if attempt < 2:
+                    time.sleep(0.4 * (attempt + 1))
                     continue
                 raise ExternalServiceError(f"TMDB network error: {exc}") from exc
 
@@ -127,7 +135,7 @@ class HttpTmdbTransport:
                 raise ExternalServiceError("TMDB authentication failed (401). Check your Read Access Token.")
             if resp.status_code == 503 and via_worker:
                 raise ExternalServiceError("Cloudflare Worker reported 503 (missing TMDB_TOKEN secret).")
-            if resp.status_code in _RETRY_STATUSES and attempt == 0:
+            if resp.status_code in _RETRY_STATUSES and attempt < 2:
                 retry_after = min(3.0, float(resp.headers.get("Retry-After", "1") or "1"))
                 time.sleep(retry_after)
                 continue

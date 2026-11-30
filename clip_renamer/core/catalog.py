@@ -18,6 +18,17 @@ class ResolvedActress:
     match_kind: str  # 'code' | 'exact' | 'alias' | 'fuzzy' | 'passthrough'
 
 
+def _fuzzy_tokens_compatible(query_low: str, candidate_low: str) -> bool:
+    """Reject multi-word fuzzy hits whose trailing/surname tokens belong to different people."""
+    q_parts = query_low.split()
+    c_parts = candidate_low.split()
+    if len(q_parts) >= 2 and len(c_parts) >= 2:
+        last_ratio = difflib.SequenceMatcher(None, q_parts[-1], c_parts[-1]).ratio()
+        first_ratio = difflib.SequenceMatcher(None, q_parts[0], c_parts[0]).ratio()
+        return first_ratio >= 0.55 and last_ratio >= 0.55
+    return True
+
+
 class ActressResolverSnapshot:
     """Immutable in-memory index built once per batch so 10k-clip planning executes 1 SQLite query."""
 
@@ -53,7 +64,7 @@ class ActressResolverSnapshot:
             res = ResolvedActress(code=a.code, canonical_name=a.canonical_name, tmdb_id=a.tmdb_id, match_kind="alias")
         elif allow_fuzzy and self._corpus:
             matches = difflib.get_close_matches(low, self._corpus, n=1, cutoff=0.75)
-            if matches:
+            if matches and _fuzzy_tokens_compatible(low, matches[0]):
                 hit = matches[0]
                 a = self._by_name.get(hit) or self._by_alias[hit]
                 res = ResolvedActress(

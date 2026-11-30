@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import os
 import re
+import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 
 from clip_renamer.core.catalog import ActressCatalog
-from clip_renamer.core.errors import NotFoundError, ValidationError
+from clip_renamer.core.errors import ConflictError, NotFoundError, ValidationError
 from clip_renamer.core.media import MediaProbeResult
 from clip_renamer.core.renamer import RenameExecutor, RenamePlanner
 from clip_renamer.domain.clip import (
@@ -35,7 +36,7 @@ VIDEO_EXTENSIONS: frozenset[str] = frozenset(
 )
 
 _YEAR_RE = re.compile(r"\b(19\d{2}|20\d{2})\b")
-_RES_PARSE_RE = re.compile(r"\b(2160p|1440p|1080p|720p|480p|4K|8K)\b", re.IGNORECASE)
+_RES_PARSE_RE = re.compile(r"\b(4320p|2160p|1440p|1080p|720p|480p|4K|8K)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,7 +198,11 @@ class WorkspaceStore:
         return self.workspace_repo.list_all()
 
     def create_workspace(self, name: str, *, activate: bool = True) -> Workspace:
-        ws = self.workspace_repo.create(name, recipe=self._workspace.recipe, activate=activate)
+        clean_name = name.strip() or "Untitled"
+        try:
+            ws = self.workspace_repo.create(clean_name, recipe=self._workspace.recipe, activate=activate)
+        except sqlite3.IntegrityError as exc:
+            raise ConflictError(f"Workspace '{clean_name}' already exists.") from exc
         if activate:
             self._workspace = ws
             self._reload_from_db(emit_kind="reset")

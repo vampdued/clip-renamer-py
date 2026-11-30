@@ -11,10 +11,11 @@ from unittest.mock import patch
 import pytest
 
 from clip_renamer.core.enrichment import ClipEnrichment, TmdbClient, _similarity_score
-from clip_renamer.core.errors import ClipRenamerError, NotFoundError, ValidationError
+from clip_renamer.core.errors import ClipRenamerError, ConflictError, NotFoundError, ValidationError
 from clip_renamer.core.facade import ClipRenamerCore, NullTmdbTransport
 from clip_renamer.core.media import FfprobeInspector, MediaProbeResult, classify_hdr_format, standard_resolution
 from clip_renamer.core.renamer import write_kodi_nfo
+from clip_renamer.core.workspace import parse_initial_metadata
 from clip_renamer.domain.clip import Actress, Clip, ClipEdit, RenameOptions
 from clip_renamer.domain.identity import mint_clip_id
 from clip_renamer.domain.template import CANONICAL_PATTERN
@@ -102,7 +103,10 @@ def test_errors_and_null_transport() -> None:
 
 
 def test_media_helpers_and_ffprobe_inspector(tmp_path: Path) -> None:
+    assert standard_resolution(7680, 4320) == "4320p"
     assert standard_resolution(3840, 2160) == "2160p"
+    _, _, parsed_8k = parse_initial_metadata("Song [4320p] [av01].mkv")
+    assert parsed_8k == "4320p"
     assert standard_resolution(2560, 1440) == "1440p"
     assert standard_resolution(1920, 1080) == "1080p"
     assert standard_resolution(1280, 720) == "720p"
@@ -194,6 +198,11 @@ def test_enrichment_catalog_and_photos(tmp_path: Path) -> None:
         saved = core.catalog.upsert(
             Actress(id=None, canonical_name="Pooja Hegde", code="PH1", aliases=("Pooja",), tmdb_id=53975)
         )
+        core.catalog.upsert(
+            Actress(
+                id=None, canonical_name="Sayyeshaa", code="TMDB1544306", aliases=("Sayesha Saigal",), tmdb_id=1544306
+            )
+        )
         assert core.catalog.get_by_code("PH1") is not None
         assert len(core.catalog.search("Pooj")) == 1
         assert core.catalog.resolve("").match_kind == "passthrough"
@@ -201,6 +210,7 @@ def test_enrichment_catalog_and_photos(tmp_path: Path) -> None:
         assert core.catalog.resolve("Pooja Hegde").match_kind == "exact"
         assert core.catalog.resolve("Pooja").match_kind == "alias"
         assert core.catalog.resolve("Pooja Hedge").match_kind == "fuzzy"
+        assert core.catalog.resolve("Ayesha Takia").match_kind == "passthrough"
         assert core.catalog.resolve("Unknown Name", allow_fuzzy=False).match_kind == "passthrough"
         assert core.catalog.codes_for([]) == ()
         assert core.catalog.codes_for(["Pooja Hegde", "PH1"]) == ("PH1",)
@@ -459,10 +469,47 @@ def test_workspace_and_facade_commands(tmp_path: Path) -> None:
         tpl_out = core.invoke_command("templates.list")
         assert "factory_presets" in tpl_out
 
-        # Validation error propagated cleanly
+        # Validation and conflict errors propagated cleanly through invoke_command
         with pytest.raises(ValidationError):
             core.store.edit_clips({cid: ClipEdit(year=1500)})
+        with pytest.raises(ValidationError):
+            core.invoke_command("clips.edit", clip_ids=[cid], year=1500)
+        with pytest.raises(ConflictError):
+            core.invoke_command("workspace.create", name="Default")
         with pytest.raises(NotFoundError):
             core.store.edit_clips({"cr_0000000001": ClipEdit(movie_title="X")})
     finally:
         core.close()
+
+
+def test_http_tmdb_transport_retries_connection_reset() -> None:
+    from unittest.mock import MagicMock
+
+    import requests
+
+    from clip_renamer.adapters.tmdb_http import HttpTmdbTransport
+
+    ok_resp = MagicMock()
+    ok_resp.status_code = 200
+    ok_resp.json.return_value = {"results": [{"id": 1}]}
+
+    transport = HttpTmdbTransport(token="test-token", timeout_s=1.0)
+    calls = 0
+
+    class _FakeSession:
+        def get(self, *args: Any, **kwargs: Any) -> Any:
+            nonlocal calls
+            calls += 1
+            if calls < 3:
+                raise requests.ConnectionError("ConnectionResetError(10054)")
+            return ok_resp
+
+        def close(self) -> None:
+            pass
+
+    with (
+        patch.object(transport, "_session", side_effect=lambda: _FakeSession()),
+        patch("clip_renamer.adapters.tmdb_http.time.sleep"),
+    ):
+        assert transport.get_json("/search/movie") == {"results": [{"id": 1}]}
+        assert calls == 3
