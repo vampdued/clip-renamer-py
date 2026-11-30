@@ -2,6 +2,18 @@
 
 All notable changes to **Clip Renamer** are documented in this file.
 
+## [2.0.1] — 2026-11-30
+
+### Added
+- **Independent `Platform` & `Standard` Fields (`domain/`, `storage/`, `core/`, `ui/`):** Split overloaded `source` into `platform` (`YT`, `JHS`, `NF`, `AMZN`, etc.) and `standard` (`WEB-DL`, `WEBRip`, `BluRay`, etc.) across `Clip`, `TemplateEngine`, SQLite `clips`/`clips_fts` with `v2_platform_standard` migration, CLI/MCP `clips.edit`, 10-column main grid, Inspector side-by-side pickers, and `TemplateDialog`.
+- **In-App Update Checker & Verified Windows Updater (`core/updater.py`, `adapters/updater_http.py`, `ui/dialogs/update_dialog.py`):** Added 24h silent GitHub Releases checks (`Help → Check for Updates…`, `About`, status bar pill, and `clip-renamer update-check`), strict `SHA256SUMS.txt` verification, silent Inno Setup upgrades (`/SP- /SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS`), rollback-safe portable updates preserving `portable.txt` and `data/`, version skipping, and unsaved-edit / active-task restart guardrails.
+- **Redesigned Clip & Cast Library (`clip_renamer/ui/dialogs/library_dialog.py`):** Added borderless tabs, single-line middle-elided `LibraryTable` with column sorting, live `Clips` filtering, full `Cast & TMDB` CRUD (`New Cast`, inline `Edit` preserving TMDB IDs, `Delete` confirmation), and multi-gender `TmdbMatchPickerDialog` candidate selection.
+- **Clip Inspector `File & Media` Card (`clip_renamer/ui/panels/inspector_panel.py`):** Added scrollable inspector layout, middle-elided filename header, flat borderless `ClipIdBadge`, rename status pill, duration/size/folder summary, and **Play Clip** / **Open Folder** actions (plus `QUICK SHORTCUTS` and `SELECTION SUMMARY` states).
+- **Maximized Startup Persistence (`settings.py`, `app.py`, `main_window.py`):** Enabled `window_maximized = True` by default with `normalGeometry()` and `isMaximized()` persistence on exit.
+
+### Changed
+- **VMAX Max Blue Buttons & Antialiased 125%-DPI Borders (`design_system/`):** Switched primary/commit accent fill to VMAX Max Blue (`#2F5BFF`) with `#FFFFFF` labels/icons, added physical-pixel-snapped `smooth_border.py` `QPainter` borders for `DSButton`, `DSToolButton`, `DSLineEdit`, `DSComboBox`, `DSFrame`, and `DSPillLabel`, and shipped the centralized UX copy overhaul via `clip_renamer/ui/copy_format.py`.
+
 ## [2.0.0] — 2026-11-30
 
 ### Architecture

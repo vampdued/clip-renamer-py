@@ -107,7 +107,7 @@ class HttpTmdbTransport:
             return TMDB_API_BASE, {"Authorization": f"Bearer {token}", "Accept": "application/json"}, False
         token = self._resolve_token()
         if not token:
-            raise ExternalServiceError("TMDB Read Access Token is not configured.")
+            raise ExternalServiceError("Add your TMDB token in Tools → TMDB Credentials to look up movies and cast.")
         return TMDB_API_BASE, {"Authorization": f"Bearer {token}", "Accept": "application/json"}, False
 
     def get_json(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -132,9 +132,11 @@ class HttpTmdbTransport:
                 data = resp.json()
                 return data if isinstance(data, dict) else {}
             if resp.status_code == 401:
-                raise ExternalServiceError("TMDB authentication failed (401). Check your Read Access Token.")
+                raise ExternalServiceError("TMDB rejected your token (401). Check it in Tools → TMDB Credentials.")
             if resp.status_code == 503 and via_worker:
-                raise ExternalServiceError("Cloudflare Worker reported 503 (missing TMDB_TOKEN secret).")
+                raise ExternalServiceError(
+                    "Your TMDB proxy is missing its server token. Check your Cloudflare Worker secret or add a local token."
+                )
             if resp.status_code in _RETRY_STATUSES and attempt < 2:
                 retry_after = min(3.0, float(resp.headers.get("Retry-After", "1") or "1"))
                 time.sleep(retry_after)

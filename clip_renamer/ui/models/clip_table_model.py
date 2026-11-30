@@ -22,18 +22,19 @@ from clip_renamer.design_system import active_tokens, get_monospace_font
 from clip_renamer.domain.clip import Clip, ClipEdit
 
 COLUMNS: tuple[tuple[str, str], ...] = (
-    ("original", "Original"),
+    ("original", "Current Filename"),
     ("movie", "Movie / Series"),
     ("year", "Year"),
     ("resolution", "Resolution"),
     ("format", "Format"),
-    ("source", "Source"),
+    ("platform", "Platform"),
+    ("standard", "Standard"),
     ("cast", "Cast"),
     ("scene", "Scene Tag"),
-    ("preview", "New Name"),
+    ("preview", "New Filename"),
 )
 
-EDITABLE_COLUMNS: frozenset[int] = frozenset({1, 2, 5, 6, 7})
+EDITABLE_COLUMNS: frozenset[int] = frozenset({1, 2, 5, 6, 7, 8})
 SORT_ROLE = int(Qt.ItemDataRole.UserRole) + 1
 CLIP_ID_ROLE = int(Qt.ItemDataRole.UserRole) + 2
 
@@ -67,7 +68,7 @@ class ClipTableModel(QAbstractTableModel):
             return
         if event.kind == "recipe_changed":
             if self._ids:
-                self.dataChanged.emit(self.index(0, 8), self.index(len(self._ids) - 1, 8))
+                self.dataChanged.emit(self.index(0, 9), self.index(len(self._ids) - 1, 9))
             return
         if event.kind == "clips_updated":
             rows = [self._row_by_id[cid] for cid in event.clip_ids if cid in self._row_by_id]
@@ -136,12 +137,14 @@ class ClipTableModel(QAbstractTableModel):
             if col == 4:
                 return clip.media_format
             if col == 5:
-                return clip.source
+                return clip.platform
             if col == 6:
-                return ", ".join(clip.cast)
+                return clip.standard
             if col == 7:
-                return clip.scene_tag
+                return ", ".join(clip.cast)
             if col == 8:
+                return clip.scene_tag
+            if col == 9:
                 prev = self.store.get_preview(cid)
                 return prev.proposed_name if prev else ""
 
@@ -157,12 +160,14 @@ class ClipTableModel(QAbstractTableModel):
             if col == 4:
                 return clip.media_format
             if col == 5:
-                return clip.source.lower()
+                return clip.platform.lower()
             if col == 6:
-                return ", ".join(clip.cast).lower()
+                return clip.standard.lower()
             if col == 7:
-                return clip.scene_tag.lower()
+                return ", ".join(clip.cast).lower()
             if col == 8:
+                return clip.scene_tag.lower()
+            if col == 9:
                 prev = self.store.get_preview(cid)
                 return natural_sort_key(prev.proposed_name) if prev else ()
 
@@ -170,8 +175,10 @@ class ClipTableModel(QAbstractTableModel):
             if clip.missing:
                 return f"Missing on disk: {clip.current_path}"
             prev = self.store.get_preview(cid)
-            if prev and prev.status in ("duplicate-name", "path-too-long"):
-                return f"{prev.status}: {prev.dst_path}"
+            if prev and prev.status == "duplicate-name":
+                return f"Duplicate destination filename: {prev.dst_path}"
+            if prev and prev.status == "path-too-long":
+                return f"Path exceeds Windows 255-character limit: {prev.dst_path}"
             return clip.current_path
 
         return None
@@ -190,11 +197,13 @@ class ClipTableModel(QAbstractTableModel):
             elif col == 2:
                 edit = ClipEdit(year=int(text) if text else None)
             elif col == 5:
-                edit = ClipEdit(source=text)
+                edit = ClipEdit(platform=text)
             elif col == 6:
+                edit = ClipEdit(standard=text)
+            elif col == 7:
                 members = tuple(m.strip() for m in text.split(",") if m.strip())
                 edit = ClipEdit(cast=members)
-            elif col == 7:
+            elif col == 8:
                 edit = ClipEdit(scene_tag=text)
             else:
                 return False
@@ -238,7 +247,8 @@ class ClipFilterSortProxyModel(QSortFilterProxyModel):
                 clip.filename,
                 clip.movie_title,
                 str(clip.year or ""),
-                clip.source,
+                clip.platform,
+                clip.standard,
                 clip.scene_tag,
                 " ".join(clip.cast),
                 clip.clip_id,
@@ -263,7 +273,7 @@ class MediaBadgeDelegate(QStyledItemDelegate):
         tokens = active_tokens()
         up = label.strip().upper()
         if col == 3:
-            if up in ("2160P", "4K", "1440P"):
+            if up in ("4320P", "8K", "2160P", "4K", "1440P"):
                 bg = QColor(tokens.ACCENT_PRIMARY)
                 bg.setAlpha(34)
                 bd = QColor(tokens.ACCENT_PRIMARY)

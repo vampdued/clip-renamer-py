@@ -36,7 +36,8 @@ SCHEMA_V1_STATEMENTS: tuple[str, ...] = (
         resolution        TEXT NOT NULL DEFAULT '',
         media_format      TEXT NOT NULL DEFAULT '',
         duration_sec      REAL,
-        source            TEXT NOT NULL DEFAULT '',
+        platform          TEXT NOT NULL DEFAULT '',
+        standard          TEXT NOT NULL DEFAULT '',
         scene_tag         TEXT NOT NULL DEFAULT '',
         size_bytes        INTEGER,
         mtime             REAL,
@@ -60,6 +61,8 @@ SCHEMA_V1_STATEMENTS: tuple[str, ...] = (
         movie_title,
         filename,
         scene_tag,
+        platform,
+        standard,
         cast_names,
         tokenize = 'unicode61'
     )
@@ -311,14 +314,73 @@ class AppDatabase:
         with self.transaction(immediate=True) as c:
             c.execute(SCHEMA_V1_STATEMENTS[0])
             row = c.execute("SELECT 1 FROM schema_migrations WHERE name = ?", ("v2_clean_slate",)).fetchone()
-            if row is not None:
-                return
-            for stmt in SCHEMA_V1_STATEMENTS[1:]:
-                c.execute(stmt)
-            c.execute(
-                "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)",
-                (1, "v2_clean_slate", utc_now_iso()),
-            )
+            if row is None:
+                for stmt in SCHEMA_V1_STATEMENTS[1:]:
+                    c.execute(stmt)
+                c.execute(
+                    "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)",
+                    (1, "v2_clean_slate", utc_now_iso()),
+                )
+
+            mig2 = c.execute("SELECT 1 FROM schema_migrations WHERE name = ?", ("v2_platform_standard",)).fetchone()
+            if mig2 is None:
+                clip_cols = {str(r["name"]) for r in c.execute("PRAGMA table_info(clips)").fetchall()}
+                if "platform" not in clip_cols:
+                    from clip_renamer.domain.source_tags import (
+                        STANDARD_ALIASES,
+                        normalize_platform,
+                        normalize_standard,
+                    )
+
+                    c.execute("ALTER TABLE clips ADD COLUMN platform TEXT NOT NULL DEFAULT ''")
+                    if "standard" not in clip_cols:
+                        c.execute("ALTER TABLE clips ADD COLUMN standard TEXT NOT NULL DEFAULT ''")
+                    if "source" in clip_cols:
+                        for cr in c.execute("SELECT clip_id, source FROM clips WHERE source != ''").fetchall():
+                            raw_src = str(cr["source"] or "").strip()
+                            key = "".join(ch for ch in raw_src.lower() if ch not in " .-_")
+                            if key in STANDARD_ALIASES:
+                                c.execute(
+                                    "UPDATE clips SET standard = ? WHERE clip_id = ?",
+                                    (normalize_standard(raw_src), cr["clip_id"]),
+                                )
+                            else:
+                                c.execute(
+                                    "UPDATE clips SET platform = ? WHERE clip_id = ?",
+                                    (normalize_platform(raw_src), cr["clip_id"]),
+                                )
+                    for wr in c.execute("SELECT id, recipe_json FROM workspaces").fetchall():
+                        rjson = str(wr["recipe_json"] or "")
+                        if "{source}" in rjson:
+                            c.execute(
+                                "UPDATE workspaces SET recipe_json = ? WHERE id = ?",
+                                (rjson.replace("{source}", "{platform}.{standard}"), wr["id"]),
+                            )
+                    c.execute("DROP TABLE IF EXISTS clips_fts")
+                    c.execute(SCHEMA_V1_STATEMENTS[3])
+                    for clip_r in c.execute(
+                        "SELECT clip_id, movie_title, filename, scene_tag, platform, standard FROM clips"
+                    ).fetchall():
+                        cast_rows = c.execute(
+                            "SELECT actress_code FROM clip_cast WHERE clip_id = ? ORDER BY position",
+                            (clip_r["clip_id"],),
+                        ).fetchall()
+                        c.execute(
+                            "INSERT INTO clips_fts(clip_id, movie_title, filename, scene_tag, platform, standard, cast_names) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            (
+                                clip_r["clip_id"],
+                                clip_r["movie_title"],
+                                clip_r["filename"],
+                                clip_r["scene_tag"],
+                                clip_r["platform"],
+                                clip_r["standard"],
+                                " ".join(str(x["actress_code"]) for x in cast_rows),
+                            ),
+                        )
+                c.execute(
+                    "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)",
+                    (2, "v2_platform_standard", utc_now_iso()),
+                )
 
 
 def ensure_seed_actresses(db: AppDatabase, seed_path: Path | None = None) -> int:

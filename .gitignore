@@ -14,6 +14,7 @@ ENV/
 # Testing & Linting caches
 .pytest_cache/
 .ruff_cache/
+.basedpyright/
 .coverage
 .coverage.*
 htmlcov/
@@ -21,6 +22,7 @@ htmlcov/
 # Application runtime logs and atomic temp files
 app.log
 app.log.*
+*.log
 *.bak
 *.tmp
 *.tmp.*
@@ -49,7 +51,9 @@ ClipRenamerData/
 # Packaging, builds & release archives
 build/
 dist/
-/screenshots/
+packaging/build/
+packaging/dist/
+screenshots/
 *.zip
 *.tar.gz
 

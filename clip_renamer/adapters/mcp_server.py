@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from clip_renamer.adapters.tmdb_http import HttpTmdbTransport
+from clip_renamer.adapters.updater_http import HttpUpdateTransport
 from clip_renamer.core.errors import ClipRenamerError
 from clip_renamer.core.facade import ClipRenamerCore, CommandSpec
 from clip_renamer.storage.data_dir import resolve_data_directory
@@ -65,7 +66,11 @@ def create_mcp_server(data_dir: str | None = None) -> tuple[Any, ClipRenamerCore
     from mcp.server.mcpserver import MCPServer
 
     resolved = resolve_data_directory(data_dir)
-    core = ClipRenamerCore(data_dir=resolved, tmdb_transport=HttpTmdbTransport())
+    core = ClipRenamerCore(
+        data_dir=resolved,
+        tmdb_transport=HttpTmdbTransport(),
+        update_transport=HttpUpdateTransport(),
+    )
     mcp = MCPServer("clip-renamer")
 
     for spec in ClipRenamerCore.command_specs():

@@ -65,6 +65,7 @@ class TaskRunner(QObject):
         self._signals.failed.connect(self._on_failed)
         self._signals.progress.connect(self._on_progress)
         self._generations: dict[str, int] = {}
+        self._active_generations: dict[str, int] = {}
         self._cancel_events: dict[str, threading.Event] = {}
 
     def submit(self, lane: str, fn: Callable[[threading.Event], Any]) -> int:
@@ -74,16 +75,30 @@ class TaskRunner(QObject):
             prev.set()
         gen = self._generations.get(lane, 0) + 1
         self._generations[lane] = gen
+        self._active_generations[lane] = gen
         cancel = threading.Event()
         self._cancel_events[lane] = cancel
         self._pool.start(_TaskRunnable(lane, gen, cancel, fn, self._signals))
         return gen
+
+    def active_lanes(self, *, exclude: tuple[str, ...] = ()) -> list[str]:
+        """Return currently running task lane names excluding any listed in `exclude`."""
+        return [lane for lane in self._active_generations if lane not in exclude]
+
+    def is_busy(self, *, exclude: tuple[str, ...] = ()) -> bool:
+        """Return True if any non-excluded task lane is currently running."""
+        return bool(self.active_lanes(exclude=exclude))
+
+    def lane_generation(self, lane: str) -> int:
+        """Return the latest monotonic generation token assigned to `lane`."""
+        return self._generations.get(lane, 0)
 
     def cancel_lane(self, lane: str) -> None:
         ev = self._cancel_events.get(lane)
         if ev is not None:
             ev.set()
         self._generations[lane] = self._generations.get(lane, 0) + 1
+        self._active_generations.pop(lane, None)
 
     def cancel_all(self) -> None:
         for lane in list(self._cancel_events.keys()):
@@ -96,10 +111,12 @@ class TaskRunner(QObject):
 
     def _on_finished(self, lane: str, generation: int, result: Any) -> None:
         if self._generations.get(lane) == generation:
+            self._active_generations.pop(lane, None)
             self.task_finished.emit(lane, result)
 
     def _on_failed(self, lane: str, generation: int, error_msg: str) -> None:
         if self._generations.get(lane) == generation:
+            self._active_generations.pop(lane, None)
             self.task_failed.emit(lane, error_msg)
 
     def _on_progress(self, lane: str, generation: int, done: int, total: int) -> None:

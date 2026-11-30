@@ -40,7 +40,7 @@ class AppConfig:
     theme: str = "light"
     sidebar_visible: bool = True
     window_geometry: list[int] = field(default_factory=lambda: [100, 100, 1400, 860])
-    window_maximized: bool = False
+    window_maximized: bool = True
     splitter_sizes: list[int] = field(default_factory=lambda: [980, 380])
     visible_columns: list[str] = field(
         default_factory=lambda: [
@@ -49,13 +49,14 @@ class AppConfig:
             "year",
             "resolution",
             "format",
-            "source",
+            "platform",
+            "standard",
             "cast",
             "scene",
             "preview",
         ]
     )
-    active_template_preset: str = "Canonical (Default)"
+    active_template_preset: str = "Standard (Default)"
     active_template_pattern: str = CANONICAL_PATTERN
     custom_templates: dict[str, str] = field(default_factory=dict)
     default_collision_strategy: str = "ask"
@@ -63,6 +64,9 @@ class AppConfig:
     default_include_media_format: bool = True
     tmdb_proxy_url: str = ""
     last_open_dir: str = ""
+    auto_update_check: bool = True
+    last_update_check_at: str = ""
+    skipped_update_version: str = ""
     extra: dict[str, Any] = field(default_factory=dict, repr=False)
 
     def to_dict(self) -> dict[str, Any]:

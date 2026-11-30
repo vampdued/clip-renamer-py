@@ -6,11 +6,12 @@ from collections.abc import Callable
 from typing import Literal
 
 from PySide6.QtCore import QEvent, QSize, Qt
-from PySide6.QtGui import QCursor, QEnterEvent
-from PySide6.QtWidgets import QPushButton, QWidget
+from PySide6.QtGui import QCursor, QEnterEvent, QMouseEvent, QPaintEvent
+from PySide6.QtWidgets import QPushButton, QToolButton, QWidget
 
 from clip_renamer.design_system.icons import get_icon, register_icon_target
-from clip_renamer.design_system.tokens import active_tokens
+from clip_renamer.design_system.smooth_border import paint_smooth_box, resolve_button_colors
+from clip_renamer.design_system.tokens import SpatialTokens, active_tokens
 
 ButtonVariant = Literal["default", "primary", "commit", "danger", "ghost"]
 ButtonSize = Literal["sm", "md", "lg"]
@@ -36,7 +37,9 @@ class DSButton(QPushButton):
         self._icon_name = icon_name
         self._icon_color = icon_color
         self._hovered = False
+        self._pressed = False
 
+        self.setProperty("smoothBorder", "true")
         self.setProperty("hasMenu", "false")
         self.setProperty("menuOpen", "false")
         self.set_variant(variant)
@@ -150,9 +153,74 @@ class DSButton(QPushButton):
     def enterEvent(self, event: QEnterEvent):
         self._hovered = True
         self.refresh_vector_icon()
+        self.update()
         super().enterEvent(event)
 
     def leaveEvent(self, event: QEvent):
         self._hovered = False
+        self._pressed = False
         self.refresh_vector_icon()
+        self.update()
         super().leaveEvent(event)
+
+    def mousePressEvent(self, event: QMouseEvent):
+        self._pressed = True
+        self.update()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent):
+        self._pressed = False
+        self.update()
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event: QPaintEvent):
+        fill, border = resolve_button_colors(
+            self,
+            variant=self._variant,
+            hovered=self._hovered,
+            pressed=self._pressed,
+        )
+        paint_smooth_box(self, fill, border, radius=float(SpatialTokens.RADIUS_MD))
+        super().paintEvent(event)
+
+
+class DSToolButton(QToolButton):
+    """Smooth-bordered icon tool button that automatically re-tints on theme switches."""
+
+    def __init__(self, icon_name: str | None = None, icon_size: int = 14, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.setProperty("smoothBorder", "true")
+        self._icon_name = icon_name
+        self._icon_size = icon_size
+        self._hovered = False
+        if icon_name:
+            self.setIcon(get_icon(icon_name, size=icon_size))
+        register_icon_target(self)
+
+    def refresh_vector_icon(self) -> None:
+        if self._icon_name:
+            self.setIcon(get_icon(self._icon_name, size=self._icon_size))
+
+    def enterEvent(self, event: QEnterEvent):
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event: QEvent):
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event: QPaintEvent):
+        tokens = active_tokens()
+        if not self.isEnabled():
+            fill, border = tokens.BG_CANVAS, tokens.BORDER_SUBTLE
+        elif self.hasFocus():
+            fill, border = tokens.BG_SURFACE, tokens.BORDER_FOCUS
+        elif self._hovered:
+            fill, border = tokens.BG_HOVER, tokens.TEXT_MUTED
+        else:
+            fill, border = tokens.BG_SURFACE, tokens.BORDER_STRONG
+        paint_smooth_box(self, fill, border, radius=float(SpatialTokens.RADIUS_MD))
+        super().paintEvent(event)

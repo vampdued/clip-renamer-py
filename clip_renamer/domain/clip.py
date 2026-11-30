@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from clip_renamer.domain.identity import is_valid_clip_id, normalize_clip_id
-from clip_renamer.domain.source_tags import normalize_source
+from clip_renamer.domain.source_tags import normalize_platform, normalize_standard
 
 ALLOWED_MEDIA_FORMATS: frozenset[str] = frozenset({"", "DOVI", "HDR10+", "HDR10", "HLG", "SDR"})
 ALLOWED_MEDIA_TYPES: frozenset[str] = frozenset({"", "movie", "tv"})
@@ -136,7 +136,8 @@ class Clip:
     resolution: str = ""
     media_format: str = ""
     duration_sec: float | None = None
-    source: str = ""
+    platform: str = ""
+    standard: str = ""
     scene_tag: str = ""
     cast: tuple[str, ...] = ()
     size_bytes: int | None = None
@@ -157,7 +158,8 @@ class Clip:
         object.__setattr__(self, "media_format", validate_media_format(self.media_format))
         object.__setattr__(self, "media_type", validate_media_type(self.media_type))
         object.__setattr__(self, "duration_sec", validate_duration(self.duration_sec))
-        object.__setattr__(self, "source", normalize_source(self.source))
+        object.__setattr__(self, "platform", normalize_platform(self.platform))
+        object.__setattr__(self, "standard", normalize_standard(self.standard))
         object.__setattr__(self, "movie_title", (self.movie_title or "").strip())
         object.__setattr__(self, "scene_tag", (self.scene_tag or "").strip())
         deduped_cast = tuple(dict.fromkeys(c.strip() for c in self.cast if c and c.strip()))
@@ -196,8 +198,10 @@ class Clip:
             changes["media_format"] = edit.media_format or ""
         if edit.duration_sec is not UNSET:
             changes["duration_sec"] = edit.duration_sec
-        if edit.source is not UNSET:
-            changes["source"] = edit.source or ""
+        if edit.platform is not UNSET:
+            changes["platform"] = edit.platform or ""
+        if edit.standard is not UNSET:
+            changes["standard"] = edit.standard or ""
         if edit.scene_tag is not UNSET:
             changes["scene_tag"] = edit.scene_tag or ""
         if edit.cast is not UNSET:
@@ -238,7 +242,8 @@ class Clip:
             "resolution": self.resolution,
             "media_format": self.media_format,
             "duration_sec": self.duration_sec,
-            "source": self.source,
+            "platform": self.platform,
+            "standard": self.standard,
             "scene_tag": self.scene_tag,
             "cast": list(self.cast),
             "size_bytes": self.size_bytes,
@@ -261,7 +266,8 @@ class ClipEdit:
     resolution: Any = UNSET
     media_format: Any = UNSET
     duration_sec: Any = UNSET
-    source: Any = UNSET
+    platform: Any = UNSET
+    standard: Any = UNSET
     scene_tag: Any = UNSET
     cast: Any = UNSET
     missing: Any = UNSET
@@ -277,7 +283,8 @@ class ClipEdit:
                 "resolution",
                 "media_format",
                 "duration_sec",
-                "source",
+                "platform",
+                "standard",
                 "scene_tag",
                 "cast",
                 "missing",
@@ -294,7 +301,8 @@ class ClipEdit:
             "resolution",
             "media_format",
             "duration_sec",
-            "source",
+            "platform",
+            "standard",
             "scene_tag",
             "cast",
             "missing",
@@ -315,7 +323,8 @@ class ClipEdit:
             "resolution",
             "media_format",
             "duration_sec",
-            "source",
+            "platform",
+            "standard",
             "scene_tag",
             "cast",
             "missing",
@@ -339,7 +348,7 @@ class PreviewEntry:
 @dataclass(frozen=True, slots=True)
 class RenameOptions:
     template_pattern: str
-    template_preset: str = "Canonical (Default)"
+    template_preset: str = "Standard (Default)"
     collision_strategy: CollisionStrategy = "ask"
     generate_nfo: bool = False
     include_media_format: bool = True
@@ -360,7 +369,7 @@ class RenameOptions:
             strategy = "ask"
         return cls(
             template_pattern=str(data.get("template_pattern") or default_pattern),
-            template_preset=str(data.get("template_preset") or "Canonical (Default)"),
+            template_preset=str(data.get("template_preset") or "Standard (Default)"),
             collision_strategy=strategy,  # type: ignore[arg-type]
             generate_nfo=bool(data.get("generate_nfo", False)),
             include_media_format=bool(data.get("include_media_format", True)),

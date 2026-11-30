@@ -345,7 +345,7 @@ def test_renamer_collisions_and_partial_undo(tmp_path: Path) -> None:
             ),
         )
         refused = core.executor.execute_plan(forced_diff_plan, force_overwrite_different_clip=False)
-        assert refused.renamed == 0 and "Refused overwrite" in refused.errors[0]
+        assert refused.renamed == 0 and "destination belongs to a different clip" in refused.errors[0]
 
         allowed = core.executor.execute_plan(forced_diff_plan, force_overwrite_different_clip=True)
         assert allowed.renamed == 1
@@ -425,12 +425,15 @@ def test_workspace_and_facade_commands(tmp_path: Path) -> None:
             clip_ids=[cid],
             movie_title="Fighter",
             year=2024,
-            source="jhs",
+            platform="jhs",
+            standard="webdl",
             scene_tag="Dance",
             cast=["HN7"],
         )
         listed = core.invoke_command("clips.list")
         assert listed["count"] == 1 and listed["clips"][0]["resolution"] == "2160p"
+        assert listed["clips"][0]["platform"] == "JHS"
+        assert listed["clips"][0]["standard"] == "WEB-DL"
         searched = core.invoke_command("clips.search", query="Fighter")
         assert searched["total"] == 1
 

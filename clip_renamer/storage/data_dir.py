@@ -68,6 +68,10 @@ class DataDirectory:
     def tmdb_photos_dir(self) -> Path:
         return self.root / "tmdb_photos"
 
+    @property
+    def updates_dir(self) -> Path:
+        return self.root / "updates"
+
 
 def resolve_data_directory(cli_data_dir: str | Path | None = None) -> DataDirectory:
     """Resolve Data Directory: --data-dir > CLIP_RENAMER_DATA_DIR > portable.txt > per-user default."""

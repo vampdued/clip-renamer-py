@@ -4,22 +4,18 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
-    QComboBox,
-    QDialog,
     QFileDialog,
-    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
-    QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -29,43 +25,57 @@ from PySide6.QtWidgets import (
 from clip_renamer.adapters.mcp_setup import run_mcp_setup, verify_stdio_connection
 from clip_renamer.adapters.tmdb_http import get_keyring_token, save_keyring_token
 from clip_renamer.core.facade import ClipRenamerCore
-from clip_renamer.design_system import DSButton, DSFlowLayout, get_brand_mark_pixmap
+from clip_renamer.design_system import (
+    DSButton,
+    DSComboBox,
+    DSDialog,
+    DSFlowLayout,
+    DSFrame,
+    DSLineEdit,
+    SpatialTokens,
+    get_brand_mark_pixmap,
+)
 from clip_renamer.domain.clip import Clip, JournalEntry, RenameOptions, RenamePlan
 from clip_renamer.domain.template import FACTORY_PRESETS, TemplateEngine
+from clip_renamer.ui.copy_format import (
+    format_actor,
+    format_client_names,
+    format_journal_kind,
+    format_journal_state,
+    format_local_timestamp,
+    format_plan_status,
+)
 from clip_renamer.version import APP_NAME, APP_VERSION
 
 
 def _configure_dialog_table(table: QTableWidget) -> None:
     vh = table.verticalHeader()
     vh.setVisible(False)
-    vh.setDefaultSectionSize(32)
+    vh.setDefaultSectionSize(SpatialTokens().ROW_HEIGHT)
     table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
     table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     table.setShowGrid(False)
 
 
-class DryRunDialog(QDialog):
+class DryRunDialog(DSDialog):
     """Displays the exact RenamePlan object before committing."""
 
     def __init__(self, plan: RenamePlan, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.plan = plan
-        self.setWindowTitle("Dry-Run Rename Plan")
-        self.resize(860, 480)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 16, 16, 16)
-        lay.setSpacing(10)
-
         counts = plan.counts
-        summary = QLabel(
-            f"Pending: {len(plan.pending_items)}  ·  Unchanged: {counts['unchanged']}  ·  "
-            f"Exists: {counts['exists']}  ·  Duplicates: {counts['duplicate-name']}  ·  Missing: {counts['missing']}"
+        super().__init__(
+            title="Review Rename Plan",
+            subtitle=(
+                f"Ready: {len(plan.pending_items)} · Unchanged: {counts['unchanged']} · "
+                f"Conflicts: {counts['exists']} · Duplicates: {counts['duplicate-name']} · Missing: {counts['missing']}"
+            ),
+            icon_name="rename",
+            parent=parent,
         )
-        summary.setProperty("status", "muted")
-        lay.addWidget(summary)
+        self.plan = plan
+        self.set_preferred_size(880, 520)
 
         table = QTableWidget(len(plan.items), 3)
-        table.setHorizontalHeaderLabels(["Status", "Current", "Proposed"])
+        table.setHorizontalHeaderLabels(["Status", "Current Filename", "New Filename"])
         _configure_dialog_table(table)
         hdr = table.horizontalHeader()
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
@@ -74,37 +84,43 @@ class DryRunDialog(QDialog):
         table.setColumnWidth(1, 260)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         for r, item in enumerate(plan.items):
-            table.setItem(r, 0, QTableWidgetItem(item.status))
+            table.setItem(r, 0, QTableWidgetItem(format_plan_status(item.status)))
             table.setItem(r, 1, QTableWidgetItem(os.path.basename(item.src_path)))
             table.setItem(r, 2, QTableWidgetItem(item.proposed_name))
-        lay.addWidget(table, 1)
+        self.content_layout.addWidget(table, 1)
 
-        footer = QHBoxLayout()
-        footer.setSpacing(8)
-        footer.addStretch(1)
-        cancel_btn = DSButton("Cancel", variant="default", callback=self.reject)
-        exec_btn = DSButton("Execute Rename", variant="primary", icon_name="check", callback=self.accept)
-        exec_btn.setEnabled(len(plan.pending_items) > 0)
-        footer.addWidget(cancel_btn)
-        footer.addWidget(exec_btn)
-        lay.addLayout(footer)
+        self.add_action_button("Cancel", variant="default", callback=self.reject)
+        pending_count = len(plan.pending_items)
+        exec_label = (
+            f"Rename {pending_count} {'Clip' if pending_count == 1 else 'Clips'}" if pending_count else "Rename Clips"
+        )
+        exec_btn = DSButton(exec_label, variant="primary", icon_name="check", callback=self.accept)
+        exec_btn.setEnabled(pending_count > 0)
+        exec_btn.setToolTip(
+            f"Rename {pending_count} {'clip' if pending_count == 1 else 'clips'} on disk"
+            if pending_count > 0
+            else "No pending renames in current plan"
+        )
+        exec_btn.setAccessibleName("Execute Rename")
+        self.footer_layout.addWidget(exec_btn)
 
 
-class HistoryDialog(QDialog):
+class HistoryDialog(DSDialog):
     """Unified CommandJournal viewer supporting Undo and Re-apply."""
 
     def __init__(self, core: ClipRenamerCore, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__(
+            title="History",
+            subtitle="Undo or re-apply recent workspace edits and renames",
+            icon_name="history",
+            parent=parent,
+        )
         self.core = core
-        self.setWindowTitle("Command Journal & History")
-        self.resize(840, 480)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 16, 16, 16)
-        lay.setSpacing(10)
+        self.set_preferred_size(860, 520)
 
         self.table = QTableWidget(0, 5)
         self.table.setObjectName("HistoryTable")
-        self.table.setHorizontalHeaderLabels(["ID", "When", "Actor", "Kind / Summary", "State"])
+        self.table.setHorizontalHeaderLabels(["ID", "When", "Source", "Action", "State"])
         _configure_dialog_table(self.table)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         hdr = self.table.horizontalHeader()
@@ -118,18 +134,13 @@ class HistoryDialog(QDialog):
         hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
         self.table.setColumnWidth(4, 90)
         self.table.itemSelectionChanged.connect(self._update_buttons)
-        lay.addWidget(self.table, 1)
+        self.content_layout.addWidget(self.table, 1)
 
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(8)
         self.undo_btn = DSButton("Undo Selected", variant="default", icon_name="undo", callback=self._undo_selected)
         self.redo_btn = DSButton("Re-apply Selected", variant="default", icon_name="redo", callback=self._redo_selected)
-        close_btn = DSButton("Close", variant="default", callback=self.accept)
-        btn_row.addWidget(self.undo_btn)
-        btn_row.addWidget(self.redo_btn)
-        btn_row.addStretch(1)
-        btn_row.addWidget(close_btn)
-        lay.addLayout(btn_row)
+        self.footer_layout.insertWidget(0, self.undo_btn)
+        self.footer_layout.insertWidget(1, self.redo_btn)
+        self.add_action_button("Close", variant="default", callback=self.accept)
 
         self._entries: list[JournalEntry] = []
         self._refresh()
@@ -138,7 +149,14 @@ class HistoryDialog(QDialog):
         self._entries = self.core.store.recent_journal(limit=100)
         self.table.setRowCount(len(self._entries))
         for r, e in enumerate(self._entries):
-            for c, txt in enumerate([str(e.id), e.created_at, e.actor, f"[{e.kind}] {e.summary}", e.state]):
+            row_vals = [
+                str(e.id),
+                format_local_timestamp(e.created_at),
+                format_actor(e.actor),
+                f"{format_journal_kind(e.kind)}: {e.summary}",
+                format_journal_state(e.state),
+            ]
+            for c, txt in enumerate(row_vals):
                 self.table.setItem(r, c, QTableWidgetItem(txt))
         self._update_buttons()
 
@@ -153,6 +171,8 @@ class HistoryDialog(QDialog):
         has_sel = self._selected_id() is not None
         self.undo_btn.setEnabled(has_sel)
         self.redo_btn.setEnabled(has_sel)
+        self.undo_btn.setToolTip("Undo the selected action" if has_sel else "Select an action first")
+        self.redo_btn.setToolTip("Re-apply the selected action" if has_sel else "Select an action first")
 
     def _undo_selected(self) -> None:
         jid = self._selected_id()
@@ -165,22 +185,32 @@ class HistoryDialog(QDialog):
         jid = self._selected_id()
         if jid is None:
             return
+        entry = self.core.journal_repo.get(jid)
+        if entry and entry.kind == "rename_batch":
+            ans = QMessageBox.question(
+                self,
+                "Re-apply Rename Batch",
+                "Re-apply this rename batch on disk? Files will be moved back to their renamed paths.",
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                return
         self.core.store.redo(jid)
         self._refresh()
 
 
-class RelinkDialog(QDialog):
+class RelinkDialog(DSDialog):
     """Single-row safe missing-file relinker (never aliases multi-select rows to one file)."""
 
     def __init__(self, core: ClipRenamerCore, missing_clips: Sequence[Clip], parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__(
+            title="Relink Missing Clips",
+            subtitle="Locate missing source files one clip at a time",
+            icon_name="link",
+            parent=parent,
+        )
         self.core = core
         self._clips = list(missing_clips)
-        self.setWindowTitle("Relink Missing Clips")
-        self.resize(720, 380)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 16, 16, 16)
-        lay.setSpacing(10)
+        self.set_preferred_size(740, 420)
 
         self.table = QTableWidget(len(self._clips), 2)
         self.table.setHorizontalHeaderLabels(["Clip ID", "Missing Path"])
@@ -193,18 +223,11 @@ class RelinkDialog(QDialog):
         for r, c in enumerate(self._clips):
             self.table.setItem(r, 0, QTableWidgetItem(c.clip_id))
             self.table.setItem(r, 1, QTableWidgetItem(c.current_path))
-        lay.addWidget(self.table, 1)
+        self.content_layout.addWidget(self.table, 1)
 
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        locate_btn = DSButton(
-            "Locate Selected File...", variant="primary", icon_name="folder", callback=self._locate_selected
-        )
-        close_btn = DSButton("Close", variant="default", callback=self.accept)
-        row.addWidget(locate_btn)
-        row.addStretch(1)
-        row.addWidget(close_btn)
-        lay.addLayout(row)
+        locate_btn = DSButton("Locate File…", variant="primary", icon_name="folder", callback=self._locate_selected)
+        self.footer_layout.insertWidget(0, locate_btn)
+        self.add_action_button("Close", variant="default", callback=self.accept)
 
     def _locate_selected(self) -> None:
         r = self.table.currentRow()
@@ -214,10 +237,10 @@ class RelinkDialog(QDialog):
         picked, _ = QFileDialog.getOpenFileName(self, f"Locate {clip.filename}")
         if picked:
             self.core.store.relink_clip(clip.clip_id, picked)
-            self.table.setItem(r, 1, QTableWidgetItem(f"[Relinked] {picked}"))
+            self.table.setItem(r, 1, QTableWidgetItem(f"Relinked: {picked}"))
 
 
-class TemplateDialog(QDialog):
+class TemplateDialog(DSDialog):
     """Edit the active workspace's naming template preset and pattern with token chips & live preview."""
 
     _SAMPLE_CLIP = Clip(
@@ -230,22 +253,33 @@ class TemplateDialog(QDialog):
         year=2024,
         resolution="2160p",
         media_format="HDR10+",
-        source="WEB-DL",
-        cast=("HN1",),
+        platform="NF",
+        standard="WEB-DL",
+        cast=("TMDB101",),
         scene_tag="Rooftop",
     )
-    _TOKEN_CHIPS = ("{movie:dot}", "{year}", "{resolution}", "{media_format}", "{source}", "{cast}", "{scene:dot}")
+    _TOKEN_CHIPS = (
+        "{movie:dot}",
+        "{year}",
+        "{resolution}",
+        "{media_format}",
+        "{platform}",
+        "{standard}",
+        "{cast}",
+        "{scene:dot}",
+    )
 
     def __init__(self, core: ClipRenamerCore, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__(
+            title="Naming Template",
+            subtitle="Choose how renamed filenames are formatted. Clip IDs stay preserved.",
+            icon_name="template",
+            parent=parent,
+        )
         self.core = core
-        self.setWindowTitle("Naming Template")
-        self.resize(660, 330)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 16, 16, 16)
-        lay.setSpacing(10)
+        self.set_preferred_size(680, 420)
 
-        self.preset_combo = QComboBox()
+        self.preset_combo = DSComboBox()
         all_presets = {**FACTORY_PRESETS, **core.config.custom_templates}
         for name in all_presets:
             self.preset_combo.addItem(name)
@@ -254,28 +288,30 @@ class TemplateDialog(QDialog):
         if idx >= 0:
             self.preset_combo.setCurrentIndex(idx)
 
-        self.pattern_edit = QLineEdit(cur.template_pattern)
+        self.pattern_edit = DSLineEdit()
+        self.pattern_edit.setText(cur.template_pattern)
         self.pattern_edit.setObjectName("TemplatePatternEdit")
         self.preset_combo.currentTextChanged.connect(
             lambda n: self.pattern_edit.setText(all_presets.get(n, cur.template_pattern))
         )
         self.pattern_edit.textChanged.connect(self._update_preview)
 
-        lay.addWidget(QLabel("Preset"))
-        lay.addWidget(self.preset_combo)
-        lay.addWidget(QLabel("Pattern (always ends with .{clip_id}{ext})"))
-        lay.addWidget(self.pattern_edit)
+        self.content_layout.addWidget(QLabel("Preset"))
+        self.content_layout.addWidget(self.preset_combo)
+        self.content_layout.addWidget(QLabel("Filename Pattern (Clip ID and extension are always appended)"))
+        self.content_layout.addWidget(self.pattern_edit)
 
         chips_row = QWidget()
         chips_flow = DSFlowLayout(chips_row, margin=0, h_spacing=6, v_spacing=6)
         for tok in self._TOKEN_CHIPS:
-            chip = QPushButton(tok)
+            chip = DSButton(tok)
             chip.setProperty("class", "token-chip")
+            chip.setToolTip(f"Insert {tok} token at cursor")
             chip.clicked.connect(lambda _c=False, t=tok: self._insert_token(t))
             chips_flow.addWidget(chip)
-        lay.addWidget(chips_row)
+        self.content_layout.addWidget(chips_row)
 
-        preview_card = QFrame()
+        preview_card = DSFrame(radius=float(SpatialTokens.RADIUS_LG))
         preview_card.setObjectName("TemplatePreviewCard")
         pv_lay = QVBoxLayout(preview_card)
         pv_lay.setContentsMargins(12, 10, 12, 10)
@@ -284,19 +320,15 @@ class TemplateDialog(QDialog):
         pv_title.setObjectName("TemplatePreviewTitle")
         self.sample_preview = QLabel("")
         self.sample_preview.setObjectName("TemplatePreviewResult")
+        self.sample_preview.setMinimumHeight(40)
         self.sample_preview.setWordWrap(True)
         pv_lay.addWidget(pv_title)
         pv_lay.addWidget(self.sample_preview)
-        lay.addWidget(preview_card)
+        self.content_layout.addWidget(preview_card)
 
-        footer = QHBoxLayout()
-        footer.setSpacing(8)
-        footer.addStretch(1)
-        cancel_btn = DSButton("Cancel", variant="default", callback=self.reject)
-        ok_btn = DSButton("OK", variant="primary", icon_name="check", callback=self._save)
-        footer.addWidget(cancel_btn)
-        footer.addWidget(ok_btn)
-        lay.addLayout(footer)
+        self.add_action_button("Cancel", variant="default", callback=self.reject)
+        ok_btn = DSButton("Save Template", variant="primary", icon_name="check", callback=self._save)
+        self.footer_layout.addWidget(ok_btn)
 
         self._update_preview()
 
@@ -322,22 +354,27 @@ class TemplateDialog(QDialog):
         self.accept()
 
 
-class TmdbTokenDialog(QDialog):
+class TmdbTokenDialog(DSDialog):
     """Configure TMDB Read Access Token (OS keyring) and optional Cloudflare Worker proxy URL."""
 
     def __init__(self, core: ClipRenamerCore, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__(
+            title="TMDB Credentials & Worker Gateway",
+            subtitle="Credentials are stored securely in your OS keyring.",
+            icon_name="globe",
+            parent=parent,
+        )
         self.core = core
-        self.setWindowTitle("TMDB Credentials & Worker Gateway")
-        self.resize(540, 220)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 16, 16, 16)
-        lay.setSpacing(10)
+        self.set_preferred_size(560, 310)
 
-        self.token_edit = QLineEdit(get_keyring_token())
+        self.token_edit = DSLineEdit()
+        self.token_edit.setText(get_keyring_token())
         self.token_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.token_edit.setAccessibleName("TMDB Read Access Token")
         self.toggle_btn = DSButton("Show", variant="default")
         self.toggle_btn.setCheckable(True)
+        self.toggle_btn.setToolTip("Show or hide TMDB token")
+        self.toggle_btn.setAccessibleName("Toggle TMDB token visibility")
         self.toggle_btn.toggled.connect(self._toggle_token_visibility)
 
         tok_row = QHBoxLayout()
@@ -345,22 +382,18 @@ class TmdbTokenDialog(QDialog):
         tok_row.addWidget(self.token_edit, 1)
         tok_row.addWidget(self.toggle_btn)
 
-        self.proxy_edit = QLineEdit(core.config.tmdb_proxy_url)
-        self.proxy_edit.setPlaceholderText("https://your-worker.workers.dev (optional)")
+        self.proxy_edit = DSLineEdit(placeholder="https://your-worker.workers.dev")
+        self.proxy_edit.setText(core.config.tmdb_proxy_url)
+        self.proxy_edit.setAccessibleName("Cloudflare Worker Gateway URL")
 
-        lay.addWidget(QLabel("TMDB Read Access Token (stored in OS keyring)"))
-        lay.addLayout(tok_row)
-        lay.addWidget(QLabel("Cloudflare Worker Gateway URL (optional)"))
-        lay.addWidget(self.proxy_edit)
+        self.content_layout.addWidget(QLabel("TMDB Read Access Token"))
+        self.content_layout.addLayout(tok_row)
+        self.content_layout.addWidget(QLabel("Proxy URL (optional)"))
+        self.content_layout.addWidget(self.proxy_edit)
 
-        footer = QHBoxLayout()
-        footer.setSpacing(8)
-        footer.addStretch(1)
-        cancel_btn = DSButton("Cancel", variant="default", callback=self.reject)
+        self.add_action_button("Cancel", variant="default", callback=self.reject)
         save_btn = DSButton("Save", variant="primary", icon_name="save", callback=self._save)
-        footer.addWidget(cancel_btn)
-        footer.addWidget(save_btn)
-        lay.addLayout(footer)
+        self.footer_layout.addWidget(save_btn)
 
     def _toggle_token_visibility(self, visible: bool) -> None:
         self.token_edit.setEchoMode(QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password)
@@ -373,67 +406,74 @@ class TmdbTokenDialog(QDialog):
         self.accept()
 
 
-class McpSetupDialog(QDialog):
+class McpSetupDialog(DSDialog):
     """Local MCP setup dialog forwarding the active Data Directory cleanly (fixes Portable Mode bug)."""
 
     def __init__(self, core: ClipRenamerCore, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__(
+            title="Local AI / MCP Setup",
+            subtitle="Connect local AI clients to your active Data Folder",
+            icon_name="sparkles",
+            parent=parent,
+        )
         self.core = core
-        self.setWindowTitle("Local AI / MCP Setup")
-        self.resize(640, 380)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 16, 16, 16)
-        lay.setSpacing(10)
+        self.set_preferred_size(680, 440)
 
-        dir_lbl = QLabel(f"Active Data Directory: {core.data_dir.root}")
+        dir_lbl = QLabel(f"Data Folder: {core.data_dir.root}")
         dir_lbl.setWordWrap(True)
         dir_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        lay.addWidget(dir_lbl)
+        self.content_layout.addWidget(dir_lbl)
 
         snippet = run_mcp_setup(data_dir=core.data_dir.root, print_only=True)["snippet"]
         self.preview = QPlainTextEdit(json.dumps(snippet, indent=2))
         self.preview.setObjectName("McpJsonPreview")
         self.preview.setReadOnly(True)
-        lay.addWidget(self.preview, 1)
+        self.content_layout.addWidget(self.preview, 1)
 
-        row = QHBoxLayout()
-        row.setSpacing(8)
         cfg_btn = DSButton("Configure Local Clients", variant="primary", icon_name="sparkles", callback=self._configure)
-        copy_btn = DSButton("Copy JSON", variant="default", icon_name="copy", callback=self._copy_json)
+        self.copy_btn = DSButton("Copy JSON", variant="default", icon_name="copy", callback=self._copy_json)
+        copy_btn = self.copy_btn
         verify_btn = DSButton("Verify Server", variant="default", icon_name="refresh", callback=self._verify)
-        close_btn = DSButton("Close", variant="default", callback=self.accept)
-        row.addWidget(cfg_btn)
-        row.addWidget(copy_btn)
-        row.addWidget(verify_btn)
-        row.addStretch(1)
-        row.addWidget(close_btn)
-        lay.addLayout(row)
+        self.footer_layout.insertWidget(0, cfg_btn)
+        self.footer_layout.insertWidget(1, copy_btn)
+        self.footer_layout.insertWidget(2, verify_btn)
+        self.add_action_button("Close", variant="default", callback=self.accept)
 
     def _copy_json(self) -> None:
         QApplication.clipboard().setText(self.preview.toPlainText())
+        self.copy_btn.setText("Copied!")
+        QTimer.singleShot(1500, lambda: self.copy_btn.setText("Copy JSON"))
 
     def _verify(self) -> None:
         res = verify_stdio_connection(self.core.data_dir.root)
         if res.get("ok"):
-            QMessageBox.information(self, "MCP Verify", "Stdio MCP server initialize handshake succeeded.")
+            QMessageBox.information(
+                self, "Connection Verified", "Connection verified. Your local AI client can connect to Clip Renamer."
+            )
         else:
-            QMessageBox.warning(self, "MCP Verify Failed", str(res.get("error") or res.get("stderr") or "Failed"))
+            QMessageBox.warning(
+                self,
+                "Verification Failed",
+                str(res.get("error") or res.get("stderr") or "Unable to connect to the local MCP server."),
+            )
 
     def _configure(self) -> None:
         res = run_mcp_setup(client="all", data_dir=self.core.data_dir.root)
         QMessageBox.information(
-            self, "MCP Configured", f"Updated clients: {', '.join(res.get('configured', {}).keys())}"
+            self, "Clients Configured", f"Updated: {format_client_names(list(res.get('configured', {}).keys()))}"
         )
 
 
-class AboutDialog(QDialog):
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+class AboutDialog(DSDialog):
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        on_check_updates: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(title="", parent=parent)
         self.setWindowTitle(f"About {APP_NAME}")
-        self.resize(440, 170)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 16, 16, 16)
-        lay.setSpacing(8)
+        self.set_preferred_size(460, 220)
 
         hdr = QHBoxLayout()
         hdr.setSpacing(12)
@@ -452,15 +492,22 @@ class AboutDialog(QDialog):
         title_col.addWidget(title_lbl)
         title_col.addWidget(ver_lbl)
         hdr.addLayout(title_col, 1)
-        lay.addLayout(hdr)
+        self.content_layout.addLayout(hdr)
 
-        desc = QLabel("Clean-slate deep-module architecture with SQLite workspaces, Model/View table, and local MCP.")
+        desc = QLabel(
+            "Fast batch video clip organizer with TMDB cast matching, custom naming templates, and local AI copilot support."
+        )
         desc.setWordWrap(True)
-        lay.addWidget(desc)
-        lay.addStretch(1)
+        self.content_layout.addWidget(desc)
+        self.content_layout.addStretch(1)
 
-        footer = QHBoxLayout()
-        footer.addStretch(1)
-        ok_btn = DSButton("OK", variant="primary", callback=self.accept)
-        footer.addWidget(ok_btn)
-        lay.addLayout(footer)
+        if on_check_updates is not None:
+
+            def _trigger_updates() -> None:
+                self.accept()
+                on_check_updates()
+
+            self.check_updates_btn = self.add_action_button(
+                "Check for Updates…", variant="default", callback=_trigger_updates
+            )
+        self.add_action_button("OK", variant="primary", callback=self.accept)

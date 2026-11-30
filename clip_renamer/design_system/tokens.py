@@ -1,16 +1,15 @@
 """design_system.tokens — Central Design Tokens for Clip Renamer.
 
-The "Blue" visual language (brand kit v2.0): clean, minimal, calm, precise.
-Deep Charcoal (#202124) surfaces with Brand Blue (#4C8DFF) as the single
+The "Blue" visual language (VMAX Brand Kit): clean, minimal, calm, precise.
+Deep Charcoal (#202124) surfaces with VMAX Max Blue (#2F5BFF) as the single
 accent, used on a 90/9/1 budget — about 1% of pixels. Light is the default
 theme; dark is kept at equal quality.
 
 Accessibility contract: solid accent fills always pair with a dedicated
-"on-fill" text token (``TEXT_ON_ACCENT`` / ``TEXT_ON_COMMIT``). For Brand Blue
-(#4C8DFF), dark Deep Charcoal (#202124) text is enforced to guarantee WCAG AA
-5.03:1 compliance (whereas white text on blue achieves only 3.2:1). Blue as
-text uses ``ACCENT_TEXT`` (#2B5FD9 light, #4C8DFF dark), never raw #4C8DFF
-on white (3.2:1).
+"on-fill" text token (``TEXT_ON_ACCENT`` / ``TEXT_ON_COMMIT``). For Max Blue
+(#2F5BFF), pure White (#FFFFFF) text & icons achieve 5.17:1 contrast (WCAG AA).
+Blue as text uses ``ACCENT_TEXT`` (#2F5BFF light = 5.17:1 on white, #8FA8FF
+dark = 7.06:1 on charcoal).
 """
 
 from __future__ import annotations
@@ -45,9 +44,9 @@ class ColorTokens:
     TEXT_ON_DANGER: str  # text/icons painted on solid danger fills (#ffffff)
 
     # Semantic Accents
-    ACCENT_PRIMARY: str  # primary UI accent: focus, active tabs, primary CTA
+    ACCENT_PRIMARY: str  # primary UI accent: active tabs, primary CTA (#2F5BFF)
     ACCENT_PRIMARY_HOVER: str
-    ACCENT_PRESS: str  # pressed state for primary/commit fills (kit: #4888F8)
+    ACCENT_PRESS: str  # pressed state for primary/commit fills (#1D41C8)
     ACCENT_COMMIT: str  # reserved strictly for final rename/apply actions
     ACCENT_COMMIT_HOVER: str
     ACCENT_DANGER: str
@@ -55,7 +54,7 @@ class ColorTokens:
     ACCENT_DANGER_HOVER: str
     ACCENT_WARNING: str  # no _HOVER variant: warning states are static (F-134)
     ACCENT_SUCCESS: str  # kit status green, never blue, for success states
-    ACCENT_TEXT: str  # AA-compliant blue as text/link (#2B5FD9 light, #4C8DFF dark)
+    ACCENT_TEXT: str  # AA-compliant blue as text/link (#2F5BFF light, #8FA8FF dark)
 
     # Selection & Highlights
     SELECTION_BG: str  # soft tinted row/tab selection (never a solid fill)
@@ -91,7 +90,7 @@ class ColorTokens:
     ICON_COLOR: str
 
 
-# === Blue Light — kit tokens: bg #F6F7F8, surface #FFFFFF, accent #4C8DFF ===
+# === Blue Light — kit tokens: bg #F6F7F8, surface #FFFFFF, Max Blue #2F5BFF ===
 # Chips are neutral by default (raised fill); only the danger chip carries a
 # status tint (12% of danger on the surface, 30% for its border).
 LIGHT_TOKENS = ColorTokens(
@@ -104,25 +103,25 @@ LIGHT_TOKENS = ColorTokens(
     BORDER_SUBTLE="#edeff1",
     BORDER_DEFAULT="#e6e8eb",
     BORDER_STRONG="#8a8f96",
-    BORDER_FOCUS="#4c8dff",
+    BORDER_FOCUS="#2f5bff",
     TEXT_PRIMARY="#202124",
     TEXT_SECONDARY="#5f6368",
     TEXT_MUTED="#62676e",
     TEXT_DISABLED="#a0a5aa",
-    TEXT_ON_ACCENT="#202124",  # charcoal on #4c8dff ≈ 5.03:1 (WCAG AA)
-    TEXT_ON_COMMIT="#202124",
+    TEXT_ON_ACCENT="#ffffff",  # white on #2f5bff = 5.17:1 (WCAG AA)
+    TEXT_ON_COMMIT="#ffffff",
     TEXT_ON_DANGER="#ffffff",  # white on #c2381a = 5.42:1, on #a82e14 = 6.85:1
-    ACCENT_PRIMARY="#4c8dff",
-    ACCENT_PRIMARY_HOVER="#6aa0ff",
-    ACCENT_PRESS="#4888f8",
-    ACCENT_COMMIT="#4c8dff",
-    ACCENT_COMMIT_HOVER="#6aa0ff",
+    ACCENT_PRIMARY="#2f5bff",
+    ACCENT_PRIMARY_HOVER="#244ce0",
+    ACCENT_PRESS="#1d41c8",
+    ACCENT_COMMIT="#2f5bff",
+    ACCENT_COMMIT_HOVER="#244ce0",
     ACCENT_DANGER="#c2381a",
     ACCENT_DANGER_FILL="#c2381a",
     ACCENT_DANGER_HOVER="#a82e14",
     ACCENT_WARNING="#8a6500",
     ACCENT_SUCCESS="#1e7a45",
-    ACCENT_TEXT="#2b5fd9",  # 5.61:1 on white; raw #4c8dff is only 3.2:1
+    ACCENT_TEXT="#2f5bff",  # 5.17:1 on white (WCAG AA)
     SELECTION_BG="#e8f0fe",
     SELECTION_FG="#202124",
     BADGE_4K_BG="#f1f3f5",
@@ -152,7 +151,7 @@ LIGHT_TOKENS = ColorTokens(
     ICON_COLOR="#5f6368",
 )
 
-# === Blue Dark — kit tokens: bg #1B1C1F, surface #202124, accent #4C8DFF ===
+# === Blue Dark — kit tokens: bg #1B1C1F, surface #202124, Max Blue #2F5BFF ===
 # Chips are neutral by default (raised fill); only the danger chip carries a
 # status tint (12% of danger on the surface, 30% for its border).
 DARK_TOKENS = ColorTokens(
@@ -165,25 +164,25 @@ DARK_TOKENS = ColorTokens(
     BORDER_SUBTLE="#26272b",
     BORDER_DEFAULT="#34363a",
     BORDER_STRONG="#676b73",
-    BORDER_FOCUS="#4c8dff",
+    BORDER_FOCUS="#8fa8ff",
     TEXT_PRIMARY="#f1f3f4",
     TEXT_SECONDARY="#b4b7bc",
     TEXT_MUTED="#93979e",
     TEXT_DISABLED="#5f6368",
-    TEXT_ON_ACCENT="#202124",  # charcoal on #4c8dff ≈ 5.03:1 (WCAG AA)
-    TEXT_ON_COMMIT="#202124",
+    TEXT_ON_ACCENT="#ffffff",  # white on #2f5bff = 5.17:1 (WCAG AA)
+    TEXT_ON_COMMIT="#ffffff",
     TEXT_ON_DANGER="#ffffff",  # white on #c93b1c = 5.09:1, on #b23216 = 6.25:1
-    ACCENT_PRIMARY="#4c8dff",
-    ACCENT_PRIMARY_HOVER="#6aa0ff",
-    ACCENT_PRESS="#4888f8",
-    ACCENT_COMMIT="#4c8dff",
-    ACCENT_COMMIT_HOVER="#6aa0ff",
+    ACCENT_PRIMARY="#2f5bff",
+    ACCENT_PRIMARY_HOVER="#244ce0",
+    ACCENT_PRESS="#1d41c8",
+    ACCENT_COMMIT="#2f5bff",
+    ACCENT_COMMIT_HOVER="#244ce0",
     ACCENT_DANGER="#ff6a45",
     ACCENT_DANGER_FILL="#c93b1c",
     ACCENT_DANGER_HOVER="#b23216",
     ACCENT_WARNING="#e8b931",
     ACCENT_SUCCESS="#3fb27f",
-    ACCENT_TEXT="#4c8dff",  # 5.03:1 on charcoal
+    ACCENT_TEXT="#8fa8ff",  # VMAX blue-text-on-dark: 7.06:1 on #202124
     SELECTION_BG="#28354a",
     SELECTION_FG="#f1f3f4",
     BADGE_4K_BG="#26272b",

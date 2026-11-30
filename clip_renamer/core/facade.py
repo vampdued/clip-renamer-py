@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import inspect
+import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, TypeVar
 
 from clip_renamer.core.catalog import ActressCatalog
 from clip_renamer.core.enrichment import ClipEnrichment, TmdbClient, TmdbTransport
-from clip_renamer.core.errors import ConfirmationRequiredError, ValidationError
+from clip_renamer.core.errors import ConfirmationRequiredError, ExternalServiceError, ValidationError
 from clip_renamer.core.media import FfprobeInspector, MediaProber
 from clip_renamer.core.renamer import RenameExecutor, RenamePlanner
+from clip_renamer.core.updater import RELEASES_HTML_URL, UpdaterService, UpdateTransport
 from clip_renamer.core.workspace import WorkspaceStore
 from clip_renamer.domain.clip import Actress, ClipEdit, DomainValidationError, RenameOptions
 from clip_renamer.domain.template import FACTORY_PRESETS
@@ -25,6 +28,7 @@ from clip_renamer.storage.repositories import (
     WorkspaceRepository,
 )
 from clip_renamer.storage.settings import AppConfig, SettingsStore
+from clip_renamer.version import APP_VERSION
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -66,6 +70,34 @@ class NullTmdbTransport:
         return None
 
 
+class NullUpdateTransport:
+    """Offline fallback transport when no GitHub HTTP adapter is injected."""
+
+    def fetch_latest_release(self) -> dict[str, Any]:
+        return {
+            "tag_name": f"v{APP_VERSION}",
+            "html_url": RELEASES_HTML_URL,
+            "body": "",
+            "published_at": "",
+            "draft": False,
+            "prerelease": False,
+            "assets": [],
+        }
+
+    def fetch_text(self, url: str) -> str:
+        raise ExternalServiceError("Update transport is unavailable offline.")
+
+    def download_file(
+        self,
+        url: str,
+        dest_path: Path,
+        *,
+        on_progress: Callable[[int, int], None] | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> Path:
+        raise ExternalServiceError("Update transport is unavailable offline.")
+
+
 class ClipRenamerCore:
     """Single deep application facade shared identically by GUI, CLI, and MCP."""
 
@@ -76,6 +108,7 @@ class ClipRenamerCore:
         db: AppDatabase | None = None,
         settings_store: SettingsStore | None = None,
         tmdb_transport: TmdbTransport | None = None,
+        update_transport: UpdateTransport | None = None,
         media_prober: MediaProber | None = None,
         seed_if_empty: bool = True,
     ) -> None:
@@ -101,6 +134,7 @@ class ClipRenamerCore:
             photos_dir=self.data_dir.tmdb_photos_dir,
         )
         self.enrichment = ClipEnrichment(self.tmdb)
+        self.updater = UpdaterService(update_transport or NullUpdateTransport())
         self.planner = RenamePlanner(self.catalog)
         self.executor = RenameExecutor(self.clip_repo, self.journal_repo)
         self.store = WorkspaceStore(
@@ -233,7 +267,8 @@ class ClipRenamerCore:
         clip_ids: Sequence[str],
         movie_title: str | None = None,
         year: int | None = None,
-        source: str | None = None,
+        platform: str | None = None,
+        standard: str | None = None,
         scene_tag: str | None = None,
         cast: Sequence[str] | None = None,
         actor: str = "cli",
@@ -244,8 +279,10 @@ class ClipRenamerCore:
             patch["movie_title"] = movie_title
         if year is not None:
             patch["year"] = year
-        if source is not None:
-            patch["source"] = source
+        if platform is not None:
+            patch["platform"] = platform
+        if standard is not None:
+            patch["standard"] = standard
         if scene_tag is not None:
             patch["scene_tag"] = scene_tag
         if cast is not None:
@@ -373,3 +410,10 @@ class ClipRenamerCore:
             "factory_presets": dict(FACTORY_PRESETS),
             "custom_presets": dict(self.config.custom_templates),
         }
+
+    @command("update.check")
+    def cmd_update_check(self, respect_skip: bool = False) -> dict[str, Any]:
+        """Check GitHub Releases for a newer stable Clip Renamer version."""
+        result = self.updater.check_for_updates(self.config, respect_skip=respect_skip)
+        self.settings_store.save(self.config)
+        return result.to_dict()

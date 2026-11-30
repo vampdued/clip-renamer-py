@@ -308,7 +308,7 @@ class WorkspaceStore:
                 workspace_id=self._workspace.id,
                 kind="workspace_clips",
                 actor=actor,
-                summary=f"Staged {len(new_ids)} clip(s)",
+                summary=f"Added {len(new_ids)} {'clip' if len(new_ids) == 1 else 'clips'} to workspace",
                 payload={"before": before_ids, "after": list(self._clip_ids)},
             )
             self._recompute_previews()
@@ -336,7 +336,7 @@ class WorkspaceStore:
                 workspace_id=self._workspace.id,
                 kind="workspace_clips",
                 actor=actor,
-                summary=f"Staged {len(added)} library clip(s)",
+                summary=f"Added {len(added)} {'clip' if len(added) == 1 else 'clips'} from library",
                 payload={"before": before_ids, "after": list(self._clip_ids)},
             )
             self._recompute_previews()
@@ -363,7 +363,7 @@ class WorkspaceStore:
             workspace_id=self._workspace.id,
             kind="workspace_clips",
             actor=actor,
-            summary=f"Removed {removed} clip(s) from workspace",
+            summary=f"Removed {removed} {'clip' if removed == 1 else 'clips'} from workspace",
             payload={"before": before_ids, "after": after_ids},
         )
         self._recompute_previews()
@@ -416,7 +416,7 @@ class WorkspaceStore:
                 workspace_id=self._workspace.id,
                 kind="clip_edit",
                 actor=actor,
-                summary=summary or f"Edited {len(updated)} clip(s)",
+                summary=summary or f"Edited {len(updated)} {'clip' if len(updated) == 1 else 'clips'}",
                 payload={"changes": journal_changes},
             )
         changed_ids: list[str] = []
@@ -480,7 +480,8 @@ class WorkspaceStore:
             resolution=clip.resolution,
             media_format=clip.media_format,
             duration_sec=clip.duration_sec,
-            source=clip.source,
+            platform=clip.platform,
+            standard=clip.standard,
             scene_tag=clip.scene_tag,
             cast=clip.cast,
             size_bytes=os.path.getsize(new_path),

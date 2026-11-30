@@ -21,13 +21,15 @@ WINDOWS_RESERVED_NAMES: frozenset[str] = frozenset(
     }
 )
 
-CANONICAL_PATTERN = "{movie:dot}.{year}.{resolution}.{media_format}.{source}.{cast}.{scene:dot}.{clip_id}{ext}"
+CANONICAL_PATTERN = (
+    "{movie:dot}.{year}.{resolution}.{media_format}.{platform}.{standard}.{cast}.{scene:dot}.{clip_id}{ext}"
+)
 PENDING_CLIP_ID_PLACEHOLDER = "cr_0000000000"
 
 FACTORY_PRESETS: dict[str, str] = {
-    "Canonical (Default)": CANONICAL_PATTERN,
+    "Standard (Default)": CANONICAL_PATTERN,
     "Plex Movie Library": "{movie:space} ({year})/{movie:space} ({year}) - {resolution} {media_format} {scene:space}.{clip_id}{ext}",
-    "Jellyfin Scene Collection": "{movie:space} ({year})/{scene:space} [{resolution} {source}].{clip_id}{ext}",
+    "Jellyfin Scene Collection": "{movie:space} ({year})/{scene:space} [{resolution} {platform} {standard}].{clip_id}{ext}",
     "Compact Cast First": "{cast}.{movie:dot}.{year}.{resolution}.{scene:dot}.{clip_id}{ext}",
 }
 
@@ -151,7 +153,8 @@ class TemplateEngine:
             "year": str(clip.year) if clip.year is not None else "",
             "resolution": clip.resolution,
             "res": clip.resolution,
-            "source": clip.source,
+            "platform": clip.platform,
+            "standard": clip.standard,
             "cast": cast_str,
             "scene": clip.scene_tag,
             "scene_tag": clip.scene_tag,

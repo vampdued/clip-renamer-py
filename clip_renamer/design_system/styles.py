@@ -21,6 +21,8 @@ def build_stylesheet(
     # QSS-embeddable tinted SVG assets (menus, combos, checkboxes)
     chevron_down_muted = get_qss_icon_path("chevron_down", c.TEXT_MUTED, 14)
     chevron_down_text = get_qss_icon_path("chevron_down", c.TEXT_PRIMARY, 14)
+    chevron_down_hdr = get_qss_icon_path("chevron_down", c.TEXT_MUTED, 12)
+    chevron_up_hdr = get_qss_icon_path("chevron_up", c.TEXT_MUTED, 12)
     chevron_right_muted = get_qss_icon_path("chevron_right", c.TEXT_MUTED, 14)
     chevron_right_sel = get_qss_icon_path("chevron_right", c.SELECTION_FG, 14)
     check_text = get_qss_icon_path("check", c.TEXT_PRIMARY, 14)
@@ -115,10 +117,10 @@ def build_stylesheet(
             background-color: {c.BG_SURFACE};
             border-bottom: 1px solid {c.BORDER_DEFAULT};
         }}
-        QLineEdit#PillSearch, QLineEdit#CommandBarSearch, QLineEdit#SearchFilterEdit {{
+        QLineEdit#PillSearch, QLineEdit#CommandBarSearch, QLineEdit#SearchFilterEdit, QLineEdit#LibrarySearch {{
             background-color: {c.BG_CANVAS};
             color: {c.TEXT_PRIMARY};
-            border: 1px solid {c.BORDER_DEFAULT};
+            border: 1px solid {c.BORDER_STRONG};
             border-radius: {s.RADIUS_MD}px;
             padding: 4px 8px;
             font-size: {t.SIZE_BODY}px;
@@ -126,10 +128,14 @@ def build_stylesheet(
             max-width: 420px;
             min-height: 20px;
         }}
-        QLineEdit#PillSearch:hover, QLineEdit#CommandBarSearch:hover, QLineEdit#SearchFilterEdit:hover {{
-            border-color: {c.BORDER_STRONG};
+        QLineEdit#LibrarySearch {{
+            min-width: 140px;
+            max-width: 16777215px;
         }}
-        QLineEdit#PillSearch:focus, QLineEdit#CommandBarSearch:focus, QLineEdit#SearchFilterEdit:focus {{
+        QLineEdit#PillSearch:hover, QLineEdit#CommandBarSearch:hover, QLineEdit#SearchFilterEdit:hover, QLineEdit#LibrarySearch:hover {{
+            border-color: {c.TEXT_MUTED};
+        }}
+        QLineEdit#PillSearch:focus, QLineEdit#CommandBarSearch:focus, QLineEdit#SearchFilterEdit:focus, QLineEdit#LibrarySearch:focus {{
             border: 1px solid {c.BORDER_FOCUS};
             background-color: {c.BG_SURFACE};
         }}
@@ -138,7 +144,11 @@ def build_stylesheet(
             color: {c.TEXT_SECONDARY};
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_MD}px;
-            padding: 2px 10px;
+            padding: 0px 10px;
+            min-width: 112px;
+            min-height: 30px;
+            max-height: 30px;
+            qproperty-alignment: AlignCenter;
             font-weight: {t.WEIGHT_SEMIBOLD};
             font-size: {t.SIZE_CAPTION}px;
         }}
@@ -166,7 +176,7 @@ def build_stylesheet(
         QPushButton {{
             background-color: {c.BG_SURFACE};
             color: {c.TEXT_PRIMARY};
-            border: 1px solid {c.BORDER_DEFAULT};
+            border: 1px solid {c.BORDER_STRONG};
             border-radius: {s.RADIUS_MD}px;
             padding: 5px 14px;
             font-size: {t.SIZE_BODY}px;
@@ -175,7 +185,7 @@ def build_stylesheet(
         }}
         QPushButton:hover {{
             background-color: {c.BG_HOVER};
-            border-color: {c.BORDER_STRONG};
+            border-color: {c.TEXT_MUTED};
         }}
         QPushButton:pressed {{
             background-color: {c.BG_SUBTLE};
@@ -248,7 +258,7 @@ def build_stylesheet(
         QPushButton[variant="danger"], QPushButton.danger-action, QPushButton[class~="danger-action"] {{
             background-color: {c.BG_SURFACE};
             color: {c.ACCENT_DANGER};
-            border: 1px solid {c.BORDER_DEFAULT};
+            border: 1px solid {c.BORDER_STRONG};
             font-weight: {t.WEIGHT_SEMIBOLD};
         }}
         QPushButton[variant="danger"]:hover, QPushButton.danger-action:hover, QPushButton[class~="danger-action"]:hover {{
@@ -327,7 +337,7 @@ def build_stylesheet(
         QPushButton.filter-pill {{
             background-color: {c.BG_SURFACE};
             color: {c.TEXT_SECONDARY};
-            border: 1px solid {c.BORDER_DEFAULT};
+            border: 1px solid {c.BORDER_STRONG};
             border-radius: {s.RADIUS_MD}px;
             padding: 2px 12px;
             font-size: {t.SIZE_CAPTION}px;
@@ -336,13 +346,13 @@ def build_stylesheet(
         }}
         QPushButton.filter-pill:hover {{
             background-color: {c.BG_HOVER};
-            border-color: {c.BORDER_STRONG};
+            border-color: {c.TEXT_MUTED};
             color: {c.TEXT_PRIMARY};
         }}
         QPushButton.filter-pill:checked {{
             background-color: {c.BG_ELEVATED};
             color: {c.TEXT_PRIMARY};
-            border-color: {c.BORDER_DEFAULT};
+            border-color: {c.BORDER_STRONG};
             font-weight: {t.WEIGHT_SEMIBOLD};
         }}
         QPushButton.filter-pill[goldText="true"]:!checked {{
@@ -356,27 +366,27 @@ def build_stylesheet(
             font-weight: {t.WEIGHT_SEMIBOLD};
             color: {c.TEXT_SECONDARY};
             background-color: {c.BG_HOVER};
-            border: 1px solid {c.BORDER_DEFAULT};
+            border: 1px solid {c.BORDER_STRONG};
             border-radius: {s.RADIUS_MD}px;
             padding: 2px 8px;
             min-height: 16px;
         }}
         QPushButton.token-chip:hover {{
             color: {c.TEXT_PRIMARY};
-            border-color: {c.BORDER_STRONG};
+            border-color: {c.TEXT_MUTED};
         }}
 
         /* === Text Inputs, Combos & Spin Boxes === */
         QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
             background-color: {c.BG_SURFACE};
             color: {c.TEXT_PRIMARY};
-            border: 1px solid {c.BORDER_DEFAULT};
+            border: 1px solid {c.BORDER_STRONG};
             border-radius: {s.RADIUS_MD}px;
             padding: 5px 9px;
             font-size: {t.SIZE_BODY}px;
         }}
         QLineEdit:hover, QTextEdit:hover, QPlainTextEdit:hover, QComboBox:hover, QSpinBox:hover {{
-            border-color: {c.BORDER_STRONG};
+            border-color: {c.TEXT_MUTED};
         }}
         QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus {{
             border: 1px solid {c.BORDER_FOCUS};
@@ -514,7 +524,7 @@ def build_stylesheet(
             border-top: none;
             border-right: 1px solid {c.BORDER_DEFAULT};
         }}
-        QWidget#EmptyStateCanvas {{
+        QWidget#EmptyStateCanvas, QWidget#FilterEmptyCanvas {{
             background-color: {c.BG_SURFACE};
             border: none;
             border-right: 1px solid {c.BORDER_DEFAULT};
@@ -524,12 +534,28 @@ def build_stylesheet(
             color: {c.TEXT_SECONDARY};
             font-weight: {t.WEIGHT_SEMIBOLD};
             font-size: {t.SIZE_CAPTION}px;
-            padding: 0px {s.SPACE_2}px;
+            padding: 0px 14px 0px {s.SPACE_2}px;
             border: none;
             border-bottom: 1px solid {c.BORDER_DEFAULT};
             border-right: 1px solid {c.BORDER_SUBTLE};
-            min-height: 32px;
-            max-height: 32px;
+            min-height: 31px;
+            max-height: 31px;
+        }}
+        QHeaderView::down-arrow {{
+            image: url("{chevron_down_hdr}");
+            subcontrol-origin: padding;
+            subcontrol-position: center right;
+            right: 6px;
+            width: 12px;
+            height: 12px;
+        }}
+        QHeaderView::up-arrow {{
+            image: url("{chevron_up_hdr}");
+            subcontrol-origin: padding;
+            subcontrol-position: center right;
+            right: 6px;
+            width: 12px;
+            height: 12px;
         }}
         QHeaderView::section:hover {{
             background-color: {c.BG_HOVER};
@@ -910,8 +936,8 @@ def build_stylesheet(
             padding: 0px {s.SPACE_3}px;
         }}
 
-        /* History Table (Rounded container, aligned vertical dividers, rounded row selection) */
-        QTableWidget#HistoryTable {{
+        /* Rounded dialog tables (aligned headers, rounded selection, slim scrollbars) */
+        QTableWidget#HistoryTable, QTableWidget#LibraryTable {{
             background-color: {c.BG_SURFACE};
             alternate-background-color: {c.BG_SUBTLE};
             border: 1px solid {c.BORDER_DEFAULT};
@@ -919,53 +945,78 @@ def build_stylesheet(
             gridline-color: transparent;
             outline: none;
         }}
-        QTableWidget#HistoryTable QHeaderView {{
+        QTableWidget#HistoryTable QHeaderView, QTableWidget#LibraryTable QHeaderView {{
             background-color: transparent;
             border: none;
             border-bottom: 1px solid {c.BORDER_DEFAULT};
         }}
-        QTableWidget#HistoryTable QHeaderView::section {{
+        QTableWidget#HistoryTable QHeaderView::section, QTableWidget#LibraryTable QHeaderView::section {{
             background-color: {c.BG_CANVAS};
             color: {c.TEXT_MUTED};
             font-weight: {t.WEIGHT_SEMIBOLD};
             font-size: {t.SIZE_CAPTION}px;
-            padding: 0px {s.SPACE_2}px;
+            padding: 0px 14px 0px {s.SPACE_2}px;
             border: none;
             border-right: 1px solid {c.BORDER_SUBTLE};
             min-height: 32px;
             max-height: 32px;
         }}
-        QTableWidget#HistoryTable QHeaderView::section:first {{
+        QTableWidget#HistoryTable QHeaderView::section:first, QTableWidget#LibraryTable QHeaderView::section:first {{
             border-top-left-radius: {s.RADIUS_MD}px;
         }}
-        QTableWidget#HistoryTable QHeaderView::section:last {{
+        QTableWidget#HistoryTable QHeaderView::section:last, QTableWidget#LibraryTable QHeaderView::section:last {{
             border-top-right-radius: {s.RADIUS_MD}px;
             border-right: none;
         }}
-        QTableWidget#HistoryTable::item {{
+        QTableWidget#HistoryTable::item, QTableWidget#LibraryTable::item {{
             padding: 0px {s.SPACE_2}px;
             height: {s.CONTROL_HEIGHT}px;
             border-bottom: 1px solid {c.BORDER_SUBTLE};
             border-right: 1px solid {c.BORDER_SUBTLE};
         }}
-        QTableWidget#HistoryTable::item:selected {{
+        QTableWidget#HistoryTable::item:selected, QTableWidget#LibraryTable::item:selected {{
             background-color: {c.SELECTION_BG};
             color: {c.SELECTION_FG};
             border-radius: {s.RADIUS_SM}px;
         }}
-        QTableWidget#HistoryTable QScrollBar:vertical {{
+        QTableWidget#HistoryTable QScrollBar:vertical, QTableWidget#LibraryTable QScrollBar:vertical {{
             background: transparent;
             width: 8px;
             margin: 4px 2px 4px 0px;
             border-radius: 4px;
         }}
-        QTableWidget#HistoryTable QScrollBar::handle:vertical {{
-            background: {c.BORDER_DEFAULT};
-            min-height: 24px;
+        QTableWidget#HistoryTable QScrollBar:horizontal, QTableWidget#LibraryTable QScrollBar:horizontal {{
+            background: transparent;
+            height: 8px;
+            margin: 0px 4px 2px 4px;
             border-radius: 4px;
         }}
-        QTableWidget#HistoryTable QScrollBar::handle:vertical:hover {{
+        QTableWidget#HistoryTable QScrollBar::handle:vertical, QTableWidget#LibraryTable QScrollBar::handle:vertical,
+        QTableWidget#HistoryTable QScrollBar::handle:horizontal, QTableWidget#LibraryTable QScrollBar::handle:horizontal {{
+            background: {c.BORDER_DEFAULT};
+            min-height: 24px;
+            min-width: 24px;
+            border-radius: 4px;
+        }}
+        QTableWidget#HistoryTable QScrollBar::handle:vertical:hover, QTableWidget#LibraryTable QScrollBar::handle:vertical:hover,
+        QTableWidget#HistoryTable QScrollBar::handle:horizontal:hover, QTableWidget#LibraryTable QScrollBar::handle:horizontal:hover {{
             background: {c.BORDER_STRONG};
+        }}
+
+        /* === Borderless Library Tabs & Inline Cast Editor Card === */
+        QTabWidget#LibraryTabs::pane {{
+            border: none;
+            background-color: transparent;
+            padding: 0px;
+        }}
+        QTabWidget#LibraryTabs QTabBar {{
+            border: none;
+            background-color: transparent;
+        }}
+        QFrame#LibraryEditorCard {{
+            background-color: {c.BG_CANVAS};
+            border: 1px solid {c.BORDER_DEFAULT};
+            border-radius: {s.RADIUS_MD}px;
         }}
 
         /* === Legacy Tab Widgets (compat until retirement) === */
@@ -979,8 +1030,9 @@ def build_stylesheet(
             color: {c.TEXT_SECONDARY};
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_MD}px;
-            padding: 5px 14px;
-            margin: 2px;
+            padding: 6px 14px;
+            min-height: 18px;
+            margin: 0px 6px 2px 0px;
             font-weight: {t.WEIGHT_SEMIBOLD};
             font-size: {t.SIZE_CAPTION}px;
         }}
@@ -995,13 +1047,16 @@ def build_stylesheet(
         }}
 
         /* === Empty Drop Zone === */
-        QFrame#DropZoneCard {{
+        QFrame#DropZoneCard, QFrame#FilterEmptyCard {{
             background-color: {c.BG_CANVAS};
             border: 2px dashed {c.BORDER_DEFAULT};
             border-radius: {s.RADIUS_LG}px;
             padding: 28px 36px;
             min-width: 380px;
             max-width: 480px;
+        }}
+        QFrame#FilterEmptyCard {{
+            border: 1px solid {c.BORDER_DEFAULT};
         }}
         QFrame#DropZoneCard[dragActive="true"] {{
             border: 2px dashed {c.ACCENT_PRIMARY};
@@ -1111,39 +1166,90 @@ def build_stylesheet(
         }}
         QLabel#InspectorFieldLabel {{
             color: {c.TEXT_MUTED};
-            font-size: 11px;
+            font-size: {t.SIZE_CAPTION}px;
             font-weight: {t.WEIGHT_BOLD};
             letter-spacing: 0.4px;
         }}
         QLabel#ClipIdBadge {{
-            background-color: {c.BG_ELEVATED};
-            color: {c.TEXT_SECONDARY};
-            border: 1px solid {c.BORDER_DEFAULT};
-            border-radius: {s.RADIUS_MD}px;
-            padding: 3px 8px;
+            background-color: transparent;
+            color: {c.TEXT_MUTED};
+            border: none;
+            padding: 0px;
             font-family: {t.FONT_FAMILY_MONO};
             font-size: {t.SIZE_MONO_BADGE}px;
             font-weight: {t.WEIGHT_SEMIBOLD};
         }}
-        QFrame#FilenamePreviewCard {{
+        QFrame#FilenamePreviewCard, QFrame#InspectorMediaCard {{
             background-color: {c.BG_CANVAS};
             border: 1px solid {c.BORDER_DEFAULT};
             border-radius: 8px;
+        }}
+        QScrollArea#InspectorScroll {{
+            background-color: transparent;
+            border: none;
+        }}
+        QScrollArea#InspectorScroll > QWidget > QWidget {{
+            background-color: transparent;
+        }}
+        QScrollArea#InspectorScroll QScrollBar:vertical {{
+            background: transparent;
+            width: 8px;
+            margin: 4px 2px 4px 0px;
+            border-radius: 4px;
+        }}
+        QScrollArea#InspectorScroll QScrollBar::handle:vertical {{
+            background: {c.BORDER_DEFAULT};
+            min-height: 24px;
+            border-radius: 4px;
+        }}
+        QScrollArea#InspectorScroll QScrollBar::handle:vertical:hover {{
+            background: {c.BORDER_STRONG};
+        }}
+        QLabel#InspectorSpecKey {{
+            color: {c.TEXT_MUTED};
+            font-size: {t.SIZE_CAPTION}px;
+            font-weight: {t.WEIGHT_MEDIUM};
+        }}
+        QLabel#InspectorSpecVal {{
+            color: {c.TEXT_PRIMARY};
+            font-size: {t.SIZE_CAPTION}px;
+            font-weight: {t.WEIGHT_SEMIBOLD};
+        }}
+        QLabel#InspectorStatusPill {{
+            font-size: {t.SIZE_MONO_BADGE}px;
+            font-weight: {t.WEIGHT_SEMIBOLD};
+            padding: 1px 8px;
+            border-radius: {s.RADIUS_SM}px;
+            background-color: {c.BG_ELEVATED};
+            color: {c.TEXT_SECONDARY};
+        }}
+        QLabel#InspectorStatusPill[status="ready"] {{
+            color: {c.ACCENT_TEXT};
+            background-color: {c.SELECTION_BG};
+        }}
+        QLabel#InspectorStatusPill[status="warning"] {{
+            color: {c.ACCENT_WARNING};
+            background-color: {c.BG_ELEVATED};
+        }}
+        QLabel#InspectorStatusPill[status="danger"] {{
+            color: {c.ACCENT_DANGER};
+            background-color: {c.BADGE_DANGER_BG};
         }}
         QPlainTextEdit#McpJsonPreview {{
             font-family: {t.FONT_FAMILY_MONO};
             font-size: {t.SIZE_MONO}px;
         }}
         QFrame#InspectorHeader {{
-            background-color: {c.BG_CANVAS};
+            background-color: {c.BG_SURFACE};
+            border: none;
             border-bottom: 1px solid {c.BORDER_DEFAULT};
             min-height: 31px;
             max-height: 31px;
         }}
         QLabel#InspectorTitle {{
-            font-weight: {t.WEIGHT_BOLD};
+            font-weight: {t.WEIGHT_SEMIBOLD};
             font-size: {t.SIZE_CAPTION}px;
-            color: {c.TEXT_MUTED};
+            color: {c.TEXT_SECONDARY};
         }}
         QPushButton#InspectorCloseBtn {{
             background: transparent;
@@ -1546,13 +1652,13 @@ def build_stylesheet(
         }}
         QToolButton#InspectorMenuBtn {{
             background-color: {c.BG_SURFACE};
-            border: 1px solid {c.BORDER_DEFAULT};
+            border: 1px solid {c.BORDER_STRONG};
             border-radius: {s.RADIUS_MD}px;
             padding: 0px;
         }}
         QToolButton#InspectorMenuBtn:hover {{
             background-color: {c.BG_HOVER};
-            border-color: {c.BORDER_STRONG};
+            border-color: {c.TEXT_MUTED};
         }}
         QToolButton#InspectorMenuBtn::menu-indicator {{
             image: none;
@@ -1566,5 +1672,52 @@ def build_stylesheet(
         QPushButton[variant="danger-solid"]:hover {{
             background-color: {c.ACCENT_DANGER_HOVER};
             border-color: {c.ACCENT_DANGER_HOVER};
+        }}
+
+        /* === Smooth Antialiased Controls (border/fill rendered via QPainter) === */
+        QPushButton[smoothBorder="true"],
+        QPushButton[smoothBorder="true"]:hover,
+        QPushButton[smoothBorder="true"]:pressed,
+        QPushButton[smoothBorder="true"]:checked,
+        QPushButton[smoothBorder="true"]:checked:focus,
+        QPushButton[smoothBorder="true"]:focus,
+        QPushButton[smoothBorder="true"]:disabled,
+        QPushButton[smoothBorder="true"][hasMenu="true"][menuOpen="true"],
+        QPushButton.token-chip[smoothBorder="true"],
+        QPushButton.token-chip[smoothBorder="true"]:hover,
+        QToolButton[smoothBorder="true"],
+        QToolButton#InspectorMenuBtn[smoothBorder="true"],
+        QToolButton#InspectorMenuBtn[smoothBorder="true"]:hover,
+        QLineEdit[smoothBorder="true"],
+        QLineEdit[smoothBorder="true"]:hover,
+        QLineEdit[smoothBorder="true"]:focus,
+        QLineEdit[smoothBorder="true"]:disabled,
+        QLineEdit#PillSearch[smoothBorder="true"],
+        QLineEdit#CommandBarSearch[smoothBorder="true"],
+        QLineEdit#SearchFilterEdit[smoothBorder="true"],
+        QLineEdit#LibrarySearch[smoothBorder="true"],
+        QLineEdit#PillSearch[smoothBorder="true"]:hover,
+        QLineEdit#CommandBarSearch[smoothBorder="true"]:hover,
+        QLineEdit#SearchFilterEdit[smoothBorder="true"]:hover,
+        QLineEdit#LibrarySearch[smoothBorder="true"]:hover,
+        QLineEdit#PillSearch[smoothBorder="true"]:focus,
+        QLineEdit#CommandBarSearch[smoothBorder="true"]:focus,
+        QLineEdit#SearchFilterEdit[smoothBorder="true"]:focus,
+        QLineEdit#LibrarySearch[smoothBorder="true"]:focus,
+        QComboBox[smoothBorder="true"],
+        QComboBox[smoothBorder="true"]:hover,
+        QComboBox[smoothBorder="true"]:focus,
+        QComboBox[smoothBorder="true"]:disabled,
+        QFrame[smoothBorder="true"],
+        QFrame#TemplatePreviewCard[smoothBorder="true"],
+        QFrame#FilenamePreviewCard[smoothBorder="true"],
+        QFrame#InspectorMediaCard[smoothBorder="true"],
+        QFrame#LibraryEditorCard[smoothBorder="true"],
+        QFrame#DropZoneCard[smoothBorder="true"],
+        QFrame#FilterEmptyCard[smoothBorder="true"],
+        QFrame#DropZoneCard[dragActive="true"][smoothBorder="true"],
+        QLabel#SelectionCountPill[smoothBorder="true"] {{
+            background-color: transparent;
+            border-color: transparent;
         }}
     """

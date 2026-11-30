@@ -65,7 +65,8 @@ class ClipRepository:
                     resolution=str(r["resolution"]),
                     media_format=str(r["media_format"]),
                     duration_sec=float(r["duration_sec"]) if r["duration_sec"] is not None else None,
-                    source=str(r["source"]),
+                    platform=str(r["platform"]),
+                    standard=str(r["standard"]),
                     scene_tag=str(r["scene_tag"]),
                     cast=tuple(cast_map.get(cid, ())),
                     size_bytes=int(r["size_bytes"]) if r["size_bytes"] is not None else None,
@@ -116,9 +117,9 @@ class ClipRepository:
                 INSERT INTO clips (
                     clip_id, path_key, current_path, original_path, original_basename, filename,
                     movie_title, year, tmdb_movie_id, media_type, resolution, media_format,
-                    duration_sec, source, scene_tag, size_bytes, mtime, missing,
+                    duration_sec, platform, standard, scene_tag, size_bytes, mtime, missing,
                     revision, updated_at, last_seen_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(clip_id) DO UPDATE SET
                     path_key = excluded.path_key,
                     current_path = excluded.current_path,
@@ -130,7 +131,8 @@ class ClipRepository:
                     resolution = excluded.resolution,
                     media_format = excluded.media_format,
                     duration_sec = excluded.duration_sec,
-                    source = excluded.source,
+                    platform = excluded.platform,
+                    standard = excluded.standard,
                     scene_tag = excluded.scene_tag,
                     size_bytes = excluded.size_bytes,
                     mtime = excluded.mtime,
@@ -154,7 +156,8 @@ class ClipRepository:
                         clip.resolution,
                         clip.media_format,
                         clip.duration_sec,
-                        clip.source,
+                        clip.platform,
+                        clip.standard,
                         clip.scene_tag,
                         clip.size_bytes,
                         clip.mtime,
@@ -178,9 +181,17 @@ class ClipRepository:
                     cast_rows,
                 )
             c.executemany(
-                "INSERT INTO clips_fts(clip_id, movie_title, filename, scene_tag, cast_names) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO clips_fts(clip_id, movie_title, filename, scene_tag, platform, standard, cast_names) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 [
-                    (clip.clip_id, clip.movie_title, clip.filename, clip.scene_tag, " ".join(clip.cast))
+                    (
+                        clip.clip_id,
+                        clip.movie_title,
+                        clip.filename,
+                        clip.scene_tag,
+                        clip.platform,
+                        clip.standard,
+                        " ".join(clip.cast),
+                    )
                     for clip in clips
                 ],
             )

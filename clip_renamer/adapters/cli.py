@@ -11,6 +11,7 @@ from typing import Any, get_args, get_origin, get_type_hints
 
 from clip_renamer.adapters.mcp_setup import run_mcp_setup
 from clip_renamer.adapters.tmdb_http import HttpTmdbTransport
+from clip_renamer.adapters.updater_http import HttpUpdateTransport
 from clip_renamer.core.errors import ClipRenamerError
 from clip_renamer.core.facade import ClipRenamerCore, CommandSpec
 from clip_renamer.storage.data_dir import resolve_data_directory
@@ -109,7 +110,11 @@ def run_cli(argv: Sequence[str] | None = None) -> int:
         return 0 if result.get("ok", True) else 1
 
     spec: CommandSpec = ns._spec
-    core = ClipRenamerCore(data_dir=data_dir, tmdb_transport=HttpTmdbTransport())
+    core = ClipRenamerCore(
+        data_dir=data_dir,
+        tmdb_transport=HttpTmdbTransport(),
+        update_transport=HttpUpdateTransport(),
+    )
     try:
         method = getattr(ClipRenamerCore, spec.method_name)
         sig = inspect.signature(method)

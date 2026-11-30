@@ -86,7 +86,7 @@ class RenamePlanner:
                 reason = "Source file missing on disk"
             elif TemplateEngine.exceeds_path_budget(src_dir, proposed):
                 status = "path-too-long"
-                reason = "Destination exceeds Windows MAX_PATH budget"
+                reason = "Filename is too long for Windows (255-character limit). Shorten the title or scene tag."
             elif dst_key == src_key and os.path.basename(dst) == os.path.basename(src):
                 status = "unchanged"
                 reason = ""
@@ -105,7 +105,7 @@ class RenamePlanner:
         for clip, proposed, dst, dst_key, status, reason in draft_items:
             if status in ("will-rename", "unchanged") and seen_dst_keys.get(dst_key, 0) > 1:
                 status = "duplicate-name"
-                reason = "Multiple clips map to the same destination path"
+                reason = "Multiple clips resolve to the same destination filename."
             final_items.append(
                 RenamePlanItem(
                     clip_id=clip.clip_id,
@@ -185,7 +185,7 @@ class RenameExecutor:
                 elif decision == "overwrite":
                     if existing_id and existing_id != clip_id and not force_overwrite_different_clip:
                         errors.append(
-                            f"Refused overwrite of different Clip ID ({existing_id} != {clip_id}): {final_dst}"
+                            f"Skipped: destination belongs to a different clip ({existing_id}). Choose Suffix or rename that clip first."
                         )
                         skipped += 1
                         continue
@@ -220,7 +220,7 @@ class RenameExecutor:
                 workspace_id=plan.workspace_id,
                 kind="rename_batch",
                 actor=actor,
-                summary=f"Renamed {len(updated_clips)} clip(s)",
+                summary=f"Renamed {len(updated_clips)} {'clip' if len(updated_clips) == 1 else 'clips'}",
                 payload={"strategy": plan.options.collision_strategy, "count": len(updated_clips)},
                 rename_items=journal_items,
             )

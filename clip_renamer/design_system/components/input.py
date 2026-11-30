@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QLineEdit, QWidget
+from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtGui import QAction, QEnterEvent, QPaintEvent
+from PySide6.QtWidgets import QComboBox, QLineEdit, QWidget
 
 from clip_renamer.design_system.icons import get_icon, register_icon_target
-from clip_renamer.design_system.tokens import active_tokens
+from clip_renamer.design_system.smooth_border import paint_smooth_box, resolve_input_colors
+from clip_renamer.design_system.tokens import SpatialTokens, active_tokens
 
 
 class DSLineEdit(QLineEdit):
-    """Standard modern line edit with optional leading vector icon and clear action."""
+    """Standard modern line edit with smooth antialiased borders, optional icon, and clear action."""
 
     def __init__(
         self,
@@ -21,6 +22,7 @@ class DSLineEdit(QLineEdit):
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
+        self.setProperty("smoothBorder", "true")
         if placeholder:
             self.setPlaceholderText(placeholder)
 
@@ -35,6 +37,21 @@ class DSLineEdit(QLineEdit):
 
         if clearable:
             self.setClearButtonEnabled(True)
+
+    def enterEvent(self, event: QEnterEvent):
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event: QEvent):
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event: QPaintEvent):
+        fill, border = resolve_input_colors(self)
+        radius = float(SpatialTokens.RADIUS_MD)
+        paint_smooth_box(self, fill, None, radius=radius)
+        super().paintEvent(event)
+        paint_smooth_box(self, None, border, radius=radius)
 
     def set_leading_icon(self, icon_name: str, color_override: str | None = None, size: int = 14):
         self._leading_icon_name = icon_name
@@ -65,6 +82,7 @@ class DSSearchInput(DSLineEdit):
     def __init__(self, placeholder: str = "Search… (Ctrl+F)", parent: QWidget | None = None):
         super().__init__(placeholder=placeholder, leading_icon=None, clearable=False, parent=parent)
         self.setObjectName("PillSearch")
+        self.setAccessibleName("Filter clips")
         self.setMinimumWidth(240)
         self.setMaximumWidth(420)
         self._clear_color: str | None = None
@@ -72,7 +90,7 @@ class DSSearchInput(DSLineEdit):
         self.setTextMargins(8, 0, 8, 0)
 
         # Setup live vector clear action
-        self._clear_action = QAction(self)
+        self._clear_action = QAction("Clear search", self)
         self._clear_action.setToolTip("Clear search (Esc)")
         self.set_clear_icon(self._clear_color or active_tokens().TEXT_MUTED)
         self.addAction(self._clear_action, QLineEdit.ActionPosition.TrailingPosition)
@@ -121,3 +139,24 @@ class DSSearchInput(DSLineEdit):
             event.accept()
         else:
             super().keyPressEvent(event)
+
+
+class DSComboBox(QComboBox):
+    """Combo box with smooth antialiased 0.5px-centered rounded border and fill."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setProperty("smoothBorder", "true")
+
+    def enterEvent(self, event: QEnterEvent):
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event: QEvent):
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event: QPaintEvent):
+        fill, border = resolve_input_colors(self)
+        paint_smooth_box(self, fill, border, radius=float(SpatialTokens.RADIUS_MD))
+        super().paintEvent(event)

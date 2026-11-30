@@ -89,18 +89,21 @@ class TestDomainAndTemplate(unittest.TestCase):
             filename="test.mkv",
             movie_title="War 2",
             year=2025,
-            source="webdl",
+            platform="amzn",
+            standard="webdl",
             resolution="1080p",
             media_format="hdr10",
             cast=("HN7", "HN7", "TMDB53975"),
         )
-        self.assertEqual(clip.source, "WEB-DL")
+        self.assertEqual(clip.platform, "AMZN")
+        self.assertEqual(clip.standard, "WEB-DL")
         self.assertEqual(clip.media_format, "HDR10")
         self.assertEqual(clip.cast, ("HN7", "TMDB53975"))
 
         # Explicit clearing must NOT resurrect stale fields
-        cleared = clip.with_edit(ClipEdit(source="", cast=(), year=None))
-        self.assertEqual(cleared.source, "")
+        cleared = clip.with_edit(ClipEdit(platform="", standard="", cast=(), year=None))
+        self.assertEqual(cleared.platform, "")
+        self.assertEqual(cleared.standard, "")
         self.assertEqual(cleared.cast, ())
         self.assertIsNone(cleared.year)
         self.assertEqual(cleared.revision, clip.revision + 1)
@@ -119,12 +122,14 @@ class TestDomainAndTemplate(unittest.TestCase):
             year=2025,
             resolution="2160p",
             media_format="DOVI",
-            source="JHS",
+            platform="JHS",
+            standard="WEB-DL",
             scene_tag="A" * 300,
         )
         p1 = TemplateEngine.render(clip, CANONICAL_PATTERN)
         p2 = TemplateEngine.render(clip, CANONICAL_PATTERN)
         self.assertEqual(p1, p2)  # Never mints random ID on preview
+        self.assertIn(".JHS.WEB-DL.", p1)
         self.assertIn(PENDING_CLIP_ID_PLACEHOLDER, p1)
         self.assertTrue(p1.endswith(f".{PENDING_CLIP_ID_PLACEHOLDER}.mkv"))
         self.assertLessEqual(len(p1), 240)
@@ -163,21 +168,26 @@ class TestCoreAndStorageLifecycle(unittest.TestCase):
         self.assertTrue(is_valid_clip_id(cid))
 
         # Edit metadata & verify journal undo/redo
-        self.core.store.edit_clips({cid: ClipEdit(movie_title="War 2", year=2025, source="jhs", scene_tag="Intro")})
+        self.core.store.edit_clips(
+            {cid: ClipEdit(movie_title="War 2", year=2025, platform="jhs", standard="webdl", scene_tag="Intro")}
+        )
         edited = self.core.store.get_clip(cid)
         assert edited is not None
-        self.assertEqual(edited.source, "JHS")
+        self.assertEqual(edited.platform, "JHS")
+        self.assertEqual(edited.standard, "WEB-DL")
         self.assertEqual(edited.movie_title, "War 2")
 
         self.core.store.undo()
         reverted = self.core.store.get_clip(cid)
         assert reverted is not None
-        self.assertEqual(reverted.source, "")
+        self.assertEqual(reverted.platform, "")
+        self.assertEqual(reverted.standard, "")
 
         self.core.store.redo()
         redone = self.core.store.get_clip(cid)
         assert redone is not None
-        self.assertEqual(redone.source, "JHS")
+        self.assertEqual(redone.platform, "JHS")
+        self.assertEqual(redone.standard, "WEB-DL")
 
         # Execute rename with NFO + verify Clip ID preserved in filename
         self.core.store.update_recipe(RenameOptions(template_pattern=CANONICAL_PATTERN, generate_nfo=True))
@@ -247,7 +257,8 @@ class TestCoreAndStorageLifecycle(unittest.TestCase):
                 year=2020 + (i % 6),
                 resolution="1080p",
                 media_format="HDR10",
-                source="JHS",
+                platform="JHS",
+                standard="WEB-DL",
                 scene_tag=f"Scene {i}",
                 cast=("HN7",),
             )

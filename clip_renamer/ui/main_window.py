@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Sequence
 from typing import Literal
@@ -10,7 +11,6 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
-    QComboBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -26,11 +26,22 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from clip_renamer.core.facade import ClipRenamerCore
+from clip_renamer.core.facade import ClipRenamerCore, NullUpdateTransport
 from clip_renamer.core.media import MediaProbeResult
+from clip_renamer.core.updater import PreparedUpdate, UpdateCheckResult, should_auto_check
 from clip_renamer.core.workspace import StoreChangeEvent
-from clip_renamer.design_system import DSButton, DSSearchInput, ThemeManager, get_icon
+from clip_renamer.design_system import (
+    DSButton,
+    DSComboBox,
+    DSFrame,
+    DSPillLabel,
+    DSSearchInput,
+    SpatialTokens,
+    ThemeManager,
+    get_icon,
+)
 from clip_renamer.domain.clip import ClipEdit
+from clip_renamer.ui.copy_format import format_lane_error, humanize_error, plural
 from clip_renamer.ui.dialogs import (
     AboutDialog,
     DryRunDialog,
@@ -40,11 +51,14 @@ from clip_renamer.ui.dialogs import (
     RelinkDialog,
     TemplateDialog,
     TmdbTokenDialog,
+    UpdateDialog,
 )
 from clip_renamer.ui.models import CLIP_ID_ROLE, ClipFilterSortProxyModel, ClipTableModel, MediaBadgeDelegate
 from clip_renamer.ui.panels import ClipInspectorPanel
 from clip_renamer.ui.task_runner import TaskRunner
-from clip_renamer.version import APP_NAME, APP_VERSION
+from clip_renamer.version import APP_NAME
+
+logger = logging.getLogger(__name__)
 
 
 class MainWindow(QMainWindow):
@@ -53,8 +67,12 @@ class MainWindow(QMainWindow):
     def __init__(self, core: ClipRenamerCore, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.core = core
-        self.setWindowTitle(f"{APP_NAME} {APP_VERSION}")
-        self.resize(1380, 840)
+        self.setWindowTitle(f"{APP_NAME} — {self.core.store.workspace.name}")
+        geom = core.config.window_geometry
+        if len(geom) == 4 and geom[2] >= 640 and geom[3] >= 480:
+            self.setGeometry(geom[0], geom[1], geom[2], geom[3])
+        else:
+            self.resize(1440, 860)
 
         self.task_runner = TaskRunner(self)
         self.task_runner.task_finished.connect(self._on_task_finished)
@@ -74,30 +92,34 @@ class MainWindow(QMainWindow):
         self._sync_timer.setInterval(1000)
         self._sync_timer.timeout.connect(self._poll_external_changes)
 
+        self._available_update: UpdateCheckResult | None = None
+        self._bg_update_check_active = False
+
         self._build_menus()
         self._build_ui()
         self._refresh_workspace_combo()
         self._sync_timer.start()
+        QTimer.singleShot(800, self._maybe_start_background_update_check)
 
     def _build_menus(self) -> None:
         mb = self.menuBar()
 
         file_m = mb.addMenu("&File")
-        add_act = QAction("Add Clips...", self)
+        add_act = QAction("Add Clips…", self)
         add_act.setShortcut(QKeySequence("Ctrl+O"))
         add_act.triggered.connect(self.add_files_dialog)
         file_m.addAction(add_act)
 
-        add_dir_act = QAction("Add Folder...", self)
+        add_dir_act = QAction("Add Folder…", self)
         add_dir_act.triggered.connect(self.add_folder_dialog)
         file_m.addAction(add_dir_act)
 
         file_m.addSeparator()
-        new_ws = QAction("New Workspace...", self)
+        new_ws = QAction("New Workspace…", self)
         new_ws.triggered.connect(self.create_workspace_dialog)
         file_m.addAction(new_ws)
 
-        relink_act = QAction("Relink Missing Clips...", self)
+        relink_act = QAction("Relink Missing Clips…", self)
         relink_act.triggered.connect(self.open_relink_dialog)
         file_m.addAction(relink_act)
 
@@ -113,34 +135,40 @@ class MainWindow(QMainWindow):
         edit_m.addAction(redo_act)
 
         tools_m = mb.addMenu("&Tools")
-        lib_act = QAction("Clip & Cast Library...", self)
+        lib_act = QAction("Clip && Cast Library…", self)
         lib_act.triggered.connect(self.open_library_dialog)
         tools_m.addAction(lib_act)
 
-        hist_act = QAction("Command Journal / History...", self)
+        hist_act = QAction("History…", self)
         hist_act.triggered.connect(self.open_history_dialog)
         tools_m.addAction(hist_act)
 
-        tpl_act = QAction("Naming Template...", self)
+        tpl_act = QAction("Naming Template…", self)
         tpl_act.triggered.connect(self.open_template_dialog)
         tools_m.addAction(tpl_act)
 
-        tmdb_act = QAction("TMDB Credentials...", self)
+        tmdb_act = QAction("TMDB Credentials…", self)
         tmdb_act.triggered.connect(self.open_tmdb_token_dialog)
         tools_m.addAction(tmdb_act)
 
-        mcp_act = QAction("Local AI / MCP Setup...", self)
+        mcp_act = QAction("Local AI / MCP Setup…", self)
         mcp_act.triggered.connect(self.open_mcp_setup_dialog)
         tools_m.addAction(mcp_act)
 
         view_m = mb.addMenu("&View")
-        theme_act = QAction("Toggle Studio Light / Dark", self)
-        theme_act.triggered.connect(self.toggle_theme)
-        view_m.addAction(theme_act)
+        self.theme_act = QAction(
+            "Switch to Dark Mode" if self.core.config.theme == "light" else "Switch to Light Mode", self
+        )
+        self.theme_act.triggered.connect(self.toggle_theme)
+        view_m.addAction(self.theme_act)
 
         help_m = mb.addMenu("&Help")
+        update_act = QAction("Check for Updates…", self)
+        update_act.triggered.connect(lambda: self.open_update_dialog(use_cached=False))
+        help_m.addAction(update_act)
+        help_m.addSeparator()
         about_act = QAction("About", self)
-        about_act.triggered.connect(lambda: AboutDialog(self).exec())
+        about_act.triggered.connect(self.open_about_dialog)
         help_m.addAction(about_act)
 
     def _build_ui(self) -> None:
@@ -158,23 +186,39 @@ class MainWindow(QMainWindow):
         bar = QHBoxLayout(cmd_bar)
         bar.setContentsMargins(12, 8, 12, 8)
         bar.setSpacing(8)
+        bar.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        ctrl_h = SpatialTokens().CONTROL_HEIGHT
 
-        self.ws_combo = QComboBox()
+        self.ws_combo = DSComboBox()
+        self.ws_combo.setFixedHeight(ctrl_h)
+        self.ws_combo.setAccessibleName("Active workspace")
+        self.ws_combo.setToolTip("Switch active workspace")
         self.ws_combo.currentIndexChanged.connect(self._on_workspace_selected)
-        self.add_btn = DSButton("Add Clips", variant="primary", icon_name="file_plus", callback=self.add_files_dialog)
+        self.add_btn = DSButton("Add Clips", variant="default", icon_name="file_plus", callback=self.add_files_dialog)
+        self.add_btn.setFixedHeight(ctrl_h)
+        self.add_btn.setToolTip("Add video clips to the active workspace (Ctrl+O)")
+        self.add_btn.setAccessibleName("Add Clips")
         self.remove_btn = DSButton("Remove", variant="danger", icon_name="trash", callback=self.remove_selected_clips)
+        self.remove_btn.setFixedHeight(ctrl_h)
         self.remove_btn.setEnabled(False)
-        self.search_edit = DSSearchInput("Filter clips... (Ctrl+F)")
+        self.remove_btn.setAccessibleName("Remove selected clips")
+        self.search_edit = DSSearchInput("Filter clips… (Ctrl+F)")
         self.search_edit.setObjectName("CommandBarSearch")
+        self.search_edit.setFixedHeight(ctrl_h)
+        self.search_edit.setToolTip("Filter clips by movie, filename, cast, scene, or ID (Ctrl+F)")
         self.search_edit.searchChanged.connect(lambda _t: self._search_timer.start())
         self.search_edit.textCleared.connect(self._apply_search_filter)
 
-        self.count_pill = QLabel("0 clips")
+        self.count_pill = DSPillLabel("0 clips")
         self.count_pill.setObjectName("SelectionCountPill")
+        self.count_pill.setFixedHeight(ctrl_h)
+        self.count_pill.setAccessibleName("Workspace clip and selection count")
 
         self.rename_btn = DSButton(
             "Plan && Rename", variant="primary", icon_name="rename", callback=self.open_dry_run_dialog
         )
+        self.rename_btn.setFixedHeight(ctrl_h)
+        self.rename_btn.setAccessibleName("Plan and Rename")
 
         bar.addWidget(self.ws_combo)
         bar.addWidget(self.add_btn)
@@ -202,21 +246,22 @@ class MainWindow(QMainWindow):
         self.table_view.setSelectionMode(QTableView.SelectionMode.ExtendedSelection)
         self.table_view.setAlternatingRowColors(False)
         self.table_view.setWordWrap(False)
-        self.table_view.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.table_view.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.table_view.verticalHeader().setVisible(False)
-        self.table_view.verticalHeader().setDefaultSectionSize(34)
+        self.table_view.verticalHeader().setDefaultSectionSize(SpatialTokens().ROW_HEIGHT)
         self.table_view.setItemDelegate(MediaBadgeDelegate(self.table_view))
 
         header = self.table_view.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        col_widths = {0: 200, 1: 140, 2: 64, 3: 86, 4: 84, 5: 84, 6: 150, 7: 110}
+        col_widths = {0: 156, 1: 118, 2: 56, 3: 90, 4: 72, 5: 74, 6: 82, 7: 118, 8: 94}
         for col, width in col_widths.items():
             self.table_view.setColumnWidth(col, width)
-        header.setSectionResizeMode(8, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(9, QHeaderView.ResizeMode.Stretch)
         header.setStretchLastSection(True)
 
         self.table_view.selectionModel().selectionChanged.connect(self._on_selection_changed)
         self.left_stack.addWidget(self.table_view)
+        self.left_stack.addWidget(self._build_filter_empty_state())
 
         self.proxy_model.modelReset.connect(self._sync_empty_state)
         self.proxy_model.rowsInserted.connect(self._sync_empty_state)
@@ -228,8 +273,20 @@ class MainWindow(QMainWindow):
 
         splitter.addWidget(self.left_stack)
         splitter.addWidget(self.inspector)
-        splitter.setSizes([960, 380])
+        splitter.setSizes([1060, 380])
         root.addWidget(splitter, 1)
+
+        self.update_status_btn = DSButton(
+            "",
+            variant="primary",
+            size="sm",
+            icon_name="refresh",
+            callback=lambda: self.open_update_dialog(use_cached=True),
+        )
+        self.update_status_btn.setObjectName("StatusUpdatePill")
+        self.update_status_btn.setVisible(False)
+        self.update_status_btn.setAccessibleName("Available application update")
+        self.statusBar().addPermanentWidget(self.update_status_btn)
 
         self._sync_empty_state()
         self._update_counts()
@@ -240,7 +297,7 @@ class MainWindow(QMainWindow):
         lay = QVBoxLayout(canvas)
         lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        card = QFrame()
+        card = DSFrame(radius=float(SpatialTokens.RADIUS_LG), border_width=2.0, dashed=True)
         card.setObjectName("DropZoneCard")
         card_lay = QVBoxLayout(card)
         card_lay.setAlignment(Qt.AlignmentFlag.AlignHCenter)
@@ -249,11 +306,11 @@ class MainWindow(QMainWindow):
         icon_lbl = QLabel()
         icon_lbl.setPixmap(get_icon("plus_circle", size=36).pixmap(36, 36))
         icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title = QLabel("Drop video clips or folders here, or click Add Clips")
+        title = QLabel("Drop video clips or folders here")
         title.setObjectName("DropZoneTitle")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setWordWrap(True)
-        sub = QLabel("MP4, MKV, MOV, AVI, WEBM, M4V, TS")
+        sub = QLabel("MP4, MKV, MOV, AVI, WEBM, M4V, TS, M2TS, WMV, FLV")
         sub.setObjectName("DropZoneSub")
         sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         cta = DSButton("Add Clips", variant="primary", icon_name="file_plus", callback=self.add_files_dialog)
@@ -265,20 +322,80 @@ class MainWindow(QMainWindow):
         lay.addWidget(card)
         return canvas
 
+    def _build_filter_empty_state(self) -> QWidget:
+        canvas = QWidget()
+        canvas.setObjectName("FilterEmptyCanvas")
+        lay = QVBoxLayout(canvas)
+        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        card = DSFrame(radius=float(SpatialTokens.RADIUS_LG))
+        card.setObjectName("FilterEmptyCard")
+        card_lay = QVBoxLayout(card)
+        card_lay.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        card_lay.setSpacing(10)
+
+        icon_lbl = QLabel()
+        icon_lbl.setPixmap(get_icon("search", size=32).pixmap(32, 32))
+        icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.filter_empty_title = QLabel("No clips match your filter")
+        self.filter_empty_title.setObjectName("DropZoneTitle")
+        self.filter_empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.filter_empty_title.setWordWrap(True)
+        sub = QLabel("Try a different search term or clear the filter.")
+        sub.setObjectName("DropZoneSub")
+        sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        sub.setWordWrap(True)
+        clear_btn = DSButton(
+            "Clear Filter",
+            variant="primary",
+            icon_name="clear",
+            callback=self._clear_search_filter,
+        )
+        clear_btn.setToolTip("Clear active search filter")
+        clear_btn.setAccessibleName("Clear Filter")
+
+        card_lay.addWidget(icon_lbl)
+        card_lay.addWidget(self.filter_empty_title)
+        card_lay.addWidget(sub)
+        card_lay.addWidget(clear_btn, 0, Qt.AlignmentFlag.AlignHCenter)
+        lay.addWidget(card)
+        return canvas
+
+    def _clear_search_filter(self) -> None:
+        self.search_edit.clear()
+        self._apply_search_filter()
+
     def _sync_empty_state(self) -> None:
-        has_rows = len(self.core.store.clip_ids) > 0
-        self.left_stack.setCurrentIndex(1 if has_rows else 0)
-        self.rename_btn.setEnabled(has_rows)
+        has_clips = len(self.core.store.clip_ids) > 0
+        has_visible = self.proxy_model.rowCount() > 0
+        if not has_clips:
+            self.left_stack.setCurrentIndex(0)
+        elif has_visible:
+            self.left_stack.setCurrentIndex(1)
+        else:
+            q = self.search_edit.text().strip()
+            self.filter_empty_title.setText(f'No clips match "{q}"' if q else "No clips match your filter")
+            self.left_stack.setCurrentIndex(2)
+        self.rename_btn.setEnabled(has_clips)
+        self.rename_btn.setToolTip(
+            "Preview and execute rename plan" if has_clips else "Add clips to the workspace first"
+        )
 
     def _update_counts(self) -> None:
         total = len(self.core.store.clip_ids)
         sel = len(self._selected_clip_ids())
         self.remove_btn.setEnabled(sel > 0)
+        self.remove_btn.setToolTip(
+            f"Remove {sel} selected {'clip' if sel == 1 else 'clips'} from workspace"
+            if sel > 0
+            else "Select one or more clips to remove"
+        )
         if sel > 0:
             self.count_pill.setText(f"{sel} of {total} selected")
         else:
             self.count_pill.setText(f"{total} clip" if total == 1 else f"{total} clips")
-        self.statusBar().showMessage(f"Workspace: {self.core.store.workspace.name}  ·  {total} clip(s)")
+        self.setWindowTitle(f"{APP_NAME} — {self.core.store.workspace.name}")
+        self.statusBar().showMessage(f"Workspace: {self.core.store.workspace.name}")
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
@@ -323,7 +440,7 @@ class MainWindow(QMainWindow):
     def _poll_external_changes(self) -> None:
         if self.core.store.sync_external_changes():
             self._refresh_workspace_combo()
-            self.statusBar().showMessage("Synced external CLI/MCP changes", 3000)
+            self.statusBar().showMessage("Workspace updated from external tool", 3000)
 
     def _refresh_workspace_combo(self) -> None:
         workspaces = self.core.store.list_workspaces()
@@ -375,6 +492,7 @@ class MainWindow(QMainWindow):
                     out.append(prober.probe_media(p, generate_thumbnail=False))
                 return out
 
+            self.statusBar().showMessage(f"Scanning media info for {plural(len(to_probe), 'clip')}…")
             self.task_runner.submit("probe", _probe_job)
 
     def remove_selected_clips(self) -> None:
@@ -386,7 +504,7 @@ class MainWindow(QMainWindow):
         try:
             self.core.store.edit_clips({cid: edit for cid in clip_ids}, actor="gui")
         except Exception as exc:
-            QMessageBox.warning(self, "Validation Error", str(exc))
+            QMessageBox.warning(self, "Invalid Metadata", humanize_error(exc))
 
     def _on_tmdb_enrich_requested(self, title: str, year: int | None) -> None:
         def _job(cancel: threading.Event) -> object:
@@ -407,16 +525,115 @@ class MainWindow(QMainWindow):
             if patches:
                 self.core.store.edit_clips(patches, actor="gui", summary=f"TMDB enrich: {result.title}")  # type: ignore[attr-defined]
             self.inspector.set_cast_suggestions(result.female_cast)  # type: ignore[attr-defined]
+        elif lane == "update_check" and isinstance(result, UpdateCheckResult):
+            self._bg_update_check_active = False
+            self._sync_update_indicator(result)
 
     def _on_task_failed(self, lane: str, error: str) -> None:
-        self.statusBar().showMessage(f"{lane} failed: {error}", 5000)
+        if lane == "update_check" and self._bg_update_check_active:
+            self._bg_update_check_active = False
+            logger.debug("Background update check failed: %s", error)
+            return
+        if lane in ("update_check", "update_download"):
+            return
+        self.statusBar().showMessage(format_lane_error(lane, error), 5000)
+
+    def _maybe_start_background_update_check(self) -> None:
+        if isinstance(self.core.updater.transport, NullUpdateTransport):
+            return
+        if not should_auto_check(self.core.config):
+            return
+        self._bg_update_check_active = True
+
+        def _check_job(_cancel: threading.Event) -> UpdateCheckResult:
+            res = self.core.updater.check_for_updates(self.core.config, respect_skip=True)
+            self.core.settings_store.save(self.core.config)
+            return res
+
+        self.task_runner.submit("update_check", _check_job)
+
+    def _sync_update_indicator(self, result: UpdateCheckResult) -> None:
+        if result.update_available:
+            self._available_update = result
+            self.update_status_btn.setText(f"Update available: v{result.latest_version}")
+            self.update_status_btn.setToolTip(f"Click to review v{result.latest_version} release notes and install")
+            self.update_status_btn.setVisible(True)
+        else:
+            self._available_update = None
+            self.update_status_btn.setVisible(False)
+
+    def _on_version_skipped(self, version: str) -> None:
+        if self._available_update is not None and self._available_update.latest_version == version:
+            self._available_update = None
+        self.update_status_btn.setVisible(False)
+
+    def open_about_dialog(self) -> None:
+        AboutDialog(self, on_check_updates=lambda: self.open_update_dialog(use_cached=False)).exec()
+
+    def open_update_dialog(self, *, use_cached: bool = False) -> None:
+        initial = self._available_update if use_cached else None
+        dlg = UpdateDialog(
+            self.core,
+            self.task_runner,
+            initial_result=initial,
+            on_prepared_update=self.apply_prepared_update,
+            on_version_skipped=self._on_version_skipped,
+            parent=self,
+        )
+        dlg.exec()
+
+    def apply_prepared_update(self, prepared: PreparedUpdate) -> bool:
+        """Guard unsaved edits and active tasks before launching the verified update and exiting."""
+        if self.task_runner.is_busy(exclude=("update_check", "update_download")):
+            QMessageBox.information(
+                self,
+                "Background Tasks Running",
+                "Please wait for active media scans or TMDB lookups to finish before installing the update.",
+            )
+            return False
+
+        if self.inspector.has_unsaved_edits():
+            choice = QMessageBox.question(
+                self,
+                "Unsaved Inspector Edits",
+                "You have unsaved edits in the Clip Inspector. Save changes before restarting to install the update?",
+                QMessageBox.StandardButton.Save
+                | QMessageBox.StandardButton.Discard
+                | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Save,
+            )
+            if choice == QMessageBox.StandardButton.Cancel:
+                return False
+            if choice == QMessageBox.StandardButton.Save:
+                self.inspector.commit_edits()
+                if self.inspector.has_unsaved_edits():
+                    return False
+
+        self.core.config.skipped_update_version = ""
+        self.core.settings_store.save(self.core.config)
+        try:
+            self.core.updater.launch_prepared_update(prepared)
+        except Exception as exc:
+            QMessageBox.warning(self, "Update Failed", humanize_error(exc))
+            return False
+
+        self.update_status_btn.setVisible(False)
+        self.close()
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            app.quit()
+        return True
 
     def open_dry_run_dialog(self) -> None:
         plan = self.core.store.plan_rename(check_disk=True)
         dlg = DryRunDialog(plan, self)
         if dlg.exec():
             res = self.core.store.execute_rename(plan, actor="gui")
-            msg = f"Renamed {res.renamed} clip(s), skipped {res.skipped}."
+            msg = (
+                f"Renamed {plural(res.renamed, 'clip')}."
+                if res.skipped == 0
+                else f"Renamed {plural(res.renamed, 'clip')} ({res.skipped} skipped)."
+            )
             if res.errors:
                 msg += "\n\nErrors:\n" + "\n".join(res.errors[:10])
             QMessageBox.information(self, "Rename Complete", msg)
@@ -444,7 +661,7 @@ class MainWindow(QMainWindow):
     def open_relink_dialog(self) -> None:
         missing = [c for c in self.core.store.ordered_clips() if c.missing]
         if not missing:
-            QMessageBox.information(self, "Relink", "No missing clips in the active workspace.")
+            QMessageBox.information(self, "Relink Missing Clips", "All clips in this workspace are present on disk.")
             return
         RelinkDialog(self.core, missing, self).exec()
 
@@ -460,12 +677,25 @@ class MainWindow(QMainWindow):
     def toggle_theme(self) -> None:
         next_theme: Literal["dark", "light"] = "dark" if self.core.config.theme == "light" else "light"
         self.core.config.theme = next_theme
+        self.theme_act.setText("Switch to Dark Mode" if next_theme == "light" else "Switch to Light Mode")
         app = QApplication.instance()
         if isinstance(app, QApplication):
             ThemeManager().apply(app, next_theme)
         self.core.settings_store.save(self.core.config)
 
+    def show_with_saved_state(self) -> None:
+        """Show the window maximized by default or restored per saved AppConfig."""
+        if self.core.config.window_maximized:
+            self.showMaximized()
+        else:
+            self.show()
+
     def shutdown(self) -> None:
+        if self.isVisible():
+            self.core.config.window_maximized = self.isMaximized()
+            ng = self.normalGeometry()
+            if ng.width() >= 640 and ng.height() >= 480:
+                self.core.config.window_geometry = [ng.x(), ng.y(), ng.width(), ng.height()]
         self._sync_timer.stop()
         self._search_timer.stop()
         self._unsub_store()

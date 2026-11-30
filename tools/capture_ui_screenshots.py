@@ -62,6 +62,7 @@ def _seed_sample_workspace(core: Any, media_dir: Path) -> None:
             "Fighter_2024_4K_HDR10Plus_clip01.mp4",
             "Fighter",
             2024,
+            "NF",
             "WEB-DL",
             ("Deepika Padukone",),
             "rooftop",
@@ -73,6 +74,7 @@ def _seed_sample_workspace(core: Any, media_dir: Path) -> None:
             "Gehraiyaan_1080p_SDR_scene.mp4",
             "Gehraiyaan",
             2022,
+            "AMZN",
             "BluRay",
             ("Ananya Panday", "Deepika Padukone"),
             "beach",
@@ -85,6 +87,7 @@ def _seed_sample_workspace(core: Any, media_dir: Path) -> None:
             "Animal",
             2023,
             "AMZN",
+            "WEB-DL",
             ("Rashmika Mandanna",),
             "rain",
             "2160p",
@@ -96,6 +99,7 @@ def _seed_sample_workspace(core: Any, media_dir: Path) -> None:
             "Kushi",
             2023,
             "JHS",
+            "WEBRip",
             ("Samantha Ruth Prabhu",),
             "dance",
             "1080p",
@@ -114,11 +118,12 @@ def _seed_sample_workspace(core: Any, media_dir: Path) -> None:
     staged = core.store.stage_files(paths, actor="gui")
     edits: dict[str, ClipEdit] = {}
     probes: list[MediaProbeResult] = []
-    for clip, (fname, movie, year, source, cast, scene, res, fmt, dur) in zip(staged, samples, strict=True):
+    for clip, (fname, movie, year, platform, standard, cast, scene, res, fmt, dur) in zip(staged, samples, strict=True):
         edits[clip.clip_id] = ClipEdit(
             movie_title=movie,
             year=year,
-            source=source,
+            platform=platform,
+            standard=standard,
             cast=cast,
             scene_tag=scene,
         )
@@ -213,7 +218,6 @@ def _capture_theme(
 
             if "dialogs" in sections:
                 lib_dlg = LibraryDialog(core, win)
-                lib_dlg.resize(980, 620)
                 lib_dlg.show()
                 lib_dlg.tabs.setCurrentIndex(0)
                 _pump(app, 5)

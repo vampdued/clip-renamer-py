@@ -13,7 +13,9 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
 
 from clip_renamer.adapters.tmdb_http import HttpTmdbTransport
+from clip_renamer.adapters.updater_http import HttpUpdateTransport
 from clip_renamer.core.facade import ClipRenamerCore
+from clip_renamer.core.updater import cleanup_updates_dir
 from clip_renamer.design_system import ThemeManager
 from clip_renamer.storage.data_dir import resolve_data_directory
 from clip_renamer.ui.main_window import MainWindow
@@ -51,7 +53,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         _try_activate_existing(pipe)
         raise SystemExit(0)
 
-    core = ClipRenamerCore(data_dir=data_dir, tmdb_transport=HttpTmdbTransport())
+    cleanup_updates_dir(data_dir.updates_dir)
+    core = ClipRenamerCore(
+        data_dir=data_dir,
+        tmdb_transport=HttpTmdbTransport(),
+        update_transport=HttpUpdateTransport(),
+    )
     theme: Literal["dark", "light"] = "dark" if core.config.theme == "dark" else "light"
     ThemeManager().apply(app, theme)
     window = MainWindow(core)
@@ -65,12 +72,15 @@ def main(argv: Sequence[str] | None = None) -> None:
         if conn is not None:
             conn.close()
             conn.deleteLater()
-        window.showNormal()
+        if window.isMaximized():
+            window.showMaximized()
+        else:
+            window.showNormal()
         window.raise_()
         window.activateWindow()
 
     server.newConnection.connect(_on_new_connection)
-    window.show()
+    window.show_with_saved_state()
 
     try:
         rc = app.exec()
