@@ -69,6 +69,10 @@ Asynchronous technical inspection of video streams via `ffprobe`/`ffmpeg`.
   _Avoid_: data folder, app data path, config dir.
 - **Portable Mode:** A Data Directory chosen by the user to travel with the application, so the whole installation can be moved or carried as one unit. Credentials are not part of it.
   _Avoid_: portable install, green build.
+- **Data Backup:** A lossless, point-in-time disaster-recovery snapshot of the **Data Directory** (database, settings, and optionally cached media) used to restore Clip Renamer's exact state without merging; credentials remain excluded.
+  _Avoid_: export, dump, sync archive.
+- **Portable Exchange:** A schema-versioned transfer representation of selected domain data (such as **Actress / Heroine** records, **Clip Records**, and naming configurations) designed for selective sharing, merging across instances, or reuse by external applications.
+  _Avoid_: database backup, raw DB copy, dump.
 - **Stale Clip Record:** A Clip Record whose file has not been seen since an earlier scan, typically because it was moved or renamed outside the application. It is kept, not deleted, so a consumer can age it out on its own terms.
   _Avoid_: missing file, orphaned entry.
 - **Project (`.crproj`):** The durable, user-named snapshot of a working session — the **Working Set** with its committed metadata, plus the **Recipe** and the **View State** (filter text, sort column and order). Written only by an explicit save; stored atomically by `project_store.ProjectStore` and guarded by a per-project lock; the last five appear in *Recent Projects*.

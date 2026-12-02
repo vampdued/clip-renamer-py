@@ -44,11 +44,15 @@ from clip_renamer.domain.clip import ClipEdit
 from clip_renamer.ui.copy_format import format_lane_error, humanize_error, plural
 from clip_renamer.ui.dialogs import (
     AboutDialog,
+    BackupDialog,
     DryRunDialog,
+    ExportExchangeDialog,
     HistoryDialog,
+    ImportExchangeDialog,
     LibraryDialog,
     McpSetupDialog,
     RelinkDialog,
+    RestoreBackupDialog,
     TemplateDialog,
     TmdbTokenDialog,
     UpdateDialog,
@@ -122,6 +126,24 @@ class MainWindow(QMainWindow):
         relink_act = QAction("Relink Missing Clips…", self)
         relink_act.triggered.connect(self.open_relink_dialog)
         file_m.addAction(relink_act)
+
+        file_m.addSeparator()
+        export_act = QAction("Export Data…", self)
+        export_act.triggered.connect(self.open_export_dialog)
+        file_m.addAction(export_act)
+
+        import_act = QAction("Import Data…", self)
+        import_act.triggered.connect(self.open_import_dialog)
+        file_m.addAction(import_act)
+
+        file_m.addSeparator()
+        backup_act = QAction("Backup Data…", self)
+        backup_act.triggered.connect(self.open_backup_dialog)
+        file_m.addAction(backup_act)
+
+        restore_act = QAction("Restore Backup…", self)
+        restore_act.triggered.connect(self.open_restore_dialog)
+        file_m.addAction(restore_act)
 
         edit_m = mb.addMenu("&Edit")
         undo_act = QAction("Undo", self)
@@ -431,6 +453,8 @@ class MainWindow(QMainWindow):
         self._update_counts()
 
     def _on_store_changed(self, event: StoreChangeEvent) -> None:
+        if event.kind in ("reset", "external_sync"):
+            self._refresh_workspace_combo()
         self._sync_empty_state()
         self._on_selection_changed()
 
@@ -673,6 +697,32 @@ class MainWindow(QMainWindow):
 
     def open_mcp_setup_dialog(self) -> None:
         McpSetupDialog(self.core, self).exec()
+
+    def open_export_dialog(self) -> None:
+        selected = self._selected_clip_ids()
+        ExportExchangeDialog(
+            self.core,
+            default_scope="selection" if selected else "all",
+            selected_clip_ids=selected,
+            parent=self,
+        ).exec()
+
+    def open_import_dialog(self) -> None:
+        ImportExchangeDialog(self.core, on_imported=self._refresh_workspace_combo, parent=self).exec()
+
+    def open_backup_dialog(self) -> None:
+        BackupDialog(self.core, self).exec()
+
+    def open_restore_dialog(self) -> None:
+        RestoreBackupDialog(self.core, on_restored=self._on_backup_restored, parent=self).exec()
+
+    def _on_backup_restored(self) -> None:
+        self._refresh_workspace_combo()
+        theme: Literal["dark", "light"] = "dark" if self.core.config.theme == "dark" else "light"
+        self.theme_act.setText("Switch to Dark Mode" if theme == "light" else "Switch to Light Mode")
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            ThemeManager().apply(app, theme)
 
     def toggle_theme(self) -> None:
         next_theme: Literal["dark", "light"] = "dark" if self.core.config.theme == "light" else "light"

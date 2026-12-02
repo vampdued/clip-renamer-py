@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
+import shutil
 import sqlite3
+import tempfile
 import threading
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
@@ -226,6 +230,51 @@ class AppDatabase:
         with self._lock:
             row = self.conn.execute("PRAGMA data_version").fetchone()
             return int(row[0]) if row is not None else 0
+
+    def backup_to(self, dest_path: str | Path) -> Path:
+        """Create a hot-consistent SQLite snapshot at dest_path using the online backup API."""
+        target = Path(dest_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            dst = sqlite3.connect(str(target))
+            try:
+                self.conn.backup(dst)
+                dst.commit()
+            finally:
+                dst.close()
+        return target
+
+    def replace_from_file(self, src_path: str | Path) -> None:
+        """Replace the active database from a verified SQLite file and ensure migrations are current."""
+        src = Path(src_path)
+        with self._lock:
+            if self.db_path == ":memory:":
+                src_conn = sqlite3.connect(str(src))
+                try:
+                    src_conn.backup(self.conn)
+                finally:
+                    src_conn.close()
+                self.apply_migrations()
+                return
+
+            target = Path(self.db_path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            self.close()
+            for suffix in ("-wal", "-shm"):
+                with contextlib.suppress(OSError):
+                    Path(f"{target}{suffix}").unlink()
+            fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
+            os.close(fd)
+            try:
+                shutil.copyfile(src, tmp_name)
+                os.replace(tmp_name, target)
+            except Exception:
+                with contextlib.suppress(OSError):
+                    Path(tmp_name).unlink()
+                raise
+            self._connect()
+            if not self.read_only:
+                self.apply_migrations()
 
     @contextmanager
     def transaction(self, *, immediate: bool = True) -> Generator[sqlite3.Connection, None, None]:

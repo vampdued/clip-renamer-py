@@ -12,6 +12,7 @@ from typing import Any, TypeVar
 from clip_renamer.core.catalog import ActressCatalog
 from clip_renamer.core.enrichment import ClipEnrichment, TmdbClient, TmdbTransport
 from clip_renamer.core.errors import ConfirmationRequiredError, ExternalServiceError, ValidationError
+from clip_renamer.core.exchange import ALL_EXCHANGE_SECTIONS, DataExchangeService
 from clip_renamer.core.media import FfprobeInspector, MediaProber
 from clip_renamer.core.renamer import RenameExecutor, RenamePlanner
 from clip_renamer.core.updater import RELEASES_HTML_URL, UpdaterService, UpdateTransport
@@ -146,6 +147,15 @@ class ClipRenamerCore:
             self.planner,
             self.executor,
         )
+        self.exchange = DataExchangeService(
+            self.data_dir,
+            self.db,
+            self.settings_store,
+            self.clip_repo,
+            self.actress_repo,
+            self.workspace_repo,
+            self.store,
+        )
 
     def close(self) -> None:
         self.db.close()
@@ -166,7 +176,7 @@ class ClipRenamerCore:
         spec = next((s for s in self.command_specs() if s.name == command_name), None)
         if spec is None:
             raise ValidationError(f"Unknown command: {command_name}")
-        if spec.confirm and not confirm:
+        if spec.confirm and not confirm and not kwargs.get("dry_run", False):
             raise ConfirmationRequiredError(
                 f"Command '{command_name}' requires explicit confirmation (--yes / confirm=true)."
             )
@@ -417,3 +427,63 @@ class ClipRenamerCore:
         result = self.updater.check_for_updates(self.config, respect_skip=respect_skip)
         self.settings_store.save(self.config)
         return result.to_dict()
+
+    # --- Data Backup & Portable Exchange ---
+
+    @command("backup.create")
+    def cmd_backup_create(self, output_path: str, include_media: bool = False) -> dict[str, Any]:
+        """Create a disaster-recovery Data Backup (.zip) of clip_renamer.db and settings.json."""
+        return self.exchange.create_backup(output_path, self.config, include_media=include_media)
+
+    @command("backup.restore", mutates=True, confirm=True)
+    def cmd_backup_restore(self, input_path: str, restore_media: bool = True) -> dict[str, Any]:
+        """Restore the Data Directory from a Data Backup (.zip) after saving .pre_restore.bak copies."""
+        report, restored_config = self.exchange.restore_backup(input_path, restore_media=restore_media)
+        self.config = restored_config
+        return report
+
+    @command("exchange.export")
+    def cmd_exchange_export(
+        self,
+        output_path: str,
+        format: str = "json",
+        sections: Sequence[str] = ALL_EXCHANGE_SECTIONS,
+        scope: str = "all",
+        query: str = "",
+        clip_ids: Sequence[str] = (),
+        referenced_cast_only: bool = False,
+    ) -> dict[str, Any]:
+        """Export Cast, Clips, Templates, and/or Workspaces to Portable Exchange JSON or CSV."""
+        return self.exchange.export_exchange(
+            output_path,
+            self.config,
+            format=format,
+            sections=sections,
+            scope=scope,
+            query=query,
+            clip_ids=clip_ids,
+            referenced_cast_only=referenced_cast_only,
+        )
+
+    @command("exchange.import", mutates=True, confirm=True)
+    def cmd_exchange_import(
+        self,
+        input_path: str,
+        sections: Sequence[str] = (),
+        cast_mode: str = "merge",
+        clip_mode: str = "skip_conflicts",
+        template_mode: str = "skip",
+        workspace_mode: str = "rename",
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Import Cast, Clips, Templates, and/or Workspaces from a Portable Exchange JSON file."""
+        return self.exchange.import_exchange(
+            input_path,
+            self.config,
+            sections=sections or None,
+            cast_mode=cast_mode,
+            clip_mode=clip_mode,
+            template_mode=template_mode,
+            workspace_mode=workspace_mode,
+            dry_run=dry_run,
+        )

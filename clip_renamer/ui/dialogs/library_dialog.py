@@ -32,6 +32,7 @@ from clip_renamer.design_system import (
 )
 from clip_renamer.domain.clip import Actress, Clip
 from clip_renamer.ui.copy_format import humanize_error, plural
+from clip_renamer.ui.dialogs.exchange_dialogs import ExportExchangeDialog, ImportExchangeDialog
 
 _CLIPS_FETCH_LIMIT = 500
 _CAST_FETCH_LIMIT = 500
@@ -200,7 +201,17 @@ class LibraryDialog(DSDialog):
         )
         self.stage_btn.setFixedHeight(ctrl_h)
         self.stage_btn.setEnabled(False)
+        self.export_clips_btn = DSButton(
+            "Export", variant="default", icon_name="save", callback=self._open_export_clips
+        )
+        self.export_clips_btn.setFixedHeight(ctrl_h)
+        self.import_clips_btn = DSButton(
+            "Import", variant="default", icon_name="import", callback=self._open_import_clips
+        )
+        self.import_clips_btn.setFixedHeight(ctrl_h)
         top.addWidget(self.clip_search, 1)
+        top.addWidget(self.export_clips_btn)
+        top.addWidget(self.import_clips_btn)
         top.addWidget(self.stage_btn)
         lay.addLayout(top)
 
@@ -260,10 +271,20 @@ class LibraryDialog(DSDialog):
         )
         self.tmdb_btn.setFixedHeight(ctrl_h)
 
+        self.export_cast_btn = DSButton("Export", variant="default", icon_name="save", callback=self._open_export_cast)
+        self.export_cast_btn.setFixedHeight(ctrl_h)
+
+        self.import_cast_btn = DSButton(
+            "Import", variant="default", icon_name="import", callback=self._open_import_cast
+        )
+        self.import_cast_btn.setFixedHeight(ctrl_h)
+
         top.addWidget(self.cast_search, 1)
         top.addWidget(self.new_cast_btn)
         top.addWidget(self.edit_cast_btn)
         top.addWidget(self.delete_cast_btn)
+        top.addWidget(self.export_cast_btn)
+        top.addWidget(self.import_cast_btn)
         top.addWidget(self.tmdb_btn)
         lay.addLayout(top)
 
@@ -556,3 +577,40 @@ class LibraryDialog(DSDialog):
         )
         self._refresh_cast()
         QMessageBox.information(self, "Imported", f"Imported {top.name} ({code}) from TMDB.")
+
+    def _open_export_clips(self) -> None:
+        selected = self._selected_clip_ids()
+        dlg = ExportExchangeDialog(
+            self.core,
+            default_sections=("clips",),
+            default_scope="selection" if selected else "all",
+            selected_clip_ids=selected,
+            parent=self,
+        )
+        dlg.exec()
+
+    def _open_import_clips(self) -> None:
+        dlg = ImportExchangeDialog(
+            self.core,
+            default_sections=("clips",),
+            on_imported=self._refresh_clips,
+            parent=self,
+        )
+        dlg.exec()
+
+    def _open_export_cast(self) -> None:
+        dlg = ExportExchangeDialog(
+            self.core,
+            default_sections=("actresses",),
+            parent=self,
+        )
+        dlg.exec()
+
+    def _open_import_cast(self) -> None:
+        dlg = ImportExchangeDialog(
+            self.core,
+            default_sections=("actresses",),
+            on_imported=self._refresh_cast,
+            parent=self,
+        )
+        dlg.exec()

@@ -2,6 +2,14 @@
 
 All notable changes to **Clip Renamer** are documented in this file.
 
+## [2.1.0] — 2026-12-02
+
+### Added
+- **Data Backup & Restore (`core/exchange.py`, `storage/db.py`, `backup.create`, `backup.restore`):** Added lossless `.zip` backups capturing a hot-consistent `clip_renamer.db` via SQLite's online backup API, `settings.json`, `manifest.json`, and optional cached media (`tmdb_photos/`, `thumbnails/`) while keeping TMDB credentials excluded. Restore validates archive paths and `PRAGMA quick_check`, saves `.pre_restore.bak` safety copies, swaps state atomically, and reloads the active workspace.
+- **Portable Exchange Export & Import (`core/exchange.py`, `exchange.export`, `exchange.import`):** Added schema-versioned JSON bundles (for `actresses`, `clips`, `templates`, and `workspaces`, including inline `cast_resolved` on clips for zero-join external reuse and `seed_actresses.json` list compatibility) plus read-only CSV export for `actresses` and `clips`. Import supports `dry_run` previews, atomic single-transaction commits, and explicit conflict modes (`merge`/`skip`/`overwrite` for Cast, `skip_conflicts`/`fill_missing`/`overwrite_by_id` for Clips, non-destructive handling for Templates & Workspaces).
+- **Desktop Export / Import / Backup UI (`ui/dialogs/exchange_dialogs.py`, `ui/dialogs/library_dialog.py`, `ui/main_window.py`):** Added **File → Export Data…**, **Import Data…**, **Backup Data…**, and **Restore Backup…** plus contextual **Export** and **Import** actions on both tabs of **Clip & Cast Library**.
+- **Domain Documentation (`docs/GLOSSARY.md`, `docs/adr/0020-data-backup-and-portable-exchange.md`):** Documented **Data Backup** and **Portable Exchange** terminology and architectural trade-offs.
+
 ## [2.0.1] — 2026-11-30
 
 ### Added

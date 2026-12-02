@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "clip-renamer"
-version = "2.0.1"
+version = "2.1.0"
 description = "Clean-slate media clip renamer with SQLite-backed workspaces, TMDB enrichment, and local MCP copilot."
 readme = "README.md"
 license = { file = "LICENSE" }

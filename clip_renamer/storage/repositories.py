@@ -232,6 +232,10 @@ class ClipRepository:
         row = self.db.fetchone("SELECT COUNT(*) AS cnt FROM clips")
         return int(row["cnt"]) if row else 0
 
+    def list_all(self) -> list[Clip]:
+        rows = self.db.fetchall("SELECT * FROM clips ORDER BY updated_at DESC, clip_id ASC")
+        return self._hydrate_rows(rows)
+
 
 class WorkspaceRepository:
     """SQLite-backed workspaces replacing .crproj JSON, reconciler, and crash sidecars."""
@@ -397,6 +401,14 @@ class ActressRepository:
 
     def get_by_code(self, code: str) -> Actress | None:
         row = self.db.fetchone("SELECT * FROM actresses WHERE code = ? COLLATE NOCASE", (code.strip(),))
+        return self._hydrate([row])[0] if row else None
+
+    def get_by_canonical_name(self, name: str) -> Actress | None:
+        row = self.db.fetchone("SELECT * FROM actresses WHERE canonical_name = ? COLLATE NOCASE", (name.strip(),))
+        return self._hydrate([row])[0] if row else None
+
+    def get_by_tmdb_id(self, tmdb_id: int) -> Actress | None:
+        row = self.db.fetchone("SELECT * FROM actresses WHERE tmdb_id = ?", (int(tmdb_id),))
         return self._hydrate([row])[0] if row else None
 
     def get_by_name_or_alias(self, name: str) -> Actress | None:
